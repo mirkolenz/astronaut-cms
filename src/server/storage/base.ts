@@ -13,9 +13,7 @@ import type {
 } from "@/server/storage/types";
 import {
   found,
-  isNotFound,
   mapMergeError,
-  staleWrite,
   StaleWriteError,
   versioned,
   type Precondition,
@@ -24,9 +22,9 @@ import {
 import type {
   CollectionManifest,
   CollectionManifestEntry,
+  DataFormat,
   EntryMeta,
   EntryContent,
-  EntryFormat,
   SaveEntryRequest,
   MediaFile,
   FileCollectionInfo,
@@ -36,7 +34,7 @@ import type {
   DeploymentTarget,
   TrashedFile,
 } from "@/shared/types";
-import { asEntryFormat, entryFilePath, globEntry } from "@/shared/types";
+import { dataFormatOf, entryFilePath, globEntry } from "@/shared/types";
 import {
   parseContent,
   parseMultiEntryFile,
@@ -52,7 +50,6 @@ import {
   type MediaSource,
 } from "@/server/validation";
 import {
-  assertWithinSizeLimit,
   isLibraryFile,
   type ClientMediaConfig,
   type MediaLibraryId,
@@ -60,10 +57,10 @@ import {
 } from "@/shared/media";
 import { isRecord, type ComponentSchemaMap, type FieldSchema } from "@/shared/field-schema";
 import { activeVariant } from "@/shared/field-to-zod";
-import { getFileExtension, stripMediaPrefix } from "@/shared/paths";
-import { HttpError, checked } from "@/server/errors";
+import { stripMediaPrefix } from "@/shared/paths";
+import { HttpError } from "@/server/errors";
 import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
-import { assertLibraryPath } from "@/server/library-path";
+import { assertLibraryPath, assertSize, occupied } from "@/server/library-path";
 import {
   configuredRemote,
   formatPointer,
@@ -99,8 +96,12 @@ export interface BranchHead {
   commitEmpty(message: string): Promise<void>;
 }
 
-const occupied = (path: string): HttpError =>
-  new HttpError(`A file already exists at "${path}".`, 409);
+const entryNotFound = (collection: string, id: string): HttpError =>
+  new HttpError(`Entry not found: ${collection}/${id}`, 404);
+
+/** An entry changed since the caller read it. */
+const staleEntry = (collection: string, id: string): StaleWriteError =>
+  new StaleWriteError(`${collection}/${id}`);
 
 /** The schema of the value at `key` inside a container that `field` describes. */
 function childSchema(
@@ -195,7 +196,7 @@ export function memoized<K, V>(
 /** A file collection's container, parsed. */
 interface FileCollection extends MultiEntryFile {
   path: string;
-  format: EntryFormat;
+  format: DataFormat;
   /** The container's version, which is every one of its entries' version too. */
   version?: string;
 }
@@ -324,20 +325,30 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     upload: MediaUpload,
     overwrite: boolean,
   ): Promise<void>;
-  protected abstract moveMedia(from: string, to: string): Promise<void>;
-  protected abstract removeMedia(repoPath: string): Promise<void>;
-  /** A content write, after which what this request read is stale. */
-  private async persist(
+  /**
+   * Moves a file in one atomic step that refuses an occupied destination, and a
+   * source that is no longer at `expectedVersion`.
+   */
+  protected abstract moveFile(from: string, to: string, expectedVersion?: string): Promise<void>;
+  /** The content of a repository file, by project-relative path. */
+  protected abstract fetchFileContent(path: string): Promise<VersionedContent>;
+
+  /** Runs a write, after which what this request read is stale whether it landed or not. */
+  protected async invalidating<T>(write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } finally {
+      this.invalidate();
+    }
+  }
+
+  private persist(
     path: string,
     content: string,
     message: string,
     precondition?: Precondition,
   ): Promise<string | undefined> {
-    try {
-      return await this.commitFile(path, content, message, precondition);
-    } finally {
-      this.invalidate();
-    }
+    return this.invalidating(() => this.commitFile(path, content, message, precondition));
   }
 
   /** Drops the listings and containers this request read, which a write has made stale. */
@@ -399,11 +410,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     await assertEntryWritable(this.contentSource, { col, id, path, ...data });
 
-    if (data.createOnly && stored && stored.path !== path) throw staleWrite(`${collection}/${id}`);
+    if (data.createOnly && stored && stored.path !== path) throw staleEntry(collection, id);
 
     const edited = this.isFileCollection(collection)
       ? await this.editFileCollection(collection, (entries, format) => {
-          if (data.createOnly && entries.has(id)) throw staleWrite(`${collection}/${id}`);
+          if (data.createOnly && entries.has(id)) throw staleEntry(collection, id);
 
           entries.set(
             id,
@@ -448,13 +459,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     const stored = await this.storedEntry(collection, id);
 
-    if (!stored) throw new Error(`Entry not found: ${collection}/${id}`);
+    if (!stored) throw entryNotFound(collection, id);
 
-    try {
-      await this.removeFile(stored.path, message, expectedVersion);
-    } finally {
-      this.invalidate();
-    }
+    await this.invalidating(() => this.removeFile(stored.path, message, expectedVersion));
   }
 
   /**
@@ -485,7 +492,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   async getEntry(collection: string, id: string): Promise<EntryContent> {
     const stored = await this.storedEntry(collection, id);
 
-    if (!stored) throw new Error(`Entry not found: ${collection}/${id}`);
+    if (!stored) throw entryNotFound(collection, id);
 
     return this.readEntry(stored);
   }
@@ -495,7 +502,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       const { entries, version } = await this.readFileCollection(collection);
       const data = entries.get(id);
 
-      if (!data) throw new Error(`Entry not found: ${collection}/${id}`);
+      if (!data) throw entryNotFound(collection, id);
 
       return { id, path, data, body: "", format, ...(version && { version }) };
     }
@@ -519,10 +526,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   }
 
   /**
-   * In a glob collection two writes, a copy and the removal of the original, and
-   * the version describes the removal. In a file collection both entries share
-   * one container, so it is one rewrite that keeps the entry where it was, since
-   * its position may be the collection's order.
+   * In a glob collection the entry's file is moved in one atomic step. In a file
+   * collection both entries share one container, so it is one rewrite that keeps
+   * the entry where it was, since its position may be the collection's order.
    */
   async renameEntry(
     collection: string,
@@ -532,23 +538,28 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   ): Promise<void> {
     if (oldId === newId) return;
 
-    if (!this.isFileCollection(collection)) {
-      await this.duplicateEntry(collection, oldId, newId);
-      await this.deleteEntry(collection, oldId, expectedVersion);
+    const col = this.schema(collection);
+    const inContainer = this.isFileCollection(collection);
+    const entry = await this.getEntry(collection, oldId);
+    // The container stays where it is, a glob entry's file takes the new id's name.
+    const target = inContainer ? entry.path : entryFilePath(col, newId, entry.format);
+
+    await assertEntryWritable(this.contentSource, { ...entry, col, id: newId, path: target });
+
+    if (!inContainer) {
+      assertEntryDeletable(col, oldId);
+
+      if (await this.storedEntry(collection, newId)) {
+        throw staleEntry(collection, newId);
+      }
+
+      await this.invalidating(() => this.moveFile(entry.path, target, expectedVersion));
 
       return;
     }
 
-    const entry = await this.getEntry(collection, oldId);
-
-    await assertEntryWritable(this.contentSource, {
-      ...entry,
-      col: this.schema(collection),
-      id: newId,
-    });
-
     const { path, content } = await this.editFileCollection(collection, (entries) => {
-      if (entries.has(newId)) throw staleWrite(`${collection}/${newId}`);
+      if (entries.has(newId)) throw staleEntry(collection, newId);
 
       return new Map(entries.entries().map(([id, item]) => [id === oldId ? newId : id, item]));
     });
@@ -564,11 +575,6 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   /** The entry as the memoized listing reports it, or undefined when there is none. */
   private async storedEntry(collection: string, id: string): Promise<EntryMeta | undefined> {
     return (await this.listEntries(collection)).find((entry) => entry.id === id);
-  }
-
-  /** The raw content of a repository file, by project-relative path. */
-  protected async fetchFileContent(_path: string): Promise<VersionedContent> {
-    throw new Error("Not implemented");
   }
 
   /** What entry validation resolves references and assets against. */
@@ -610,7 +616,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   }
 
   private assertUploadable(path: string, size: number): string {
-    checked(413, () => assertWithinSizeLimit(size, this.options.library));
+    assertSize(size, this.options.library);
 
     return this.mediaRepoPath(path);
   }
@@ -620,8 +626,10 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
    * Every backend claims a new path atomically, so no listing is needed here.
    */
   async uploadMedia(path: string, upload: MediaUpload, overwrite: boolean): Promise<void> {
+    const repoPath = this.assertUploadable(path, upload.size);
+
     try {
-      await this.writeMedia(this.assertUploadable(path, upload.size), upload, overwrite);
+      await this.invalidating(() => this.writeMedia(repoPath, upload, overwrite));
     } catch (error) {
       if (!overwrite && error instanceof StaleWriteError) throw occupied(path);
 
@@ -635,11 +643,13 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     if (from === to) return;
 
-    return this.moveMedia(from, to);
+    await this.invalidating(() => this.moveFile(from, to));
   }
 
   async deleteMedia(path: string): Promise<void> {
-    return this.removeMedia(this.mediaRepoPath(path));
+    const repoPath = this.mediaRepoPath(path);
+
+    await this.invalidating(() => this.removeFile(repoPath, `Delete ${repoPath}`));
   }
 
   abstract readMedia(path: string): Promise<MediaContent>;
@@ -709,19 +719,6 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return this.schemas[collection]?.loaderType === "file";
   }
 
-  protected getFileLoaderPath(collection: string): string | null {
-    return this.schemas[collection]?.loaderFileName ?? null;
-  }
-
-  /**
-   * The format of a file collection's container. It is the loader's own file
-   * name, so an unknown extension means the loader is one the CMS cannot read
-   * rather than a caller mistake; JSON is the reading that parses most of them.
-   */
-  protected containerFormat(loaderFileName: string): EntryFormat {
-    return asEntryFormat(getFileExtension(loaderFileName)) ?? "json";
-  }
-
   /**
    * The container file as it stands, or an empty one when it does not exist yet
    * (or is not a file collection at all). Every read of one goes through here,
@@ -732,8 +729,10 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   }
 
   private async loadFileCollection(collection: string): Promise<FileCollection> {
-    const path = this.getFileLoaderPath(collection);
-    const format = path ? this.containerFormat(path) : "json";
+    const path = this.schemas[collection]?.loaderFileName;
+    // The loader's own file name, so an unknown extension means a loader the CMS
+    // cannot read rather than a caller mistake. JSON parses most of them.
+    const format = (path && dataFormatOf(path)) || "json";
     const empty: FileCollection = {
       path: path ?? "",
       format,
@@ -743,15 +742,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     if (!path) return empty;
 
-    try {
-      const { content, version } = await this.fetchFileContent(path);
+    const file = await found(this.fetchFileContent(path));
 
-      return { path, format, version, ...parseMultiEntryFile(content, format) };
-    } catch (error) {
-      if (!isNotFound(error)) throw error;
-
-      return empty;
-    }
+    return file
+      ? { path, format, version: file.version, ...parseMultiEntryFile(file.content, format) }
+      : empty;
   }
 
   /**
@@ -783,13 +778,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     schema: FieldSchema | null,
     replaces: boolean,
   ): Promise<{ path: string; content: string; version?: string }> {
-    let source: string | undefined;
-
-    try {
-      if (replaces) source = (await this.fetchFileContent(path)).content;
-    } catch (err) {
-      if (!isNotFound(err)) throw err;
-    }
+    const source = replaces ? (await found(this.fetchFileContent(path)))?.content : undefined;
 
     const data =
       entry.format === "toml"
@@ -806,7 +795,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
    */
   protected async editFileCollection(
     collection: string,
-    mutate: (entries: FileEntries, format: EntryFormat) => FileEntries | void,
+    mutate: (entries: FileEntries, format: DataFormat) => FileEntries | void,
   ): Promise<{ path: string; content: string; version?: string }> {
     const { path, format, version, ...file } = await this.readFileCollection(collection);
     const edited = new Map(file.entries);
@@ -835,7 +824,7 @@ export abstract class BranchedStorage extends StorageBase {
    * The *lookup*, not its answer, so the several reads one batched request makes
    * share it rather than each firing their own before the first resolves.
    */
-  private branchExistsCache: Promise<boolean> | null = null;
+  private readonly branchLookups = new Map<string, Promise<boolean>>();
 
   protected readonly publishMode: PublishMode;
   protected readonly builds: BuildMode;
@@ -966,19 +955,11 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   protected markBranchExists(exists: boolean): void {
-    this.branchExistsCache = Promise.resolve(exists);
+    this.branchLookups.set(this.branch, Promise.resolve(exists));
   }
 
   protected branchExists(): Promise<boolean> {
-    // A failed lookup must not become what every later call reads: it is dropped
-    // so the next one asks again rather than inheriting the rejection.
-    this.branchExistsCache ??= this.checkBranchExists(this.branch).catch((err: unknown) => {
-      this.branchExistsCache = null;
-
-      throw err;
-    });
-
-    return this.branchExistsCache;
+    return memoized(this.branchLookups, this.branch, () => this.checkBranchExists(this.branch));
   }
 
   protected async readRef(): Promise<string> {
@@ -1009,11 +990,12 @@ export abstract class BranchedStorage extends StorageBase {
   async update(): Promise<void> {
     if (!(await this.branchExists())) return;
 
-    await this.doUpdate(
-      this.branch,
-      this.draftMessage(`Merge ${this.defaultBranch} into ${this.branch}`),
+    await this.invalidating(() =>
+      this.doUpdate(
+        this.branch,
+        this.draftMessage(`Merge ${this.defaultBranch} into ${this.branch}`),
+      ),
     );
-    this.invalidate();
   }
 
   async discard(): Promise<void> {
@@ -1056,18 +1038,12 @@ export abstract class BranchedStorage extends StorageBase {
   async getStatus(): Promise<BranchStatus> {
     if (!(await this.branchExists())) return { branch: "", behind: 0 };
 
-    const status: BranchStatus = {
-      branch: this.branch,
-      behind: await this.computeBehind(this.branch),
-    };
+    const [behind, cr] = await Promise.all([
+      this.computeBehind(this.branch),
+      this.publishMode === "pull-request" ? this.findOpenChangeRequest(this.branch) : null,
+    ]);
 
-    if (this.publishMode === "pull-request") {
-      const cr = await this.findOpenChangeRequest(this.branch);
-
-      if (cr) status.changeRequestUrl = cr.url;
-    }
-
-    return status;
+    return { branch: this.branch, behind, ...(cr && { changeRequestUrl: cr.url }) };
   }
 
   // Without asking whether the branch exists first: the admin polls this on its

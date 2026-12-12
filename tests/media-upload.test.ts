@@ -12,9 +12,9 @@ const FILE = join(process.cwd(), "src/assets", NAME);
 
 const put = (query: string, body: BodyInit) =>
   handle(
-    new Request(`https://cms.test/cms${API_UPLOAD}?library=repo&path=${NAME}${query}`, {
+    new Request(`http://localhost/cms${API_UPLOAD}?library=repo&path=${NAME}${query}`, {
       method: "PUT",
-      headers: { origin: "https://cms.test", "sec-fetch-site": "same-origin" },
+      headers: { origin: "http://localhost", "sec-fetch-site": "same-origin" },
       body,
       // @ts-expect-error undici requires this for a streaming body, the types do not list it.
       duplex: "half",

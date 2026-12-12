@@ -20,12 +20,6 @@ Everything below follows from that.
 That second boundary is the one that matters most.
 Successful script injection in the admin can act as the editor while the tab is open, which is unavoidable for any cookie-authenticated application, but it has nothing portable to steal and no way to reach past the CMS into the repository.
 
-<Aside type="note" title="What this replaced">
-  Earlier versions kept the provider token in the browser, where any script on the admin origin
-  could read it and use it anywhere. Moving it server-side is the whole point of the current
-  architecture, and it is why a production deployment now needs an SSR adapter.
-</Aside>
-
 ### Signing in
 
 The whole flow runs on the server.
@@ -39,10 +33,22 @@ The verifier is minted per sign-in, kept in a short-lived sealed `HttpOnly` cook
 That binding is also the whole of the callback's CSRF defence, which is why there is no separate `state` secret to keep in step with it.
 `state` carries the challenge instead, so a callback that does not match the sign-in cookie is refused after one SHA-256 and before any authorization code is spent at the provider.
 
+A failed sign-in returns to the admin with a reason from a closed set, such as an expired link or missing write access, and the admin only ever shows the text it ships for that reason.
+So a crafted link cannot put words of its own on your CMS's origin, and anything unforeseen is logged on the server rather than shown.
+
 ### Cross-site requests
 
 Cookie authentication is ambient: the browser attaches the cookie to any request to your origin, whoever caused it.
-`SameSite=Lax` already blocks a cross-site `POST`, and every mutating CMS request is additionally checked against `Sec-Fetch-Site` (falling back to `Origin`), so the rule is enforced where it is stated rather than assumed from a cookie attribute.
+`SameSite=Lax` blocks a cross-site `POST` but still sends the cookie with a cross-site top-level `GET`.
+So every CMS request, reads included, is checked against `Sec-Fetch-Site` (falling back to `Origin`), and only the provider's redirect back to the callback is exempt, since the sign-in cookie vouches for it.
+A typed URL or a bookmark still works for a read.
+No route, a site's own page handler included, has to stay free of side effects to be safe.
+
+### Local development
+
+`astro dev` against the working tree has no sign-in, so the editor is whoever reaches the dev server.
+It therefore only answers on `localhost`, `127.0.0.1` and `[::1]`, since any other name may have been rebound to your machine by a page you have open.
+Opening the admin under another name or a LAN address shows an error instead.
 
 ### Why the cookie is a JWT
 
@@ -63,7 +69,10 @@ The key is derived from the OAuth client secret your deployment already holds �
 The derivation is HKDF-SHA256 with a fixed `info` string, so the two are separate keys that happen to share one input: the cookie key reveals nothing about the client secret, and a secret used for anything else derives a different key.
 Reusing it costs nothing in strength, because anyone holding the client secret can already impersonate your OAuth app at the provider, which is strictly worse than forging a session.
 
-Set `ASTRONAUT_CMS_SESSION_SECRET` to key sessions off something else instead — to expire every session without touching your OAuth app, or to share one session across several services.
+Beside the client secret, the derivation also takes the provider, the GitLab instance and the repository as input.
+One OAuth app may serve several sites, a GitHub App installed on several repositories say, and a session one of them issued does not decrypt on another.
+Otherwise an editor of one site could present their own cookie to the other and spend its AI gateway and bucket until the next access check.
+Rotating the client secret is how you end every session at once.
 
 <Aside type="note">
   The alternative — generating a secret at build time — was rejected deliberately: it would change
@@ -90,24 +99,29 @@ It is best effort, because the cookie is cleared whatever the provider answers, 
 Rotating the OAuth client secret invalidates every session at once, which is the thing you would do on compromise anyway.
 That is the immediate lever, and the five-minute re-check is the one that follows a routine offboarding.
 
+### When a session lapses
+
+A session can lapse with the admin open, the CMS's own or that of an access proxy in front of the site, such as Cloudflare Access or Vercel and Netlify deployment protection.
+Every CMS response carries an `x-astronaut-cms` header, so the admin can tell the CMS's own refusal from a proxy that answered in its place, by redirecting to its login or by sending a login page.
+Either way the admin keeps the page as it is and asks the editor to sign in again in a new tab, then sends the requests that were refused once more, so nothing unsaved is lost.
+
 ## The unauthenticated surface
 
 Everything an anonymous request can reach, and what it costs:
 
-| Request                           | Answer                                      | Work done                                                                                              |
-| --------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `GET /cms`                      | A shell, a stylesheet and a ~1 kB bootstrap | None: the page reads no cookie                                                                         |
+| Request                | Answer                                      | Work done                                                                                              |
+| ---------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `GET /cms`             | A shell, a stylesheet and a ~1 kB bootstrap | None: the page reads no cookie                                                                         |
 | `GET /cms/api/session` | Where to sign in, and no config             | Read one cookie header                                                                                 |
-| `GET /login`                      | Redirect to the provider                    | One token encrypt                                                                                      |
-| `GET /callback`                   | Redirect back                               | One SHA-256, then **an outbound call to the provider** only if the callback matches the sign-in cookie |
-| Anything else                     | `401 Not signed in.`                        | Read one cookie header                                                                                 |
+| `GET /login`           | Redirect to the provider                    | One token encrypt                                                                                      |
+| `GET /callback`        | Redirect back                               | One SHA-256, then **an outbound call to the provider** only if the callback matches the sign-in cookie |
+| Anything else          | `401 Not signed in.`                        | Read one cookie header                                                                                 |
 
 The admin page is the part worth dwelling on.
 It is a static shell that reads no session at all, which is what keeps the cookie off your site's own traffic: a page that had to read the cookie would need it scoped wide enough to reach that page.
 
 What the shell loads is a bootstrap that asks the session endpoint who is asking.
 Your deployment's configuration, the inventory of bucket origin, preview URL and model list, is part of that endpoint's answer and only for a recognised editor.
-It used to be compiled into the admin bundle, where anyone who knew the chunk's URL could read it.
 
 Be precise about what the rest of that split buys, because it is less than it looks.
 The admin bundle sits behind a dynamic import, so an anonymous visitor does not download it, but a dynamic import is not an access check.
@@ -129,7 +143,7 @@ A deployment that cannot reach its own secret reports that through the session e
 
 ## Denial of service
 
-Moving the work server-side moved the cost with it: what an editor's browser used to spend is now your compute and your provider quota. Three budgets bound it, and all three are in-process.
+The work runs on the server, so it costs your compute and your provider quota. Three budgets bound it, and all three are in-process.
 
 | Surface                         | Budget                                              | What it stops                                                                        |
 | ------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -183,14 +197,15 @@ Because the admin holds no credential and makes no cross-origin call, its policy
 
 ```
 default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
-img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self';
+img-src 'self' data: blob:; media-src 'self'; font-src 'self' data:; connect-src 'self';
 worker-src blob:; frame-src 'none'; frame-ancestors 'none';
 base-uri 'none'; form-action 'self'
 ```
 
 `script-src 'self'` with no inline scripts is what carries the weight: it keeps injected markup from becoming script in the first place.
 `connect-src 'self'` means a script that did get in has nowhere to send anything.
-The one exception is a presigned media upload, whose store origin is added, because those bytes go browser-to-store.
+`img-src` and `media-src` name no host but the admin's own, so neither an entry body nor a model's reply can make the admin load an image from a host of its choosing and carry data off in its URL.
+An object-store library adds its store origin to `connect-src`, because presigned uploads go browser-to-store, and its public base to `img-src` and `media-src`.
 
 The CMS needs an SSR adapter, so the admin always renders on demand and the policy always reaches the browser as a header — which is what lets it carry `frame-ancestors`, something a `<meta>` policy cannot.
 Every CMS response also carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` and `Cross-Origin-Opener-Policy: same-origin`.
@@ -262,10 +277,11 @@ The policy comes from the file rather than from whatever a caller appended, so a
 That version is also the response's `ETag`, so the short cache ends in a `304` with no body rather than in the file again.
 A backend that cannot name its bytes gets the short cache and no entity tag, which is the honest answer rather than a wrong one.
 
-A redirect cannot carry the long cache, because where it points is the provider's to expire.
-So where a backend would rather redirect and the caller named a version — a GitHub repository library, whose contents API hands out a short-lived download URL — the bytes are served from the CMS instead.
-That is the only way the address can mean what it says, and it is the cheaper answer too: the browser keeps that version for good rather than coming back for a fresh redirect every few minutes.
-A request that names no version still redirects.
+Every answer of the CMS API states its `Cache-Control`, `no-store` unless its route sets its own, as the media above or a page handler do.
+A site middleware that keeps its own responses out of caches should leave that header of the CMS routes as it is.
+
+Where a backend hands out a download URL of its own, a GitHub repository library or a Git LFS object, the CMS fetches the bytes from it rather than redirecting there.
+A redirect could not carry the long cache, since where it points is the provider's to expire, and the admin's CSP would have to name the git host.
 
 The bucket does not have to be public for the first case: a CDN holding the credential (CloudFront with an origin access control, an R2 custom domain) is a public base as far as the CMS is concerned, and is the setup to prefer.
 See [Reading the library](/astronaut-cms/guides/media-library/#reading-the-library).
@@ -307,6 +323,7 @@ A branch preview builds that changeset before anyone reviews it, and the publish
 See [allowed body content](/astronaut-cms/guides/cms-config/#allowed-body-content) for the subset every write is held to.
 Media deletion and renaming are refused while content still references the file, and an object-store deletion goes to the trash prefix.
 The agent cannot publish.
+An image in the model's reply is shown as a link rather than loaded, and the editor previews an image in an entry body only when a media library lists it, since loading either would send its URL, and anything a fooled model put into it, to any host without a click.
 
 <Aside type="note">
   The agent loop itself runs in the browser, which is deliberate: each request to the relay is one

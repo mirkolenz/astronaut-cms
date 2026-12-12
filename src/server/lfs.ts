@@ -9,10 +9,9 @@
  */
 import picomatch from "picomatch/posix.js";
 import { z } from "zod";
-import { ApiError } from "@/server/errors";
+import { ApiError, ensureOk } from "@/server/errors";
 import { parseGitConfig } from "@/server/git-config";
 import { chunked } from "@/server/parallel";
-import { describe } from "@/server/storage/api";
 import { basicAuthorization, withLength } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
 
@@ -248,16 +247,9 @@ const batchSchema = z.object({
 
 type BatchObject = z.infer<typeof batchSchema>["objects"][number];
 
-/** A failed LFS call, with the status every caller branches on. */
-async function ensureOk(response: Response, what: string): Promise<Response> {
-  if (response.ok) return response;
-
-  throw new ApiError(response.status, `Git LFS ${what}: ${await describe(response)}`);
-}
-
 /** A call made for its effect, whose answer is checked and then discarded. */
 async function send(href: string, init: RequestInit, what: string): Promise<void> {
-  await (await ensureOk(await fetch(href, init), what)).body?.cancel();
+  await (await ensureOk(await fetch(href, init), `Git LFS ${what}`)).body?.cancel();
 }
 
 /** One repository's LFS server, through the batch API and the basic transfer. */
@@ -322,26 +314,26 @@ export class LfsClient {
   }
 
   async download(object: LfsObject): Promise<LfsAction> {
-    return downloadOf((await this.batch("download", [object]))[0]);
+    return (await this.downloads([object]))(object);
   }
 
   /**
-   * How a route answers with `object`: a redirect to its download where that
-   * needs no header, as a presigned URL does, and its bytes relayed otherwise.
+   * How a route answers with `object`: its download URL where that needs no
+   * header, as a presigned URL does, and its bytes relayed otherwise.
    */
   async serve(
     object: LfsObject,
-  ): Promise<{ redirect: string } | { body: ReadableStream<Uint8Array> }> {
+  ): Promise<{ download: string } | { body: ReadableStream<Uint8Array> }> {
     const action = await this.download(object);
 
     return Object.keys(action.header ?? {}).length > 0
       ? { body: await this.open(action) }
-      : { redirect: action.href };
+      : { download: action.href };
   }
 
   /** The bytes a download action leads to, as they stream. */
   async open({ href, header }: LfsAction): Promise<ReadableStream<Uint8Array>> {
-    const response = await ensureOk(await fetch(href, { headers: header }), "download");
+    const response = await ensureOk(await fetch(href, { headers: header }), "Git LFS download");
 
     if (!response.body) throw new ApiError(502, "Git LFS answered a download without a body.");
 
@@ -364,7 +356,7 @@ export class LfsClient {
       }),
     });
 
-    return batchSchema.parse(await (await ensureOk(response, "batch")).json()).objects;
+    return batchSchema.parse(await (await ensureOk(response, "Git LFS batch")).json()).objects;
   }
 
   /** The git host's credential, for its own origin only, never for a storage URL it hands out. */

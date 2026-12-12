@@ -16,6 +16,7 @@ import { z } from "zod";
 import { collectionDataSchema, collectionPatchSchema } from "@/shared/collection-schema";
 import type { CollectionManifestEntry } from "@/shared/types";
 import { errorMessage } from "@/shared/errors";
+import { ENTRY_TOOL_KINDS, entryToolName } from "@/shared/tools/types";
 
 /**
  * What a tool may be called, as the strictest of its consumers allows: WebMCP
@@ -25,10 +26,8 @@ import { errorMessage } from "@/shared/errors";
 export const TOOL_NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /** The two tools a collection gets, which is also what its name has to survive. */
-const entryToolNames = (collection: string): string[] => [
-  `writeEntry_${collection}`,
-  `editEntry_${collection}`,
-];
+const entryToolNames = (collection: string): string[] =>
+  ENTRY_TOOL_KINDS.map((kind) => entryToolName(kind, collection));
 
 /**
  * Why this collection cannot be offered to an agent, or null when it can.

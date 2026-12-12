@@ -20,32 +20,31 @@ import {
   API_BASE,
   API_CALLBACK,
   API_LOGIN,
+  ANSWER_HEADER,
+  ANSWERED,
+  ERROR_PARAM,
   MAX_BATCH_OPS,
   RETURN_PARAM,
-  SESSION_SECRET_ENV,
+  SIGNED_OUT,
   type SessionState,
+  type SignInError,
 } from "@/shared/auth";
 import { isWriteOperation } from "@/shared/operations";
 import { ContentValidationError, type Diagnostic } from "@/shared/diagnostics";
-import {
-  BodyTooLargeError,
-  HARDENING_HEADERS,
-  parseByteRange,
-  readBody,
-  readStream,
-} from "@/shared/http";
+import { BodyTooLargeError, HARDENING_HEADERS, parseByteRange, readStream } from "@/shared/http";
 import { fetchRange } from "@/server/ranges";
+import { OID } from "@/server/lfs";
 import { mediaOriginError, parseMediaLibrary, servedContentType } from "@/shared/media";
-import { conformTrailingSlash, joinUrl, withoutTrailingSlash } from "@/shared/url";
-import { getSecret } from "astro:env/server";
+import { conformTrailingSlash, isWithinPath, joinUrl, withoutTrailingSlash } from "@/shared/url";
 import { RateLimiter, limited } from "@/shared/rate-limit";
 import { Coalesced } from "@/shared/coalesce";
-import { relay } from "@/ai/handler";
+import { relay, relayLimiter } from "@/ai/handler";
 import { createContext, type RequestContext } from "@/server/context";
-import { HttpError } from "@/server/errors";
-import { MergeConflictError, StaleWriteError } from "@/server/storage/types";
+import { HttpError, readJson } from "@/server/errors";
+import { MergeConflictError, StaleWriteError, isNotFound } from "@/server/storage/types";
 import { dispatch, type OperationError, type OperationResult } from "@/server/operations";
 import {
+  AccessDeniedError,
   authorizationUrl,
   challengeFor,
   clientSecret,
@@ -61,6 +60,7 @@ import {
   SESSION_COOKIE,
   SESSION_TTL,
   cmsCookie,
+  isLoopback,
   isSameOrigin,
   issue,
   loginSchema,
@@ -72,7 +72,6 @@ import {
   type Session,
 } from "@/server/session";
 import { errorMessage } from "@/shared/errors";
-import { isWithin } from "@/server/storage/paths";
 
 /** An RPC body is entry data, which is text. A media upload takes its own route. */
 const MAX_RPC_BYTES = 4 * 1024 * 1024;
@@ -109,17 +108,31 @@ const rpc = new RateLimiter({ requests: 300, windowMs: 60_000, concurrency: 12 }
 /** Media reads per editor, higher since a media page asks for a thumbnail per file. */
 const mediaReads = new RateLimiter({ requests: 1200, windowMs: 60_000, concurrency: 24 });
 
-const tooMany = (message: string) => () => new HttpError(message, 429);
-const tooManySignIns = tooMany("Too many sign-in attempts. Wait a moment and try again.");
-const tooManyRequests = tooMany("Too many requests. Wait a moment and try again.");
+/** The assistant's config with its per-editor limits, which exist only where the assistant does. */
+const assistant = serverConfig.ai && {
+  ai: serverConfig.ai,
+  limiter: relayLimiter(serverConfig.ai),
+};
+
+const tooManyRequests = () => new HttpError("Too many requests. Wait a moment and try again.", 429);
+
+/** Ends a sign-in, which the admin is told of only as one of a closed set of reasons. */
+class SignInFailure extends Error {
+  readonly reason: SignInError;
+
+  constructor(reason: SignInError) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+const tooManySignIns = () => new SignInFailure("busy");
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "content-type": "application/json",
-      "cache-control": "no-store",
-      ...HARDENING_HEADERS,
       ...headers,
     },
   });
@@ -176,21 +189,24 @@ function cmsUrl(url: URL, path: string): string {
 }
 
 /**
- * What the session cookie is encrypted with.
+ * What the session cookie's key is derived from (HKDF, see `sealingKey`).
  *
- * By default the OAuth client secret the deployment already holds: it is high
+ * Above all the OAuth client secret the deployment already holds: it is high
  * entropy, server-only, identical across every instance, and stable across
- * deploys, which is exactly what a cookie key has to be. The key itself is
- * derived from it (HKDF, see `sealingKey`), so the two are separate keys that
- * happen to share one input, and rotating the client secret, the thing you do
- * on compromise anyway, invalidates every session with it.
+ * deploys, which is exactly what a cookie key has to be, and rotating it, the
+ * thing you do on compromise anyway, invalidates every session with it.
  *
- * `ASTRONAUT_CMS_SESSION_SECRET` overrides it, for a deployment that wants to
- * expire sessions without touching its OAuth app, or to share one session across
- * several services.
+ * Beside it go the provider, instance and repository, so a session is only
+ * good for the deployment that issued it, even where one OAuth app serves
+ * several. JSON, so no combination can be spelled to collide with another.
  */
 function sessionSecret(provider: ProviderConfig): string {
-  return getSecret(SESSION_SECRET_ENV) ?? clientSecret(provider);
+  return JSON.stringify([
+    clientSecret(provider),
+    provider.provider,
+    provider.instanceUrl,
+    provider.target,
+  ]);
 }
 
 /** The configured provider, or null when this deployment stores content locally. */
@@ -216,10 +232,11 @@ function providerConfig(): ProviderConfig | null {
 
 /**
  * `astro dev` against the working tree has no provider and therefore no sign-in:
- * the editor is whoever can reach the dev server, which is the same trust
- * boundary the dev server itself has.
+ * the editor is whoever can reach the dev server on a loopback name. Any other
+ * host is refused, since a DNS name can be rebound to this machine by a page
+ * the developer happens to have open.
  */
-const LOCAL_SESSION: Session = { provider: "local", token: "", login: "local" };
+const LOCAL_SESSION: Session = { token: "", login: "local" };
 
 /**
  * What a request turned out to be. `misconfigured` is kept distinct from
@@ -256,7 +273,11 @@ async function authenticate(
   url: URL,
   provider: ProviderConfig | null,
 ): Promise<Authenticated> {
-  if (!provider) return { kind: "session", session: LOCAL_SESSION };
+  if (!provider) {
+    return isLoopback(url)
+      ? { kind: "session", session: LOCAL_SESSION }
+      : { kind: "misconfigured", error: "The local CMS only answers on localhost." };
+  }
 
   const raw = readCookie(request, SESSION_COOKIE);
 
@@ -274,9 +295,10 @@ async function authenticate(
     return { kind: "misconfigured", error: describeFailure(err) };
   }
 
+  // A cookie another deployment sealed does not decrypt here, see `sessionSecret`.
   const stored = await verify("session", raw, secret, sessionSchema);
 
-  if (!stored || stored.provider !== provider.provider) return { kind: "anonymous" };
+  if (!stored) return { kind: "anonymous" };
 
   let session = stored;
 
@@ -395,84 +417,152 @@ function sessionState(request: Request, url: URL, authenticated: Authenticated):
   };
 }
 
+const hardening = Object.entries(HARDENING_HEADERS);
+
 /**
  * The whole API for one request. `clientAddress` is the caller's address as the
  * adapter determined it, which trusts a forwarded header only where the
  * platform sets one.
  */
 export async function handle(request: Request, clientAddress?: string): Promise<Response> {
+  const response = await answer(request, clientAddress).catch(toResponse);
+
+  // On every answer, whichever route built it, so no route can leave them out.
+  for (const [name, value] of hardening) response.headers.set(name, value);
+
+  // An answer concerns the signed-in editor, so no cache may keep it unless its
+  // route says otherwise, and a host may rely on every answer saying so.
+  if (!response.headers.has("cache-control")) response.headers.set("cache-control", "no-store");
+
+  if (!response.headers.has(ANSWER_HEADER)) response.headers.set(ANSWER_HEADER, ANSWERED);
+
+  return response;
+}
+
+async function answer(request: Request, clientAddress?: string): Promise<Response> {
   const url = new URL(request.url);
   // The build can only compare the library with `site`, the admin may run on another host.
-  const originError = clientConfig.media.s3 && mediaOriginError(clientConfig.media.s3.publicUrl, url.origin);
+  const originError =
+    clientConfig.media.s3 && mediaOriginError(clientConfig.media.s3.publicUrl, url.origin);
 
   if (originError) return fail(originError, 500);
 
   // The injected route only matches below the API path, so it is a prefix.
   const path = withoutTrailingSlash(url.pathname.slice(apiPath.length));
 
-  try {
-    return await route(path, request, url, clientAddress);
-  } catch (err) {
-    return toResponse(err);
+  // Both halves of the sign-in dance share a budget: the redirect out mints a
+  // state cookie, and only a caller holding one can reach the exchange. Both are
+  // navigations, so a failure lands on the admin rather than on a JSON error.
+  const signingIn = (step: () => Promise<Response>): Promise<Response> =>
+    limited(signIn, clientAddress ?? "anonymous", tooManySignIns, step).catch((err: unknown) => {
+      const admin = new URL(cmsUrl(url, "/"));
+
+      admin.searchParams.set(ERROR_PARAM, signInFailure(err));
+
+      return endSignIn(url, admin.href);
+    });
+
+  // The provider sending the editor back is the one request another site
+  // causes that the CMS takes, since the sign-in cookie vouches for it instead.
+  if (path === "/callback") return signingIn(() => completeLogin(request, url));
+
+  // A cookie rides along with any request this origin receives, whoever caused
+  // it, a top-level `GET` from another site included, so everything else has to
+  // prove the admin itself asked.
+  if (!isSameOrigin(request, url)) return fail("Cross-origin request blocked.", 403);
+
+  if (path === "/login") return signingIn(() => startLogin(url));
+
+  const provider = providerConfig();
+  const authenticated = await authenticate(request, url, provider);
+
+  // A POST, so a third-party page cannot sign an editor out with a top-level
+  // navigation.
+  //
+  // Ahead of the refusals in `route`, so signing out is the one thing that still
+  // works for a session the CMS has otherwise stopped honouring. It sets its own
+  // cookies, so a renewed one must not follow them.
+  if (path === "/logout" && request.method === "POST") {
+    return signOut(url, provider, authenticated);
   }
+
+  const response = await route(path, request, url, authenticated).catch(toResponse);
+
+  // A long streaming answer is exactly when a token lapses mid-request, so the
+  // renewal cannot be the one response, a failed one included, that drops it.
+  if (authenticated.kind === "session" && authenticated.cookie) {
+    response.headers.append("set-cookie", authenticated.cookie);
+  }
+
+  return response;
+}
+
+/** Why a sign-in failed, as the admin is told it. Anything unforeseen is logged, never shown. */
+function signInFailure(err: unknown): SignInError {
+  if (err instanceof SignInFailure) return err.reason;
+  if (err instanceof AccessDeniedError) return "access";
+
+  console.error("[astronaut-cms] Sign-in failed:", err);
+
+  return "failed";
+}
+
+/**
+ * Either half of the sign-in dance, ended with a redirect. However it ends, the
+ * verifier is spent: every answer tears up the cookie carrying it, so one code
+ * can be redeemed against it and no more.
+ */
+function endSignIn(url: URL, location: string, session?: string): Response {
+  const headers = new Headers({ location });
+
+  headers.append("set-cookie", loginCookie(url));
+
+  if (session) headers.append("set-cookie", session);
+
+  return new Response(null, { status: 302, headers });
+}
+
+async function signOut(
+  url: URL,
+  provider: ProviderConfig | null,
+  authenticated: Authenticated,
+): Promise<Response> {
+  // The token as well as the cookie, so the grant ends here rather than
+  // whenever it would have lapsed. `local` has no provider and no token.
+  if (provider && "session" in authenticated) {
+    await revokeSession(provider, authenticated.session);
+  }
+
+  const response = json({ ok: true }, 200, { "set-cookie": sessionCookie(url) });
+
+  response.headers.append("set-cookie", signedOutCookie(url, "1"));
+
+  return response;
 }
 
 async function route(
   path: string,
   request: Request,
   url: URL,
-  clientAddress: string | undefined,
+  authenticated: Authenticated,
 ): Promise<Response> {
-  // A cookie rides along with any request this origin receives, whoever caused
-  // it, so anything that changes state has to prove the admin itself asked.
-  if (request.method !== "GET" && !isSameOrigin(request, url)) {
-    return fail("Cross-origin request blocked.", 403);
-  }
-
-  // Both halves of the sign-in dance share a budget: the redirect out mints a
-  // state cookie, and only a caller holding one can reach the exchange.
-  if (path === "/login" || path === "/callback") {
-    return limited(signIn, clientAddress ?? "anonymous", tooManySignIns, () =>
-      path === "/login" ? startLogin(url) : completeLogin(request, url),
-    );
-  }
-
-  const provider = providerConfig();
-  const authenticated = await authenticate(request, url, provider);
-  const renewed = authenticated.kind === "session" ? authenticated.cookie : undefined;
-  const extra: Record<string, string> = renewed ? { "set-cookie": renewed } : {};
-
   // Answered for anyone, signed in or not: it is the question the shell asks to
   // find out which it is.
   if (path === "/session" && request.method === "GET") {
-    return json(sessionState(request, url, authenticated), 200, extra);
-  }
-
-  // A POST, so the same-origin check above covers it: as a GET, any third-party
-  // page could sign an editor out with a top-level navigation, which carries the
-  // `SameSite=Lax` cookie.
-  //
-  // Ahead of the refusals below, so signing out is the one thing that still
-  // works for a session the CMS has otherwise stopped honouring.
-  if (path === "/logout" && request.method === "POST") {
-    // The token as well as the cookie, so the grant ends here rather than
-    // whenever it would have lapsed. `local` has no provider and no token.
-    if (provider && "session" in authenticated) {
-      await revokeSession(provider, authenticated.session);
-    }
-
-    const response = json({ ok: true }, 200, { "set-cookie": sessionCookie(url) });
-
-    response.headers.append("set-cookie", signedOutCookie(url, "1"));
-
-    return response;
+    return json(sessionState(request, url, authenticated));
   }
 
   if (authenticated.kind === "revoked") return fail(authenticated.error, 403);
 
   // A misconfigured deployment reads as unsigned here; it says why to the shell's
   // probe, not to whoever sent a cookie.
-  if (authenticated.kind !== "session") return fail("Not signed in.", 401);
+  if (authenticated.kind !== "session") {
+    const refusal = fail("Not signed in.", 401);
+
+    refusal.headers.set(ANSWER_HEADER, SIGNED_OUT);
+
+    return refusal;
+  }
 
   const { session } = authenticated;
 
@@ -480,25 +570,14 @@ async function route(
   // runtime without the working tree could not build for local storage.
   if (path.startsWith("/pages/")) {
     return limited(rpc, session.login, tooManyRequests, () =>
-      servePage(path.slice("/pages/".length), request, session, extra),
+      servePage(path.slice("/pages/".length), request, session),
     );
   }
 
   const ctx = createContext(session);
 
   if (path === "/rpc" && request.method === "POST") {
-    const body = await readBody(request, MAX_RPC_BYTES);
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(body);
-    } catch {
-      // A body this server could not parse is a malformed request, not a failure
-      // of its own, and saying so keeps the parser's message out of the answer.
-      return fail("Malformed request body.", 400);
-    }
-
-    const { data: calls } = batchSchema.safeParse(parsed);
+    const { data: calls } = batchSchema.safeParse(await readJson(request, MAX_RPC_BYTES));
 
     if (!calls) return fail("A batch of operations is required.", 400);
 
@@ -506,57 +585,37 @@ async function route(
       return fail(`A batch may carry at most ${MAX_BATCH_OPS} operations.`, 400);
     }
 
-    const results = await limited(
-      rpc,
-      session.login,
-      tooManyRequests,
-      () => runBatch(ctx, calls),
-      calls.length,
+    return json(
+      await limited(rpc, session.login, tooManyRequests, () => runBatch(ctx, calls), calls.length),
     );
-
-    return json(results, 200, extra);
   }
 
   if (path.startsWith("/media/") && request.method === "GET") {
     return limited(mediaReads, session.login, tooManyRequests, () =>
-      serveMedia(ctx, path.slice("/media/".length), request, url, extra),
+      serveMedia(ctx, path.slice("/media/".length), request, url),
     );
   }
 
   if (path === "/ai/chat/completions" && request.method === "POST") {
-    const { ai } = serverConfig;
+    if (!assistant) return fail("The assistant is not configured.", 404);
 
-    if (!ai) return fail("The assistant is not configured.", 404);
-
-    const response = await relay({
+    return relay({
       request,
-      ai,
+      ...assistant,
       models: clientConfig.ai?.models ?? [],
       caller: session.login,
-      fail,
     });
-
-    // A long streaming answer is exactly when a token lapses mid-request, so the
-    // renewal cannot be the one response that drops it.
-    for (const [name, value] of Object.entries(extra)) response.headers.set(name, value);
-
-    return response;
   }
 
   if (path === "/upload" && request.method === "PUT") {
-    return limited(rpc, session.login, tooManyRequests, () => upload(ctx, request, url, extra));
+    return limited(rpc, session.login, tooManyRequests, () => upload(ctx, request, url));
   }
 
   return fail("Not found.", 404);
 }
 
 /** A request of a site's page to its handler, `path` being the page's key followed by the handler's path. */
-async function servePage(
-  path: string,
-  request: Request,
-  session: Session,
-  extra: Record<string, string>,
-): Promise<Response> {
+async function servePage(path: string, request: Request, session: Session): Promise<Response> {
   const [key = "", ...rest] = path.split("/");
   const load = Object.hasOwn(pages, key) ? pages[key] : undefined;
 
@@ -575,13 +634,8 @@ async function servePage(
   // Copied, since a response the handler fetched has immutable headers.
   const response = new Response(answer.body, answer);
 
-  // The handler's answer concerns the signed-in editor, so no cache may keep it
-  // unless the handler says otherwise.
-  if (!response.headers.has("cache-control")) response.headers.set("cache-control", "no-store");
-
-  for (const [name, value] of Object.entries({ ...HARDENING_HEADERS, ...extra })) {
-    response.headers.set(name, value);
-  }
+  // The handler's own answer, never a claim about the session.
+  response.headers.delete(ANSWER_HEADER);
 
   return response;
 }
@@ -592,7 +646,6 @@ async function serveMedia(
   path: string,
   request: Request,
   url: URL,
-  extra: Record<string, string>,
 ): Promise<Response> {
   const [id = "", ...segments] = path.split("/");
   const libraryId = parseMediaLibrary(clientConfig.media, id);
@@ -619,21 +672,6 @@ async function serveMedia(
   // a policy resting on the caller's word.
   const addressed = content.version != null && url.searchParams.get("v") === content.version;
 
-  if ("redirect" in content && !addressed) {
-    return new Response(null, {
-      status: 302,
-      headers: {
-        location: content.redirect,
-        // A redirect is uncacheable unless it says otherwise, and without this
-        // every render of the same thumbnail comes back here. Private, because
-        // where it points depends on who asked, and short, because a signed
-        // destination expires.
-        "cache-control": "private, max-age=300",
-        ...extra,
-      },
-    });
-  }
-
   // The version is an entity tag in the word's exact sense: two answers
   // carrying the same one are the same bytes. Sending it is what makes the
   // short cache cheap as well, since the revalidation it ends in comes back
@@ -650,17 +688,15 @@ async function serveMedia(
     // A streamed body would otherwise hold its upstream open until collected.
     if ("body" in content && content.body instanceof ReadableStream) void content.body.cancel();
 
-    return new Response(null, { status: 304, headers: { ...caching, ...extra } });
+    return new Response(null, { status: 304, headers: caching });
   }
 
-  // An addressed request a backend would rather redirect is served from here
-  // instead: a redirect cannot carry the immutable promise, since where it
-  // points is the provider's to expire. It is also the cheaper answer, because
-  // the browser then keeps this version for good rather than coming back for a
-  // fresh redirect every few minutes.
+  // Fetched here rather than redirected to, so the admin's CSP names no git host
+  // and the answer can carry the immutable promise, which a destination the
+  // provider expires could not.
   const source =
-    "redirect" in content
-      ? await fetchRange((headers) => fetch(content.redirect, { headers }), range)
+    "download" in content
+      ? await fetchRange((headers) => fetch(content.download, { headers }), range)
       : content;
 
   return new Response(source.body, {
@@ -675,50 +711,50 @@ async function serveMedia(
       // and no scripts. Embedding ignores this, so previews are unaffected.
       "content-security-policy": "sandbox",
       ...caching,
-      ...HARDENING_HEADERS,
-      ...extra,
     },
   });
 }
 
-/** A file uploaded through the server, for a library that commits it rather than a store. */
-async function upload(
-  ctx: RequestContext,
-  request: Request,
-  url: URL,
-  extra: Record<string, string>,
-): Promise<Response> {
-  const params = url.searchParams;
-  const uploadPath = params.get("path");
-  const libraryId = parseMediaLibrary(clientConfig.media, params.get("library"));
+/** What an upload's query string carries, checked before any of its body is read. */
+const uploadSchema = z.object({
+  path: z.string().min(1),
+  library: z.string(),
+  size: z.coerce.number().pipe(z.int().nonnegative()),
+  /** The object id, for a path Git LFS tracks, where it goes into the committed pointer. */
+  sha256: z.string().regex(OID).optional(),
+  overwrite: z.stringbool().default(false),
+});
 
-  if (!uploadPath) return fail("An upload path is required.", 400);
+/** A file uploaded through the server, for a library that commits it rather than a store. */
+async function upload(ctx: RequestContext, request: Request, url: URL): Promise<Response> {
+  const { data: params } = uploadSchema.safeParse(Object.fromEntries(url.searchParams));
+
+  if (!params) return fail("An upload needs a path, a library and its size.", 400);
+
+  const libraryId = parseMediaLibrary(clientConfig.media, params.library);
 
   if (!libraryId) return fail("Unknown media library.", 404);
 
   const library = ctx.media(libraryId);
-  const size = Number(params.get("size") ?? Number.NaN);
 
   // An object store takes every upload straight from the browser.
   if (!library.uploadMedia) {
     return fail("This library takes uploads directly.", 400);
   }
 
-  if (!Number.isSafeInteger(size) || size < 0) return fail("An upload needs its size.", 400);
-
   // The library checks the declared size against its limits before reading
   // any of the body, which is then held to that size as it streams through.
   await library.uploadMedia(
-    uploadPath,
+    params.path,
     {
-      body: readStream(request, size),
-      size,
-      sha256: params.get("sha256") ?? undefined,
+      body: readStream(request, params.size),
+      size: params.size,
+      ...(params.sha256 && { sha256: params.sha256 }),
     },
-    params.get("overwrite") === "true",
+    params.overwrite,
   );
 
-  return json({ ok: true }, 200, extra);
+  return json({ ok: true });
 }
 
 async function startLogin(url: URL): Promise<Response> {
@@ -749,7 +785,6 @@ async function startLogin(url: URL): Promise<Response> {
         ),
       ],
       ["set-cookie", signedOutCookie(url)],
-      ["cache-control", "no-store"],
     ],
   });
 }
@@ -759,45 +794,31 @@ async function completeLogin(request: Request, url: URL): Promise<Response> {
 
   if (!provider) return fail("This deployment does not sign in.", 400);
 
-  const admin = cmsUrl(url, "/");
-
-  // However this ends, the verifier is spent: every answer tears up the cookie
-  // carrying it, so one code can be redeemed against it and no more.
-  const redirect = (location: string, session?: string): Response => {
-    const headers = new Headers({ location, "cache-control": "no-store" });
-
-    headers.append("set-cookie", loginCookie(url));
-
-    if (session) headers.append("set-cookie", session);
-
-    return new Response(null, { status: 302, headers });
-  };
-
-  const failed = (message: string) => redirect(`${admin}?error=${encodeURIComponent(message)}`);
-
-  const error = url.searchParams.get("error_description") ?? url.searchParams.get("error");
-
-  if (error) return failed(error);
-
   const secret = sessionSecret(provider);
   const cookie = readCookie(request, LOGIN_COOKIE);
   const login = cookie ? await verify("oauth-login", cookie, secret, loginSchema) : null;
-  const code = url.searchParams.get("code");
+  const params = url.searchParams;
 
   // The callback has to belong to the sign-in this browser started, and the
-  // challenge is what says so. Checked here rather than left to the provider's
-  // own verifier check, so a forged callback costs a hash instead of an outbound
-  // request against the budget that bounds them.
-  if (!code || !login || url.searchParams.get("state") !== (await challengeFor(login.verifier))) {
-    return failed("The sign-in link expired. Try again.");
+  // challenge is what says so, for a refusal as much as for a code. Checked
+  // first, so a forged callback costs a hash instead of an outbound request
+  // against the budget that bounds them.
+  if (!login || params.get("state") !== (await challengeFor(login.verifier))) {
+    throw new SignInFailure("expired");
   }
+
+  const code = params.get("code");
+
+  // The provider answers a refusal with `error` in place of a code.
+  if (!code) throw new SignInFailure("denied");
 
   const session = await limited(exchanges, "all", tooManySignIns, () =>
     exchangeCode(provider, code, cmsUrl(url, API_CALLBACK), login.verifier),
   );
 
-  return redirect(
-    login.returnTo ? new URL(login.returnTo, url.origin).href : admin,
+  return endSignIn(
+    url,
+    login.returnTo ? new URL(login.returnTo, url.origin).href : cmsUrl(url, "/"),
     sessionCookie(url, await issueSession(session, secret)),
   );
 }
@@ -811,7 +832,8 @@ function adminPage(value: string | null, url: URL): string | undefined {
 
   // A path like `//host` or `/\host` parses to another origin.
   const target = new URL(value, url.origin);
-  const inAdmin = isWithin(target.pathname, serverConfig.root) && !isWithin(target.pathname, apiPath);
+  const inAdmin =
+    isWithinPath(target.pathname, serverConfig.root) && !isWithinPath(target.pathname, apiPath);
 
   return target.origin === url.origin && inAdmin ? target.pathname + target.search : undefined;
 }
@@ -881,6 +903,7 @@ function errorOf(err: unknown): OperationError {
 
   if (err instanceof BodyTooLargeError) return { status: 413, message: err.message };
   if (err instanceof OAuthError) return { status: 400, message: err.message };
+  if (isNotFound(err)) return { status: 404, message: errorMessage(err, "Not found") };
 
   console.error("[astronaut-cms] Request failed:", err);
 

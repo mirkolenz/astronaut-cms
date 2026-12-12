@@ -85,4 +85,14 @@ describe("git-backed changeset", () => {
 
     expect(readFileSync(join(rootDir, "src/content/post.md"), "utf-8")).toBe("staged\n");
   });
+
+  it("reports nothing pending outside a repository", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "astronaut-cms-nogit-"));
+
+    try {
+      expect(await readChanges(outside, managed)).toEqual([]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
 });

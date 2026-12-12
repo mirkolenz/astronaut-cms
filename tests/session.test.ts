@@ -16,7 +16,6 @@ import {
 // read, it cannot be forged, and it cannot be used by another site.
 
 const session: Session = {
-  provider: "github",
   token: "ghu_secret",
   login: "alice",
   expiresAt: Date.now() + 3_600_000,
@@ -36,13 +35,12 @@ describe("sealed session", () => {
   // Tampered, truncated, and issued-under-a-rotated-secret all have to read the
   // same way: nothing there. Anything else is a way to probe the key.
   it("refuses a token it did not issue", async () => {
-    const token = await issue("session", session, "first-secret", HOUR);
+    const first = "first-secret";
+    const token = await issue("session", session, first, HOUR);
 
     await expect(verify("session", token, "second-secret", sessionSchema)).resolves.toBeNull();
-    await expect(verify("session", `${token}x`, "first-secret", sessionSchema)).resolves.toBeNull();
-    await expect(
-      verify("session", "not-a-cookie", "first-secret", sessionSchema),
-    ).resolves.toBeNull();
+    await expect(verify("session", `${token}x`, first, sessionSchema)).resolves.toBeNull();
+    await expect(verify("session", "not-a-cookie", first, sessionSchema)).resolves.toBeNull();
   });
 
   // Every kind of token the CMS issues shares one key, so without the audience a
@@ -65,17 +63,17 @@ describe("sealed session", () => {
     await expect(verify("session", expired, SECRET, sessionSchema)).resolves.toBeNull();
   });
 
-  // The key is derived from the secret and nothing else, so every instance of a
-  // deployment reaches the same one and a cookie survives a cold start. Issuing
+  // The key is derived from the secret alone, so every instance of a deployment
+  // reaches the same one and a cookie survives a cold start. Issuing
   // under a different secret in between evicts the derivation cache, which is
   // what makes this a test of the derivation rather than of the cache.
   it("derives the same key wherever it runs", async () => {
-    const token = await issue("session", session, "shared-deployment-secret", HOUR);
+    const token = await issue("session", session, "deployment-secret", HOUR);
 
     await issue("session", session, "some-other-secret", HOUR);
 
     await expect(
-      verify("session", token, "shared-deployment-secret", sessionSchema),
+      verify("session", token, "deployment-secret", sessionSchema),
     ).resolves.toMatchObject(session);
   });
 
@@ -135,8 +133,8 @@ describe("cookie scope", () => {
 // whoever caused it. This is the check that a third-party page did not.
 describe("same-origin gate", () => {
   const url = new URL("https://x.test/cms/api/rpc");
-  const withHeaders = (headers: Record<string, string>) =>
-    isSameOrigin(new Request(url, { method: "POST", headers }), url);
+  const withHeaders = (headers: Record<string, string>, method = "POST") =>
+    isSameOrigin(new Request(url, { method, headers }), url);
 
   it("accepts the admin's own request", () => {
     expect(withHeaders({ "sec-fetch-site": "same-origin" })).toBe(true);
@@ -148,5 +146,12 @@ describe("same-origin gate", () => {
     expect(withHeaders({ origin: "https://evil.test" })).toBe(false);
     // A direct navigation is never a mutating CMS request.
     expect(withHeaders({ "sec-fetch-site": "none" })).toBe(false);
+    // `SameSite=Lax` sends the cookie with a cross-site navigation, so a read is held to it too.
+    expect(withHeaders({ "sec-fetch-site": "cross-site" }, "GET")).toBe(false);
+    expect(withHeaders({ "sec-fetch-site": "same-site" }, "GET")).toBe(false);
+  });
+
+  it("accepts a typed URL or a bookmark, which only reads", () => {
+    expect(withHeaders({ "sec-fetch-site": "none" }, "GET")).toBe(true);
   });
 });

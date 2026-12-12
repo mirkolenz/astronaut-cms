@@ -1,5 +1,5 @@
 import { Children, type ReactElement, type ReactNode } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FieldSchema } from "@/shared/field-schema";
 import { FieldRenderer } from "@/client/components/editors/field-renderer";
 import {
@@ -9,6 +9,12 @@ import {
   setAt,
   switchVariant,
 } from "@/client/lib/field-values";
+
+// The enum editor reads its placeholder from the translations, which need no provider here.
+vi.mock("react-i18next", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-i18next")>()),
+  useTranslation: () => ({ t: () => "" }),
+}));
 
 // FieldRenderer dispatches each FieldSchema variant to a dedicated editor and
 // uses no hooks itself, so we can call it as a plain function and read which

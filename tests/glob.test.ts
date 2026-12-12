@@ -6,7 +6,13 @@ import { contentEntries } from "@/integration/content-files";
 import { parseContent } from "@/shared/content-parser";
 import { glob as globStub } from "@/internal/loader-stubs";
 import { ContentValidationError } from "@/shared/diagnostics";
-import { globEntryId, globMatcher, globRoots, type CollectionManifestEntry } from "@/shared/types";
+import {
+  collectionFormats,
+  globEntryId,
+  globMatcher,
+  globRoots,
+  type CollectionManifestEntry,
+} from "@/shared/types";
 import { project } from "@tests/fixtures/project";
 import { TreeStorage, storageOptions } from "@tests/fixtures/storage";
 
@@ -95,6 +101,13 @@ describe("glob collections", () => {
       { path: "firma.yml", file: true },
     ]);
     expect(globRoots(posts("**/*.md"))).toEqual([{ path: "src/content/posts", file: false }]);
+  });
+
+  it("report the formats their patterns load, not those they exclude", () => {
+    expect(collectionFormats(posts(["**/*", "!**/*.mdx"]))).toEqual(["md", "mdoc"]);
+    expect(collectionFormats(posts("{a,b}/*.md"))).toEqual(["md"]);
+    expect(collectionFormats(posts("**/*.{md,mdx}"))).toEqual(["md", "mdx"]);
+    expect(collectionFormats(posts("firma.yml", ""))).toEqual(["yml"]);
   });
 
   it("name their entries as astro does", async () => {

@@ -1,6 +1,6 @@
 import { StorageBase } from "@/server/storage/base";
 import type { BranchStatus, Precondition, VersionedContent } from "@/server/storage/types";
-import { HttpError } from "@/server/errors";
+import { ApiError } from "@/server/errors";
 import type { StorageOptions } from "@/server/storage/base";
 import type { CollectionManifest, Deployment, FileChange, MediaFile } from "@/shared/types";
 import { repoMedia } from "@tests/fixtures/media";
@@ -34,11 +34,11 @@ export class StubStorage extends StorageBase {
   writeMedia() {
     return Promise.resolve();
   }
-  moveMedia() {
+  protected moveFile(_from: string, _to: string, _expectedVersion?: string): Promise<void> {
     return Promise.resolve();
   }
-  removeMedia() {
-    return Promise.resolve();
+  protected fetchFileContent(_path: string): Promise<VersionedContent> {
+    return Promise.reject(new Error("n/a"));
   }
   readMedia(): Promise<never> {
     return Promise.reject(new Error("n/a"));
@@ -89,7 +89,7 @@ export class TreeStorage extends StubStorage {
   protected override fetchFileContent(path: string): Promise<VersionedContent> {
     return this.tree.includes(path)
       ? Promise.resolve({ content: "" })
-      : Promise.reject(new HttpError(`Not found: ${path}`, 404));
+      : Promise.reject(new ApiError(404, `Not found: ${path}`));
   }
 
   protected override commitFile(path: string): Promise<undefined> {

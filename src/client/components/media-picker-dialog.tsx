@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImageOff } from "lucide-react";
 import { useMedia } from "@/client/queries/use-media";
+import { findOption } from "@/client/lib/arrays";
 import { listDirectory } from "@/client/lib/entry-tree";
 import { ErrorBanner } from "@/client/components/error-banner";
 import { FormDialog } from "@/client/components/form-dialog";
@@ -91,7 +92,7 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
           spacing={0}
           value={library}
           onValueChange={(value) => {
-            const picked = libraries.find((id) => id === value);
+            const picked = findOption(libraries, value);
 
             if (!picked) return;
 

@@ -5,7 +5,7 @@
  */
 import { AwsClient } from "aws4fetch";
 import { z } from "zod";
-import { ApiError } from "@/server/errors";
+import { ensureOk } from "@/server/errors";
 import {
   encodeKeyPath,
   remoteMediaUrl,
@@ -132,13 +132,6 @@ const ListBucketResult = z.object({
 /** A copy answers with either its result or, even after a 200, an error. */
 const CopyResponse = z.object({ Error: z.unknown().optional() });
 
-/** The response itself, or an error carrying what the store said. */
-async function ensureOk(response: Response, action: string): Promise<Response> {
-  if (response.ok) return response;
-
-  throw new ApiError(response.status, `S3 ${action} failed: ${await response.text()}`);
-}
-
 export class S3Store implements MediaStore {
   private readonly client: AwsClient;
   private readonly bucket: string;
@@ -180,7 +173,7 @@ export class S3Store implements MediaStore {
         )
         .join("&");
 
-      const response = await ensureOk(await this.client.fetch(url), `list of "${prefix}"`);
+      const response = await ensureOk(await this.client.fetch(url), `S3 list of "${prefix}"`);
       const { ListBucketResult: result } = parseXml(await response.text(), ListBucketResult);
 
       for (const { Key: key, Size: size, ETag: etag } of result.Contents) {
@@ -198,7 +191,7 @@ export class S3Store implements MediaStore {
 
     if (response.status === 404) return null;
 
-    await ensureOk(response, `HEAD ${key}`);
+    await ensureOk(response, `S3 HEAD ${key}`);
 
     return {
       key,
@@ -264,21 +257,24 @@ export class S3Store implements MediaStore {
       },
     });
     const response = await fetch(request);
-    const body = await (await ensureOk(response, `copy of ${from} to ${to}`)).text();
+    const body = await (await ensureOk(response, `S3 copy of ${from} to ${to}`)).text();
 
     // A copy can fail after the store has already answered 200.
     if (body && parseXml(body, CopyResponse).Error !== undefined) {
-      throw new Error(`S3 copy of ${from} to ${to} failed: ${body}`);
+      throw new Error(`S3 copy of ${from} to ${to} failed.`, { cause: body });
     }
   }
 
   async get(key: string): Promise<Uint8Array<ArrayBuffer>> {
-    const response = await ensureOk(await this.client.fetch(this.url(key)), `GET ${key}`);
+    const response = await ensureOk(await this.client.fetch(this.url(key)), `S3 GET ${key}`);
 
     return new Uint8Array(await response.arrayBuffer());
   }
 
   async remove(key: string): Promise<void> {
-    await ensureOk(await this.client.fetch(this.url(key), { method: "DELETE" }), `DELETE ${key}`);
+    await ensureOk(
+      await this.client.fetch(this.url(key), { method: "DELETE" }),
+      `S3 DELETE ${key}`,
+    );
   }
 }

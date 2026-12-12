@@ -21,4 +21,4 @@ export * from "@/internal/editor-stubs";
 export * from "@/internal/user-config";
 export { propsResolver, type InferComponentProps } from "@/shared/component-props";
 export { HARDENING_HEADERS } from "@/shared/http";
-export { ADMIN_ROOT_ID } from "@/shared/auth";
+export { ADMIN_ROOT_ID, ADMIN_SIGNIN_ID } from "@/shared/auth";

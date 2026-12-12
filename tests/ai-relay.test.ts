@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { relay } from "@/ai/handler";
+import { relay, relayLimiter } from "@/ai/handler";
 import type { AiServerConfig } from "@/integration/types";
 
 const ai: AiServerConfig = {
@@ -8,26 +8,22 @@ const ai: AiServerConfig = {
   limits: { maxRequestBytes: 1024, maxOutputTokens: 100 },
 };
 
-const fail = (message: string, status: number): Response => new Response(message, { status });
+const limiter = relayLimiter(ai);
 
 const send = (caller: string, body = '{"model":"allowed"}'): Promise<Response> =>
   relay({
     request: new Request("https://site.example.com/ai/chat/completions", { method: "POST", body }),
     ai,
     models: ["allowed"],
+    limiter,
     caller,
-    fail,
   });
 
 afterEach(() => vi.unstubAllGlobals());
 
 it("rejects a JSON null body and releases its slot without the body being read", async () => {
   for (let i = 0; i < 5; i++) {
-    const response = await send("null-body-test", "null");
-
-    expect(response.status).toBe(400);
-
-    if (i === 0) await expect(response.text()).resolves.toBe("A request object is required.");
+    await expect(send("null-body-test", "null")).rejects.toMatchObject({ status: 400 });
   }
 });
 
@@ -55,4 +51,22 @@ it("preserves streamed bytes and releases the slot after completion", async () =
     expect(response.status).toBe(200);
     await expect(response.text()).resolves.toBe("answer");
   }
+});
+
+it("forwards only the fields a chat completion needs, under the output ceiling", async () => {
+  let forwarded: unknown;
+
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    forwarded = await new Response(init.body).json();
+
+    return new Response("answer");
+  });
+
+  const response = await send(
+    "forwarded-fields-test",
+    '{"model":"allowed","messages":[],"n":64,"max_tokens":10000}',
+  );
+
+  await response.body?.cancel();
+  expect(forwarded).toEqual({ model: "allowed", messages: [], max_tokens: 100 });
 });

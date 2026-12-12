@@ -21,20 +21,21 @@
 import { encode as base64url } from "jose/base64url";
 import { z } from "zod";
 import { GITHUB_CLIENT_SECRET_ENV, GITLAB_CLIENT_SECRET_ENV } from "@/shared/auth";
-import type { Provider } from "@/shared/auth";
 import { GITLAB_CLOUD, parseRepo } from "@/shared/repo";
 import { basicAuthorization } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
 import { getSecret } from "astro:env/server";
-import type { Session } from "@/server/session";
-import { GITHUB_API, githubClient } from "@/server/storage/github";
+import { ApiError } from "@/server/errors";
+import { editorLogin, type Session } from "@/server/session";
+import { githubClient } from "@/server/storage/github";
 import { gitlabClient } from "@/server/storage/gitlab";
+import type { StorageType } from "@/integration/types";
 
 /** GitLab access levels: 30 = Developer, the lowest that may push and open MRs. */
 const MIN_GITLAB_ACCESS_LEVEL = 30;
 
-/** The providers that actually sign anyone in: everything but the dev-only local one. */
-type OAuthProvider = Exclude<Provider, "local">;
+/** The providers that sign anyone in. `astro dev` against the working tree has none. */
+type OAuthProvider = Exclude<StorageType, "local">;
 
 /** What a provider needs from the CMS config to run a login. */
 export interface ProviderConfig {
@@ -73,6 +74,9 @@ function endpoints(config: ProviderConfig): Endpoints {
 }
 
 export class OAuthError extends Error {}
+
+/** A sign-in by someone the provider knows but who may not write to the target. */
+export class AccessDeniedError extends OAuthError {}
 
 /**
  * The OAuth client secret, which is also what the session cookie's key is
@@ -172,9 +176,8 @@ async function postToken(
   throw new OAuthError(error_description ?? error ?? "Sign-in failed.");
 }
 
-function toSession(provider: OAuthProvider, token: TokenResponse, login: string): Session {
+function toSession(token: TokenResponse, login: string): Session {
   return {
-    provider,
     token: token.access_token,
     ...(token.refresh_token && { refreshToken: token.refresh_token }),
     ...(token.expires_in != null && { expiresAt: Date.now() + token.expires_in * 1000 }),
@@ -196,7 +199,7 @@ export async function exchangeCode(
     code_verifier: verifier,
   });
 
-  return toSession(config.provider, token, await verifyAccess(config, token.access_token));
+  return toSession(token, await verifyAccess(config, token.access_token));
 }
 
 /**
@@ -220,7 +223,7 @@ export async function refreshSession(
       refresh_token: refreshToken,
     });
 
-    return toSession(config.provider, token, login);
+    return toSession(token, login);
   } catch {
     return null;
   }
@@ -243,17 +246,12 @@ export async function revokeSession(config: ProviderConfig, session: Session): P
     const secret = clientSecret(config);
 
     if (config.provider === "github") {
-      await fetch(`${GITHUB_API}/applications/${config.clientId}/token`, {
+      await githubClient(session.token).run({
+        path: `applications/${config.clientId}/token`,
         method: "DELETE",
-        headers: {
-          // The app revoking its own grant, so it authenticates as the app.
-          authorization: basicAuthorization(config.clientId, secret),
-          accept: "application/vnd.github+json",
-          "content-type": "application/json",
-          // Required by the API, which refuses a request without one.
-          "user-agent": "astronaut-cms",
-        },
-        body: JSON.stringify({ access_token: session.token }),
+        // The app revoking its own grant, so it authenticates as the app.
+        headers: { authorization: basicAuthorization(config.clientId, secret) },
+        body: { access_token: session.token },
       });
 
       return;
@@ -273,8 +271,16 @@ export async function revokeSession(config: ProviderConfig, session: Session): P
   }
 }
 
-/** A lookup whose failure means "not permitted" rather than "broken". */
-const optional = <T>(lookup: Promise<T>): Promise<T | null> => lookup.catch(() => null);
+/** What a provider answers to a token or a target it will not let through, as opposed to being down. */
+const REFUSED = new Set([401, 403, 404]);
+
+/** A lookup whose refusal means "not permitted", while anything else, an outage say, stays a failure. */
+const optional = <T>(lookup: Promise<T>): Promise<T | null> =>
+  lookup.catch((err: unknown) => {
+    if (err instanceof ApiError && REFUSED.has(err.status)) return null;
+
+    throw err;
+  });
 
 /**
  * The editor's username, once it is established they may write to the target.
@@ -284,9 +290,12 @@ const optional = <T>(lookup: Promise<T>): Promise<T | null> => lookup.catch(() =
  * `checkAccess` in `handler.ts`.
  */
 export async function verifyAccess(config: ProviderConfig, token: string): Promise<string> {
-  return config.provider === "github"
-    ? verifyGitHub(token, config.target)
-    : verifyGitLab(token, config.target, gitlabUrl(config));
+  const login =
+    config.provider === "github"
+      ? await verifyGitHub(token, config.target)
+      : await verifyGitLab(token, config.target, gitlabUrl(config));
+
+  return editorLogin.parse(login);
 }
 
 async function verifyGitHub(token: string, repo: string): Promise<string> {
@@ -298,7 +307,7 @@ async function verifyGitHub(token: string, repo: string): Promise<string> {
   ]);
 
   if (!repository?.permissions?.push || !user) {
-    throw new OAuthError(`You need write access to ${repo} to use this CMS.`);
+    throw new AccessDeniedError(`You need write access to ${repo} to use this CMS.`);
   }
 
   return user.login;
@@ -324,7 +333,7 @@ async function verifyGitLab(token: string, project: string, instanceUrl: string)
   );
 
   if (access < MIN_GITLAB_ACCESS_LEVEL || !user) {
-    throw new OAuthError(`You need write access to ${project} to use this CMS.`);
+    throw new AccessDeniedError(`You need write access to ${project} to use this CMS.`);
   }
 
   return user.username;

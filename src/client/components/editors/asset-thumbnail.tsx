@@ -1,5 +1,5 @@
-import { useState } from "react";
 import { cn } from "cn";
+import { useLoadFailure } from "@/client/hooks/use-load-failure";
 import { useAssetUrl } from "@/client/queries/use-media";
 
 /** A thumbnail of an image the content refers to, left out while there is none or it fails to load. */
@@ -11,17 +11,11 @@ export function AssetThumbnail({
   className?: string;
 }) {
   const url = useAssetUrl(src);
-  // Kept by its URL, so another image is tried again.
-  const [failed, setFailed] = useState<string>();
+  const { failed, onError } = useLoadFailure(url);
 
-  if (!url || url === failed) return null;
+  if (failed) return null;
 
   return (
-    <img
-      src={url}
-      alt=""
-      className={cn("shrink-0 object-cover", className)}
-      onError={() => setFailed(url)}
-    />
+    <img src={url} alt="" className={cn("shrink-0 object-cover", className)} onError={onError} />
   );
 }

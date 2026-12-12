@@ -1,4 +1,4 @@
-import { validatePath } from "@/shared/validation";
+import { idError } from "@/shared/validation";
 import {
   describeMediaRef,
   mediaPath,
@@ -6,13 +6,12 @@ import {
   type ClientMediaConfig,
   type MediaLibraryId,
 } from "@/shared/media";
-import { singletonIds, type CollectionManifestEntry } from "@/shared/types";
+import { singletonIds, type CollectionManifestEntry, type EntryFormat } from "@/shared/types";
 import { isAsset, type ResolvableLeaf } from "@/shared/resolvable-leaves";
 import { validateBody } from "@/shared/body-validation";
 import { checkEntry } from "@/shared/entry-checks";
 import { diagnostic, ContentValidationError, type Diagnostic } from "@/shared/diagnostics";
 import type { ComponentSchemaMap } from "@/shared/field-schema";
-import { errorMessage } from "@/shared/errors";
 
 /**
  * What the checks need to look things up. The storage backend is passed in
@@ -35,13 +34,9 @@ export interface ContentSource {
 
 /** An entry id must be a safe, slug-like path (the same rule the storage layer enforces). */
 function validateEntryId(id: string): Diagnostic[] {
-  try {
-    validatePath(id, "entry id");
+  const error = idError(id, "entry id");
 
-    return [];
-  } catch (e) {
-    return [diagnostic(errorMessage(e))];
-  }
+  return error ? [diagnostic(error)] : [];
 }
 
 /** A reorder must list every existing id exactly once: no unknown, missing, or duplicate ids. */
@@ -190,7 +185,7 @@ export interface EntryWrite {
   path: string;
   data: Record<string, unknown>;
   body: string;
-  format: string;
+  format: EntryFormat;
 }
 
 /**

@@ -4,16 +4,11 @@
  */
 import type { CmsClientConfig } from "@/integration/types";
 
-/**
- * Who issued the session. `local` is `astro dev` against the working tree, which
- * has no provider and therefore no sign-in at all.
- */
-export const PROVIDERS = ["github", "gitlab", "local"] as const;
-
-export type Provider = (typeof PROVIDERS)[number];
-
 /** The element the shell renders and the admin mounts into, carrying the site's routing. */
 export const ADMIN_ROOT_ID = "astronaut-cms-root";
+
+/** The shell's own sign-in panel, which the bootstrap reveals when there is no session. */
+export const ADMIN_SIGNIN_ID = "astronaut-cms-signin";
 
 /** Where the CMS is mounted unless `mountPoint` says otherwise, relative to the site `base`. */
 export const DEFAULT_MOUNT_POINT = "/cms";
@@ -87,16 +82,53 @@ export interface SessionState {
 }
 
 /**
- * Optional. The session cookie's key is derived from the OAuth client secret by
- * default, which every deployment already holds, so nothing has to be generated
- * or seeded. Set this to key sessions off something else instead, to expire
- * them without touching the OAuth app, or to share one session across services.
+ * The OAuth client secret of the configured GitHub App or GitLab application,
+ * which the session cookie's key is also derived from.
  */
-export const SESSION_SECRET_ENV = "ASTRONAUT_CMS_SESSION_SECRET";
-
-/** The OAuth client secret of the configured GitHub App or GitLab application. */
 export const GITHUB_CLIENT_SECRET_ENV = "ASTRONAUT_CMS_GITHUB_CLIENT_SECRET";
 export const GITLAB_CLIENT_SECRET_ENV = "ASTRONAUT_CMS_GITLAB_CLIENT_SECRET";
 
 /** The admin page a sign-in returns to, as a parameter of {@link API_LOGIN}. */
 export const RETURN_PARAM = "return";
+
+/** Why a sign-in failed, as a parameter of the admin page it returns to. */
+export const ERROR_PARAM = "error";
+
+/**
+ * Marks the admin page a sign-in started from another tab returns to, which
+ * tells the tab that asked over {@link SIGNED_IN_CHANNEL} rather than staying open.
+ */
+export const SIGNED_IN_PARAM = "signed-in";
+
+export const SIGNED_IN_CHANNEL = "astronaut-cms-signed-in";
+
+/**
+ * Carried by every response the CMS itself sends, so the admin can tell one from
+ * whatever an access proxy in front of the site answered in its place. Its value
+ * says whether the CMS refused the request for want of a session.
+ */
+export const ANSWER_HEADER = "x-astronaut-cms";
+
+export const ANSWERED = "answered";
+export const SIGNED_OUT = "signed-out";
+
+/**
+ * Every reason a sign-in can fail, and the text the sign-in screen shows for it.
+ * A closed set, so the admin only ever shows text it ships, and a link cannot
+ * put words of its own on the CMS's origin.
+ */
+const SIGN_IN_ERRORS = {
+  expired: "The sign-in link expired. Try again.",
+  denied: "Sign-in was cancelled at the provider.",
+  access: "Your account needs write access to this site's repository to use this CMS.",
+  busy: "Too many sign-in attempts. Wait a moment and try again.",
+  failed: "Sign-in failed. Try again, or ask the site's administrator to check the server logs.",
+} as const;
+
+export type SignInError = keyof typeof SIGN_IN_ERRORS;
+
+const signInErrors: ReadonlyMap<string, string> = new Map(Object.entries(SIGN_IN_ERRORS));
+
+/** The text for a reason the admin page was given, or undefined for anything else. */
+export const signInErrorText = (code: string | null): string | undefined =>
+  code == null ? undefined : signInErrors.get(code);

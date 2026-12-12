@@ -1,4 +1,4 @@
-import { Fragment, type ComponentProps, type ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -20,6 +20,7 @@ import { insertChild, pasteChildren, type BlockActions } from "@/client/lib/bloc
 import { useSidebar } from "@/client/components/ui/sidebar";
 import { select, type BlockSelection } from "@/client/stores/inspector-store";
 import { SortableList } from "@/client/components/sortable-list";
+import { ButtonBreadcrumbs, type ButtonCrumb } from "@/client/components/button-breadcrumbs";
 import { IconButton } from "@/client/components/icon-button";
 import { Button } from "@/client/components/ui/button";
 import {
@@ -33,26 +34,12 @@ import {
 import { Empty, EmptyDescription } from "@/client/components/ui/empty";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/client/components/ui/tooltip";
 import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from "@/client/components/ui/breadcrumb";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/client/components/ui/dropdown-menu";
-
-/** A step on the way back out of what the inspector shows. */
-export interface InspectorCrumb {
-  label: string;
-  onSelect: () => void;
-}
 
 /**
  * The frame of what the inspector shows, a component or a value of a form: the
@@ -67,7 +54,7 @@ export function InspectorView({
   actions,
   children,
 }: {
-  crumbs: readonly InspectorCrumb[];
+  crumbs: readonly ButtonCrumb[];
   icon?: ComponentIcon | null;
   title: string;
   description?: string | null;
@@ -80,27 +67,7 @@ export function InspectorView({
 
   return (
     <div className="space-y-4">
-      {crumbs.length > 0 && (
-        <Breadcrumb>
-          <BreadcrumbList className="text-xs">
-            {crumbs.map((crumb, index) => (
-              <Fragment key={index}>
-                <BreadcrumbItem className="min-w-0">
-                  <BreadcrumbLink asChild>
-                    <button type="button" className="max-w-40 truncate" onClick={crumb.onSelect}>
-                      {crumb.label}
-                    </button>
-                  </BreadcrumbLink>
-                </BreadcrumbItem>
-                <BreadcrumbSeparator />
-              </Fragment>
-            ))}
-            <BreadcrumbItem>
-              <BreadcrumbPage>{title}</BreadcrumbPage>
-            </BreadcrumbItem>
-          </BreadcrumbList>
-        </Breadcrumb>
-      )}
+      {crumbs.length > 0 && <ButtonBreadcrumbs crumbs={crumbs} current={title} />}
 
       <div className="flex items-start gap-2">
         {Icon && <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}

@@ -13,14 +13,16 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { rm } from "node:fs/promises";
-import { join, relative } from "pathe";
+import { join } from "pathe";
 import {
   globRoots,
   type ChangeKind,
   type CollectionManifest,
   type FileChange,
 } from "@/shared/types";
+import { inParallel } from "@/server/parallel";
 import { assertWithinBase } from "@/server/storage/paths";
+import { isErrnoCode } from "@/server/storage/types";
 
 const run = promisify(execFile);
 
@@ -34,28 +36,35 @@ async function git(rootDir: string, args: string[]): Promise<string> {
   return stdout;
 }
 
-// `git diff` exits non-zero precisely when it found a difference, which for
-// `--no-index` (used for untracked files) is the normal case.
-async function gitDiff(rootDir: string, args: string[]): Promise<string | undefined> {
-  try {
-    return (await git(rootDir, args)) || undefined;
-  } catch (error) {
-    const stdout = (error as { stdout?: string }).stdout;
+/** Whether a failed git command exited with `code`, which `execFile` reports as the error's own `code`. */
+const exitedWith = (error: unknown, code: number): error is Error & { stdout: string } =>
+  isErrnoCode(error, code) && "stdout" in error;
 
-    return stdout || undefined;
+// `git diff --no-index`, used for untracked files, exits 1 precisely when it
+// found a difference, which is the normal case. Any other failure is a real one.
+async function diffUntracked(rootDir: string, path: string): Promise<string | undefined> {
+  try {
+    return (await git(rootDir, ["diff", "--no-index", "--", "/dev/null", path])) || undefined;
+  } catch (error) {
+    if (exitedWith(error, 1)) return error.stdout || undefined;
+
+    throw error;
   }
 }
 
 /**
  * The project's position inside the repository (`""` at its root), or null when
- * there is no repository. Porcelain paths are repository-relative while the rest
- * of the CMS is project-relative, so this prefix is what translates between them.
+ * there is no repository, which git reports as exit status 128. Porcelain paths
+ * are repository-relative while the rest of the CMS is project-relative, so this
+ * prefix is what translates between them.
  */
 async function repositoryPrefix(rootDir: string): Promise<string | null> {
   try {
     return (await git(rootDir, ["rev-parse", "--show-prefix"])).trim();
-  } catch {
-    return null;
+  } catch (error) {
+    if (exitedWith(error, 128)) return null;
+
+    throw error;
   }
 }
 
@@ -120,8 +129,8 @@ async function readStatus(
 
 async function toFileChange(rootDir: string, entry: StatusEntry): Promise<FileChange> {
   const patch = entry.untracked
-    ? await gitDiff(rootDir, ["diff", "--no-index", "--", "/dev/null", entry.path])
-    : await gitDiff(rootDir, ["diff", "--", entry.path]);
+    ? await diffUntracked(rootDir, entry.path)
+    : (await git(rootDir, ["diff", "--", entry.path])) || undefined;
 
   return { path: entry.path, kind: entry.kind, patch };
 }
@@ -136,7 +145,7 @@ export async function readChanges(rootDir: string, paths: string[]): Promise<Fil
 
   const entries = await readStatus(rootDir, paths, prefix);
 
-  return Promise.all(entries.map((entry) => toFileChange(rootDir, entry)));
+  return inParallel(entries, (entry) => toFileChange(rootDir, entry));
 }
 
 /** Restores every managed path to its staged state, deleting files that were newly added. */
@@ -171,13 +180,12 @@ export async function discardChanges(rootDir: string, paths: string[]): Promise<
  * no CMS command may read or write it.
  */
 export function managedPaths(options: {
-  rootDir: string;
   mediaDirs: string[];
   collections: CollectionManifest;
 }): string[] {
-  const { rootDir, mediaDirs, collections } = options;
+  const { mediaDirs, collections } = options;
   const paths = new Set([
-    ...mediaDirs.map((dir) => relative(rootDir, dir)),
+    ...mediaDirs,
     ...Object.values(collections).flatMap((collection) =>
       collection.loaderFileName
         ? [collection.loaderFileName]

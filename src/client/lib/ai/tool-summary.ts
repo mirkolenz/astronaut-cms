@@ -1,7 +1,7 @@
 import { getToolName } from "ai";
 import type { TFunction } from "i18next";
 import type { CmsToolUIPart } from "@/client/lib/ai/agent";
-import { isRefusal } from "@/shared/tools/types";
+import { ENTRY_TOOL_PREFIXES, isRefusal } from "@/shared/tools/types";
 import type en from "@/client/i18n/locales/en";
 
 export interface ToolSummary {
@@ -21,8 +21,8 @@ function text(value: unknown): string | undefined {
 // The per-collection tools are named `writeEntry_<collection>` /
 // `editEntry_<collection>`, so the collection comes from the tool name.
 const ENTRY_WRITES: Array<[prefix: string, message: Message]> = [
-  ["writeEntry_", ($) => $.ai.tools.wrote],
-  ["editEntry_", ($) => $.ai.tools.edited],
+  [ENTRY_TOOL_PREFIXES.write, ($) => $.ai.tools.wrote],
+  [ENTRY_TOOL_PREFIXES.edit, ($) => $.ai.tools.edited],
 ];
 
 /**

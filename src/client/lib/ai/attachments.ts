@@ -113,11 +113,14 @@ export async function prepareMessage(
 ): Promise<PreparedMessage> {
   const files: FileUIPart[] = [];
   const savedPaths: string[] = [];
+  const { image: images = [], document: texts = [] } = Object.groupBy(attachments, ({ file }) =>
+    isImageAttachment(file) ? "image" : "document",
+  );
   // Each in a worker of its own, so they run side by side with the uploads.
   const documents = Promise.all(
-    attachments
-      .filter(({ file }) => !isImageAttachment(file))
-      .map(async ({ file }) => `### ${file.name}\n\n${(await extractDocumentText(file)).trim()}`),
+    texts.map(
+      async ({ file }) => `### ${file.name}\n\n${(await extractDocumentText(file)).trim()}`,
+    ),
   );
 
   // Nobody is asked whether to overwrite here, so every saved attachment gets a
@@ -137,7 +140,7 @@ export async function prepareMessage(
     return names;
   };
 
-  for (const { file, save } of attachments.filter(({ file }) => isImageAttachment(file))) {
+  for (const { file, save } of images) {
     if (save) {
       const { library, optimized } = await placeAttachment(file);
       const names = await takenIn(library);

@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, use, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import {
@@ -504,6 +504,7 @@ function EnumField({
   options: (string | number | boolean | null)[];
   labels?: Record<string, string>;
 }) {
+  const { t } = useTranslation();
   const selected = options.findIndex((option) => Object.is(option, value));
 
   return (
@@ -518,7 +519,7 @@ function EnumField({
           }}
         >
           <SelectTrigger {...control} className="w-full">
-            <SelectValue placeholder={<ChoosePlaceholder />} />
+            <SelectValue placeholder={t(($) => $.editors.choose)} />
           </SelectTrigger>
           <SelectContent>
             {options.map((option, index) => (
@@ -531,13 +532,6 @@ function EnumField({
       )}
     </FieldShell>
   );
-}
-
-// A component of its own, so the fields that show it need no hooks themselves.
-function ChoosePlaceholder() {
-  const { t } = useTranslation();
-
-  return t(($) => $.editors.choose);
 }
 
 function AssetField({
@@ -781,7 +775,7 @@ function CollectionRow({
   path,
   ...shell
 }: ShellProps & { schema: CollectionField; value: unknown; path: ValuePath }) {
-  const { open } = useContext(FieldNavContext);
+  const { open } = use(FieldNavContext);
   const items = collectionItems(schema, value);
 
   return (
@@ -983,7 +977,7 @@ function UnionField({
         onValueChange={(index) => onChange(switchVariant(schema, value, Number(index)))}
       >
         <SelectTrigger className="w-full" aria-label={t(($) => $.editors.variant)}>
-          <SelectValue placeholder={<ChoosePlaceholder />} />
+          <SelectValue placeholder={t(($) => $.editors.choose)} />
         </SelectTrigger>
         <SelectContent>
           {variants.map((_, i) => (

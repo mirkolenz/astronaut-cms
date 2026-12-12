@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
-import { useBuildBranch, useDeployment } from "@/client/queries/use-entries";
+import { useDeployment } from "@/client/queries/use-entries";
+import { useOperation } from "@/client/hooks/use-operation";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { Spinner } from "@/client/components/ui/spinner";
 import { Button } from "@/client/components/ui/button";
@@ -32,7 +33,7 @@ const LABEL = {
 export function DeploymentButton({ target }: { target: DeploymentTarget }) {
   const { t } = useTranslation();
   const { url, deployment } = useDeployment(target);
-  const build = useBuildBranch();
+  const build = useOperation("buildBranch");
   const run = useRunMutation();
 
   if (!url || !deployment) return null;
@@ -42,12 +43,7 @@ export function DeploymentButton({ target }: { target: DeploymentTarget }) {
 
   if (state === "idle") {
     return (
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => run(build, undefined)}
-        disabled={build.isPending}
-      >
+      <Button variant="outline" size="sm" onClick={() => run(build, {})} disabled={build.isPending}>
         {build.isPending && <Spinner />}
         {build.isPending ? t(($) => $.publish.buildingPreview) : label}
       </Button>

@@ -6,14 +6,14 @@
  * by a round trip. A library served from a public base needs no server at all:
  * the key *is* the URL, so a grid of thumbnails costs nothing. Everything else,
  * a repository library or a dev run reading the working tree, goes through
- * `GET .../media/<path>`, which answers with the bytes or redirects to wherever
- * they really live. Either way an `<img>` addresses a library file
- * the same way, with no fetch, no object URL and no lifetime to manage.
+ * `GET .../media/<path>`, which answers with the bytes, never with a redirect to
+ * wherever they really live, so the admin's CSP need not name the Git host. Either
+ * way an `<img>` addresses a library file the same way, with no fetch, no object
+ * URL and no lifetime to manage.
  *
- * A proxied URL carries the file's version where the listing knows one, which is
- * what makes a grid of thumbnails cost function invocations once rather than on
- * every visit: the URL changes when the bytes do, so the answer can be cached
- * for good instead of for minutes.
+ * Every URL carries the file's version from the listing, which is what makes a
+ * grid of thumbnails cost function invocations once rather than on every visit:
+ * the URL changes when the bytes do, so the answer can be cached for good.
  */
 import config from "@/client/lib/config";
 // The shared instance `@/client/i18n` initializes, without the browser storage that module reads on import.
@@ -30,6 +30,7 @@ import {
   type MediaLibraryId,
   type MediaLocation,
 } from "@/shared/media";
+import type { MediaFile } from "@/shared/types";
 import { call, unwrap } from "@/client/lib/api";
 import { invalidateMedia } from "@/client/lib/query-keys";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
@@ -40,11 +41,14 @@ export function libraryLabel(library: MediaLibraryId): string {
 }
 
 /**
- * Where the admin loads one library file from. `version` comes from the listing
- * and is what allows the answer to be cached indefinitely; without it the file
- * is still served, just cached for minutes.
+ * Where the admin loads one library file from. Takes the listing's own record,
+ * so every URL carries the version that allows the answer to be cached for good,
+ * and a file the listing does not have is never asked for.
  */
-export function mediaUrl({ library, path }: MediaLocation, version?: string): string {
+export function mediaUrl(
+  library: MediaLibraryId,
+  { path, version }: Pick<MediaFile, "path" | "version">,
+): string {
   const s3 = library === "s3" ? config.media.s3 : null;
   // A public base is a CDN, and a CDN holds what it was given until it expires:
   // without the version, replacing a file leaves every editor looking at the old
@@ -173,8 +177,8 @@ async function putDirect(
 
 /**
  * Through `unwrap` like every other CMS call: the route answers in the same
- * envelope, so a lapsed session and a refused destination read the same way here
- * as they do everywhere else. A file Git LFS stores carries its SHA-256, which
+ * envelope, so a refused destination reads the same way here as it does
+ * everywhere else. A file Git LFS stores carries its SHA-256, which
  * names the object before the server has seen a byte of it.
  *
  * A 413 is the host refusing the body before the CMS saw it, which only whoever

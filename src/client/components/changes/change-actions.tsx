@@ -2,13 +2,8 @@ import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import config from "@/client/lib/config";
-import {
-  useBranchStatus,
-  useChanges,
-  usePublish,
-  useUpdate,
-  useDiscard,
-} from "@/client/queries/use-entries";
+import { useBranchStatus, useChanges } from "@/client/queries/use-entries";
+import { useOperation } from "@/client/hooks/use-operation";
 import { isStaleWrite } from "@/client/lib/api";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { DeploymentButton } from "@/client/components/changes/deployment-button";
@@ -30,9 +25,9 @@ export function ChangeActions() {
   const { t } = useTranslation();
   const status = useBranchStatus();
   const changes = useChanges();
-  const publish = usePublish();
-  const update = useUpdate();
-  const discard = useDiscard();
+  const publish = useOperation("publish");
+  const update = useOperation("update");
+  const discard = useOperation("discard");
   const run = useRunMutation();
   const [confirming, setConfirming] = useState<"publish" | "discard" | null>(null);
   const [digesting, setDigesting] = useState(false);
@@ -60,15 +55,19 @@ export function ChangeActions() {
     setDigesting(true);
     const digest = await changesetDigest(changes.data).finally(() => setDigesting(false));
 
-    run(publish, digest, {
-      success: t(($) => $.publish.published),
-      onSuccess: () => {
-        setConfirming(null);
-        clearReviews();
+    run(
+      publish,
+      { digest },
+      {
+        success: t(($) => $.publish.published),
+        onSuccess: () => {
+          setConfirming(null);
+          clearReviews();
+        },
+        // Stale here means the changeset moved on since it was reviewed.
+        describeError: (err) => (isStaleWrite(err) ? t(($) => $.publish.stale) : undefined),
       },
-      // Stale here means the changeset moved on since it was reviewed.
-      describeError: (err) => (isStaleWrite(err) ? t(($) => $.publish.stale) : undefined),
-    });
+    );
   };
 
   return (
@@ -79,7 +78,7 @@ export function ChangeActions() {
         <Button
           variant="outline"
           size="sm"
-          onClick={() => run(update, undefined, { success: t(($) => $.publish.updated) })}
+          onClick={() => run(update, {}, { success: t(($) => $.publish.updated) })}
           disabled={busy || behind === 0}
         >
           {update.isPending ? t(($) => $.publish.updating) : t(($) => $.publish.update)}
@@ -139,13 +138,17 @@ export function ChangeActions() {
         isPending={discard.isPending}
         variant="destructive"
         onConfirm={() =>
-          run(discard, undefined, {
-            success: t(($) => $.changes.discarded),
-            onSuccess: () => {
-              setConfirming(null);
-              clearReviews();
+          run(
+            discard,
+            {},
+            {
+              success: t(($) => $.changes.discarded),
+              onSuccess: () => {
+                setConfirming(null);
+                clearReviews();
+              },
             },
-          })
+          )
         }
         onCancel={() => setConfirming(null)}
       />

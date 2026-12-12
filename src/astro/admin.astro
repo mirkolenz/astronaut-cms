@@ -1,7 +1,7 @@
 ---
 import "astronaut-cms/styles.css";
 import { client as config, server } from "virtual:astronaut-cms/server";
-import { ADMIN_ROOT_ID, HARDENING_HEADERS } from "astronaut-cms/internal";
+import { ADMIN_ROOT_ID, ADMIN_SIGNIN_ID, HARDENING_HEADERS } from "astronaut-cms/internal";
 
 // A shell. It reads no session and carries no configuration: the bootstrap it
 // loads asks the server who is asking, and only then imports the admin. That is
@@ -11,8 +11,7 @@ import { ADMIN_ROOT_ID, HARDENING_HEADERS } from "astronaut-cms/internal";
 //
 // An anonymous visitor therefore gets this markup, the stylesheet and a
 // bootstrap of a few hundred bytes. A session that lapses with the tab open
-// lands here too: the API answers 401, the admin reloads, and the bootstrap
-// reveals the sign-in panel below.
+// does not land here, the admin asks the editor to sign in again in another tab.
 
 // The admin holds no credential, so a script that got in here can act as the
 // editor while the tab is open but has nothing to send anywhere: every provider
@@ -28,13 +27,19 @@ import { ADMIN_ROOT_ID, HARDENING_HEADERS } from "astronaut-cms/internal";
 // place before any script runs.
 
 // Dev serves inline scripts this page does not write, such as Astro's toolbar,
-// beside the Fast Refresh preamble below, so only dev admits them. A production
-// page has none.
+// so only dev admits them. A production page has none.
 const dev = import.meta.env.DEV;
 
 const connectSrc = ["'self'"];
+// Library files only, from the CMS's own route or the object store's public
+// base. Any other host would be one content or a model's reply could name to
+// carry what the admin shows off the page, without a click.
+const mediaSrc = ["'self'"];
 
-if (config.media.s3) connectSrc.push(config.media.s3.storeOrigin);
+if (config.media.s3) {
+  connectSrc.push(config.media.s3.storeOrigin);
+  mediaSrc.push(new URL(config.media.s3.publicUrl).origin);
+}
 
 // Named as an origin rather than the full base, which is all a policy can say,
 // and all it needs to, since the key only ever travels to this one host.
@@ -44,8 +49,8 @@ const csp = [
   "default-src 'none'",
   `script-src 'self'${dev ? " 'unsafe-inline'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
-  "media-src 'self' https:",
+  `img-src ${mediaSrc.join(" ")} data: blob:`,
+  `media-src ${mediaSrc.join(" ")}`,
   "font-src 'self' data:",
   `connect-src ${connectSrc.join(" ")}`,
   // Workers start only from blobs, which inherit this policy (see `extractInWorker`).
@@ -76,27 +81,6 @@ for (const [name, value] of Object.entries({
 })) {
   Astro.response.headers.set(name, value);
 }
-
-// The admin mounts React from an external module script (see body) rather than an
-// Astro island, so a production page ships no inline scripts at all and runs
-// under the strict `script-src 'self'` CSP above. The trade-off: Astro's React
-// integration only injects the Fast Refresh preamble on island pages, so in dev
-// we install it ourselves. It is dev-only, production builds carry no Fast Refresh
-// transform, so no preamble is needed and the CSP stays inline-script free.
-//
-// Copied verbatim from @vitejs/plugin-react's `preambleCode`, the same string
-// @astrojs/react injects via injectScript("before-hydration", ...), with its
-// `__BASE__` placeholder resolved to `/` rather than the configured `base`. Vite
-// serves the refresh runtime at the base-less `/@react-refresh` in dev (and the
-// transform appends imports to that exact path), so prefixing `import.meta.env.BASE_URL`
-// would 404 under a non-root base. @astrojs/react hardcodes `/` for the same reason.
-// Keep in sync with the installed version at node_modules/@vitejs/plugin-react/dist/index.js:
-// the Fast Refresh transform throws unless `window.$RefreshReg$` is defined, which this
-// preamble provides.
-const fastRefreshPreamble = `import { injectIntoGlobalHook } from "/@react-refresh";
-injectIntoGlobalHook(window);
-window.$RefreshReg$ = () => {};
-window.$RefreshSig$ = () => (type) => type;`;
 ---
 
 <!-- The shell states only what it needs before the probe answers, and the
@@ -105,7 +89,6 @@ window.$RefreshSig$ = () => (type) => type;`;
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    {dev && <script is:inline type="module" set:html={fastRefreshPreamble} />}
     <title>Astronaut CMS</title>
     <meta name="robots" content="noindex, nofollow" />
   </head>
@@ -119,7 +102,7 @@ window.$RefreshSig$ = () => (type) => type;`;
          script: the shell already emits HTML, so the sign-in screen costs no
          second rendering path and no escaping of the provider's message. Hidden
          until the bootstrap knows there is no session. -->
-    <main id="astronaut-cms-signin" hidden class="grid min-h-screen place-items-center p-4">
+    <main id={ADMIN_SIGNIN_ID} hidden class="grid min-h-screen place-items-center p-4">
       <div class="text-center">
         <h1 class="text-lg font-semibold">Astronaut CMS</h1>
         <p hidden class="mx-auto mt-2 max-w-md text-sm text-destructive"></p>
@@ -131,6 +114,10 @@ window.$RefreshSig$ = () => (type) => type;`;
       </div>
     </main>
     <script>
+      // The admin mounts React from this module rather than an island, which is
+      // the only page @astrojs/react injects its Fast Refresh preamble into.
+      // The virtual module is that preamble in dev and empty in a build.
+      import "@vitejs/plugin-react/preamble";
       import "astronaut-cms/bootstrap";
     </script>
   </body>

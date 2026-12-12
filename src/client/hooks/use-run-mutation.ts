@@ -1,5 +1,5 @@
 import type { UseMutationResult } from "@tanstack/react-query";
-import { toast } from "@/client/components/toast";
+import { toast, toastError } from "@/client/components/toast";
 import { useWriteError } from "@/client/hooks/use-write-error";
 
 interface RunOptions<TData> {
@@ -27,7 +27,7 @@ export function useRunMutation(): RunMutation {
 
         if (success) toast(success, "success");
       },
-      onError: (error) => toast(describeError?.(error) ?? writeError(error), "error"),
+      onError: (error) => toastError(describeError?.(error) ?? writeError(error)),
     });
   };
 }

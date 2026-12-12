@@ -9,6 +9,8 @@
  * the gateway, where the budget actually lives.
  */
 
+import { Sweeper } from "@/shared/sweep";
+
 interface Caller {
   /** When the current counting window ends. */
   until: number;
@@ -27,12 +29,10 @@ export interface RateLimitConfig {
 /** Why a request was refused, as the text the caller is shown. */
 export type RateLimitDenial = "rate" | "concurrency";
 
-/** How many tracked callers it takes before expiry is worth scanning for. */
-const SWEEP_THRESHOLD = 64;
-
 export class RateLimiter {
   private readonly config: RateLimitConfig;
   private readonly callers = new Map<string, Caller>();
+  private readonly sweeper = new Sweeper();
 
   constructor(config: RateLimitConfig) {
     this.config = config;
@@ -78,16 +78,8 @@ export class RateLimiter {
     return { ok: true, release, [Symbol.dispose]: release };
   }
 
-  // Expired windows are dropped here, so the map stays bounded by the callers
-  // currently active rather than by everyone the instance has served. Only once
-  // the map has grown, since the sweep is O(callers) and every request would
-  // otherwise pay for it.
   private caller(caller: string, now: number): Caller {
-    if (this.callers.size > SWEEP_THRESHOLD) {
-      for (const [key, value] of this.callers) {
-        if (value.until <= now && value.inFlight === 0) this.callers.delete(key);
-      }
-    }
+    this.sweeper.run(this.callers, now, (value) => value.until <= now && value.inFlight === 0);
 
     const existing = this.callers.get(caller);
 

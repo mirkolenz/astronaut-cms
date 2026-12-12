@@ -197,9 +197,18 @@ const en = {
     segments: "Remove empty, . and .. parts from the path.",
     exists: '"{{name}}" already exists.',
   },
+  session: {
+    lapsedTitle: "Sign in again",
+    lapsedDescription:
+      "Your session has expired. Sign in again in the new tab, and the CMS picks up where you left off, unsaved changes included.",
+    signInAgain: "Sign in",
+  },
   errors: {
     somethingWentWrong: "Something went wrong",
     tryAgain: "Try again",
+    pageFailed: "The page failed",
+    notFound: "Page not found",
+    notFoundMessage: "This page does not exist.",
   },
   editors: {
     duplicate: "Duplicate",

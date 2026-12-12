@@ -21,6 +21,10 @@ export function setUiLocale(locale: string): void {
   void i18n.changeLanguage(locale);
 }
 
+i18n.on("languageChanged", (lng) => {
+  document.documentElement.lang = lng;
+});
+
 void i18n.use(initReactI18next).init({
   resources,
   // The configured `locale` is the default; a language picked in the header wins

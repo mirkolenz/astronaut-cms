@@ -1,7 +1,7 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { checkContent } from "@/integration/check-content";
 import type { ContentEntry } from "@/integration/content-files";
-import { repoMedia } from "@tests/fixtures/media";
+import { repoMedia, s3Media } from "@tests/fixtures/media";
 import { project } from "@tests/fixtures/project";
 
 it("rejects asset references that the generated loader cannot resolve", async () => {
@@ -46,4 +46,36 @@ it("rejects asset references that the generated loader cannot resolve", async ()
   expect(problems[1]).toContain("Download.src");
   expect(problems[2]).toContain("Secret.src");
   expect(problems[3]).toContain("Outside.src");
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+it("treats only a 404 from the bucket as a missing file", async () => {
+  const entry = (value: string): ContentEntry => ({
+    collection: {
+      name: "pages",
+      type: "content",
+      schema: null,
+      loaderType: "glob",
+      loaderPattern: "**/*.md",
+      loaderBase: "src/content/pages",
+      loaderFileName: null,
+      sort: { by: "id" },
+      singleton: null,
+    },
+    file: "src/content/pages/home.md",
+    scope: "frontmatter",
+    data: {},
+    body: { diagnostics: [], images: [], leaves: [{ kind: "file", value, path: "Doc.src" }] },
+  });
+  const url = "https://cdn.example.com/a.pdf";
+  const fetch = vi.spyOn(globalThis, "fetch");
+
+  fetch.mockResolvedValue(new Response(null, { status: 404 }));
+  await expect(checkContent([entry(url)], project({}), s3Media())).resolves.toHaveLength(1);
+
+  fetch.mockResolvedValue(new Response(null, { status: 503 }));
+  await expect(checkContent([entry(url)], project({}), s3Media())).rejects.toThrow(
+    "a.pdf: HEAD 503",
+  );
 });

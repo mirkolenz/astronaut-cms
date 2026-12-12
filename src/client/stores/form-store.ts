@@ -18,6 +18,7 @@ import {
 import { registerHistory } from "@lexical/history";
 import { isRecord, type FieldSchema } from "@/shared/field-schema";
 import { asRecord } from "@/client/lib/field-values";
+import { sameJson } from "@/shared/json";
 import {
   baseUpdate,
   clearPageHistory,
@@ -116,8 +117,7 @@ function deselect(closes: (form: string) => boolean): void {
 export function openForm(id: string, form: Form): void {
   const current = useFormStore.getState().forms[id];
   // Loaded as they are, the values stay the same object, and so keep their place in the history.
-  const same =
-    current !== undefined && JSON.stringify(current.values) === JSON.stringify(form.values);
+  const same = current !== undefined && sameJson(current.values, form.values);
   const next = same
     ? { ...form, values: current.values, saved: form.saved && current.values }
     : form;

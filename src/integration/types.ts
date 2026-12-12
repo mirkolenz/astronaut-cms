@@ -199,6 +199,9 @@ export type PublishMode = "direct" | "pull-request";
  */
 export type BuildMode = "on-demand" | "every-save";
 
+/** Where content is stored: a provider's repository, or the working tree in `astro dev`. */
+export type StorageType = StorageConfig["type"];
+
 export type StorageConfig =
   | { type: "local" }
   | {
@@ -470,7 +473,7 @@ export interface CmsServerConfig {
 }
 
 export interface CmsClientConfig {
-  storageType: "local" | "github" | "gitlab";
+  storageType: StorageType;
   /** The media libraries, minus everything only the server may know. */
   media: ClientMediaConfig;
   /** Who editors turn to for what the CMS cannot do, null when nobody is named. */

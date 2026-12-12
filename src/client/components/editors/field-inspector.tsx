@@ -4,9 +4,10 @@
  * own. It works the same for the fields of an entry and the props of a
  * component, with breadcrumbs leading back to the fields.
  */
-import { useContext, useEffect, useMemo } from "react";
+import { use, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { FieldSchema } from "@/shared/field-schema";
+import type { ButtonCrumb } from "@/client/components/button-breadcrumbs";
 import { arrayMove } from "@/client/lib/arrays";
 import { clipboardActions, movesWithin, type BlockActions } from "@/client/lib/block-editing";
 import { pasteClipboard, pastedItems } from "@/client/lib/editor-content";
@@ -45,7 +46,6 @@ import {
   InspectorView,
   ListControls,
   type AddOption,
-  type InspectorCrumb,
 } from "@/client/components/editors/block-controls";
 
 interface FormProps {
@@ -68,13 +68,13 @@ export function EntryFields({ form: id }: { form: string }) {
 
   return (
     form && (
-      <FieldNavContext.Provider value={nav}>
+      <FieldNavContext value={nav}>
         <FieldList
           shape={form.shape}
           values={form.values}
           onChange={(key, value) => setField(id, key, value)}
         />
-      </FieldNavContext.Provider>
+      </FieldNavContext>
     )
   );
 }
@@ -134,7 +134,7 @@ export function FormInspector({ form: id, field }: { form: string; field: ValueP
 
   return (
     form && (
-      <FieldNavContext.Provider value={nav}>
+      <FieldNavContext value={nav}>
         <FieldInspector
           crumbs={[]}
           label={form.label}
@@ -142,7 +142,7 @@ export function FormInspector({ form: id, field }: { form: string; field: ValueP
           values={form.values}
           onChange={(key, value) => setField(id, key, value)}
         />
-      </FieldNavContext.Provider>
+      </FieldNavContext>
     )
   );
 }
@@ -213,9 +213,9 @@ export function FieldInspector({
   shape,
   values,
   onChange,
-}: FormProps & { crumbs: readonly InspectorCrumb[]; label: string }) {
+}: FormProps & { crumbs: readonly ButtonCrumb[]; label: string }) {
   const { t } = useTranslation();
-  const { selected: path, open } = useContext(FieldNavContext);
+  const { selected: path, open } = use(FieldNavContext);
   const steps = fieldsAlong(shape, values, path);
   const step = steps?.at(-1);
   const gone = !step;

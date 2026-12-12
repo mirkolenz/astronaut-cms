@@ -129,17 +129,17 @@ The components name the packages they wrap in their types, such as `radix-ui`, w
 The module is a static asset like the rest of the admin, so data reaches a page only through its handler.
 Printing a page prints its content without the admin's sidebar and bars, so `tw:print:hidden` and `tw:hidden tw:print:block` shape what goes on paper.
 
-| Export of `astronaut-cms/admin` | What it does |
-| --- | --- |
-| `usePageQuery({ segments, output })` | Fetches a `GET` of the handler and validates the answer with a zod schema. The page suspends until the answer arrives, and a failure shows in its place |
-| `usePageMutation({ segments, input, output })` | Sends a `POST` of a JSON body, then fetches every query of the page again |
-| `PageLink` | Links a path below the page |
-| `PageHeader`, `ErrorBanner`, `toast` | The admin's page title, error alert and notifications |
+| Export of `astronaut-cms/admin`                | What it does                                                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `usePageQuery({ segments, output })`           | Fetches a `GET` of the handler and validates the answer with a zod schema. The page suspends until the answer arrives, and a failure shows in its place |
+| `usePageMutation({ segments, input, output })` | Sends a `POST` of a JSON body, then fetches every query of the page again                                                                               |
+| `PageLink`                                     | Links a path below the page                                                                                                                             |
+| `PageHeader`, `ErrorBanner`, `toast`           | The admin's page title, error alert and notifications                                                                                                   |
 
 ### Handlers
 
 The `handler` module's default export answers the page's requests on the server, in the runtime of the adapter, also during `astro dev`.
-Every request has passed the CMS sign-in, and a request other than a `GET` its same-origin check:
+Every request has passed the CMS sign-in and its same-origin check, so a `GET` another site causes never reaches the handler:
 
 ```ts title="src/admin/shop/handler.ts"
 import { defineHandler, pageError } from "astronaut-cms/config";

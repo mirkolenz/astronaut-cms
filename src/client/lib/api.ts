@@ -45,28 +45,6 @@ export const isMergeConflict = (error: unknown): boolean =>
 export const isStaleWrite = (error: unknown): boolean =>
   error instanceof CmsError && error.status === 412;
 
-/** The session lapsed with the tab open, so the admin has to sign in again. */
-class UnauthenticatedError extends Error {
-  constructor() {
-    super("Your session has expired. Sign in again.");
-    this.name = "UnauthenticatedError";
-  }
-}
-
-/**
- * A lapsed session is the shell's to report: reloading re-runs the bootstrap,
- * which asks the server again and renders the sign-in link when the answer is
- * no. Guarded so a burst of failing requests reloads once rather than once each.
- */
-let reloading = false;
-
-function signInAgain(): void {
-  if (reloading) return;
-
-  reloading = true;
-  window.location.reload();
-}
-
 interface ErrorBody {
   error?: { message?: string; validation?: Diagnostic[] };
 }
@@ -77,12 +55,6 @@ interface ErrorBody {
  * the UI as the same error.
  */
 function toError(status: number, message?: string, validation?: Diagnostic[]): Error {
-  if (status === 401) {
-    signInAgain();
-
-    return new UnauthenticatedError();
-  }
-
   // A refusal the content itself caused keeps its findings, so the editor and
   // the assistant both learn what to fix rather than that something failed.
   if (validation?.length) return new ContentValidationError(validation);
@@ -90,17 +62,22 @@ function toError(status: number, message?: string, validation?: Diagnostic[]): E
   return new CmsError(message ?? `Request failed (${status})`, status);
 }
 
+/** The refusal a response that is not ok carries. */
+async function refusal(response: Response): Promise<Error> {
+  const { error } = (await response.json().catch(() => ({}))) as ErrorBody;
+
+  return toError(response.status, error?.message, error?.validation);
+}
+
 /**
  * The CMS's own response envelope, unwrapped. Used by the routes that answer one
- * thing, the media upload proxy, so a lapsed session and a refusal the content
- * caused read there exactly as they do for an operation.
+ * thing, the media upload proxy, so a refusal the content caused reads there
+ * exactly as it does for an operation.
  */
 export async function unwrap<T>(response: Response): Promise<T> {
   if (response.ok) return response.json() as Promise<T>;
 
-  const { error } = (await response.json().catch(() => ({}))) as ErrorBody;
-
-  throw toError(response.status, error?.message, error?.validation);
+  throw await refusal(response);
 }
 
 /** One call waiting for the batch it will travel in. */
@@ -148,13 +125,9 @@ async function send(batch: Queued[]): Promise<void> {
       body: JSON.stringify(batch.map(({ op, input }) => ({ op, input }))),
     });
 
-    // A failure of the request itself, such as a lapsed session or the whole
-    // batch being refused, belongs to every call in it.
-    if (!response.ok) {
-      const { error } = (await response.json().catch(() => ({}))) as ErrorBody;
-
-      throw toError(response.status, error?.message, error?.validation);
-    }
+    // A failure of the request itself, such as the whole batch being refused,
+    // belongs to every call in it.
+    if (!response.ok) throw await refusal(response);
 
     const results = (await response.json()) as OperationResult[];
     // Collected across the batch rather than applied per call, so twenty writes
@@ -183,7 +156,7 @@ async function send(batch: Queued[]): Promise<void> {
 }
 
 /** Runs one operation on the server, in the next batch to leave. */
-export async function call<K extends OperationName>(
+export function call<K extends OperationName>(
   op: K,
   input: OperationInput<K>,
 ): Promise<OperationOutput<K>> {

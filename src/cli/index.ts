@@ -54,7 +54,11 @@ async function loadCmsConfig(root: string): Promise<CmsIntegration["config"]> {
   return cms.config;
 }
 
-async function media(direction: SyncDirection, root: string, options: SyncOptions & { dryRun: boolean }): Promise<number> {
+async function media(
+  direction: SyncDirection,
+  root: string,
+  options: SyncOptions,
+): Promise<number> {
   const config = await loadCmsConfig(root);
   const s3 = config.media?.s3;
   const server = resolveMediaServer(config);
@@ -64,7 +68,10 @@ async function media(direction: SyncDirection, root: string, options: SyncOption
 
   // Astro's precedence: the process environment over `.env` files.
   const env = { ...loadEnv("production", root, ""), ...process.env };
-  const store = new S3Store(server.s3, s3Credentials((name) => env[name]));
+  const store = new S3Store(
+    server.s3,
+    s3Credentials((name) => env[name]),
+  );
   const { plan, failures } = await syncMedia(
     direction,
     new ObjectStoreLibrary(store, server, library),

@@ -5,7 +5,7 @@
  * WebMCP has no prompt of ours at all, so it gets the same answer from a tool,
  * built here, once, so the two can never describe different sites.
  */
-import { extractFormatsFromLoader, singletonIds } from "@/shared/types";
+import { collectionFormats, singletonIds, type EntryFormat } from "@/shared/types";
 import { describeMediaRef } from "@/shared/media";
 import { collectionLabel } from "@/shared/labels";
 import { componentOverview, type ComponentOverview } from "@/shared/tools/components";
@@ -25,7 +25,7 @@ export interface ContentModel {
       label: string;
       description: string | null;
       type: string;
-      formats: string[] | null;
+      formats: EntryFormat[];
       reorderable: boolean;
       singleton: string[];
     }
@@ -47,7 +47,7 @@ export function contentModel(config: ToolConfig): ContentModel {
           label: collectionLabel(col),
           description: col.description ?? null,
           type: col.type,
-          formats: extractFormatsFromLoader(col.loaderPattern, col.loaderFileName),
+          formats: collectionFormats(col),
           reorderable: col.sort.by === "file",
           singleton: singletonIds(col),
         },

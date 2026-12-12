@@ -37,6 +37,7 @@ import { componentDetails } from "@/shared/tools/components";
 import { contentModel } from "@/shared/tools/content-model";
 import {
   defineTool,
+  entryToolName,
   isRefusal,
   type CmsToolSet,
   type ToolContext,
@@ -179,7 +180,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     const fields = content ? "frontmatter" : "fields";
     const common = {
       title: `Write ${name} entry`,
-      description: `Create or fully overwrite an entry in the "${name}" ${col.type} collection. \`data\` is the entry's ${fields}, described by this tool's schema${content ? ", and `body` its markdown content" : ""}. Use editEntry_${name} to change only part of an existing entry.`,
+      description: `Create or fully overwrite an entry in the "${name}" ${col.type} collection. \`data\` is the entry's ${fields}, described by this tool's schema${content ? ", and `body` its markdown content" : ""}. Use ${entryToolName("edit", name)} to change only part of an existing entry.`,
     };
     const data = collectionDataSchema(col).describe(`Complete ${fields} of the "${name}" entry.`);
     const format = collectionFormatEnum(col).describe(
@@ -268,8 +269,8 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     Object.entries(config.collections)
       .filter(([name, col]) => unexposable(name, col) === null)
       .flatMap(([name, col]) => [
-        [`writeEntry_${name}`, writeEntryTool(name, col)],
-        [`editEntry_${name}`, editEntryTool(name, col)],
+        [entryToolName("write", name), writeEntryTool(name, col)],
+        [entryToolName("edit", name), editEntryTool(name, col)],
       ]),
   );
 

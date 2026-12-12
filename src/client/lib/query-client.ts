@@ -15,7 +15,7 @@ export const queryClient = new QueryClient({
 /**
  * Holds a navigation until a query is cached, so the page paints with its
  * data instead of flashing a placeholder for the few milliseconds a fetch takes.
- * A failed query is left in the cache for the page to report, as before.
+ * A failed query is left in the cache for the page to report.
  */
 export async function preload<T, K extends QueryKey>(
   query: EnsureQueryDataOptions<T, Error, T, K>,

@@ -1,9 +1,7 @@
 import { Suspense } from "react";
 import { createFileRoute, notFound } from "@tanstack/react-router";
-import { ErrorBanner } from "@/client/components/error-banner";
 import { ListSkeleton } from "@/client/components/list-skeleton";
 import { PageKeyContext, sitePages } from "@/client/lib/site-pages";
-import { errorMessage } from "@/shared/errors";
 
 export const Route = createFileRoute("/pages/$page/$")({
   params: {
@@ -14,9 +12,6 @@ export const Route = createFileRoute("/pages/$page/$")({
     },
   },
   component: SitePage,
-  // A failure of the page, such as of one of its queries, in place of the page,
-  // until the path changes.
-  errorComponent: ({ error }) => <ErrorBanner>{errorMessage(error, "The page failed.")}</ErrorBanner>,
 });
 
 /** A page of the site's `sidebar`, any path below it being the page's own to interpret. */

@@ -66,7 +66,10 @@ export function owningPackage(file: string): OwningPackage | null {
 }
 
 /** The chunks a page that loads `entry` may load. */
-function reachable(entry: Rolldown.OutputChunk, bundle: Rolldown.OutputBundle): Set<Rolldown.OutputChunk> {
+function reachable(
+  entry: Rolldown.OutputChunk,
+  bundle: Rolldown.OutputBundle,
+): Set<Rolldown.OutputChunk> {
   const chunks = new Set<Rolldown.OutputChunk>();
   const visit = (chunk: Rolldown.OutputChunk) => {
     if (chunks.has(chunk)) return;
@@ -136,7 +139,10 @@ export function licensesPlugin(path: string, base: string): Plugin {
         }
       }
 
-      const [compiled, bundled] = await Promise.all([own(), Promise.all([...dirs].map(packageLicense))]);
+      const [compiled, bundled] = await Promise.all([
+        own(),
+        Promise.all([...dirs].map(packageLicense)),
+      ]);
       this.emitFile({
         type: "asset",
         fileName: relative("/", path),

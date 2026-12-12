@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import { join } from "pathe";
+import { errorMessage } from "@/shared/errors";
 import { diagnostic, formatDiagnostic, type Diagnostic } from "@/shared/diagnostics";
 import { getFileExtension } from "@/shared/paths";
 import {
@@ -68,13 +69,16 @@ export async function checkContent(
   return checked.flatMap(({ entry: { file, scope, body }, diagnostics, assets }) => {
     // A file collection holds many entries in one file, so its findings name the entry.
     const where = body ? file : `${file} (${scope})`;
-    const missing = assets.flatMap(({ leaf, location, problem }) =>
-      problem ?? (location && !exists(location) ? [unresolvable(leaf, location, media)] : []),
+    const missing = assets.flatMap(
+      ({ leaf, location, problem }) =>
+        problem ?? (location && !exists(location) ? [unresolvable(leaf, location, media)] : []),
     );
 
     return [...diagnostics, ...missing].map((d) => `${where}: ${formatDiagnostic(d)}`);
   });
 }
+
+const REMOTE_TIMEOUT_MS = 30_000;
 
 /**
  * The object-store files among `locations` that the bucket serves, asked of
@@ -93,9 +97,15 @@ async function remoteFiles(
   const paths = new Set(locations.filter((l) => l.library === "s3").map((l) => l.path));
 
   await inParallel([...paths], async (path) => {
-    const response = await fetch(remoteMediaUrl(path, s3.publicUrl), { method: "HEAD" });
+    const response = await fetch(remoteMediaUrl(path, s3.publicUrl), {
+      method: "HEAD",
+      signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
+    }).catch((error: unknown) => {
+      throw new Error(`${path}: HEAD failed: ${errorMessage(error)}`, { cause: error });
+    });
 
     if (response.ok) found.add(path);
+    else if (response.status !== 404) throw new Error(`${path}: HEAD ${response.status}`);
   });
 
   return found;

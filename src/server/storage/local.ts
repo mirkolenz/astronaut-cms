@@ -12,7 +12,7 @@
  */
 import { openAsBlob, type Stats } from "node:fs";
 import { link, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative } from "pathe";
+import { basename, dirname, join } from "pathe";
 import {
   globRoots,
   type CollectionManifestEntry,
@@ -27,7 +27,13 @@ import type {
   MediaUpload,
   VersionedContent,
 } from "@/server/storage/types";
-import { getErrorCode, isNotFound, staleWrite, type Precondition } from "@/server/storage/types";
+import {
+  StaleWriteError,
+  found,
+  isErrnoCode,
+  isNotFound,
+  type Precondition,
+} from "@/server/storage/types";
 import { discardChanges, managedPaths, readChanges } from "@/server/storage/git-changes";
 import { assertWithinBase, isWithin } from "@/server/storage/paths";
 import { listFiles } from "@/server/storage/files";
@@ -53,10 +59,9 @@ export class LocalStorage extends StorageBase {
     super(options);
     this.rootDir = config.rootDir;
     this.managed = managedPaths({
-      rootDir: config.rootDir,
       // Both libraries, whichever this instance serves: a discard restores the
       // object store's dev stand-in along with everything else.
-      mediaDirs: libraryDirectories(options.media).map((dir) => join(config.rootDir, dir)),
+      mediaDirs: libraryDirectories(options.media),
       collections: options.collections,
     });
   }
@@ -111,19 +116,11 @@ export class LocalStorage extends StorageBase {
 
   /** Every file below a managed directory, or the managed file itself, project-relative. */
   private async filesAt(path: string, file = false): Promise<string[]> {
-    try {
-      const resolved = await this.resolve(path);
+    const resolved = await this.resolve(path);
 
-      if (file) return (await stat(resolved)).isFile() ? [path] : [];
+    if (file) return (await found(stat(resolved)))?.isFile() ? [path] : [];
 
-      return (await listFiles(resolved)).map((entry) =>
-        relative(this.rootDir, join(resolved, entry)),
-      );
-    } catch (error) {
-      if (isNotFound(error)) return [];
-
-      throw error;
-    }
+    return (await listFiles(resolved)).map((entry) => join(path, entry));
   }
 
   private async fileAt(path: string): Promise<MediaFile> {
@@ -144,7 +141,7 @@ export class LocalStorage extends StorageBase {
     try {
       await writeFile(fullPath, content, createOnly ? { flag: "wx" } : undefined);
     } catch (error) {
-      if (createOnly && getErrorCode(error) === "EEXIST") throw staleWrite(path);
+      if (createOnly && isErrnoCode(error, "EEXIST")) throw new StaleWriteError(path);
 
       throw error;
     }
@@ -197,9 +194,9 @@ export class LocalStorage extends StorageBase {
 
   /** The working tree names a file's state by its contents, so this reads them back. */
   private async assertVersion(path: string, expectedVersion: string): Promise<void> {
-    const current = await this.fetchFileContent(path).catch(() => null);
+    const current = await found(this.fetchFileContent(path));
 
-    if (current?.version !== expectedVersion) throw staleWrite(path);
+    if (current?.version !== expectedVersion) throw new StaleWriteError(path);
   }
 
   async listMedia(): Promise<MediaFile[]> {
@@ -216,7 +213,9 @@ export class LocalStorage extends StorageBase {
     await this.writeFileAt(repoPath, body, !overwrite);
   }
 
-  protected async moveMedia(from: string, to: string): Promise<void> {
+  protected async moveFile(from: string, to: string, expectedVersion?: string): Promise<void> {
+    if (expectedVersion !== undefined) await this.assertVersion(from, expectedVersion);
+
     const source = await this.resolve(from);
     const target = await this.resolve(to);
 
@@ -225,16 +224,12 @@ export class LocalStorage extends StorageBase {
     try {
       await link(source, target);
     } catch (error) {
-      if (getErrorCode(error) === "EEXIST") throw staleWrite(to);
+      if (isErrnoCode(error, "EEXIST")) throw new StaleWriteError(to);
 
       throw error;
     }
 
     await rm(source);
-  }
-
-  protected async removeMedia(repoPath: string): Promise<void> {
-    await this.removeFile(repoPath);
   }
 
   /** Streamed from disk, and only the range asked for, so no read costs the whole file. */

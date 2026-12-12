@@ -29,6 +29,13 @@ export function $isEmptyLine(node: LexicalNode | null | undefined): node is Para
   return $isParagraphNode(node) && node.isEmpty();
 }
 
+/** Whether an editor holds nothing but one empty line, which a component's content is left with. */
+export function $isBlank(): boolean {
+  const root = $getRoot();
+
+  return root.getChildrenSize() === 1 && $isEmptyLine(root.getFirstChild());
+}
+
 /** The top-level block the caret is in. */
 export function $caretBlock(): LexicalNode | null {
   const selection = $getSelection();

@@ -11,14 +11,40 @@
  */
 import type { AiServerConfig } from "@/integration/types";
 import { gatewayAddress, NETLIFY_GATEWAY_ENV, type AiGateway } from "@/shared/ai";
-import { BodyTooLargeError, readBody } from "@/shared/http";
+import { HttpError, readJson } from "@/server/errors";
 import { RateLimiter } from "@/shared/rate-limit";
 import { getSecret } from "astro:env/server";
 import { joinUrl } from "@/shared/url";
 import { errorMessage } from "@/shared/errors";
 import { z } from "zod";
 
-const requestBodySchema = z.record(z.string(), z.unknown());
+const passthrough = z.unknown().optional();
+
+/**
+ * The caller's own body, cut down to the fields the admin's model client sends
+ * to a chat completion. Anything else is dropped rather than forwarded, so a
+ * passthrough that multiplies what a request costs, `n` say, cannot get past the
+ * limits below by being one the relay was never told about.
+ */
+const requestBodySchema = z.object({
+  model: z.string(),
+  messages: passthrough,
+  tools: passthrough,
+  tool_choice: passthrough,
+  stream: passthrough,
+  stream_options: passthrough,
+  max_tokens: passthrough,
+  max_completion_tokens: passthrough,
+  temperature: passthrough,
+  top_p: passthrough,
+  frequency_penalty: passthrough,
+  presence_penalty: passthrough,
+  response_format: passthrough,
+  stop: passthrough,
+  seed: passthrough,
+  reasoning_effort: passthrough,
+  verbosity: passthrough,
+});
 
 /** The `Authorization` header for a gateway credential, or none when it has none. */
 const bearer = (token: string | undefined): Record<string, string> =>
@@ -36,19 +62,13 @@ const TURNS_PER_MINUTE = 4;
 /** Requests one editor may have in flight at once. Streaming, so each is held for a while. */
 const CONCURRENCY = 4;
 
-// One limiter per warm instance. The config is a build-time constant, so it
-// cannot change under a running instance and the limiter is simply built once.
-let limiter: RateLimiter | null = null;
-
-function rateLimiter({ maxSteps }: AiServerConfig): RateLimiter {
-  limiter ??= new RateLimiter({
+/** The ceilings on one editor's use of the relay, which the caller builds once per instance. */
+export const relayLimiter = ({ maxSteps }: AiServerConfig): RateLimiter =>
+  new RateLimiter({
     requests: maxSteps * TURNS_PER_MINUTE,
     windowMs: 60_000,
     concurrency: CONCURRENCY,
   });
-
-  return limiter;
-}
 
 /**
  * The request as it is forwarded: the caller's own body with an output ceiling
@@ -107,18 +127,16 @@ export interface RelayRequest {
   ai: AiServerConfig;
   /** Model ids this deployment allows, from the client config. */
   models: string[];
+  limiter: RateLimiter;
   /** The signed-in editor, which is what a per-editor limit binds to. */
   caller: string;
-  /** How a refusal is spelled, so the relay does not restate the server's envelope. */
-  fail: (message: string, status: number) => Response;
 }
 
 export async function relay(options: RelayRequest): Promise<Response> {
-  const { ai, caller, fail } = options;
-  const slot = rateLimiter(ai).acquire(caller);
+  const slot = options.limiter.acquire(options.caller);
 
   if (!slot.ok) {
-    return fail(
+    throw new HttpError(
       slot.reason === "concurrency"
         ? "Too many assistant requests at once. Wait for the current one to finish."
         : "Too many assistant requests. Wait a moment and try again.",
@@ -176,32 +194,16 @@ export async function relay(options: RelayRequest): Promise<Response> {
   return new Response(body, response);
 }
 
-async function forward({ request, ai, models, fail }: RelayRequest): Promise<Response> {
+async function forward({ request, ai, models }: RelayRequest): Promise<Response> {
   const { limits } = ai;
+  const result = requestBodySchema.safeParse(await readJson(request, limits.maxRequestBytes));
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(await readBody(request, limits.maxRequestBytes));
-  } catch (err) {
-    if (err instanceof BodyTooLargeError) return fail(err.message, 413);
-
-    return fail("Malformed request body.", 400);
-  }
-
-  const result = requestBodySchema.safeParse(parsed);
-
-  if (!result.success) {
-    return fail("A request object is required.", 400);
-  }
+  if (!result.success) throw new HttpError("A request object with a model is required.", 400);
 
   const body = result.data;
 
-  const model = body.model;
-
   // Without an explicit model, the gateway would pick one outside the list.
-  if (typeof model !== "string") return fail("A model is required.", 400);
-
-  if (!models.includes(model)) return fail(`Model not allowed: ${model}`, 400);
+  if (!models.includes(body.model)) throw new HttpError(`Model not allowed: ${body.model}`, 400);
 
   let gateway: Gateway;
   try {
@@ -209,7 +211,7 @@ async function forward({ request, ai, models, fail }: RelayRequest): Promise<Res
   } catch (err) {
     console.error("[astronaut-cms] Failed to resolve AI gateway:", err);
 
-    return fail(errorMessage(err, "Gateway not configured"), 500);
+    throw new HttpError(errorMessage(err, "Gateway not configured"), 500);
   }
 
   let upstream: Response;
@@ -224,13 +226,13 @@ async function forward({ request, ai, models, fail }: RelayRequest): Promise<Res
       signal: request.signal,
     });
   } catch (err) {
-    if (request.signal.aborted) return fail("The request was cancelled.", 499);
+    if (request.signal.aborted) throw new HttpError("The request was cancelled.", 499);
 
     // A connection-level failure (gateway down, DNS, TLS) never reaches the
     // browser as a useful status, so log the full error and return a clear one.
     console.error(`[astronaut-cms] Failed to reach AI gateway at ${gateway.url}:`, err);
 
-    return fail(`Could not reach the AI gateway at ${gateway.url}.`, 502);
+    throw new HttpError(`Could not reach the AI gateway at ${gateway.url}.`, 502);
   }
 
   if (!upstream.ok) {

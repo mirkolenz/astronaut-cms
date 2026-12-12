@@ -1,14 +1,18 @@
-import { existsSync, globSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "pathe";
+import { globFiles } from "@/integration/glob-files";
 import { parseContent, parseMultiEntryFile } from "@/shared/content-parser";
 import { getFileExtension } from "@/shared/paths";
 import { validateBody, type BodyValidation } from "@/shared/body-validation";
 import type { ComponentSchemaMap } from "@/shared/field-schema";
 import {
+  asEntryFormat,
   globEntry,
   globRoots,
+  isDataFormat,
   type CollectionManifest,
   type CollectionManifestEntry,
+  type GlobEntry,
 } from "@/shared/types";
 
 /**
@@ -26,31 +30,22 @@ export interface ContentEntry {
   body: BodyValidation | null;
 }
 
-/** Absolute paths of the files matching `patterns`, directories excluded. */
-export function globFiles(cwd: string, patterns: string | string[]): string[] {
-  if (patterns.length === 0) return [];
-
-  // withFileTypes answers "is this a directory" from the walk itself, so no match
-  // costs an extra stat. A cwd that does not exist globs to nothing.
-  return globSync(patterns, { cwd, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => join(entry.parentPath, entry.name));
-}
+type LoadedFile = Pick<GlobEntry, "path" | "format">;
 
 /**
- * Project-relative paths of the files a glob collection's loader loads in a
+ * The files a glob collection's loader loads in a
  * format the CMS reads, exactly the ones the storage listing reports. Only the
  * static prefix of each pattern is walked, and no dot directory, whose files
  * astro never loads.
  */
-function loadedFiles(rootDir: string, collection: CollectionManifestEntry): string[] {
+function loadedFiles(rootDir: string, collection: CollectionManifestEntry): LoadedFile[] {
   return globRoots(collection)
     .flatMap(({ path, file }) =>
       file
         ? [path].filter((literal) => existsSync(join(rootDir, literal)))
         : globFiles(join(rootDir, path), "**/*").map((found) => relative(rootDir, found)),
     )
-    .filter((path) => globEntry(collection, path) !== null);
+    .flatMap((path) => globEntry(collection, path) ?? []);
 }
 
 /** Every entry of every collection, each file read and each body walked once. */
@@ -65,16 +60,19 @@ export function contentEntries(
     // A file collection names a literal path, which may contain glob characters.
     const isFile = collection.loaderType === "file";
     const files = isFile
-      ? [collection.loaderFileName ?? []].flat().filter((file) => existsSync(join(rootDir, file)))
+      ? [collection.loaderFileName ?? []].flat().flatMap((path) => {
+          const format = asEntryFormat(getFileExtension(path));
+
+          return format && existsSync(join(rootDir, path)) ? [{ format, path }] : [];
+        })
       : loadedFiles(rootDir, collection);
 
-    for (const file of files) {
+    for (const { path: file, format } of files) {
       const raw = readFileSync(join(rootDir, file), "utf-8");
-      const format = getFileExtension(file);
 
       // A file collection holds many entries in one file and has no body, so each
       // is named by its id.
-      if (isFile) {
+      if (isFile && isDataFormat(format)) {
         for (const [id, data] of parseMultiEntryFile(raw, format).entries) {
           entries.push({ collection, file, scope: `entry "${id}"`, data, body: null });
         }

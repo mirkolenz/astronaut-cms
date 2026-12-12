@@ -20,7 +20,7 @@ function context(overrides: Partial<RequestContext> = {}): RequestContext {
   };
 
   return {
-    session: { provider: "local", token: "", login: "test" },
+    session: { token: "", login: "test" },
     storage: new Proxy({}, { get: () => unreachable }) as RequestContext["storage"],
     media: () => new Proxy({}, { get: () => unreachable }) as never,
     ...overrides,
@@ -80,9 +80,9 @@ describe("dispatch", () => {
   });
 
   // `READ_ONLY_OPERATIONS` lives in shared/ because the browser cannot import the
-  // registry, so nothing links the two but this. A read misfiled as a write makes
-  // the dev server swallow reloads and the assistant report changes it did not
-  // make; a name that is not an operation at all is simply dead.
+  // registry. The compiler checks its names, this checks the partition. A read
+  // misfiled as a write makes the dev server swallow reloads and the assistant
+  // report changes it did not make.
   it("classifies every operation as read or write", () => {
     const names = Object.keys(operations);
 
@@ -167,7 +167,7 @@ describe("media reference acknowledgements", () => {
         renameMedia: async () => void actions.push("rename"),
       } as unknown as ReturnType<RequestContext["media"]>;
       const ctx = context({
-        session: { provider: "local", token: "", login: `${name}-ack-test` },
+        session: { token: "", login: `${name}-ack-test` },
         storage,
         media: () => media,
       });

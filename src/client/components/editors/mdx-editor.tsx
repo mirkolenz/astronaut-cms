@@ -3,7 +3,6 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
-  useCallback,
   useImperativeHandle,
   type ClipboardEvent,
   type CSSProperties,
@@ -73,6 +72,7 @@ import {
   $caretBetweenBlocks,
   $caretBlock,
   $gapAt,
+  $isBlank,
   $isEmptyLine,
   $isSkippedLine,
   pruneEmptyLines,
@@ -90,6 +90,7 @@ import {
 import { syncHistory } from "@/client/stores/form-store";
 import { pageHistory, registerSkipUnchanged } from "@/client/lib/page-history";
 import { CmsImageDialog } from "@/client/components/editors/cms-image-dialog";
+import { useAssetResolver } from "@/client/queries/use-media";
 import { InsertButton, InsertMenu, insertEditor$ } from "@/client/components/editors/insert-menu";
 
 // The style edited blocks are written in. The others keep their source text.
@@ -100,6 +101,14 @@ const MARKDOWN_STYLE: MDXEditorProps["toMarkdownOptions"] = {
   rule: "-",
   listItemIndent: "one",
 };
+
+/**
+ * The preview of an image no media library lists. Loading its own source would
+ * reach whatever host the content names, before anyone reviewed it.
+ */
+const UNLISTED_IMAGE = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect x="1" y="1" width="94" height="94" fill="none" stroke="gray" stroke-dasharray="4"/></svg>',
+)}`;
 
 export interface MdxEditorHandle {
   /** The current markdown, with an edit still pending in a nested editor written back first. */
@@ -126,6 +135,7 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
   const prevMarkdownRef = useRef(markdown);
   // The markdown the editor content was last loaded from.
   const sourceRef = useRef(markdown);
+  const resolveAsset = useAssetResolver();
 
   useLayoutEffect(() => {
     onDirtyRef.current = onDirty;
@@ -159,18 +169,15 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
   );
 
   // Normalizing the initial markdown is not an edit.
-  const handleChange = useCallback(
-    (value: string, initialMarkdownNormalize: boolean) => {
-      if (initialMarkdownNormalize) return;
+  const handleChange = (value: string, initialMarkdownNormalize: boolean) => {
+    if (initialMarkdownNormalize) return;
 
-      prevMarkdownRef.current = value;
-      onChange(value);
-    },
-    [onChange],
-  );
+    prevMarkdownRef.current = value;
+    onChange(value);
+  };
 
   // A click in the text outside every component leaves nothing selected.
-  const handleClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
+  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target;
 
     if (
@@ -181,10 +188,10 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
     ) {
       select(null);
     }
-  }, []);
+  };
 
   // A click between two blocks without text, such as components, puts the caret in the gap between them.
-  const handleMouseDown = useCallback((event: MouseEvent<HTMLDivElement>) => {
+  const handleMouseDown = (event: MouseEvent<HTMLDivElement>) => {
     const root = event.target;
 
     if (!(root instanceof HTMLElement) || !root.hasAttribute("data-lexical-editor")) return;
@@ -197,30 +204,27 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
     event.preventDefault();
     root.focus({ preventScroll: true });
     editor.update(() => $getRoot().select(index, index), { discrete: true });
-  }, []);
+  };
 
   const isMdx = format === "mdx";
 
   // Text written as a component, such as a copied one, is pasted as that component.
-  const handlePaste = useCallback(
-    (event: ClipboardEvent<HTMLDivElement>) => {
-      const realm = realmRef.current;
-      const text = event.clipboardData.getData("text/plain");
-      const target = event.target;
-      // Code blocks and dialogs take the text as it is.
-      const editable = target instanceof Element ? textEditorAt(target) : null;
-      const editor = editable?.hasAttribute("data-lexical-editor")
-        ? getNearestEditorFromDOMNode(editable)
-        : null;
+  const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    const realm = realmRef.current;
+    const text = event.clipboardData.getData("text/plain");
+    const target = event.target;
+    // Code blocks and dialogs take the text as it is.
+    const editable = target instanceof Element ? textEditorAt(target) : null;
+    const editor = editable?.hasAttribute("data-lexical-editor")
+      ? getNearestEditorFromDOMNode(editable)
+      : null;
 
-      if (!isMdx || !realm || !editor || !isComponentMdx(text)) return;
+    if (!isMdx || !realm || !editor || !isComponentMdx(realm, text)) return;
 
-      event.preventDefault();
-      event.stopPropagation();
-      pasteText(realm, editor, text);
-    },
-    [isMdx],
-  );
+    event.preventDefault();
+    event.stopPropagation();
+    pasteText(realm, editor, text);
+  };
 
   const plugins = useMemo(() => {
     const list = [
@@ -231,7 +235,10 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
       markdownShortcutPlugin(),
       linkPlugin(),
       linkDialogPlugin(),
-      imagePlugin({ ImageDialog: CmsImageDialog }),
+      imagePlugin({
+        ImageDialog: CmsImageDialog,
+        imagePreviewHandler: async (src) => (await resolveAsset(src)) ?? UNLISTED_IMAGE,
+      }),
       tablePlugin(),
       codeBlockPlugin({
         defaultCodeBlockLanguage: "",
@@ -328,10 +335,9 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
                 (event) => {
                   if (
                     editor === realm.getValue(rootEditor$) ||
-                    editor.getRootElement()?.innerText !== "\n"
-                  ) {
+                    !editor.getEditorState().read($isBlank)
+                  )
                     return false;
-                  }
 
                   event.preventDefault();
 
@@ -425,7 +431,7 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
     }
 
     return list;
-  }, [isMdx]);
+  }, [isMdx, resolveAsset]);
 
   return (
     <div

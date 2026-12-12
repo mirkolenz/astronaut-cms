@@ -1,7 +1,8 @@
 import { useRef } from "react";
-import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery } from "@tanstack/react-query";
 import { call } from "@/client/lib/api";
 import { cmsKeys } from "@/client/lib/query-keys";
+import { queryClient } from "@/client/lib/query-client";
 import config from "@/client/lib/config";
 import { buildPreviewUrl } from "@/client/lib/preview-url";
 import type { Deployment, DeploymentTarget, EntryContent, SaveEntryRequest } from "@/shared/types";
@@ -43,7 +44,6 @@ export function useEntry(collection: string, id: string, options?: { enabled?: b
 }
 
 export function useSaveEntry(collection: string, id: string) {
-  const queryClient = useQueryClient();
   const inFlight = useRef(false);
 
   const mutation = useMutation({
@@ -108,19 +108,9 @@ export function useDuplicateEntry(collection: string) {
   });
 }
 
-/**
- * The container's layout and version. Not `Infinity` any more: the version moves
- * with every write to the file, and it is what the next reorder is based on.
- */
+/** The container's layout and version, which moves with every write to the file and is what the next reorder is based on. */
 export function useFileLayout(collection: string) {
   return useQuery({ ...fileLayoutQuery(collection), enabled: !!collection });
-}
-
-export function useReorderFileEntries(collection: string) {
-  return useMutation({
-    mutationFn: ({ ids, expectedVersion }: { ids: string[]; expectedVersion?: string }) =>
-      call("reorderEntries", { collection, ids, expectedVersion }),
-  });
 }
 
 // Both of these are invalidated exactly by every write, so the only thing a
@@ -181,20 +171,4 @@ export const changesQuery = queryOptions({
 
 export function useChanges() {
   return useQuery(changesQuery);
-}
-
-export function usePublish() {
-  return useMutation({ mutationFn: (digest: string) => call("publish", { digest }) });
-}
-
-export function useBuildBranch() {
-  return useMutation({ mutationFn: () => call("buildBranch", {}) });
-}
-
-export function useUpdate() {
-  return useMutation({ mutationFn: () => call("update", {}) });
-}
-
-export function useDiscard() {
-  return useMutation({ mutationFn: () => call("discard", {}) });
 }

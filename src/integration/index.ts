@@ -1,12 +1,11 @@
 import type { AstroIntegration } from "astro";
-import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "pathe";
 import type { CmsConfig } from "@/integration/types";
 import { ADMIN_PATTERN, API_CALLBACK, API_PATTERN, LICENSES_PATH } from "@/shared/auth";
-import { gatewayAddress } from "@/shared/ai";
-import { trimSlashes } from "@/shared/url";
-import { mediaOriginError, megabytes } from "@/shared/media";
+import { conformPath, trimSlashes } from "@/shared/url";
+import { megabytes } from "@/shared/media";
+import { validateConfig } from "@/integration/validate-config";
 import { cmsVitePlugin } from "@/integration/vite-plugin";
 import { cmsDevPlugin } from "@/integration/dev-middleware";
 import { licensesPlugin } from "@/integration/licenses";
@@ -74,79 +73,6 @@ function mediaRemotePattern(publicUrl: string) {
 }
 
 /**
- * Refuses a library on the origin of `site`, where the admin usually runs, see
- * {@link mediaOriginError}. The server checks the origin the admin really runs on.
- */
-function validateMediaOrigin(publicUrl: string, site: string | undefined): void {
-  const error = site && mediaOriginError(publicUrl, new URL(site).origin);
-
-  if (error) throw new Error(error);
-}
-
-// The oldest Node the server code runs on, as `engines` declares it. It uses
-// `Uint8Array#toHex` and `#toBase64`, which older versions lack, and npm only
-// warns about `engines`, so the mismatch would otherwise surface as a TypeError
-// on the first entry the admin loads.
-const MIN_NODE_MAJOR = 26;
-
-function validateNode(): void {
-  const major = Number.parseInt(process.versions.node, 10);
-
-  if (major >= MIN_NODE_MAJOR) return;
-
-  throw new Error(
-    `astronaut-cms: Node.js ${MIN_NODE_MAJOR} or newer is required, found ${process.versions.node}.`,
-  );
-}
-
-/** What an enabled assistant has to declare before any of it is resolved. */
-function validateAi(config: CmsConfig): void {
-  if (!config.ai?.enabled) return;
-
-  if (!config.ai.models?.length) {
-    throw new Error("AI assistant: 'models' must list at least one gateway model id.");
-  }
-
-  if (!config.ai.gateway) {
-    throw new Error("AI assistant: 'gateway' is required (e.g. { type: \"netlify\" }).");
-  }
-
-  // The editor's key goes straight to the gateway, so its address has to be
-  // known at build time and the gateway has to answer a browser.
-  if (isByok(config) && !gatewayAddress(config.ai.gateway)?.byok) {
-    throw new Error(
-      `AI assistant: credentials: "byok" needs a gateway a browser can call with the editor's key ("cloudflare" or "custom"), not "${config.ai.gateway.type}".`,
-    );
-  }
-}
-
-/** Everything an object-store library has to declare before it can be reached. */
-function validateS3(config: CmsConfig, site: string | undefined): void {
-  const s3 = config.media?.s3;
-
-  if (!s3) return;
-
-  if (!s3.bucket) throw new Error("media.s3: 'bucket' is required.");
-
-  if (!s3.publicUrl) {
-    throw new Error(
-      "media.s3: 'publicUrl' is required, the base the library's keys are served under (e.g. 'https://cdn.example.com').",
-    );
-  }
-
-  validateMediaOrigin(s3.publicUrl, site);
-
-  if (s3.provider === "r2") {
-    if (!s3.accountId)
-      throw new Error("media.s3: 'accountId' is required for R2, for the S3 API endpoint.");
-  } else if (!s3.endpoint) {
-    throw new Error(
-      "media.s3: 'endpoint' is required (e.g. 'https://s3.eu-central-1.amazonaws.com').",
-    );
-  }
-}
-
-/**
  * Narrows `resolveImage` to the libraries the site configures, so the call
  * sites of a site without an object store never handle a URL they cannot receive,
  * and names the collections `cms.config` may point to.
@@ -191,8 +117,6 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         createCodegenDir,
         logger,
       }) => {
-        validateNode();
-
         const rootDir = fileURLToPath(astroConfig.root);
 
         // `astro dev` edits the working tree rather than the configured backends, so
@@ -203,14 +127,9 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         const devStorage =
           dev && (config.localStorageInDev ?? true) && configuredStorage !== "local";
 
-        // Dev keeps the object store in its dev directory and never reaches the
-        // bucket. That directory is reached through the dev file API, which only
-        // exists where content is edited locally too.
-        if (dev && s3 && configuredStorage !== "local" && config.localStorageInDev === false) {
-          throw new Error(
-            'astronaut-cms: media.s3 keeps its files in media.s3.devDirectory during "astro dev", which needs local storage. Remove localStorageInDev: false.',
-          );
-        }
+        validateConfig(config, { rootDir, site: astroConfig.site, dev, devStorage });
+
+        const admin = config.admin ?? configuredStorage !== "local";
 
         const effectiveConfig: CmsConfig = {
           ...config,
@@ -227,37 +146,6 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           logger.info(
             `Object-store library served from "${s3DevDirectory(s3)}" for "astro dev" (the bucket is used in build). Sync it with "astronaut-cms media pull" and "push".`,
           );
-        }
-
-        // Before anything reads the store: resolving it assumes a complete one,
-        // and a field that is missing rather than wrong would otherwise surface
-        // as a TypeError from deep inside the resolver.
-        validateS3(effectiveConfig, astroConfig.site);
-        validateAi(config);
-
-        // Local storage has no sign-in and runs in Node only, so it is never deployed.
-        const deployable = configuredStorage !== "local";
-        const admin = config.admin ?? deployable;
-
-        if (admin && !deployable) {
-          throw new Error(
-            "astronaut-cms: 'admin' needs a Git backend, local storage only serves the admin in \"astro dev\". Configure 'storage' or remove 'admin'.",
-          );
-        }
-
-        // Validate the effective storage so the dev override skips OAuth-credential checks.
-        const storage = effectiveConfig.storage;
-
-        if (storage?.type === "github") {
-          if (!storage.repo)
-            throw new Error("GitHub storage: 'repo' is required (e.g., 'owner/repo').");
-          if (!storage.clientId)
-            throw new Error("GitHub storage: 'clientId' is the GitHub App's client id.");
-        } else if (storage?.type === "gitlab") {
-          if (!storage.project)
-            throw new Error("GitLab storage: 'project' is required (e.g., 'group/project').");
-          if (!storage.clientId)
-            throw new Error("GitLab storage: 'clientId' is required for OAuth.");
         }
 
         // Nothing reaches the store in dev, so the route never holds its credential there.
@@ -283,11 +171,6 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         let userConfigPath: string | null = null;
         if (config.config) {
           userConfigPath = join(rootDir, config.config);
-          if (!existsSync(userConfigPath)) {
-            throw new Error(
-              `CMS config file not found at "${userConfigPath}" (specified as "${config.config}")`,
-            );
-          }
           logger.info(`Using CMS config at ${userConfigPath}`);
         } else {
           userConfigPath = findConfig(rootDir, "src/cms.config");
@@ -516,11 +399,9 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         // answer, since a provider matches the redirect URI exactly. Only the
         // path, since the origin is whichever host serves the admin.
         if (serverConfig.storage.type !== "local") {
-          const callback = join(root, API_CALLBACK);
+          const callback = conformPath(join(root, API_CALLBACK), astroConfig.trailingSlash);
 
-          logger.info(
-            `OAuth callback path: ${astroConfig.trailingSlash === "always" ? `${callback}/` : callback} on the host that serves the admin`,
-          );
+          logger.info(`OAuth callback path: ${callback} on the host that serves the admin`);
         }
 
         if (config.ai?.enabled) {

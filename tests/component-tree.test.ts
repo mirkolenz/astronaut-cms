@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MdxJsxElement } from "@/shared/jsx-editor";
+import { attributeValue } from "@/shared/mdx-attributes";
 import type { ClientComponentDef } from "@/internal/user-config";
 import {
   childKey,
@@ -106,6 +107,20 @@ describe("props", () => {
     expect(edited.attributes[1]).toBe(element.attributes[1]);
     expect(edited.attributes[2]).toBe(element.attributes[2]);
     expect(readProps(withProp(edited, "title", undefined))).toEqual({});
+  });
+
+  it("reads literal values, leaving what needs a runtime unknown", () => {
+    const expression = (value: string) =>
+      attributeValue({
+        type: "mdxJsxAttribute",
+        name: "x",
+        value: { type: "mdxJsxAttributeValueExpression", value },
+      });
+    const own = expression('{ "__proto__": 1 }');
+
+    expect(expression("-3")).toEqual({ known: true, value: -3 });
+    expect(expression('-"3"')).toEqual({ known: false });
+    expect(own.known && Object.keys(own.value as object)).toEqual(["__proto__"]);
   });
 
   it("reports required props without a value, unless a spread may supply them", () => {

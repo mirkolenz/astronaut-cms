@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "pathe";
-import { globFiles } from "@/integration/content-files";
+import { globFiles } from "@/integration/glob-files";
 
 export interface EmittedAsset {
   fileName: string;

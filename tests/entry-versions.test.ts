@@ -3,7 +3,6 @@ import { ContentValidationError } from "@/shared/diagnostics";
 import {
   StaleWriteError,
   satisfies,
-  staleWrite,
   type Precondition,
   type VersionedContent,
 } from "@/server/storage/types";
@@ -43,7 +42,7 @@ class MemoryStorage extends StubStorage {
     precondition?: Precondition,
   ): Promise<string> {
     if (precondition && !satisfies(this.files.get(path)?.version, precondition)) {
-      return Promise.reject(staleWrite(path));
+      return Promise.reject(new StaleWriteError(path));
     }
 
     return Promise.resolve(this.seed(path, content));
@@ -55,10 +54,27 @@ class MemoryStorage extends StubStorage {
     expectedVersion?: string,
   ): Promise<void> {
     if (expectedVersion !== undefined && this.files.get(path)?.version !== expectedVersion) {
-      return Promise.reject(staleWrite(path));
+      return Promise.reject(new StaleWriteError(path));
     }
 
     this.files.delete(path);
+
+    return Promise.resolve();
+  }
+
+  protected override moveFile(from: string, to: string, expectedVersion?: string): Promise<void> {
+    const file = this.files.get(from);
+
+    if (
+      !file ||
+      this.files.has(to) ||
+      (expectedVersion !== undefined && file.version !== expectedVersion)
+    ) {
+      return Promise.reject(new StaleWriteError(from));
+    }
+
+    this.files.delete(from);
+    this.files.set(to, file);
 
     return Promise.resolve();
   }
@@ -105,7 +121,7 @@ class ContainerStorage extends StubStorage {
     precondition?: Precondition,
   ): Promise<string> {
     if (precondition && !satisfies(this.file.version, precondition)) {
-      return Promise.reject(staleWrite(path));
+      return Promise.reject(new StaleWriteError(path));
     }
 
     this.file = { content, version: `v${++this.writes}` };
@@ -228,6 +244,24 @@ describe("entry versions", () => {
     await expect(store.saveEntry("posts", "hello", entry("v1"))).rejects.toBeInstanceOf(
       StaleWriteError,
     );
+  });
+
+  it("reports a missing entry as not found", async () => {
+    await expect(storage().getEntry("posts", "missing")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("renames a glob entry by moving its file against the version read", async () => {
+    const store = storage();
+
+    await expect(store.renameEntry("posts", "hello", "goodbye", "v0")).rejects.toBeInstanceOf(
+      StaleWriteError,
+    );
+    expect(store.has(PATH)).toBe(true);
+
+    await store.renameEntry("posts", "hello", "goodbye", "v1");
+
+    expect(store.has(PATH)).toBe(false);
+    expect(store.has("src/content/blog/goodbye.md")).toBe(true);
   });
 
   it("answers a save with the version to carry into the next one", async () => {

@@ -76,7 +76,7 @@ const write = (data: Record<string, unknown>) => ({
   path: "src/content/blog/x.md",
   data,
   body: "",
-  format: "md",
+  format: "md" as const,
 });
 
 describe("assertEntryWritable", () => {
@@ -131,7 +131,7 @@ describe("assertEntryWritable", () => {
 describe("storage knows the content model", () => {
   it("validates a write rather than rejecting the collection", async () => {
     const { createStorage } = await import("@/server/storage");
-    const storage = createStorage({ provider: "local", token: "", login: "test" });
+    const storage = createStorage({ token: "", login: "test" });
 
     await expect(
       storage.saveEntry("posts", "hello", { data: {}, body: "", format: "md" }),

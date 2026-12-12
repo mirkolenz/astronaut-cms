@@ -94,7 +94,9 @@ export function defAt(
   for (const key of path) {
     element = element && jsxChildren(element).find((c) => childKey(c) === key);
     current =
-      element?.name && typeof current?.children === "object"
+      element?.name &&
+      typeof current?.children === "object" &&
+      Object.hasOwn(current.children, element.name)
         ? current.children[element.name]
         : undefined;
   }
@@ -316,7 +318,7 @@ export function misplacedComponents(
       if (!isJsxElement(node) || node.name === null)
         return "children" in node ? check(node.children, defs) : [];
 
-      const def = defs[node.name];
+      const def = Object.hasOwn(defs, node.name) ? defs[node.name] : undefined;
 
       return def ? check(node.children, childComponents(def, topLevel)) : [node.name];
     });

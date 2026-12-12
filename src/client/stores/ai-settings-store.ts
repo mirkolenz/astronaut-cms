@@ -23,7 +23,6 @@ export const useAiSettingsStore = create<AiSettingsState>()(
     {
       name: "astronaut-cms:ai-settings",
       storage: createJSONStorage(() => sessionStorage),
-      partialize: (state) => ({ model: state.model, effort: state.effort }),
     },
   ),
 );

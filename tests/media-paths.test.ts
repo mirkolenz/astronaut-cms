@@ -177,7 +177,7 @@ describe("reading a library", () => {
 
   it("sends a read to the public URL", async () => {
     await expect(libraryOf(store).readMedia("photos/a b.png")).resolves.toEqual({
-      redirect: "https://cdn.example.com/photos/a%20b.png",
+      download: "https://cdn.example.com/photos/a%20b.png",
     });
   });
 

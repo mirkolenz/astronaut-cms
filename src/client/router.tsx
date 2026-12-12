@@ -1,5 +1,6 @@
 import { createRouter } from "@tanstack/react-router";
 import { routeTree } from "@/client/routeTree.gen";
+import { RouteError, RouteNotFound } from "@/client/components/route-fallbacks";
 import { adminRoot } from "@/client/lib/routes";
 
 const { root, trailingSlash } = adminRoot();
@@ -15,6 +16,8 @@ export const router = createRouter({
   // Freshness is React Query's to judge, so every preload asks the loader again.
   defaultPreloadStaleTime: 0,
   scrollRestoration: true,
+  defaultErrorComponent: RouteError,
+  defaultNotFoundComponent: RouteNotFound,
 });
 
 declare module "@tanstack/react-router" {

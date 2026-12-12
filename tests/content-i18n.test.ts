@@ -74,7 +74,10 @@ describe("resolveContentI18n", () => {
 
   it("rejects overridden locales without the site's default", () => {
     expect(() =>
-      resolveContentI18n({ i18n: { locales: ["en", "fr"] } }, { defaultLocale: "de", locales: ["de"] }),
+      resolveContentI18n(
+        { i18n: { locales: ["en", "fr"] } },
+        { defaultLocale: "de", locales: ["de"] },
+      ),
     ).toThrow('Content default locale "de" is not in the configured locales');
   });
 

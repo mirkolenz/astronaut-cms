@@ -52,7 +52,7 @@ import {
 } from "@/client/lib/field-values";
 import { $moveToEmptyLine, $selectInsertPoint } from "@/client/lib/empty-lines";
 import { claimHistory } from "@/client/lib/page-history";
-import { toast } from "@/client/components/toast";
+import { toastError } from "@/client/components/toast";
 
 // MDXEditor exports the extensions it reads and writes markdown with, but its
 // declarations leave them out as internal. The names are MDXEditor's own.
@@ -179,10 +179,7 @@ function pastedContent<T>(
     // A body imports nothing, since the site maps every component by name.
     nodes = parseMdx(realm, text).children.filter((node) => node.type !== "mdxjsEsm");
   } catch {
-    toast(
-      i18n.t(($) => $.editors.pasteInvalid),
-      "error",
-    );
+    toastError(i18n.t(($) => $.editors.pasteInvalid));
 
     return undefined;
   }
@@ -194,28 +191,26 @@ function pastedContent<T>(
       ...new Set(misplaced.map((name) => findComponent(name, components)?.label ?? name)),
     ];
 
-    toast(
-      i18n.t(($) => $.editors.pasteMisplaced, { names: names.join(", ") }),
-      "error",
-    );
+    toastError(i18n.t(($) => $.editors.pasteMisplaced, { names: names.join(", ") }));
 
     return undefined;
   }
 
   const content = fit(nodes);
 
-  if (!content)
-    toast(
-      i18n.t(($) => $.editors.pasteUnfit),
-      "error",
-    );
+  if (!content) toastError(i18n.t(($) => $.editors.pasteUnfit));
 
   return content;
 }
 
 // An inline component copied on its own reads back as a block, so it goes back into a line of text.
 function inlined(node: RootContent): RootContent {
-  if (node.type !== "mdxJsxFlowElement" || !node.name || !inlineComponents[node.name]) return node;
+  if (
+    node.type !== "mdxJsxFlowElement" ||
+    !node.name ||
+    !Object.hasOwn(inlineComponents, node.name)
+  )
+    return node;
 
   const children = node.children.flatMap((child) =>
     child.type === "paragraph" ? child.children : [],
@@ -262,10 +257,7 @@ export function pastedItems(
   try {
     value = JSON.parse(text);
   } catch {
-    toast(
-      i18n.t(($) => $.editors.pasteInvalid),
-      "error",
-    );
+    toastError(i18n.t(($) => $.editors.pasteInvalid));
 
     return undefined;
   }
@@ -290,10 +282,7 @@ export function pastedItems(
   }
 
   if (pasted.length === 0 || !pasted.every(([, entry]) => fits(entry))) {
-    toast(
-      i18n.t(($) => $.editors.pasteUnfit),
-      "error",
-    );
+    toastError(i18n.t(($) => $.editors.pasteUnfit));
 
     return undefined;
   }
@@ -301,11 +290,17 @@ export function pastedItems(
   return pasted;
 }
 
-/** Whether pasted text is written as a component, which then is inserted as one. */
-export function isComponentMdx(text: string): boolean {
-  const name = /^\s*<([A-Za-z][\w.]*)/.exec(text)?.[1];
+/** Whether pasted text starts with a component, which then is inserted as one. */
+export function isComponentMdx(realm: Realm, text: string): boolean {
+  try {
+    const first = parseMdx(realm, text).children[0];
 
-  return name !== undefined && findComponent(name, components) !== undefined;
+    return (
+      !!first && isJsxElement(first) && !!first.name && !!findComponent(first.name, components)
+    );
+  } catch {
+    return false;
+  }
 }
 
 // The browser may deny access to the clipboard, which the user learns of.
@@ -313,10 +308,7 @@ async function withClipboard<T>(use: (clipboard: Clipboard) => Promise<T>): Prom
   try {
     return await use(navigator.clipboard);
   } catch {
-    toast(
-      i18n.t(($) => $.editors.clipboardDenied),
-      "error",
-    );
+    toastError(i18n.t(($) => $.editors.clipboardDenied));
 
     return undefined;
   }

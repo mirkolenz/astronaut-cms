@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { queryOptions, useMutation, useQuery } from "@tanstack/react-query";
 import config from "@/client/lib/config";
 import { mediaPath, type MediaLibraryId, type MediaLocation } from "@/shared/media";
-import type { AssetReference } from "@/shared/references";
 import { call } from "@/client/lib/api";
 import { cmsKeys } from "@/client/lib/query-keys";
+import { queryClient } from "@/client/lib/query-client";
 import { mediaUrl, uploadMedia } from "@/client/lib/media";
 import { useEntryContext } from "@/client/lib/entry-context";
+import type { MediaFile } from "@/shared/types";
 
 /**
  * The reference scan. Derived from entries, not from the library, so it
@@ -34,28 +35,6 @@ export function useMedia(library: MediaLibraryId) {
 // an operation, so `uploadMedia` invalidates for itself.
 
 /**
- * A media removal or move carries the references the editor reviewed. The
- * server checks that those references are still current before writing.
- */
-export function useDeleteMedia() {
-  return useMutation({
-    mutationFn: (input: MediaLocation & { acknowledgedReferences: AssetReference[] }) =>
-      call("deleteMedia", input),
-  });
-}
-
-export function useRenameMedia() {
-  return useMutation({
-    mutationFn: (input: {
-      library: MediaLibraryId;
-      from: string;
-      to: string;
-      acknowledgedReferences: AssetReference[];
-    }) => call("renameMedia", input),
-  });
-}
-
-/**
  * What a restore could bring back. Empty for a repository library, whose
  * deletions git keeps, so the media view can ask without knowing which backend
  * it is talking to.
@@ -68,16 +47,6 @@ export const trashQuery = (library: MediaLibraryId) =>
 
 export function useTrash(library: MediaLibraryId) {
   return useQuery(trashQuery(library));
-}
-
-type TrashInput = { library: MediaLibraryId; id: string };
-
-export function useRestoreMedia() {
-  return useMutation({ mutationFn: (input: TrashInput) => call("restoreMedia", input) });
-}
-
-export function usePurgeTrash() {
-  return useMutation({ mutationFn: (input: TrashInput) => call("purgeTrash", input) });
 }
 
 /** Uploads a file. `overwrite` is what allows it to replace one already at its path. */
@@ -118,12 +87,51 @@ function useSettled<T>(value: T): T {
 export function useAssetUrl(ref: string | undefined): string | undefined {
   const entryFile = useEntryContext();
   const settled = useSettled(ref);
+  const location = settled ? mediaPath(settled, config.media, entryFile) : null;
+  const { data: files } = useQuery({
+    ...mediaQuery(location?.library ?? "repo"),
+    enabled: location != null,
+  });
 
-  if (!settled) return undefined;
+  if (!location || !files) return undefined;
 
-  const location = mediaPath(settled, config.media, entryFile);
+  return listedUrl(files, location);
+}
 
-  return location == null ? undefined : mediaUrl(location);
+/**
+ * {@link useAssetUrl} for a caller that asks outside rendering, such as the
+ * MDX editor's image preview. Undefined for anything but a file a library lists.
+ */
+export function useAssetResolver(): (ref: string) => Promise<string | undefined> {
+  const entryFile = useEntryContext();
+
+  return useCallback(
+    async (ref) => {
+      const location = mediaPath(ref, config.media, entryFile);
+
+      if (!location) return undefined;
+
+      return listedUrl(await queryClient.fetchQuery(mediaQuery(location.library)), location);
+    },
+    [entryFile],
+  );
+}
+
+/** Each listing by path, built once per fetched listing however many references look it up. */
+const byPath = new WeakMap<MediaFile[], Map<string, MediaFile>>();
+
+/** The URL of a library file as its listing names it, undefined for a file it does not have. */
+function listedUrl(files: MediaFile[], { library, path }: MediaLocation): string | undefined {
+  let index = byPath.get(files);
+
+  if (!index) {
+    index = new Map(files.map((file) => [file.path, file]));
+    byPath.set(files, index);
+  }
+
+  const file = index.get(path);
+
+  return file && mediaUrl(library, file);
 }
 
 /**

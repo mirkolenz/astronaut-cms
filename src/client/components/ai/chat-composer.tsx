@@ -15,13 +15,6 @@ import {
   InputGroupTextarea,
 } from "@/client/components/ui/input-group";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/client/components/ui/select";
-import {
   Attachment,
   AttachmentActions,
   AttachmentContent,
@@ -29,6 +22,7 @@ import {
   AttachmentMedia,
   AttachmentTitle,
 } from "@/client/components/ui/attachment";
+import { OptionSelect } from "@/client/components/option-select";
 import { Spinner } from "@/client/components/ui/spinner";
 import { IconButton, LabelTooltip } from "@/client/components/icon-button";
 import { useAiSettingsStore } from "@/client/stores/ai-settings-store";
@@ -45,6 +39,8 @@ import { toast } from "@/client/components/toast";
 import type { CmsChat } from "@/client/hooks/use-cms-chat";
 import type { TFunction } from "i18next";
 import { errorMessage } from "@/shared/errors";
+
+const SELECT_CLASS = "w-auto min-w-0 gap-1 border-none text-xs shadow-none";
 
 function effortLabel(t: TFunction, effort: ReasoningEffort): string {
   switch (effort) {
@@ -286,48 +282,26 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
             </ComposerButton>
           )}
 
-          <Select
+          <OptionSelect
+            size="sm"
+            className={SELECT_CLASS}
+            aria-label={t(($) => $.ai.reasoning)}
+            icon={<Brain className="size-3.5 shrink-0 text-muted-foreground" />}
             value={effort}
-            onValueChange={(value) => {
-              const level = REASONING_EFFORTS.find((option) => option === value);
-
-              if (level) setEffort(level);
-            }}
-          >
-            <SelectTrigger
-              size="sm"
-              className="w-auto min-w-0 gap-1 border-none text-xs shadow-none"
-              aria-label={t(($) => $.ai.reasoning)}
-            >
-              <Brain className="size-3.5 shrink-0 text-muted-foreground" />
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {REASONING_EFFORTS.map((level) => (
-                <SelectItem key={level} value={level}>
-                  {effortLabel(t, level)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            options={REASONING_EFFORTS}
+            render={(level) => effortLabel(t, level)}
+            onChange={setEffort}
+          />
 
           {aiConfig && aiConfig.models.length > 1 && (
-            <Select value={model} onValueChange={setModel}>
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-0 gap-1 border-none text-xs shadow-none"
-                aria-label={t(($) => $.ai.model)}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {aiConfig.models.map((id) => (
-                  <SelectItem key={id} value={id}>
-                    {id}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <OptionSelect
+              size="sm"
+              className={SELECT_CLASS}
+              aria-label={t(($) => $.ai.model)}
+              value={model}
+              options={aiConfig.models}
+              onChange={setModel}
+            />
           )}
 
           {busy ? (

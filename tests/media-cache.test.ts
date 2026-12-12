@@ -23,7 +23,7 @@ async function versionOf(): Promise<string> {
 }
 
 const get = (query: string, headers: HeadersInit = {}) =>
-  handle(new Request(`https://cms.test/cms${API_MEDIA}/repo/${NAME}${query}`, { headers }));
+  handle(new Request(`http://localhost/cms${API_MEDIA}/repo/${NAME}${query}`, { headers }));
 
 beforeAll(async () => {
   await mkdir(join(process.cwd(), "src/assets"), { recursive: true });
@@ -62,7 +62,7 @@ describe("media caching", () => {
 // A media element asks for ranges, and Safari plays nothing that refuses them.
 describe("media ranges", () => {
   it("rejects a malformed encoded path as a client error", async () => {
-    const response = await handle(new Request(`https://cms.test/cms${API_MEDIA}/repo/%`));
+    const response = await handle(new Request(`http://localhost/cms${API_MEDIA}/repo/%`));
 
     expect(response.status).toBe(400);
   });
@@ -85,17 +85,15 @@ describe("media ranges", () => {
   });
 });
 
-// A backend that would rather hand the browser a URL of its own. Its bytes are
-// unreachable from here, so the redirect is what the CMS has to decide about:
-// an address naming a version cannot be answered with one, since where it points
-// is the provider's to expire.
-describe("media a backend would redirect for", () => {
+// A backend whose bytes live at a URL of their own. The route fetches them
+// rather than redirecting, so the admin's CSP names no git host.
+describe("media a backend names a download URL for", () => {
   const DESTINATION = "https://download.test/signed/x.svg";
   const PROXIED = "<svg />";
 
-  function redirecting(version?: string) {
+  function downloading(version?: string) {
     vi.spyOn(LocalStorage.prototype, "readMedia").mockResolvedValue({
-      redirect: DESTINATION,
+      download: DESTINATION,
       ...(version && { version }),
     });
 
@@ -117,17 +115,8 @@ describe("media a backend would redirect for", () => {
     vi.unstubAllGlobals();
   });
 
-  it("redirects when the caller named no version", async () => {
-    const fetched = redirecting("abc");
-    const response = await get("");
-
-    expect(response.status).toBe(302);
-    expect(response.headers.get("location")).toBe(DESTINATION);
-    expect(fetched).toEqual([]);
-  });
-
   it("serves the bytes itself when the caller named the version that came back", async () => {
-    const fetched = redirecting("abc");
+    const fetched = downloading("abc");
     const response = await get("?v=abc");
 
     expect(response.status).toBe(200);
@@ -143,7 +132,7 @@ describe("media a backend would redirect for", () => {
   // GitHub's download URL and GitLab's raw endpoint are relayed alike, and a
   // source that ignores the range is cut while streaming.
   it("cuts a range the source answered whole", async () => {
-    redirecting("abc");
+    downloading("abc");
     const response = await get("?v=abc", { range: "bytes=1-3" });
 
     expect(response.status).toBe(206);
@@ -151,11 +140,12 @@ describe("media a backend would redirect for", () => {
     expect(await response.text()).toBe(PROXIED.slice(1, 4));
   });
 
-  it("redirects a backend that cannot name its bytes, whatever the caller appended", async () => {
-    const fetched = redirecting();
+  it("caches briefly a backend that cannot name its bytes, whatever the caller appended", async () => {
+    const fetched = downloading();
     const response = await get("?v=abc");
 
-    expect(response.status).toBe(302);
-    expect(fetched).toEqual([]);
+    expect(response.status).toBe(200);
+    expect(fetched).toEqual([DESTINATION]);
+    expect(response.headers.get("cache-control")).toBe("private, max-age=300");
   });
 });

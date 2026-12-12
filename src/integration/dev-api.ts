@@ -15,7 +15,7 @@ import {
   type RunnableDevEnvironment,
   type ViteDevServer,
 } from "vite";
-import { isWithin } from "@/server/storage/paths";
+import { isWithinPath } from "@/shared/url";
 
 /** The Vite environment the dev API runs in. */
 export const DEV_API_ENVIRONMENT = "astronaut_cms";
@@ -32,7 +32,7 @@ export const devApiEnvironment: EnvironmentOptions = {
 
 /** Whether a request is for `path` or anything below it, whatever its query. */
 export const requestsPath = (req: IncomingMessage, path: string): boolean =>
-  isWithin(req.url?.split("?")[0] ?? "/", path);
+  isWithinPath(req.url?.split("?")[0] ?? "/", path);
 
 /**
  * Answers every request below `apiPath` from the dev API environment, except

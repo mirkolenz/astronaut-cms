@@ -8,7 +8,7 @@ import { storageOptions } from "@tests/fixtures/storage";
 
 class TestLocalStorage extends LocalStorage {
   move(from: string, to: string) {
-    return this.moveMedia(from, to);
+    return this.moveFile(from, to);
   }
 }
 

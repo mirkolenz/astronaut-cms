@@ -22,7 +22,6 @@
 import { EncryptJWT } from "jose/jwt/encrypt";
 import { jwtDecrypt } from "jose/jwt/decrypt";
 import { z } from "zod";
-import { PROVIDERS } from "@/shared/auth";
 
 export const SESSION_COOKIE = "astronaut_cms_session";
 
@@ -34,6 +33,12 @@ const REFRESH_MARGIN_MS = 60_000;
 
 /** Hostnames as `URL` spells them, IPv6 in brackets. */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Whether a request was addressed to this machine by a name no DNS answer can
+ * redirect, which is what lets the dev server trust whoever reaches it.
+ */
+export const isLoopback = (url: URL): boolean => LOOPBACK_HOSTS.has(url.hostname);
 
 /** Who issued the token, so one verifier can refuse a well-formed foreign one. */
 const ISSUER = "astronaut-cms";
@@ -47,8 +52,17 @@ const ISSUER = "astronaut-cms";
  */
 export type TokenAudience = "session" | "oauth-login";
 
+/**
+ * A provider username, which names the editor's draft branch. Both providers
+ * already restrict usernames to these characters, so this only rules out a
+ * name that would make an invalid or unexpected ref.
+ */
+export const editorLogin = z
+  .string()
+  .regex(/^\w[\w.-]*$/)
+  .refine((login) => !login.includes("..") && !login.endsWith(".") && !login.endsWith(".lock"));
+
 export const sessionSchema = z.object({
-  provider: z.enum(PROVIDERS),
   /** The provider API credential. The only thing here worth protecting. */
   token: z.string(),
   /** Present when the provider issues expiring tokens (a GitHub App always does). */
@@ -56,7 +70,7 @@ export const sessionSchema = z.object({
   /** Epoch milliseconds, absent when the token does not expire. */
   expiresAt: z.number().optional(),
   /** Provider username. Cached here so the draft branch costs no round trip. */
-  login: z.string(),
+  login: editorLogin,
   /**
    * When the editor's repository access was last confirmed, in epoch
    * milliseconds. Carried in the cookie rather than in instance memory so the
@@ -81,12 +95,12 @@ export const loginSchema = z.object({ verifier: z.string(), returnTo: z.string()
 export type Login = z.infer<typeof loginSchema>;
 
 /**
- * Separates this key from whatever else the same secret is used for. The secret
- * is normally the OAuth client secret, which the deployment already holds and
- * already spends at the provider; HKDF is what makes reusing it sound, since the
- * derived key reveals nothing about the input.
+ * Separates this key from whatever else the same secret is used for. HKDF is
+ * what makes reusing a secret the deployment already spends elsewhere sound,
+ * since the derived key reveals nothing about its input (see `sessionSecret`
+ * in `handler.ts`).
  */
-const KEY_INFO = new TextEncoder().encode("astronaut-cms session v1");
+const KEY_INFO = new TextEncoder().encode("astronaut-cms session v2");
 
 // Deriving is a KDF call per request otherwise, and the secret is fixed for the
 // life of the instance.
@@ -98,8 +112,7 @@ function sealingKey(secret: string): Promise<CryptoKey> {
       .importKey("raw", new TextEncoder().encode(secret), "HKDF", false, ["deriveKey"])
       .then((material) =>
         crypto.subtle.deriveKey(
-          // No salt: there is one key per deployment and nothing to separate it
-          // from, so `info` carries the whole of the domain separation.
+          // No salt: `info` carries the whole of the domain separation.
           { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: KEY_INFO },
           material,
           { name: "AES-GCM", length: 256 },
@@ -196,7 +209,7 @@ export function cmsCookie({ name, url, path, value, maxAge }: CookieOptions): st
   // may rewrite to http. Only loopback is exempt, since some browsers drop a
   // Secure cookie on a plain-http dev server, so a deployment without TLS fails
   // to sign in rather than sending the cookie in the clear.
-  if (!LOOPBACK_HOSTS.has(url.hostname)) attributes.push("Secure");
+  if (!isLoopback(url)) attributes.push("Secure");
 
   return attributes.join("; ");
 }
@@ -206,21 +219,24 @@ export function needsRefresh(session: Session): boolean {
   return session.expiresAt != null && session.expiresAt - REFRESH_MARGIN_MS <= Date.now();
 }
 
+/** Methods a request may use to arrive by direct navigation, a bookmark or a typed URL. */
+const SAFE_METHODS = new Set(["GET", "HEAD"]);
+
 /**
  * Refuses a request that a third-party page made on the editor's behalf.
  *
- * Cookie authentication is ambient: unlike the bearer token this replaced, the
- * browser attaches it to any request to this origin, whoever caused it.
- * `SameSite=Lax` already blocks a cross-site POST, and this is the explicit
- * check behind it, for the browsers and proxies that do not, and so the rule is
- * stated where it is enforced rather than assumed from a cookie attribute.
+ * Cookie authentication is ambient: the browser attaches the cookie to any
+ * request to this origin, whoever caused it, and `SameSite=Lax` still sends it
+ * with a cross-site top-level `GET`. So every CMS request is held to this, not
+ * only the ones that change something, which leaves no route, a site's page
+ * handler included, that has to stay free of side effects to be safe.
  */
 export function isSameOrigin(request: Request, url: URL): boolean {
   const site = request.headers.get("sec-fetch-site");
 
-  // Sent by every current browser. `none` is a direct navigation, which no
-  // mutating CMS request ever is.
-  if (site) return site === "same-origin";
+  // Sent by every current browser. `none` is a navigation the user started,
+  // which only ever reads.
+  if (site) return site === "same-origin" || (site === "none" && SAFE_METHODS.has(request.method));
 
   const origin = request.headers.get("origin");
 

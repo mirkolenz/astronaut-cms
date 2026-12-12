@@ -23,6 +23,8 @@ export interface SyncOptions {
   overwrite: boolean;
   /** Delete a file the source side does not have. */
   delete: boolean;
+  /** Plan the sync without carrying it out. */
+  dryRun: boolean;
 }
 
 /** One side's view of a file: its size, and its MD5 where that side knows it. */
@@ -50,7 +52,7 @@ const same = (a: SyncFile, b: SyncFile): boolean =>
 export function planSync(
   source: ReadonlyMap<string, SyncFile>,
   target: ReadonlyMap<string, SyncFile>,
-  options: SyncOptions,
+  options: Pick<SyncOptions, "overwrite" | "delete">,
 ): SyncPlan {
   const plan: SyncPlan = { copy: [], replace: [], conflicts: [], remove: [] };
 
@@ -126,12 +128,7 @@ async function localFiles(
 async function remoteFiles(library: ObjectStoreLibrary): Promise<Map<string, SyncFile>> {
   const files = await library.listMedia();
 
-  return new Map(
-    files.map(({ path, size, version }) => [
-      path,
-      { size, md5: md5Of(version) },
-    ]),
-  );
+  return new Map(files.map(({ path, size, version }) => [path, { size, md5: md5Of(version) }]));
 }
 
 /** Runs one step per path, and names each one that failed rather than stopping at the first. */
@@ -150,7 +147,11 @@ async function each(paths: string[], step: (path: string) => Promise<void>): Pro
 }
 
 /** Copies one file from the bucket into the dev directory. */
-async function pullFile(library: ObjectStoreLibrary, directory: string, path: string): Promise<void> {
+async function pullFile(
+  library: ObjectStoreLibrary,
+  directory: string,
+  path: string,
+): Promise<void> {
   const target = join(directory, path);
 
   await mkdir(dirname(target), { recursive: true });
@@ -179,7 +180,7 @@ export async function syncMedia(
   direction: SyncDirection,
   library: ObjectStoreLibrary,
   directory: string,
-  options: SyncOptions & { dryRun: boolean },
+  options: SyncOptions,
 ): Promise<{ plan: SyncPlan; failures: string[] }> {
   const remote = await remoteFiles(library);
   const local = await localFiles(directory, library, remote);
@@ -189,6 +190,7 @@ export async function syncMedia(
   if (options.dryRun) return { plan, failures: [] };
 
   const writes = [...plan.copy, ...plan.replace];
+  const replaced = new Set(plan.replace);
   const failures =
     direction === "pull"
       ? [
@@ -196,9 +198,7 @@ export async function syncMedia(
           ...(await each(plan.remove, (path) => rm(join(directory, path)))),
         ]
       : [
-          ...(await each(writes, (path) =>
-            pushFile(library, directory, path, plan.replace.includes(path)),
-          )),
+          ...(await each(writes, (path) => pushFile(library, directory, path, replaced.has(path)))),
           // Into the trash, as the admin deletes, so a mistaken push is undone from there.
           ...(await each(plan.remove, (path) => library.deleteMedia(path))),
         ];

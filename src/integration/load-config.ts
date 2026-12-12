@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { extname, relative, resolve } from "pathe";
+import { relative, resolve } from "pathe";
 import { createRunnableDevEnvironment, resolveConfig, type Alias } from "vite";
 import { zodToFieldSchema } from "@/shared/zod-to-field";
 import { objectShape, type FieldSchema } from "@/shared/field-schema";
@@ -15,8 +15,8 @@ import type { CollectionOptions, ComponentDefinition, SidebarEntry } from "@/con
 import type { LoaderMarker } from "@/internal/loader-stubs";
 import type { SchemaContext } from "astro/content/config";
 import {
-  DATA_FORMATS,
   DEFAULT_SORT,
+  dataFormatOf,
   findSingleton,
   type AssertNever,
   type CollectionManifest,
@@ -49,6 +49,17 @@ type ConfigImport = <T>(path: string) => Promise<T>;
 
 /** Resolves an import as a module of `importer` would, to its file or null. */
 type ConfigResolve = (id: string, importer: string) => Promise<string | null>;
+
+/** The file `specifier` resolves to from `importer`, or null where it names none that exists. */
+async function existingFile(
+  resolve: ConfigResolve,
+  specifier: string,
+  importer: string,
+): Promise<string | null> {
+  const file = await resolve(specifier, importer);
+
+  return file && existsSync(file) ? file : null;
+}
 
 const RUNNER = "astronaut_cms_config";
 
@@ -159,9 +170,7 @@ async function loadCollections(
     const loader = collection.loader;
 
     if (loader?.__cmsFileName != null) {
-      const format = extname(loader.__cmsFileName).slice(1);
-
-      if (loader.__cmsCustomParser || !DATA_FORMATS.some((supported) => supported === format)) {
+      if (loader.__cmsCustomParser || !dataFormatOf(loader.__cmsFileName)) {
         throw new Error(
           `Collection "${name}" uses file("${loader.__cmsFileName}") with a custom parser or unsupported format. The CMS can edit only JSON, YAML, and TOML file collections without a custom parser.`,
         );
@@ -326,9 +335,9 @@ async function resolveComponents(
         );
       }
 
-      const file = component ? await resolve(component, configPath) : null;
+      const file = component ? await existingFile(resolve, component, configPath) : null;
 
-      if (!file || !existsSync(file)) {
+      if (!file) {
         throw new Error(
           `cms.config components: ${name} renders with ${component ? `"${component}", which names no file` : "no component"}. Set its \`component\` to the .astro file, such as "@/components/${name}.astro".`,
         );
@@ -351,10 +360,12 @@ async function resolvePages(
   resolve: ConfigResolve,
 ): Promise<Record<string, PageFiles>> {
   const file = async (key: string, option: string, specifier: string) => {
-    const path = await resolve(specifier, configPath);
+    const path = await existingFile(resolve, specifier, configPath);
 
-    if (!path || !existsSync(path)) {
-      throw new Error(`cms.config sidebar: the ${option} of "${key}", "${specifier}", names no file.`);
+    if (!path) {
+      throw new Error(
+        `cms.config sidebar: the ${option} of "${key}", "${specifier}", names no file.`,
+      );
     }
 
     return path;

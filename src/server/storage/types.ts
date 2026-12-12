@@ -11,6 +11,7 @@ import type {
   TrashedFile,
 } from "@/shared/types";
 import type { PresignedUpload } from "@/media/s3-store";
+import { ApiError } from "@/server/errors";
 
 export type { BuildMode, PublishMode } from "@/integration/types";
 
@@ -67,8 +68,6 @@ export class StaleWriteError extends Error {
   }
 }
 
-export const staleWrite = (what: string): StaleWriteError => new StaleWriteError(what);
-
 export class MergeConflictError extends Error {
   constructor(message?: string) {
     super(message ?? "Merge conflict");
@@ -76,21 +75,20 @@ export class MergeConflictError extends Error {
   }
 }
 
-/** The HTTP status a failed provider call carried, if it was one (see `ApiError`). */
-export function getErrorStatus(err: unknown): number | undefined {
-  const status = (err as { status?: unknown }).status;
+/** The HTTP status a failed provider call carried, if it was one. */
+export const getErrorStatus = (err: unknown): number | undefined =>
+  err instanceof ApiError ? err.status : undefined;
 
-  return typeof status === "number" ? status : undefined;
-}
-
-export function getErrorCode(err: unknown): unknown {
-  return typeof err === "object" && err !== null && "code" in err ? err.code : undefined;
-}
+/** Whether a call failed with this code: an errno such as `ENOENT`, or a child process's exit code. */
+export const isErrnoCode = (
+  err: unknown,
+  code: string | number,
+): err is Error & { code: string | number } =>
+  Error.isError(err) && "code" in err && err.code === code;
 
 /** Absence, in the dialect of every backend: a provider 404 or a filesystem `ENOENT`. */
-export function isNotFound(err: unknown): boolean {
-  return getErrorStatus(err) === 404 || getErrorCode(err) === "ENOENT";
-}
+export const isNotFound = (err: unknown): boolean =>
+  getErrorStatus(err) === 404 || isErrnoCode(err, "ENOENT");
 
 /**
  * Whether a lookup found its target. Only a provider 404 counts as absent:
@@ -140,9 +138,10 @@ export function mapMergeError(err: unknown): Error {
 }
 
 /**
- * Where the bytes of one library file come from. A backend that can hand out a
- * URL the browser may load itself does; the rest return a body and let the route
- * serve it.
+ * Where the bytes of one library file come from: a URL they can be downloaded
+ * from, which the route fetches with the range it was asked for, or the body
+ * itself. The route never redirects to the URL, so the admin's CSP need not
+ * name the git host.
  */
 export type MediaContent = {
   /**
@@ -155,7 +154,7 @@ export type MediaContent = {
    */
   version?: string;
 } & (
-  | { redirect: string }
+  | { download: string }
   | {
       body: BodyInit | null;
       /** How the range the backend was asked for was answered, absent without one. */
@@ -244,8 +243,8 @@ export interface MediaBackend {
   deleteMedia(path: string): Promise<void>;
   /**
    * A backend handing over bytes honours `range` and says so with `partial`, so
-   * a seek in a large video never reads the whole file. A redirect leaves the
-   * range to whoever serves it.
+   * a seek in a large video never reads the whole file. A download URL leaves
+   * the range to the route, which asks the URL for it.
    */
   readMedia(path: string, range?: ByteRange): Promise<MediaContent>;
   /**

@@ -371,7 +371,7 @@ describe("GitHub with Git LFS", () => {
     });
   });
 
-  it("redirects a tracked file to its object rather than its pointer", async () => {
+  it("downloads a tracked file from its object rather than its pointer", async () => {
     stubFetch([
       { status: 404, body: {} },
       {
@@ -388,7 +388,7 @@ describe("GitHub with Git LFS", () => {
     ]);
 
     await expect(storage().readMedia("a.png")).resolves.toEqual({
-      redirect: "https://storage.example/get",
+      download: "https://storage.example/get",
       version: "p",
     });
   });
@@ -462,6 +462,30 @@ describe("GitLab requests", () => {
     expect(calls[2]).toMatchObject({ url: "https://gitlab.com/api/graphql", method: "POST" });
   });
 
+  // One batched lookup of the paths asked about, never the paged tree walk.
+  it("checks media existence without listing the library", async () => {
+    stubFetch([
+      { status: 404, body: {} },
+      {
+        body: {
+          data: {
+            project: {
+              repository: {
+                blobs: { nodes: [{ path: "src/assets/logo.png", size: "130", rawSize: "4096" }] },
+              },
+            },
+          },
+        },
+      },
+    ]);
+
+    await expect(storage().existingMedia(["logo.png", "missing.png"])).resolves.toEqual(
+      new Set(["logo.png"]),
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toMatchObject({ url: "https://gitlab.com/api/graphql", method: "POST" });
+  });
+
   it("does not turn a failed repository listing into an empty repository", async () => {
     stubFetch([
       { status: 404, body: {} },
@@ -499,9 +523,7 @@ describe("GitLab requests", () => {
       { body: { content: btoa("[lfs]\n\turl = https://lfs.example/site\n"), last_commit_id: "c" } },
       {
         body: {
-          objects: [
-            { ...object, actions: { download: { href: "https://storage.example/get" } } },
-          ],
+          objects: [{ ...object, actions: { download: { href: "https://storage.example/get" } } }],
         },
       },
     ]);

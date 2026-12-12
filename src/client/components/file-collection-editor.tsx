@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FileText, Trash2 } from "lucide-react";
 import { CollapsibleContent } from "@/client/components/ui/collapsible";
@@ -10,7 +10,6 @@ import {
   useSaveEntry,
   useDeleteEntry,
   useFileLayout,
-  useReorderFileEntries,
 } from "@/client/queries/use-entries";
 import { EntryFields } from "@/client/components/editors/field-inspector";
 import { InspectorPanel } from "@/client/components/editors/component-inspector";
@@ -18,15 +17,13 @@ import { HistoryControls } from "@/client/components/editors/history-controls";
 import {
   closeForm,
   getForm,
-  markSaved,
-  openForm,
   resetForms,
   useAnyFormDirty,
   useFormDirty,
 } from "@/client/stores/form-store";
 import { objectShape, type FieldSchema } from "@/shared/field-schema";
 import { schemaDefaults } from "@/shared/collection-schema";
-import { asEntryFormat, type EntryContent, type EntryFormat, type EntryMeta } from "@/shared/types";
+import { asEntryFormat, type EntryFormat, type EntryMeta } from "@/shared/types";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import {
   UnsavedChangesDialog,
@@ -37,8 +34,11 @@ import { IconButton } from "@/client/components/icon-button";
 import { PageHeader } from "@/client/components/page-header";
 import { SaveActions, saveOnKey } from "@/client/components/save-actions";
 import { SortableList } from "@/client/components/sortable-list";
-import { EntryContextProvider } from "@/client/lib/entry-context";
+import { EntryContext } from "@/client/lib/entry-context";
 import { arrayMove } from "@/client/lib/arrays";
+import { useOperation } from "@/client/hooks/use-operation";
+import { NO_FIELDS, useEntryForm } from "@/client/hooks/use-entry-form";
+import { sameJson } from "@/shared/json";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { collectionDescription, collectionLabel } from "@/client/lib/collections";
 import { getFileExtension } from "@/shared/paths";
@@ -46,8 +46,6 @@ import { Button } from "@/client/components/ui/button";
 import { Badge } from "@/client/components/ui/badge";
 import config from "@/client/lib/config";
 import { Skeleton } from "@/client/components/ui/skeleton";
-
-const NO_FIELDS: Record<string, FieldSchema> = {};
 
 const formId = (collection: string, id: string, draft: boolean) =>
   `${collection}/${draft ? "draft:" : ""}${id}`;
@@ -74,7 +72,7 @@ export function FileCollectionEditor({
   const isOrderable = meta?.sort.by === "file";
 
   const deleteMutation = useDeleteEntry(collection);
-  const reorderMutation = useReorderFileEntries(collection);
+  const reorderMutation = useOperation("reorderEntries");
   const [expandedEntries, setExpandedEntries] = useState<ReadonlySet<string>>(new Set());
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -109,7 +107,7 @@ export function FileCollectionEditor({
       to,
     );
 
-    run(reorderMutation, { ids, expectedVersion: file?.version }, {});
+    run(reorderMutation, { collection, ids, expectedVersion: file?.version }, {});
   };
 
   const handleDelete = () => {
@@ -128,7 +126,7 @@ export function FileCollectionEditor({
 
     const values = getForm(formId(collection, draft.id, true))?.values;
 
-    if (!confirmed && JSON.stringify(values) !== JSON.stringify(schemaDefaults(shape))) {
+    if (!confirmed && !sameJson(values, schemaDefaults(shape))) {
       setConfirmDiscard(true);
 
       return;
@@ -139,7 +137,7 @@ export function FileCollectionEditor({
   };
 
   return (
-    <EntryContextProvider value={contentFilePath}>
+    <EntryContext value={contentFilePath}>
       <div className="flex min-h-0 flex-1 gap-6">
         <div className="min-h-0 min-w-0 flex-1 overflow-auto">
           <PageHeader
@@ -245,7 +243,7 @@ export function FileCollectionEditor({
         </div>
         <InspectorPanel />
       </div>
-    </EntryContextProvider>
+    </EntryContext>
   );
 }
 
@@ -284,41 +282,21 @@ function FileEntryCard({
   const saveMutation = useSaveEntry(collection, entryId);
   const form = formId(collection, entryId, draft);
   const isDirty = useFormDirty(form);
-  const baselineVersion = useRef<string | undefined>(undefined);
-  const baselineData = useRef<string | undefined>(undefined);
+  const { load, baselineVersion, values, commit } = useEntryForm({
+    form,
+    shape,
+    label: entryId,
+    entry,
+    draft,
+    dirty: isDirty,
+    shared: true,
+  });
 
-  const load = (stored: EntryContent) => {
-    openForm(form, { values: stored.data, saved: stored.data, shape, label: entryId });
-    baselineData.current = JSON.stringify(stored.data);
-    baselineVersion.current = stored.version;
-  };
-
-  // A draft opens with the defaults, saved as nothing yet.
-  useLayoutEffect(() => {
-    if (draft)
-      openForm(form, { values: schemaDefaults(shape), saved: null, shape, label: entryId });
-
-    return () => closeForm(form);
-  }, [form, draft, shape, entryId]);
-
-  useLayoutEffect(() => {
-    if (!entry) return;
-
-    if (!isDirty) {
-      load(entry);
-
-      return;
-    }
-
-    // A sibling changed the container, but this entry still matches the data
-    // the edit began from. The next save may use the container's new version.
-    if (JSON.stringify(entry.data) === baselineData.current)
-      baselineVersion.current = entry.version;
-  }, [entry, isDirty, form, shape, entryId]);
+  useLayoutEffect(() => () => closeForm(form), [form]);
 
   const handleSave = () => {
     const entryFormat = entry?.format ?? format;
-    const data = getForm(form)?.values ?? {};
+    const data = values();
 
     if (!entryFormat) return;
 
@@ -336,8 +314,7 @@ function FileEntryCard({
       {
         success: draft ? t(($) => $.collection.entryCreated) : t(($) => $.entry.changesSaved),
         onSuccess: ({ version }) => {
-          baselineVersion.current = version;
-          markSaved(form, data);
+          commit(version, data);
           onCreated?.();
         },
       },

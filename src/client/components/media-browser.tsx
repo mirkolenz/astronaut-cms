@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Folder } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -23,18 +23,11 @@ import { Button } from "@/client/components/ui/button";
 import { Card, CardContent } from "@/client/components/ui/card";
 import { Skeleton } from "@/client/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/client/components/ui/tooltip";
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from "@/client/components/ui/breadcrumb";
+import { ButtonBreadcrumbs } from "@/client/components/button-breadcrumbs";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { MediaThumbnail } from "@/client/components/media-thumbnail";
 import { PathDialog } from "@/client/components/path-dialog";
-import { toast } from "@/client/components/toast";
+import { toastError } from "@/client/components/toast";
 
 /**
  * The pieces the media library view and the media picker share: walking the
@@ -51,37 +44,18 @@ export function MediaBreadcrumbs({
   onNavigate: (dir: string) => void;
 }) {
   const segments = dirSegments(dir);
+  const current = segments.pop();
 
-  if (segments.length === 0) return null;
+  if (!current) return null;
 
   return (
-    <Breadcrumb>
-      <BreadcrumbList>
-        <BreadcrumbItem>
-          <BreadcrumbLink asChild>
-            <button type="button" onClick={() => onNavigate("")}>
-              {libraryLabel(library)}
-            </button>
-          </BreadcrumbLink>
-        </BreadcrumbItem>
-        {segments.map(({ name, path }, i) => (
-          <Fragment key={path}>
-            <BreadcrumbSeparator />
-            <BreadcrumbItem>
-              {i === segments.length - 1 ? (
-                <BreadcrumbPage>{name}</BreadcrumbPage>
-              ) : (
-                <BreadcrumbLink asChild>
-                  <button type="button" onClick={() => onNavigate(path)}>
-                    {name}
-                  </button>
-                </BreadcrumbLink>
-              )}
-            </BreadcrumbItem>
-          </Fragment>
-        ))}
-      </BreadcrumbList>
-    </Breadcrumb>
+    <ButtonBreadcrumbs
+      crumbs={[
+        { label: libraryLabel(library), onSelect: () => onNavigate("") },
+        ...segments.map(({ name, path }) => ({ label: name, onSelect: () => onNavigate(path) })),
+      ]}
+      current={current.name}
+    />
   );
 }
 
@@ -232,6 +206,7 @@ function pickFile(accept?: string): Promise<File | undefined> {
     if (accept) input.accept = accept;
 
     input.addEventListener("change", () => resolve(input.files?.[0]));
+    input.addEventListener("cancel", () => resolve(undefined));
     input.click();
   });
 }
@@ -264,6 +239,11 @@ export function useMediaUpload(
   const [optimizing, setOptimizing] = useState(false);
   const [pending, setPending] = useState<PendingWrite | null>(null);
   const settings = mediaLibrary(config.media, library).imageOptimization;
+  const latest = useRef(files);
+
+  useEffect(() => {
+    latest.current = files;
+  }, [files]);
 
   // A replacement keeps its format, since references address it by its path and extension.
   const optimize = async (file: File, keepFormat: boolean): Promise<File | null> => {
@@ -275,10 +255,7 @@ export function useMediaUpload(
         settings && keepFormat ? { ...settings, format: null } : settings,
       );
     } catch {
-      toast(
-        t(($) => $.media.optimizeFailed, { name: file.name }),
-        "error",
-      );
+      toastError(t(($) => $.media.optimizeFailed, { name: file.name }));
 
       return null;
     } finally {
@@ -307,7 +284,7 @@ export function useMediaUpload(
 
     const write = { path: join(dir, file.name), file, replacing: false };
 
-    if (files?.some((f) => f.path === write.path)) setPending(write);
+    if (mediaPathTaken(latest.current, write.path)) setPending(write);
     else send(write, false);
   };
 
@@ -317,10 +294,7 @@ export function useMediaUpload(
     if (!raw) return;
 
     if (mediaContentType(raw.name) !== mediaContentType(path)) {
-      toast(
-        t(($) => $.media.replaceType, { name: basename(path) }),
-        "error",
-      );
+      toastError(t(($) => $.media.replaceType, { name: basename(path) }));
 
       return;
     }

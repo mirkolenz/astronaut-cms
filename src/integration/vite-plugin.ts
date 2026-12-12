@@ -2,12 +2,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "pathe";
 import type { Plugin } from "vite";
 import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
-import type { CollectionSort } from "@/shared/types";
+import { dataFormatOf, type CollectionSort } from "@/shared/types";
 import type { ComponentManifest } from "@/internal/user-config";
 import type { PageFiles } from "@/integration/load-config";
 import { parseMultiEntryFile } from "@/shared/content-parser";
 import { referenceSchema, type ReferenceSchema } from "@/shared/entry-references";
-import { getFileExtension } from "@/shared/paths";
 import { ASTRO_IMAGE_FORMATS } from "@/shared/image-formats";
 import { libraryDirectories, type ClientMediaConfig, type MediaRefConfig } from "@/shared/media";
 import { DEV_API_ENVIRONMENT } from "@/integration/dev-api";
@@ -206,9 +205,12 @@ function generateContentModule(
 
     watch(path);
 
-    fileOrder[name] = existsSync(path)
-      ? [...parseMultiEntryFile(readFileSync(path, "utf-8"), getFileExtension(path)).entries.keys()]
-      : [];
+    const format = dataFormatOf(path);
+
+    fileOrder[name] =
+      format && existsSync(path)
+        ? [...parseMultiEntryFile(readFileSync(path, "utf-8"), format).entries.keys()]
+        : [];
   }
 
   return `\

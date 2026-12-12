@@ -1,4 +1,4 @@
-import { useState, useCallback, useLayoutEffect, useRef } from "react";
+import { useState, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { basename } from "pathe";
@@ -14,18 +14,10 @@ import {
 } from "@/client/queries/use-entries";
 import { EntryFields } from "@/client/components/editors/field-inspector";
 import { objectShape } from "@/shared/field-schema";
-import { schemaDefaults } from "@/shared/collection-schema";
 import { MdxEditor, type MdxEditorHandle } from "@/client/components/editors/mdx-editor";
 import { InspectorPanel } from "@/client/components/editors/component-inspector";
 import { HistoryControls } from "@/client/components/editors/history-controls";
-import {
-  clearHistory,
-  getForm,
-  markSaved,
-  openForm,
-  resetForms,
-  useFormDirty,
-} from "@/client/stores/form-store";
+import { clearHistory, resetForms, useFormDirty } from "@/client/stores/form-store";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import {
   UnsavedChangesDialog,
@@ -37,9 +29,10 @@ import { PageHeader } from "@/client/components/page-header";
 import { SaveActions } from "@/client/components/save-actions";
 import { LocaleTabs } from "@/client/components/locale-tabs";
 import { DATA_FORMATS, entryFilePath } from "@/shared/types";
-import { EntryContextProvider } from "@/client/lib/entry-context";
+import { EntryContext } from "@/client/lib/entry-context";
 import { splitLocale, translationsOf } from "@/shared/i18n";
 import { useCollectionI18n } from "@/client/lib/content-i18n";
+import { useEntryForm } from "@/client/hooks/use-entry-form";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { Button } from "@/client/components/ui/button";
 import config from "@/client/lib/config";
@@ -66,6 +59,8 @@ export const Route = createFileRoute("/collections/$collection/$entry")({
   pendingComponent: EntrySkeleton,
 });
 
+const entryKey = (collection: string, entry: string) => `${collection}/${entry}`;
+
 function EntrySkeleton() {
   return (
     <div className="space-y-4">
@@ -79,7 +74,7 @@ function EntrySkeleton() {
 function EntryRoute() {
   const { collection, entry } = Route.useParams();
 
-  return <EntryEditor key={`${collection}/${entry}`} />;
+  return <EntryEditor key={entryKey(collection, entry)} />;
 }
 
 function EntryEditor() {
@@ -100,7 +95,7 @@ function EntryEditor() {
   const singleton = isSingleton(collection);
   const shape = objectShape(meta?.schema);
   const format = entry?.format ?? newFormat;
-  const form = `${collection}/${entryId}`;
+  const form = entryKey(collection, entryId);
   const label = basename(entryId);
   const [editBody, setEditBody] = useState(entry?.body ?? "");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -115,24 +110,18 @@ function EntryEditor() {
   const formDirty = useFormDirty(form);
   // A draft has nothing saved yet, so it starts dirty: Save is what creates it.
   const isDirty = isNew || formDirty || bodyDirty;
-  const baselineVersion = useRef<string | undefined>(undefined);
+  const { load, baselineVersion, values, commit } = useEntryForm({
+    form,
+    shape,
+    label,
+    entry,
+    draft: isNew,
+    dirty: isDirty,
+    onLoad: (stored) => setEditBody(stored.body),
+  });
 
-  // Layout effects, so the fields are filled before the first paint. The reset
-  // must be one too, or the closing editor's would run after the next one opened.
+  // A layout effect like the form's, or the closing editor's would run after the next one opened.
   useLayoutEffect(() => () => resetForms(), [form]);
-
-  useLayoutEffect(() => {
-    if (isNew)
-      openForm(form, { values: schemaDefaults(shape), saved: null, shape: shape ?? {}, label });
-  }, [form, isNew, shape, label]);
-
-  useLayoutEffect(() => {
-    if (entry && !isDirty) {
-      openForm(form, { values: entry.data, saved: entry.data, shape: shape ?? {}, label });
-      setEditBody(entry.body);
-      baselineVersion.current = entry.version;
-    }
-  }, [entry, isDirty, form, shape, label]);
 
   // Leaving the page drops the history, so unsaved changes are confirmed first.
   const blocker = useUnsavedChangesBlocker(isDirty);
@@ -142,7 +131,7 @@ function EntryEditor() {
   const handleSave = () => {
     // Read from the editor, which holds an edit inside a component before `editBody` does.
     const body = bodyRef.current?.flush() ?? editBody;
-    const data = getForm(form)?.values ?? {};
+    const data = values();
 
     if (!format) return;
 
@@ -155,8 +144,7 @@ function EntryEditor() {
       {
         success: isNew ? t(($) => $.collection.entryCreated) : t(($) => $.entry.changesSaved),
         onSuccess: ({ version }) => {
-          baselineVersion.current = version;
-          markSaved(form, data);
+          commit(version, data);
           setBodyDirty(false);
 
           // The draft is now a stored entry: drop the flag so the editor loads it.
@@ -190,10 +178,8 @@ function EntryEditor() {
 
     if (!entry) return;
 
-    openForm(form, { values: entry.data, saved: entry.data, shape: shape ?? {}, label });
+    load(entry);
     clearHistory();
-    setEditBody(entry.body);
-    baselineVersion.current = entry.version;
     setBodyDirty(false);
     setEditorKey((k) => k + 1);
   };
@@ -245,12 +231,10 @@ function EntryEditor() {
     );
   };
 
-  const handleBodyChange = useCallback((value: string) => {
+  const handleBodyChange = (value: string) => {
     setEditBody(value);
     setBodyDirty(true);
-  }, []);
-
-  const markDirty = useCallback(() => setBodyDirty(true), []);
+  };
 
   if (error) {
     return <ErrorBanner>{t(($) => $.entry.failedLoad, { message: error.message })}</ErrorBanner>;
@@ -262,7 +246,7 @@ function EntryEditor() {
   const contentFilePath = entry?.path ?? (meta && entryFilePath(meta, entryId, format));
 
   return (
-    <EntryContextProvider value={contentFilePath}>
+    <EntryContext value={contentFilePath}>
       <div className="flex min-h-0 flex-1 flex-col">
         <PageHeader
           title={
@@ -340,7 +324,7 @@ function EntryEditor() {
                 ref={bodyRef}
                 markdown={editBody}
                 onChange={handleBodyChange}
-                onDirty={markDirty}
+                onDirty={() => setBodyDirty(true)}
                 // Markdoc bodies are plain Markdown to the editor.
                 format={format === "mdx" ? "mdx" : "md"}
               />
@@ -393,6 +377,6 @@ function EntryEditor() {
 
         <UnsavedChangesDialog blocker={blocker} />
       </div>
-    </EntryContextProvider>
+    </EntryContext>
   );
 }

@@ -6,7 +6,7 @@
  */
 import {
   createContext,
-  useContext,
+  use,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -71,8 +71,8 @@ function claim(event: SyntheticEvent<HTMLElement>, selection: BlockSelection): v
 }
 
 export function CmsComponentEditor({ mdastNode }: JsxEditorProps) {
-  const { parentEditor, lexicalNode, focusEmitter } = useContext(NestedEditorsContext)!;
-  const trail = useContext(TrailContext);
+  const { parentEditor, lexicalNode, focusEmitter } = use(NestedEditorsContext)!;
+  const trail = use(TrailContext);
   const nodeKey = lexicalNode.getKey();
   const node = useMemo<BlockNode>(
     () => ({ editor: parentEditor, nodeKey }),
@@ -199,7 +199,7 @@ function Slot({
   trail: readonly Crumb[];
 }) {
   return (
-    <TrailContext.Provider value={trail}>
+    <TrailContext value={trail}>
       <NestedLexicalEditor
         getContent={(root) => findAt(root, path)?.children ?? []}
         getUpdatedMdastNode={(root, content) =>
@@ -208,7 +208,7 @@ function Slot({
         // Written on one line, a flow component parses as text with inline children.
         block={element.type === "mdxJsxFlowElement"}
       />
-    </TrailContext.Provider>
+    </TrailContext>
   );
 }
 

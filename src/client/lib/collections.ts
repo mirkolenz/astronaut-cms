@@ -10,30 +10,38 @@ export function collectionLabel(name: string): string {
   return labelOf(config.collections[name] ?? { name });
 }
 
-/** What a collection is for, or else what kind of collection it is. */
-export function collectionDescription(name: string): string {
+export type CollectionKind = "file" | "content" | "data";
+
+/** What kind of collection it is: all entries in one file, or content or data in a file each. */
+export function collectionKind(name: string): CollectionKind {
   const col = config.collections[name];
 
+  return col?.loaderType === "file" ? "file" : (col?.type ?? "data");
+}
+
+const DESCRIPTIONS = {
+  file: "fileCollection",
+  content: "contentCollection",
+  data: "dataCollection",
+} as const;
+
+const ICONS: Record<CollectionKind, ComponentIcon> = {
+  file: FileText,
+  content: NotebookPen,
+  data: BarChart3,
+};
+
+/** What a collection is for, or else what kind of collection it is. */
+export function collectionDescription(name: string): string {
   return (
-    col?.description ??
-    i18n.t(($) =>
-      col?.loaderType === "file"
-        ? $.collection.fileCollection
-        : col?.type === "content"
-          ? $.collection.contentCollection
-          : $.collection.dataCollection,
-    )
+    config.collections[name]?.description ??
+    i18n.t(($) => $.collection[DESCRIPTIONS[collectionKind(name)]])
   );
 }
 
 /** A collection's own icon, or one for the kind of collection it is. */
 export function collectionIcon(name: string): ComponentIcon {
-  const col = config.collections[name];
-
-  return (
-    collectionIcons[name] ??
-    (col?.loaderType === "file" ? FileText : col?.type === "content" ? NotebookPen : BarChart3)
-  );
+  return collectionIcons[name] ?? ICONS[collectionKind(name)];
 }
 
 /** Whether a collection is a singleton, whose entries the admin edits in its place. */

@@ -119,7 +119,7 @@ describe("parseLfsConfig", () => {
     expect(parseLfsConfig('[remote "origin"]\nlfsurl = https://a.example').url).toBe(
       "https://a.example",
     );
-    expect(() => parseLfsConfig("[lfs]\nurl = \"open")).toThrow("Bad config line 2.");
+    expect(() => parseLfsConfig('[lfs]\nurl = "open')).toThrow("Bad config line 2.");
   });
 });
 
@@ -155,7 +155,9 @@ describe("LfsClient", () => {
     const configured = new LfsClient(
       configuredRemote(
         githubLfs("acme", "site", "ghu_token"),
-        parseLfsConfig("[lfs]\nurl = https://lfs.example/site\npushurl = https://push.example/site\n"),
+        parseLfsConfig(
+          "[lfs]\nurl = https://lfs.example/site\npushurl = https://push.example/site\n",
+        ),
       ),
     );
     const calls = stubFetch({

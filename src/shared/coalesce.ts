@@ -13,22 +13,18 @@
  * that long.
  */
 
+import { Sweeper } from "@/shared/sweep";
+
 interface Entry<T> {
   /** When the result stops being worth reusing. */
   expiry: number;
   value: Promise<T>;
 }
 
-/** How many tracked keys it takes before expiry is worth scanning for. */
-const SWEEP_THRESHOLD = 64;
-
-/** And how rarely, so a burst of misses does not each pay for the scan. */
-const SWEEP_INTERVAL_MS = 10_000;
-
 export class Coalesced<T> {
   private readonly ttlMs: number;
   private readonly entries = new Map<string, Entry<T>>();
-  private lastSweep = 0;
+  private readonly sweeper = new Sweeper();
 
   constructor(ttlMs: number) {
     this.ttlMs = ttlMs;
@@ -45,16 +41,7 @@ export class Coalesced<T> {
 
     if (cached && cached.expiry > now) return cached.value;
 
-    // Expired entries are dropped here, so the map stays bounded by what is
-    // currently in use rather than by everything the instance has served. Only
-    // once it has grown and only now and then, since the scan is O(entries).
-    if (this.entries.size > SWEEP_THRESHOLD && now - this.lastSweep >= SWEEP_INTERVAL_MS) {
-      this.lastSweep = now;
-
-      for (const [other, entry] of this.entries) {
-        if (entry.expiry <= now) this.entries.delete(other);
-      }
-    }
+    this.sweeper.run(this.entries, now, (entry) => entry.expiry <= now);
 
     // Held for the window, or, with none, for as long as the call is on its
     // way, which is what `forget` below then ends.

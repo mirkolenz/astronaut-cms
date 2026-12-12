@@ -9,8 +9,7 @@
  * Errors carry the HTTP status, which is the only thing any caller reads off
  * them (see `getErrorStatus`).
  */
-import { z } from "zod";
-import { ApiError } from "@/server/errors";
+import { apiError } from "@/server/errors";
 import { joinUrl } from "@/shared/url";
 
 export interface ApiRequest {
@@ -62,7 +61,7 @@ export class ApiClient {
     });
 
     if (!response.ok && !allow?.includes(response.status)) {
-      throw new ApiError(response.status, await describe(response));
+      throw await apiError(response);
     }
 
     return response;
@@ -72,25 +71,8 @@ export class ApiClient {
     return (await this.send(request)).json() as Promise<T>;
   }
 
-  async text(request: ApiRequest): Promise<string> {
-    return (await this.send(request)).text();
-  }
-
-  async bytes(request: ApiRequest): Promise<Uint8Array<ArrayBuffer>> {
-    return new Uint8Array(await (await this.send(request)).arrayBuffer());
-  }
-
   /** A call made for its effect, whose body is of no interest. */
   async run(request: ApiRequest): Promise<void> {
     await this.send(request);
   }
-}
-
-const failureSchema = z.object({ message: z.string().optional(), error: z.string().optional() });
-
-/** Both providers answer a failure with `{ message }`, as does an LFS server; the status is the fallback. */
-export async function describe(response: Response): Promise<string> {
-  const body = failureSchema.safeParse(await response.json().catch(() => null)).data;
-
-  return body?.message ?? body?.error ?? `${response.status} ${response.statusText}`;
 }

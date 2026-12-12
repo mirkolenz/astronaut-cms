@@ -73,6 +73,19 @@ export type AnyCmsTool = CmsTool;
 /** The catalog, as a binding receives it. */
 export type CmsToolSet = Record<string, AnyCmsTool>;
 
+/** The two tools a collection gets, each named by its prefix and the collection. */
+export const ENTRY_TOOL_KINDS = ["write", "edit"] as const;
+
+export type EntryToolKind = (typeof ENTRY_TOOL_KINDS)[number];
+
+export const ENTRY_TOOL_PREFIXES: Record<EntryToolKind, string> = {
+  write: "writeEntry_",
+  edit: "editEntry_",
+};
+
+export const entryToolName = (kind: EntryToolKind, collection: string): string =>
+  `${ENTRY_TOOL_PREFIXES[kind]}${collection}`;
+
 /** A refusal the content caused, which is an answer rather than a failure. */
 export interface ToolRefusal {
   error: string;

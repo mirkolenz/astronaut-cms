@@ -6,15 +6,9 @@ import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { localeLabel } from "@/shared/i18n";
 import { CONTENT_FORMATS, DATA_FORMATS, type EntryFormat } from "@/shared/types";
 import { FormDialog } from "@/client/components/form-dialog";
+import { OptionSelect } from "@/client/components/option-select";
 import { PathForm } from "@/client/components/path-dialog";
 import { Field, FieldLabel } from "@/client/components/ui/field";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/client/components/ui/select";
 
 interface NewEntryDialogProps {
   open: boolean;
@@ -30,7 +24,7 @@ interface NewEntryDialogProps {
   locale?: string | null;
   /** Allow slash-separated ids that create nested folders (glob collections). */
   nested?: boolean;
-  allowedFormats?: string[] | null;
+  allowedFormats?: readonly EntryFormat[] | null;
   onSubmit: (id: string, format: EntryFormat) => void;
   onCancel: () => void;
 }
@@ -123,25 +117,14 @@ function SelectField<T extends string>({
   return (
     <Field>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Select
+      <OptionSelect
+        id={id}
+        className="w-full"
         value={value}
-        onValueChange={(next) => {
-          const picked = options.find((option) => option === next);
-
-          if (picked) onChange(picked);
-        }}
-      >
-        <SelectTrigger id={id} className="w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map((option) => (
-            <SelectItem key={option} value={option}>
-              {render(option)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        options={options}
+        render={render}
+        onChange={onChange}
+      />
     </Field>
   );
 }

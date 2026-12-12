@@ -17,6 +17,11 @@ export function parentDir(id: string): string {
   return slash === -1 ? "" : id.slice(0, slash);
 }
 
+/** The `dir` search parameter of a browsed folder, which is left out for the root. */
+export function validateDirSearch(search: Record<string, unknown>): { dir?: string } {
+  return typeof search.dir === "string" && search.dir ? { dir: search.dir } : {};
+}
+
 /** Cumulative segments of a directory path, each carrying its full path for linking. */
 export function dirSegments(dir: string): PathSegment[] {
   if (!dir) return [];

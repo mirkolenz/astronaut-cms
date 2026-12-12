@@ -5,6 +5,8 @@ import {
   serializeContent,
   serializeMultiEntryFile,
 } from "@/shared/content-parser";
+import type { EntryFormat } from "@/shared/types";
+import { TomlDate } from "smol-toml";
 
 describe("multi-entry files", () => {
   // An array-backed file() collection keys its entries by an `id` field embedded in
@@ -46,6 +48,23 @@ describe("multi-entry files", () => {
   });
 
   // Astro skips a `$schema` reference, so it is no entry, and a rewrite keeps it.
+  it("keeps the file order of integer-like keys in an object layout", () => {
+    const file = parseMultiEntryFile('{"b": {}, "2": {}, "1": {}}', "json");
+
+    expect([...file.entries.keys()]).toEqual(["b", "2", "1"]);
+
+    file.entries.set("2", { name: "Two" });
+
+    expect(serializeMultiEntryFile(file, "json")).toMatch(/"b".*"2".*"1"/s);
+  });
+
+  // Astro skips such items, so a rewrite would drop them for good.
+  it("refuses to rewrite items that are no entry", () => {
+    const file = parseMultiEntryFile('[{"id": "a"}, {"name": "B"}, {"id": "a"}]', "json");
+
+    expect(() => serializeMultiEntryFile(file, "json")).toThrow(/\[1\]: The item has no id/);
+  });
+
   it("keeps a $schema reference out of the entries", () => {
     const raw = JSON.stringify({ $schema: "./schema.json", a: { name: "A" } });
     const file = parseMultiEntryFile(raw, "json");
@@ -89,9 +108,9 @@ describe("multi-entry files", () => {
   });
 });
 
-it("refuses TOML values that would be dropped or cannot be represented", () => {
+it("refuses TOML values that cannot be represented and leaves out undefined", () => {
   expect(() => serializeContent({ title: null }, "", "toml")).toThrow(/TOML cannot store/);
-  expect(() => serializeContent({ title: undefined }, "", "toml")).toThrow(/TOML cannot store/);
+  expect(serializeContent({ title: undefined, count: 1 }, "", "toml")).toBe("count = 1\n");
   expect(() =>
     serializeMultiEntryFile(
       { layout: "object", entries: new Map([["first", { tags: ["a", null] }]]) },
@@ -105,7 +124,11 @@ it("refuses TOML values that would be dropped or cannot be represented", () => {
 
 // A save edits the stored file, so it changes only what the editor changed.
 describe("rewriting a stored entry", () => {
-  const save = (raw: string, format: string, edit: (data: Record<string, unknown>) => void) => {
+  const save = (
+    raw: string,
+    format: EntryFormat,
+    edit: (data: Record<string, unknown>) => void,
+  ) => {
     const { data, body } = parseContent(raw, format);
 
     edit(data);
@@ -113,7 +136,7 @@ describe("rewriting a stored entry", () => {
     return serializeContent(data, body, format, raw);
   };
 
-  it.each([
+  it.each<[EntryFormat, string]>([
     ["mdx", '---\ntitle: "Hello"\ntags:\n- a\n---\n\n# Body\n'],
     ["json", '{\n    "title": "Hello",\n    "tags": ["a", "b"]\n}'],
     ["yaml", "# Comment\ntitle: 'Hello'\ntags:\n- a\n"],
@@ -123,7 +146,7 @@ describe("rewriting a stored entry", () => {
   });
 
   it("keeps the quoting and list style of frontmatter", () => {
-    const raw = '---\ntitle: "Hello"\nlede: \'Hi\'\ntags:\n- a\n---\nBody\n';
+    const raw = "---\ntitle: \"Hello\"\nlede: 'Hi'\ntags:\n- a\n---\nBody\n";
 
     expect(save(raw, "mdx", (data) => (data.lede = "Hey"))).toBe(raw.replace("Hi", "Hey"));
   });
@@ -140,5 +163,57 @@ describe("rewriting a stored entry", () => {
 
   it("writes no frontmatter that the file did not have", () => {
     expect(save("# Body\n", "md", () => {})).toBe("# Body\n");
+  });
+
+  // The editor hands back its body trimmed.
+  it("keeps the layout around the body and the line endings", () => {
+    const raw = "---\ntitle: Hi\n---\n\n# Body\n";
+
+    expect(serializeContent({ title: "Hey" }, "# Body", "mdx", raw)).toBe(raw.replace("Hi", "Hey"));
+    expect(serializeContent({}, "# Body", "mdx", raw)).toBe("# Body\n");
+    expect(serializeContent({ title: "A" }, "Body", "md")).toBe("---\ntitle: A\n---\n\nBody\n");
+
+    const crlf = raw.replaceAll("\n", "\r\n");
+
+    expect(serializeContent({ title: "Hey" }, "# Body", "md", crlf)).toBe(
+      crlf.replace("Hi", "Hey"),
+    );
+  });
+
+  it("reads and writes TOML frontmatter after blank lines", () => {
+    const raw = '\n+++\ntitle = "Hi"\n+++\nBody\n';
+
+    expect(parseContent(raw, "md")).toEqual({ data: { title: "Hi" }, body: "Body\n" });
+    expect(save(raw, "md", (data) => (data.title = "Hey"))).toBe(raw.replace("Hi", "Hey"));
+  });
+
+  // Astro reads YAML with the timestamp tag and merge keys.
+  it("quotes a new string that YAML would read as a date", () => {
+    expect(serializeContent({ title: "2024-01-01" }, "", "yaml")).toBe('title: "2024-01-01"\n');
+    expect(save("date: 2024-01-01\n", "yaml", (data) => (data.date = "2024-02-02"))).toBe(
+      "date: 2024-02-02\n",
+    );
+    expect(parseContent("a: &a\n  x: 1\nb:\n  <<: *a\n", "yaml").data.b).toEqual({ x: 1 });
+
+    const raw = "at: 2024-01-01T10:00:00Z\n";
+
+    expect(serializeContent({ at: new TomlDate("2024-01-01T10:00:00Z") }, "", "yaml", raw)).toBe(
+      raw,
+    );
+    expect(serializeContent({ at: new TomlDate("2024-01-02") }, "", "yaml")).toBe(
+      "at: 2024-01-02\n",
+    );
+  });
+
+  // Each item of the old list is continued at most once.
+  it("writes an item without an id in front of the others", () => {
+    const raw = "items:\n  - id: a\n    t: 1\n  - id: b\n    t: 2\n";
+    const written = save(raw, "yaml", (data) => (data.items as unknown[]).unshift({ t: 9 }));
+
+    expect(parseContent(written, "yaml").data.items).toEqual([
+      { t: 9 },
+      { id: "a", t: 1 },
+      { id: "b", t: 2 },
+    ]);
   });
 });

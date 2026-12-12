@@ -8,10 +8,12 @@
  * that already has its objects costs one scan of the files LFS tracks.
  * `.lfsconfig` is honored as a checkout honors it.
  */
-import { globSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "pathe";
-import type { CmsConfig } from "@/integration/types";
+import { globFiles } from "@/integration/glob-files";
+import { resolveServerStorage } from "@/integration/resolve-config";
+import type { CmsConfig, ServerStorageConfig } from "@/integration/types";
 import {
   configuredRemote,
   githubLfs,
@@ -28,29 +30,30 @@ import {
 } from "@/server/lfs";
 import { inParallel } from "@/server/parallel";
 import { found } from "@/server/storage/types";
-import { GITLAB_CLOUD, parseRepo } from "@/shared/repo";
+import { unreachable } from "@/shared/unreachable";
 import { errorMessage } from "@/shared/errors";
 
 /** The repository the site is built from, as the configured backend names it. */
-function hostRemote(config: CmsConfig, token?: string): LfsRemote | null {
-  const storage = config.storage;
-
-  if (storage?.type === "github") {
-    const { owner, repo } = parseRepo(storage.repo);
-
-    return githubLfs(owner, repo, token);
+function hostRemote(storage: ServerStorageConfig, token?: string): LfsRemote | null {
+  switch (storage.type) {
+    case "github":
+      return githubLfs(storage.owner, storage.repo, token);
+    case "gitlab":
+      return gitlabLfs(storage.instanceUrl, storage.project, token);
+    case "local":
+      return null;
+    default:
+      return unreachable(storage, "Unknown storage type");
   }
-
-  if (storage?.type === "gitlab") {
-    return gitlabLfs(storage.instanceUrl ?? GITLAB_CLOUD, storage.project, token);
-  }
-
-  return null;
 }
 
 /** The LFS servers objects move through, which `.lfsconfig` also names for local storage. */
-function lfsRemote(config: CmsConfig, lfsConfig: LfsConfig, token?: string): LfsRemote | null {
-  const host = hostRemote(config, token) ?? (lfsConfig.url ? { url: lfsConfig.url } : null);
+function lfsRemote(
+  storage: ServerStorageConfig,
+  lfsConfig: LfsConfig,
+  token?: string,
+): LfsRemote | null {
+  const host = hostRemote(storage, token) ?? (lfsConfig.url ? { url: lfsConfig.url } : null);
 
   return host && configuredRemote(host, lfsConfig);
 }
@@ -66,18 +69,16 @@ function findPointers(
   fetches: (path: string) => boolean,
 ): { path: string; object: LfsObject }[] {
   // Hidden directories hold no site content and `node_modules` none of the project's.
-  return globSync("**/*", {
-    cwd: rootDir,
-    withFileTypes: true,
-    exclude: (entry) => entry.name === "node_modules" || entry.name.startsWith("."),
-  }).flatMap((entry) => {
-    const path = join(entry.parentPath, entry.name);
+  const files = globFiles(
+    rootDir,
+    "**/*",
+    (entry) => entry.name === "node_modules" || entry.name.startsWith("."),
+  );
+
+  return files.flatMap((path) => {
     const repoPath = relative(rootDir, path);
     const candidate =
-      entry.isFile() &&
-      tracked(repoPath) &&
-      fetches(repoPath) &&
-      statSync(path).size < MAX_POINTER_SIZE;
+      tracked(repoPath) && fetches(repoPath) && statSync(path).size < MAX_POINTER_SIZE;
     const object = candidate ? parsePointer(readFileSync(path, "utf8")) : null;
 
     return object ? [{ path, object }] : [];
@@ -109,7 +110,11 @@ export async function fetchLfsObjects(
 
   if (pointers.length === 0) return { fetched: 0, skipped: 0 };
 
-  const remote = lfsRemote(config, lfsConfig, process.env[LFS_TOKEN_ENV]);
+  const remote = lfsRemote(
+    resolveServerStorage(config, rootDir),
+    lfsConfig,
+    process.env[LFS_TOKEN_ENV],
+  );
 
   if (!remote) {
     throw new Error(guidance(pointers.length, "local storage names no remote repository"));

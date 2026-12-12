@@ -21,6 +21,7 @@ import type {
   S3MediaConfig,
   ServerStorageConfig,
   StorageConfig,
+  StorageType,
 } from "@/integration/types";
 import {
   s3BaseUrl,
@@ -56,13 +57,16 @@ const DEFAULT_MAX_FILE_SIZE = 25 * 1024 * 1024;
 
 const UNLIMITED: ResolvedPlatform = { maxRequestSize: null, maxAssetSize: null };
 
+/** What Vercel and Netlify accept of a request body. */
+const SERVERLESS_REQUEST_SIZE = 4_500_000;
+
 /** What each host accepts, by the adapter that deploys to it. */
 const PLATFORM_LIMITS: Record<string, ResolvedPlatform> = {
-  "@astrojs/vercel": { maxRequestSize: 4_500_000, maxAssetSize: null },
+  "@astrojs/vercel": { maxRequestSize: SERVERLESS_REQUEST_SIZE, maxAssetSize: null },
   // 6 MB, of which a binary body is base64-encoded and so gets three quarters.
-  "@astrojs/netlify": { maxRequestSize: 4_500_000, maxAssetSize: null },
+  "@astrojs/netlify": { maxRequestSize: SERVERLESS_REQUEST_SIZE, maxAssetSize: null },
   // The request limit of the Free and Pro plans, and the size of a Workers static asset.
-  "@astrojs/cloudflare": { maxRequestSize: 100_000_000, maxAssetSize: 25 * 1024 * 1024 },
+  "@astrojs/cloudflare": { maxRequestSize: 100_000_000, maxAssetSize: DEFAULT_MAX_FILE_SIZE },
 };
 
 /** The host's limits: what the adapter implies, each one overridable, `null` included. */
@@ -130,8 +134,7 @@ export function resolveContentI18n(
   return { locales, defaultLocale };
 }
 
-export const storageType = (config: CmsConfig): "local" | "github" | "gitlab" =>
-  config.storage?.type ?? "local";
+export const storageType = (config: CmsConfig): StorageType => config.storage?.type ?? "local";
 
 type GitStorage = Exclude<StorageConfig, { type: "local" }>;
 
@@ -295,7 +298,7 @@ function storeS3(s3: S3MediaConfig): S3Target {
   };
 }
 
-function resolveServerStorage(config: CmsConfig, rootDir: string): ServerStorageConfig {
+export function resolveServerStorage(config: CmsConfig, rootDir: string): ServerStorageConfig {
   const storage = config.storage;
 
   if (storage?.type === "github") {

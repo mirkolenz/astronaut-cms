@@ -11,6 +11,13 @@ export const withoutTrailingSlash = (path: string): string => path.replace(/\/$/
 
 const withTrailingSlash = (path: string): string => (path.endsWith("/") ? path : `${path}/`);
 
+/** Whether a URL path is `base` itself or lies below it, `/` being every path. */
+export function isWithinPath(path: string, base: string): boolean {
+  const root = withoutTrailingSlash(base);
+
+  return path === root || path.startsWith(withTrailingSlash(root));
+}
+
 /** Joins URL segments with exactly one slash between each, keeping the last one's trailing slash. */
 export const joinUrl = (base: string, ...segments: string[]): string =>
   segments.reduce(
@@ -35,8 +42,14 @@ export function conformTrailingSlash(
 
   const url = new URL(rawUrl);
 
-  url.pathname =
-    policy === "always" ? withTrailingSlash(url.pathname) : withoutTrailingSlash(url.pathname);
+  url.pathname = conformPath(url.pathname, policy);
 
   return url.href;
+}
+
+/** {@link conformTrailingSlash} for a path alone. */
+export function conformPath(path: string, policy: "always" | "never" | "ignore"): string {
+  if (policy === "ignore") return path;
+
+  return policy === "always" ? withTrailingSlash(path) : withoutTrailingSlash(path);
 }

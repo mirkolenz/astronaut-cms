@@ -36,7 +36,18 @@ function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
   );
 }
 
-const COMPONENTS = { code: MarkdownCode };
+/**
+ * An image in the model's reply, shown as a link rather than loaded. Loading it
+ * would send its URL to any host without a click, and a prompt-injected model
+ * could have put content into that URL.
+ */
+function MarkdownImage({ src, alt }: ComponentProps<"img"> & ExtraProps) {
+  if (!src) return alt;
+
+  return <defaultComponents.a href={src}>{alt || src}</defaultComponents.a>;
+}
+
+const COMPONENTS = { code: MarkdownCode, img: MarkdownImage };
 
 /** The model's markdown, rendered as it streams in. Streamdown memoizes itself. */
 export function Markdown({ children, streaming }: { children: string; streaming: boolean }) {

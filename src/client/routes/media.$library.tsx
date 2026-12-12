@@ -7,17 +7,14 @@ import {
   mediaQuery,
   trashQuery,
   useMedia,
-  useDeleteMedia,
-  useRenameMedia,
   useReferenceIndex,
   useTrash,
-  useRestoreMedia,
-  usePurgeTrash,
 } from "@/client/queries/use-media";
 import config from "@/client/lib/config";
 import { preload } from "@/client/lib/query-client";
-import { listDirectory } from "@/client/lib/entry-tree";
+import { listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
 import { formatSize, libraryLabel } from "@/client/lib/media";
+import { useOperation } from "@/client/hooks/use-operation";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import {
@@ -82,11 +79,7 @@ export const Route = createFileRoute("/media/$library")({
     },
     stringify: ({ library }) => ({ library }),
   },
-  validateSearch: (search: Record<string, unknown>): { dir?: string } => {
-    const dir = typeof search.dir === "string" ? search.dir : "";
-
-    return dir ? { dir } : {};
-  },
+  validateSearch: validateDirSearch,
   loader: ({ params: { library } }) =>
     Promise.all([preload(mediaQuery(library)), preload(trashQuery(library))]),
   pendingComponent: MediaSkeleton,
@@ -119,8 +112,8 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const navigate = useNavigate({ from: Route.fullPath });
   const { dir = "" } = Route.useSearch();
   const { data: files, error } = useMedia(library);
-  const deleteMutation = useDeleteMedia();
-  const renameMutation = useRenameMedia();
+  const deleteMutation = useOperation("deleteMedia");
+  const renameMutation = useOperation("renameMedia");
   const upload = useMediaUpload(library, files);
 
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
@@ -411,8 +404,8 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
   const { t } = useTranslation();
   const run = useRunMutation();
   const { data: trashed } = useTrash(library);
-  const restore = useRestoreMedia();
-  const purge = usePurgeTrash();
+  const restore = useOperation("restoreMedia");
+  const purge = useOperation("purgeTrash");
   const [purgeTarget, setPurgeTarget] = useState<string | null>(null);
 
   if (!trashed?.length) return null;

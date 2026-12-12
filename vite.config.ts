@@ -1,5 +1,5 @@
-import { readdirSync } from "node:fs";
-import { parse, resolve } from "node:path";
+import { globSync } from "node:fs";
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
@@ -156,10 +156,10 @@ export default defineConfig({
             admin: src("client/admin.ts"),
             // Every UI component, each its own entry, as `astronaut-cms/ui/*` exports them.
             ...Object.fromEntries(
-              readdirSync(src(UI_DIR))
-                .map((file) => parse(file))
-                .filter(({ ext }) => ext === ".tsx")
-                .map(({ name, base }) => [`ui/${name}`, src(`${UI_DIR}/${base}`)]),
+              globSync("*.tsx", { cwd: src(UI_DIR) }).map((file) => [
+                `ui/${basename(file, ".tsx")}`,
+                src(`${UI_DIR}/${file}`),
+              ]),
             ),
           },
           formats: ["es"],
@@ -170,12 +170,13 @@ export default defineConfig({
           // Worker builds take these too.
           plugins: [
             // React is the site's, and the editor's declarations use the mdast types
-            // the server's already depend on. The declarations of the UI components
+            // the server's already depend on, those of the MDX elements from a
+            // dependency of this package. The declarations of the UI components
             // name the packages they wrap, optional peers a site installs for their types.
             dependencyPolicy({
               self: pkg.name,
               external: ["react", "react-dom", "@types/mdast"],
-              types: Object.keys(pkg.peerDependencies),
+              types: ["mdast-util-mdx", ...Object.keys(pkg.peerDependencies)],
             }),
           ],
           output: {

@@ -24,19 +24,15 @@ export function idIssue(value: string, nested = true): IdIssue | null {
   return nested ? "nestedCharacters" : "characters";
 }
 
-/**
- * Validates a path that may contain forward slashes (e.g., nested entry IDs like "sub/entry").
- * Rejects: empty segments, backslashes, "..", null bytes, special characters.
- */
-export function validatePath(value: string, name: string): void {
-  const issue = idIssue(value);
-
-  if (issue === "empty") throw new Error(`${name} must not be empty`);
-
-  if (issue) {
-    throw new Error(
-      `Invalid ${name} "${value}": each path segment must contain only letters, digits, hyphens, and underscores`,
-    );
+/** {@link idIssue} in the server's wording, null when the value is an entry id. */
+export function idError(value: string, name: string): string | null {
+  switch (idIssue(value)) {
+    case "empty":
+      return `${name} must not be empty`;
+    case null:
+      return null;
+    default:
+      return `Invalid ${name} "${value}": each path segment must contain only letters, digits, hyphens, and underscores`;
   }
 }
 

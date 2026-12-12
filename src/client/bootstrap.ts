@@ -12,16 +12,20 @@
  */
 import {
   ADMIN_ROOT_ID,
+  ADMIN_SIGNIN_ID,
   API_SESSION,
-  RETURN_PARAM,
+  ERROR_PARAM,
+  SIGNED_IN_PARAM,
+  signInErrorText,
   type SessionState,
 } from "@/shared/auth";
 import { setConfig } from "@/client/lib/config";
-import { apiFetch, apiUrl } from "@/client/lib/routes";
+import { apiFetch, apiUrl, returningTo } from "@/client/lib/routes";
+import { announceSignedIn } from "@/client/lib/reauth";
 import { errorMessage } from "@/shared/errors";
 
 const root = document.getElementById(ADMIN_ROOT_ID);
-const panel = document.getElementById("astronaut-cms-signin");
+const panel = document.getElementById(ADMIN_SIGNIN_ID);
 
 /** Reveals the shell's own sign-in panel, which is why nothing here builds markup. */
 function signIn(loginUrl: string, error?: string): void {
@@ -38,17 +42,6 @@ function signIn(loginUrl: string, error?: string): void {
   if (panel) panel.hidden = false;
 }
 
-/** The sign-in link, returning to this page without the error of the last attempt. */
-function loginUrl(base: string): string {
-  const url = new URL(base);
-  const page = new URL(window.location.href);
-
-  page.searchParams.delete("error");
-  url.searchParams.set(RETURN_PARAM, page.pathname + page.search);
-
-  return url.href;
-}
-
 async function start(): Promise<void> {
   if (!root) return;
 
@@ -57,12 +50,15 @@ async function start(): Promise<void> {
   if (!response.ok) throw new Error(`The CMS did not answer (${response.status}).`);
 
   const state = (await response.json()) as SessionState;
-  // Whatever the provider put on the callback. It reaches the page through the
-  // query string rather than the probe, since it is the browser's own URL.
-  const error = state.error ?? new URLSearchParams(window.location.search).get("error");
+  const page = new URL(window.location.href);
+  // Why the last sign-in failed, as a code the callback chose. Only the text
+  // shipped for a known code is shown, never the query string's own.
+  const error = state.error ?? signInErrorText(page.searchParams.get(ERROR_PARAM));
 
   if (!state.config) {
-    const login = loginUrl(state.loginUrl);
+    // Back to this page, without the error of the last attempt.
+    page.searchParams.delete(ERROR_PARAM);
+    const login = returningTo(state.loginUrl, page);
 
     // Nobody sees the button unless something has already gone wrong, where
     // redirecting again would only loop, or the editor has signed out.
@@ -72,14 +68,22 @@ async function start(): Promise<void> {
       return;
     }
 
-    signIn(login, error ?? undefined);
+    signIn(login, error);
 
     return;
   }
 
+  // A sign-in another tab of the admin started, which that tab is waiting on.
+  // Closed again, and left as an admin of its own where the browser refuses.
+  if (page.searchParams.has(SIGNED_IN_PARAM)) {
+    announceSignedIn();
+    window.close();
+    page.searchParams.delete(SIGNED_IN_PARAM);
+    history.replaceState(history.state, "", page);
+  }
+
   // Before the import, so a module that reads the config as it loads sees it.
   setConfig(state.config);
-  document.documentElement.lang = state.config.locale;
 
   const { mount } = await import("@/client/index");
 

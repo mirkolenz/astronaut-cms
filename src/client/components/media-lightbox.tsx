@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { basename } from "pathe";
-import { Dialog, DialogContent, DialogTitle } from "@/client/components/ui/dialog";
+import { DialogTitle } from "@/client/components/ui/dialog";
+import { FormDialog } from "@/client/components/form-dialog";
 import { mediaUrl } from "@/client/lib/media";
 import { mediaKind, type MediaLibraryId } from "@/shared/media";
 import type { MediaFile } from "@/shared/types";
@@ -16,29 +17,27 @@ export function MediaLightbox({ library, file, onCancel }: MediaLightboxProps) {
   const { t } = useTranslation();
 
   return (
-    <Dialog
+    <FormDialog
       open={file !== null}
-      onOpenChange={(isOpen) => {
-        if (!isOpen) onCancel();
-      }}
+      showCloseButton
+      // As wide as the file itself, so it is centered and a click beside it closes.
+      className="w-fit border-none bg-transparent p-0 ring-0 shadow-none sm:max-w-[90vw]"
+      onCancel={onCancel}
     >
-      {/* As wide as the file itself, so it is centered and a click beside it closes. */}
-      <DialogContent className="w-fit border-none bg-transparent p-0 ring-0 shadow-none sm:max-w-[90vw]">
-        {file && (
-          <>
-            <DialogTitle className="sr-only">
-              {t(($) => $.media.preview, { name: basename(file.path) })}
-            </DialogTitle>
-            <Preview library={library} file={file} />
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+      {file && (
+        <>
+          <DialogTitle className="sr-only">
+            {t(($) => $.media.preview, { name: basename(file.path) })}
+          </DialogTitle>
+          <Preview library={library} file={file} />
+        </>
+      )}
+    </FormDialog>
   );
 }
 
 function Preview({ library, file }: { library: MediaLibraryId; file: MediaFile }) {
-  const src = mediaUrl({ library, path: file.path }, file.version);
+  const src = mediaUrl(library, file);
 
   switch (mediaKind(file.path)) {
     case "video":

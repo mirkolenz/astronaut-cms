@@ -7,7 +7,8 @@
  * reason: the config is delivered by the probe, and the probe has to be
  * addressed first.
  */
-import { ADMIN_ROOT_ID } from "@/shared/auth";
+import { ADMIN_ROOT_ID, ANSWER_HEADER, RETURN_PARAM, SIGNED_OUT } from "@/shared/auth";
+import { signedInAgain } from "@/client/lib/reauth";
 import { conformTrailingSlash, joinUrl } from "@/shared/url";
 
 interface RootData {
@@ -25,7 +26,8 @@ export function adminRoot(): RootData {
     const { root = "/", trailingSlash } = document.getElementById(ADMIN_ROOT_ID)?.dataset ?? {};
     rootData = {
       root,
-      trailingSlash: trailingSlash === "always" || trailingSlash === "never" ? trailingSlash : "ignore",
+      trailingSlash:
+        trailingSlash === "always" || trailingSlash === "never" ? trailingSlash : "ignore",
     };
   }
 
@@ -37,41 +39,70 @@ export const fileUrl = (path: string): string =>
   new URL(joinUrl(adminRoot().root, path), window.location.origin).href;
 
 /** Absolute URL for a CMS API path, in the form the host's `trailingSlash` makes Astro match. */
-export const apiUrl = (path: string): string => conformTrailingSlash(fileUrl(path), adminRoot().trailingSlash);
+export const apiUrl = (path: string): string =>
+  conformTrailingSlash(fileUrl(path), adminRoot().trailingSlash);
 
-const ACCESS_PROXY_MESSAGE =
-  "The request never reached the CMS. If an access proxy protects this site " +
-  "(Cloudflare Access, Vercel Deployment Protection, Netlify SSO), its session " +
-  "has expired. Reload the page to sign in again.";
+/** The CMS's sign-in at `login`, sending the editor back to `page` once done. */
+export function returningTo(login: string, page: URL): string {
+  const url = new URL(login);
 
-// A proxy that answers inline rather than redirecting sends its login page as
-// HTML; the CMS routes only ever answer JSON or an event stream.
-function isLoginInterstitial(response: Response): boolean {
-  return (
-    (response.status === 401 || response.status === 403) &&
-    (response.headers.get("content-type") ?? "").includes("text/html")
-  );
+  url.searchParams.set(RETURN_PARAM, page.pathname + page.search);
+
+  return url.href;
 }
 
+const LAPSED_MESSAGE =
+  "The session has expired, either the CMS's own or that of an access proxy in front " +
+  "of this site. Reload the page to sign in again.";
+
 /**
- * `fetch` for the CMS's own routes, hardened against an access proxy in front of
- * the site. Those proxies answer an unauthenticated request with a redirect to
- * their own origin, which a browser `fetch` can only surface as an opaque CORS
- * failure, and a lapsed proxy session would otherwise reach the user as a bare
- * "network error" on a site that is plainly still up. The CMS's own routes never
- * redirect except on the sign-in path, which is a navigation rather than a fetch,
- * so `redirect: "manual"` is a safe signal.
+ * Whether a session lapsed: the CMS refused the request for want of one, which
+ * the header every CMS answer carries says, or an access proxy in front of the
+ * site refused it before it got there. A proxy answers with a redirect to its
+ * own login, which a `fetch` can only surface as an opaque CORS failure and
+ * which the CMS's own routes never send, or with a login page inline. Any other
+ * answer the CMS did not send, a host's 413 or a gateway's 502, is the caller's.
  */
-export const apiFetch: typeof fetch = async (input, init) => {
-  const response = await fetch(input, {
-    ...init,
-    credentials: "same-origin",
-    redirect: "manual",
+function sessionLapsed(response: Response): boolean {
+  const answer = response.headers.get(ANSWER_HEADER);
+
+  if (response.type === "opaqueredirect" || answer === SIGNED_OUT) return true;
+
+  return answer == null && (response.status === 401 || response.status === 403);
+}
+
+const send = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+  fetch(input, { ...init, credentials: "same-origin", redirect: "manual" });
+
+/** Rejects once `signal` aborts, so a request waiting on a sign-in can still be cancelled. */
+const aborted = (signal: AbortSignal): Promise<never> =>
+  new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
   });
 
-  if (response.type === "opaqueredirect" || isLoginInterstitial(response)) {
-    throw new Error(ACCESS_PROXY_MESSAGE);
-  }
+/**
+ * `fetch` for the CMS's own routes, which survives a lapsed session: the
+ * request waits while the editor signs in again (see `reauth.ts`) and is then
+ * sent once more, so nothing unsaved is lost to a reload. A body that cannot be
+ * sent twice, a stream, fails instead, as does anything before the admin mounts.
+ */
+export const apiFetch: typeof fetch = async (input, init) => {
+  const response = await send(input, init);
 
-  return response;
+  if (!sessionLapsed(response)) return response;
+
+  const replayable = !(input instanceof Request) && !(init?.body instanceof ReadableStream);
+  const signedIn = replayable ? signedInAgain() : null;
+
+  if (!signedIn) throw new Error(LAPSED_MESSAGE);
+
+  await (init?.signal ? Promise.race([signedIn, aborted(init.signal)]) : signedIn);
+
+  const retried = await send(input, init);
+
+  if (sessionLapsed(retried)) throw new Error(LAPSED_MESSAGE);
+
+  return retried;
 };

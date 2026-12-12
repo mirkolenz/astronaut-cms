@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { readJson } from "@/server/errors";
 import { BodyTooLargeError, readBody, readStream } from "@/shared/http";
 import { RateLimiter, limited } from "@/shared/rate-limit";
 
@@ -42,6 +43,14 @@ describe("readBody", () => {
     await expect(new Response(readStream(undeclared, 10)).bytes()).rejects.toBeInstanceOf(
       BodyTooLargeError,
     );
+  });
+});
+
+describe("readJson", () => {
+  it("parses a body and calls a malformed one the caller's mistake", async () => {
+    await expect(readJson(post('{"a":1}'), 1024)).resolves.toEqual({ a: 1 });
+    await expect(readJson(post("{"), 1024)).rejects.toMatchObject({ status: 400 });
+    await expect(readJson(post("[1, 2, 3]"), 4)).rejects.toBeInstanceOf(BodyTooLargeError);
   });
 });
 

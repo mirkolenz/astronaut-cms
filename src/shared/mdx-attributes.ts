@@ -59,7 +59,12 @@ function evaluate(node: Expression): StaticValue {
       const argument = evaluate(node.argument);
 
       if (!argument.known) return UNKNOWN;
-      if (node.operator === "-") return { known: true, value: -(argument.value as number) };
+      if (node.operator === "-") {
+        return typeof argument.value === "number"
+          ? { known: true, value: -argument.value }
+          : UNKNOWN;
+      }
+
       if (node.operator === "!") return { known: true, value: !argument.value };
 
       return UNKNOWN;
@@ -87,7 +92,7 @@ function evaluate(node: Expression): StaticValue {
     }
 
     case "ObjectExpression": {
-      const object: Record<string, unknown> = {};
+      const entries: [string, unknown][] = [];
 
       for (const property of node.properties) {
         if (property.type !== "Property" || property.computed) return UNKNOWN;
@@ -97,10 +102,11 @@ function evaluate(node: Expression): StaticValue {
 
         if (key === null || !item.known) return UNKNOWN;
 
-        object[key] = item.value;
+        entries.push([key, item.value]);
       }
 
-      return { known: true, value: object };
+      // Not an assignment, which would make a `__proto__` key set the prototype.
+      return { known: true, value: Object.fromEntries(entries) };
     }
 
     default:

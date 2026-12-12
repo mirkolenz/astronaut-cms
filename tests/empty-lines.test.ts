@@ -7,7 +7,7 @@ import {
   $setSelection,
   type LexicalEditor,
 } from "lexical";
-import { $moveToEmptyLine, pruneEmptyLines } from "@/client/lib/empty-lines";
+import { $isBlank, $moveToEmptyLine, pruneEmptyLines } from "@/client/lib/empty-lines";
 import { newEditor } from "@tests/fixtures/editor";
 
 const lines = (editor: LexicalEditor) =>
@@ -60,5 +60,17 @@ describe("empty lines", () => {
     );
 
     expect(lines(editor)).toEqual(["a", "", "b"]);
+  });
+
+  it("is blank with a single empty line and with nothing else", () => {
+    const editor = newEditor();
+
+    editor.update(() => $getRoot().append($createParagraphNode()), { discrete: true });
+    expect(editor.read($isBlank)).toBe(true);
+
+    editor.update(() => $getRoot().append($createParagraphNode().append($createTextNode("a"))), {
+      discrete: true,
+    });
+    expect(editor.read($isBlank)).toBe(false);
   });
 });

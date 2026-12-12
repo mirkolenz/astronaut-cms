@@ -5,13 +5,20 @@ import { Dialog, DialogContent } from "@/client/components/ui/dialog";
 interface FormDialogProps {
   open: boolean;
   className?: string;
+  showCloseButton?: boolean;
   /** Mounted only while open, so state held below starts fresh with every opening. */
   children: ReactNode;
   onCancel: () => void;
 }
 
-/** The frame of a dialog that is dismissed through its own Cancel button rather than a corner X. */
-export function FormDialog({ open, className, children, onCancel }: FormDialogProps) {
+/** The frame of a dialog that is dismissed through its own Cancel button, unless it shows a corner X. */
+export function FormDialog({
+  open,
+  className,
+  showCloseButton = false,
+  children,
+  onCancel,
+}: FormDialogProps) {
   return (
     <Dialog
       open={open}
@@ -19,7 +26,7 @@ export function FormDialog({ open, className, children, onCancel }: FormDialogPr
         if (!isOpen) onCancel();
       }}
     >
-      <DialogContent showCloseButton={false} className={cn("sm:max-w-sm", className)}>
+      <DialogContent showCloseButton={showCloseButton} className={cn("sm:max-w-sm", className)}>
         {children}
       </DialogContent>
     </Dialog>

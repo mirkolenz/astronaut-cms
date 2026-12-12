@@ -6,3 +6,8 @@ export function arrayMove<T>(items: readonly T[], from: number, to: number): T[]
 
   return next;
 }
+
+/** The option that `value` names, which narrows a string a control hands back to the options' type. */
+export function findOption<T extends string>(options: readonly T[], value: string): T | undefined {
+  return options.find((option) => option === value);
+}

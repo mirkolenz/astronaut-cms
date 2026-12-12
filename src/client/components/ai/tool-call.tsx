@@ -12,7 +12,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/client/components/ui/trace";
-import { formatJson } from "@/client/lib/format-json";
+import { formatJson } from "@/shared/json";
 import { describeToolCall } from "@/client/lib/ai/tool-summary";
 import type { CmsToolUIPart } from "@/client/lib/ai/agent";
 

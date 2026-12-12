@@ -5,27 +5,14 @@
  */
 import type { ReactElement, ReactNode } from "react";
 import type { RootContent } from "mdast";
+import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx";
 
-/** `name="value"`, or `name={expression}` with the expression as source text. */
-export interface MdxJsxAttribute {
-  type: "mdxJsxAttribute";
-  name: string;
-  value?: string | { type: "mdxJsxAttributeValueExpression"; value: string } | null;
-}
+export type { MdxJsxAttribute, MdxJsxExpressionAttribute } from "mdast-util-mdx";
 
-/** `{...expression}`, as source text. */
-export interface MdxJsxExpressionAttribute {
-  type: "mdxJsxExpressionAttribute";
-  value: string;
-}
-
-/** The MDX element a component is written as. */
-export interface MdxJsxElement {
-  type: "mdxJsxFlowElement" | "mdxJsxTextElement";
-  name: string | null;
-  attributes: (MdxJsxAttribute | MdxJsxExpressionAttribute)[];
+/** The MDX element a component is written as, its children edited as any content. */
+export type MdxJsxElement = Omit<MdxJsxFlowElement | MdxJsxTextElement, "children"> & {
   children: RootContent[];
-}
+};
 
 /** The props a custom editor is rendered with. */
 export interface JsxEditorProps {

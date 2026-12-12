@@ -18,11 +18,20 @@ export type EntryFormat = (typeof ALL_FORMATS)[number];
 
 /** A file extension as one of the formats the CMS knows, or null for anything else. */
 export function asEntryFormat(value: string): EntryFormat | null {
-  return (ALL_FORMATS as readonly string[]).includes(value) ? (value as EntryFormat) : null;
+  return ALL_FORMATS.find((format) => format === value) ?? null;
+}
+
+export const isDataFormat = (value: string): value is DataFormat =>
+  DATA_FORMATS.some((format) => format === value);
+
+/** The data format of the file at `path`, or null for any other. */
+export function dataFormatOf(path: string): DataFormat | null {
+  const extension = getFileExtension(path);
+
+  return isDataFormat(extension) ? extension : null;
 }
 
 export type CollectionType = "content" | "data";
-export type StorageType = "local" | "github" | "gitlab";
 export type FileEntryLayout = "array" | "object";
 export type LoaderType = "glob" | "file";
 
@@ -213,6 +222,18 @@ export function loaderPatterns(col: Pick<CollectionManifestEntry, "loaderPattern
   return [col.loaderPattern ?? []].flat();
 }
 
+/** The patterns of {@link loaderPatterns} that include files, not the `!` ones that exclude them. */
+function positivePatterns(col: Pick<CollectionManifestEntry, "loaderPattern">): string[] {
+  return loaderPatterns(col).filter((p) => !p.startsWith("!"));
+}
+
+/** The `!` patterns of {@link loaderPatterns}, without the `!`. */
+function negativePatterns(col: Pick<CollectionManifestEntry, "loaderPattern">): string[] {
+  return loaderPatterns(col)
+    .filter((p) => p.startsWith("!"))
+    .map((p) => p.slice(1));
+}
+
 /**
  * Whether astro's `glob()` loader of `col` loads a project-relative `path`,
  * decided as astro decides it: `!` patterns ignore what the others match, and
@@ -222,12 +243,8 @@ export const globMatcher = perCollection(
   (
     col: Pick<CollectionManifestEntry, "loaderPattern" | "loaderBase">,
   ): ((path: string) => boolean) => {
-    const patterns = loaderPatterns(col);
-    const ignore = patterns.filter((p) => p.startsWith("!")).map((p) => p.slice(1));
-    const isMatch = picomatch(
-      patterns.filter((p) => !p.startsWith("!")),
-      ignore.length > 0 ? { ignore } : undefined,
-    );
+    const ignore = negativePatterns(col);
+    const isMatch = picomatch(positivePatterns(col), ignore.length > 0 ? { ignore } : undefined);
     const base = collectionBase(col);
 
     return (path) => {
@@ -246,13 +263,11 @@ export const globMatcher = perCollection(
 export function globRoots(
   col: Pick<CollectionManifestEntry, "loaderPattern" | "loaderBase">,
 ): GlobRoot[] {
-  const roots = loaderPatterns(col)
-    .filter((p) => !p.startsWith("!"))
-    .map((p) => {
-      const { base, isGlob } = picomatch.scan(p, { unescape: true });
+  const roots = positivePatterns(col).map((p) => {
+    const { base, isGlob } = picomatch.scan(p, { unescape: true });
 
-      return { path: projectPath(collectionBase(col), base), file: !isGlob };
-    });
+    return { path: projectPath(collectionBase(col), base), file: !isGlob };
+  });
 
   return roots.filter(
     (root, index) =>
@@ -325,7 +340,7 @@ export function collectionBase(col: Pick<CollectionManifestEntry, "loaderBase">)
 export function entryFilePath(
   collection: CollectionManifestEntry,
   id: string,
-  format: string,
+  format: EntryFormat,
 ): string {
   if (collection.loaderType === "file" && collection.loaderFileName) {
     return collection.loaderFileName;
@@ -463,30 +478,30 @@ export interface Deployment {
   url?: string;
 }
 
-// Extracts allowed file extensions from loader metadata.
-// Handles glob patterns (e.g. "**/*.{md,mdx}") and file loader filenames (e.g. "data.json").
-// Returns null if no extensions can be determined.
-export function extractFormatsFromLoader(
-  pattern: string | string[] | null,
-  fileName: string | null,
-): string[] | null {
-  if (fileName != null) {
-    const ext = getFileExtension(fileName);
+/**
+ * The formats a collection's entries can have: the extensions its file name or
+ * include patterns name (`*.{md,mdx}` names two), else all of its type's, less
+ * those a `!` pattern excludes from the base directory.
+ */
+export const collectionFormats = perCollection(
+  (
+    col: Pick<CollectionManifestEntry, "type" | "loaderPattern" | "loaderFileName">,
+  ): EntryFormat[] => {
+    const names = col.loaderFileName != null ? [col.loaderFileName] : positivePatterns(col);
+    const named = new Set(
+      names.flatMap((name) => {
+        const ext = getFileExtension(name.trim());
 
-    return ext ? [ext] : null;
-  }
-
-  const formats = new Set(
-    loaderPatterns({ loaderPattern: pattern })
-      .flatMap((p) => {
-        const ext = getFileExtension(p.trim());
-
-        // A brace list such as `*.{md,mdx}` names several.
         return ext.startsWith("{") && ext.endsWith("}") ? ext.slice(1, -1).split(",") : [ext];
-      })
-      .map((format) => format.trim())
-      .filter(Boolean),
-  );
+      }),
+    );
+    const candidates: readonly EntryFormat[] = ALL_FORMATS.some((format) => named.has(format))
+      ? ALL_FORMATS.filter((format) => named.has(format))
+      : col.type === "data"
+        ? DATA_FORMATS
+        : CONTENT_FORMATS;
+    const excluded = picomatch(negativePatterns(col));
 
-  return formats.size > 0 ? [...formats] : null;
-}
+    return candidates.filter((format) => !excluded(`entry.${format}`));
+  },
+);

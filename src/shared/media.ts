@@ -165,13 +165,6 @@ export function libraryIssue(library: ClientLibrary, name: string, size: number)
 export const repoOnlyRefusal = (value: string): string =>
   `"${value}" is an object-store file, but this field only takes repository files. Declare it with libraryImage(image) to accept both.`;
 
-/** Enforced in the admin before sending, and again on the server, which is where it counts. */
-export function assertWithinSizeLimit(size: number, limits: SizeLimits): void {
-  const error = sizeLimitError(size, limits);
-
-  if (error) throw new Error(error);
-}
-
 /** A segment starting with a dot, other than a `.` or `..` a relative path walks. */
 const isHidden = (segment: string): boolean =>
   segment.startsWith(".") && segment !== "." && segment !== "..";
@@ -319,7 +312,6 @@ export function s3BaseUrl(target: S3Target): URL {
   return url;
 }
 
-/** The public URL a library path is served under by a remote backend. */
 /**
  * Why a library served from `origin` is refused, or nothing when it is not.
  * Uploaded files are attacker-influenced bytes the site serves back, and some of
@@ -333,6 +325,7 @@ export function mediaOriginError(publicUrl: string, origin: string): string | un
   return `media: 'publicUrl' (${publicUrl}) must not share an origin with the admin (${origin}). Uploaded files would be same-origin content in the admin; serve the library from its own host, e.g. a separate CDN subdomain.`;
 }
 
+/** The public URL a library path is served under by a remote backend. */
 export function remoteMediaUrl(path: string, publicUrl: string): string {
   return joinUrl(publicUrl, encodeKeyPath(path));
 }

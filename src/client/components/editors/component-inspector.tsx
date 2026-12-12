@@ -164,7 +164,7 @@ function ComponentInspector({ selection, field }: { selection: BlockSelection; f
   const values = readProps(element);
 
   return (
-    <FieldNavContext.Provider value={nav}>
+    <FieldNavContext value={nav}>
       {field.length > 0 ? (
         <FieldInspector
           crumbs={crumbs}
@@ -194,7 +194,7 @@ function ComponentInspector({ selection, field }: { selection: BlockSelection; f
           ))}
         </InspectorView>
       )}
-    </FieldNavContext.Provider>
+    </FieldNavContext>
   );
 }
 

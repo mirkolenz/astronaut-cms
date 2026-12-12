@@ -8,13 +8,19 @@ export function chunked<T>(items: readonly T[], size: number): T[][] {
   );
 }
 
-/** A worker pool: a fixed number of readers sharing one iterator, with no barriers. */
-export async function inParallel<T>(items: T[], fn: (item: T) => Promise<void>): Promise<void> {
-  const cursor = items.values();
+/** A worker pool: a fixed number of readers sharing one iterator, with no barriers. Results keep the order of `items`. */
+export async function inParallel<T, R>(
+  items: readonly T[],
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  const cursor = items.entries();
 
   await Promise.all(
     Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
-      for (const item of cursor) await fn(item);
+      for (const [index, item] of cursor) results[index] = await fn(item);
     }),
   );
+
+  return results;
 }

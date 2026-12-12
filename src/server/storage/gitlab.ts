@@ -8,6 +8,7 @@ import {
   type MediaFile,
 } from "@/shared/types";
 import { projectPath } from "@/shared/paths";
+import { libraryPathError } from "@/shared/validation";
 import {
   BranchedStorage,
   fromBase64,
@@ -24,10 +25,10 @@ import type {
 } from "@/server/storage/types";
 import {
   MergeConflictError,
+  StaleWriteError,
   exists,
   getErrorStatus,
   isNotFound,
-  staleWrite,
 } from "@/server/storage/types";
 import { ApiClient } from "@/server/storage/api";
 import { ApiError } from "@/server/errors";
@@ -117,7 +118,7 @@ interface MergeRequest {
   iid: number;
   title: string;
   web_url: string;
-  merge_status?: string;
+  detailed_merge_status?: string;
   merge_error?: string | null;
 }
 
@@ -126,6 +127,10 @@ interface CommitStatus {
   status: string;
   target_url: string | null;
 }
+
+// What `detailed_merge_status` says of a request GitLab cannot merge as it
+// stands for want of a rebase or a conflict resolution, rather than for review.
+const CONFLICTED = new Set(["conflict", "need_rebase"]);
 
 // Skipped and manual jobs have not run, so they say nothing about the preview.
 const NOT_RUN = new Set(["skipped", "manual"]);
@@ -153,10 +158,10 @@ export class GitLabStorage extends BranchedStorage {
    * Listings already made this request, keyed by ref and path. Every collection
    * and the media library walk the tree separately, and the walk is paginated,
    * so a reference scan would otherwise re-page the same subtree once per
-   * collection. GitHub's `treeCache` is the same idea over one whole-repository
+   * collection. GitHub's `trees` is the same idea over one whole-repository
    * listing; GitLab has no recursive-everything endpoint worth the payload.
    */
-  private trees = new Map<string, Promise<TreeFile[]>>();
+  private readonly trees = new Map<string, Promise<TreeFile[]>>();
 
   constructor(config: GitLabConfig, options: StorageOptions, token: string) {
     super(options, config);
@@ -250,6 +255,11 @@ export class GitLabStorage extends BranchedStorage {
     return { content: fromBase64(file.content), version: file.last_commit_id };
   }
 
+  protected override invalidate(): void {
+    super.invalidate();
+    this.trees.clear();
+  }
+
   /** The tree alone, which names every file but none of their sizes. */
   protected override async listPaths(): Promise<MediaFile[]> {
     return this.mediaFiles(await this.listTree(this.mediaDirectory));
@@ -261,6 +271,22 @@ export class GitLabStorage extends BranchedStorage {
     const sizes = await this.blobSizes(files.map(repoPath));
 
     return files.map((file) => ({ ...file, size: sizes.get(repoPath(file)) ?? 0 }));
+  }
+
+  /**
+   * One batched blob lookup of the paths asked about, rather than the tree walk
+   * of the whole library a listing is, which GitLab pages a hundred at a time.
+   */
+  override async existingMedia(paths: readonly string[]): Promise<Set<string>> {
+    const valid = paths.filter(
+      (path) => libraryPathError(path, this.options.library.extensions) == null,
+    );
+
+    if (valid.length === 0) return new Set();
+
+    const sizes = await this.blobSizes(valid.map((path) => join(this.mediaDirectory, path)));
+
+    return new Set(valid.filter((path) => sizes.has(join(this.mediaDirectory, path))));
   }
 
   /** The size of each blob at `paths`, batched, since a size is what an upload limit is checked against. */
@@ -385,15 +411,16 @@ export class GitLabStorage extends BranchedStorage {
     return object;
   }
 
-  protected async moveMedia(from: string, to: string): Promise<void> {
+  protected async moveFile(from: string, to: string, expectedVersion?: string): Promise<void> {
     await this.commit(
-      { action: "move", file_path: to, previous_path: from },
+      {
+        action: "move",
+        file_path: to,
+        previous_path: from,
+        ...(expectedVersion !== undefined && { last_commit_id: expectedVersion }),
+      },
       `Rename ${from} to ${to}`,
     );
-  }
-
-  protected async removeMedia(repoPath: string): Promise<void> {
-    await this.removeFile(repoPath, `Delete ${repoPath}`);
   }
 
   protected async doUpdate(branch: string, message: string): Promise<void> {
@@ -604,9 +631,6 @@ export class GitLabStorage extends BranchedStorage {
   private async commit(action: CommitAction, message: string): Promise<string | undefined> {
     const branchExists = await this.branchExists();
 
-    // The listings this request made describe the tree before this commit.
-    this.trees.clear();
-
     let created: { id?: string };
     try {
       created = await this.api.json<{ id?: string }>({
@@ -624,9 +648,12 @@ export class GitLabStorage extends BranchedStorage {
       // occupied path with a 400 that reads like any other bad request, so the
       // precondition the action carries is what identifies it. A create is
       // itself a precondition: the path has to be absent for it to succeed.
-      const precondition = action.action === "create" || action.last_commit_id !== undefined;
+      const precondition =
+        action.action === "create" ||
+        action.action === "move" ||
+        action.last_commit_id !== undefined;
 
-      if (precondition && getErrorStatus(err) === 400) throw staleWrite(action.file_path);
+      if (precondition && getErrorStatus(err) === 400) throw new StaleWriteError(action.file_path);
 
       throw err;
     }
@@ -646,15 +673,12 @@ export class GitLabStorage extends BranchedStorage {
         body: options,
       });
     } catch (err) {
-      // merge_status is GitLab's canonical conflict signal; HTTP status is a fallback.
+      // The detailed merge status is GitLab's canonical conflict signal.
       const mr = await this.api
         .json<MergeRequest>({ path: `${this.project}/merge_requests/${iid}` })
         .catch(() => null);
 
-      if (
-        mr?.merge_status === "cannot_be_merged" ||
-        mr?.merge_status === "cannot_be_merged_recheck"
-      ) {
+      if (mr?.detailed_merge_status && CONFLICTED.has(mr.detailed_merge_status)) {
         throw new MergeConflictError(mr.merge_error ?? undefined);
       }
 

@@ -1,11 +1,7 @@
 import { envField } from "astro/config";
 import type { CmsConfig } from "@/integration/types";
 import { isByok } from "@/integration/resolve-config";
-import {
-  GITHUB_CLIENT_SECRET_ENV,
-  GITLAB_CLIENT_SECRET_ENV,
-  SESSION_SECRET_ENV,
-} from "@/shared/auth";
+import { GITHUB_CLIENT_SECRET_ENV, GITLAB_CLIENT_SECRET_ENV } from "@/shared/auth";
 import {
   S3_ACCESS_KEY_ID_ENV,
   S3_SECRET_ACCESS_KEY_ENV,
@@ -27,10 +23,7 @@ export function secretsSchema(config: CmsConfig): Record<string, SecretField> {
   const provider = config.storage?.type;
 
   if (provider === "github" || provider === "gitlab") {
-    names.push(
-      provider === "github" ? GITHUB_CLIENT_SECRET_ENV : GITLAB_CLIENT_SECRET_ENV,
-      SESSION_SECRET_ENV,
-    );
+    names.push(provider === "github" ? GITHUB_CLIENT_SECRET_ENV : GITLAB_CLIENT_SECRET_ENV);
   }
 
   if (config.media?.s3) {

@@ -205,9 +205,18 @@ const de: TranslationShape<typeof en> = {
     segments: "Entfernen Sie leere, . und .. Teile aus dem Pfad.",
     exists: "„{{name}}“ existiert bereits.",
   },
+  session: {
+    lapsedTitle: "Erneut anmelden",
+    lapsedDescription:
+      "Ihre Sitzung ist abgelaufen. Melden Sie sich im neuen Tab erneut an, dann macht das CMS dort weiter, wo Sie aufgehört haben, auch mit ungespeicherten Änderungen.",
+    signInAgain: "Anmelden",
+  },
   errors: {
     somethingWentWrong: "Etwas ist schiefgelaufen",
     tryAgain: "Erneut versuchen",
+    pageFailed: "Die Seite ist fehlgeschlagen",
+    notFound: "Seite nicht gefunden",
+    notFoundMessage: "Diese Seite existiert nicht.",
   },
   editors: {
     duplicate: "Duplizieren",

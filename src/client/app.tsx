@@ -1,6 +1,7 @@
 import { I18nextProvider } from "react-i18next";
 import { RouterProvider } from "@tanstack/react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { SessionLapseDialog } from "@/client/components/session-lapse-dialog";
 import { TooltipProvider } from "@/client/components/ui/tooltip";
 import { queryClient } from "@/client/lib/query-client";
 import { useWebmcpTools } from "@/client/lib/webmcp";
@@ -14,7 +15,7 @@ export function AdminApp() {
   // Here rather than in a route: the tools are the CMS's, not a page's, so they
   // stay registered across navigation and are withdrawn when the admin goes
   // away. Nothing below it is needed, the hook reaches the module-level query
-  // client and RPC client directly, so the tree stays providers only.
+  // client and RPC client directly.
   useWebmcpTools();
 
   return (
@@ -22,6 +23,8 @@ export function AdminApp() {
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           <RouterProvider router={router} />
+          {/* Beside the router rather than in a route, so no error boundary can take it away. */}
+          <SessionLapseDialog />
         </TooltipProvider>
       </QueryClientProvider>
     </I18nextProvider>

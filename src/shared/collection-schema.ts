@@ -1,9 +1,6 @@
 import { z } from "zod";
 import {
-  CONTENT_FORMATS,
-  DATA_FORMATS,
-  asEntryFormat,
-  extractFormatsFromLoader,
+  collectionFormats,
   type CollectionManifest,
   type CollectionManifestEntry,
   type EntryFormat,
@@ -22,9 +19,8 @@ import { diagnostic, type Diagnostic } from "@/shared/diagnostics";
 /**
  * The names a collection may be called, as a schema. The set is fixed at build
  * time, so an unknown name is refused wherever one is accepted, at the server's
- * operation boundary, where it used to resolve to the conventional directory for
- * that name and quietly read somebody else's files, and in the tools an agent
- * sees, where it is also the list of what exists.
+ * operation boundary and in the tools an agent sees, where it is also the list
+ * of what exists.
  *
  * Takes the manifest rather than importing it, because this module is reached
  * from the integration, which runs before the virtual module exists.
@@ -113,25 +109,9 @@ function normalizeDates(value: unknown): unknown {
   return value;
 }
 
-/**
- * Enum of the file extensions a collection accepts, derived from its loader and
- * falling back to the format set for its kind when the loader is opaque (e.g. a
- * custom loader).
- */
+/** Enum of the file extensions a collection accepts, see {@link collectionFormats}. */
 export function collectionFormatEnum(col: CollectionManifestEntry): z.ZodType<EntryFormat> {
-  // A loader may name an extension the CMS has no parser for (a custom loader,
-  // a `.mdoc` variant); those are dropped rather than offered as a format an
-  // entry could be saved in.
-  const declared = (extractFormatsFromLoader(col.loaderPattern, col.loaderFileName) ?? [])
-    .map(asEntryFormat)
-    .filter((format): format is EntryFormat => format !== null);
-  const resolved = declared.length
-    ? declared
-    : col.type === "data"
-      ? DATA_FORMATS
-      : CONTENT_FORMATS;
-
-  return z.enum(resolved as [EntryFormat, ...EntryFormat[]]);
+  return z.enum(collectionFormats(col) as [EntryFormat, ...EntryFormat[]]);
 }
 
 /**

@@ -9,15 +9,15 @@ import { NewEntryDialog } from "@/client/components/new-entry-dialog";
 import { ErrorBanner } from "@/client/components/error-banner";
 import { ListSkeleton } from "@/client/components/list-skeleton";
 import { PageHeader } from "@/client/components/page-header";
-import { collectionDescription, collectionLabel } from "@/client/lib/collections";
-import { listDirectory } from "@/client/lib/entry-tree";
+import { collectionDescription, collectionKind, collectionLabel } from "@/client/lib/collections";
+import { listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
 import { joinLocale, localeLabel, splitLocale } from "@/shared/i18n";
 import { browseLocation, countIn, useCollectionI18n } from "@/client/lib/content-i18n";
 import { LocaleTabs, TranslationStatus } from "@/client/components/locale-tabs";
 import {
   compareIds,
   DEFAULT_SORT,
-  extractFormatsFromLoader,
+  collectionFormats,
   type EntryFormat,
   type EntryMeta,
 } from "@/shared/types";
@@ -39,14 +39,11 @@ export const Route = createFileRoute("/collections/$collection/")({
   loader: ({ params: { collection } }) =>
     Promise.all([
       preload(entriesQuery(collection)),
-      config.collections[collection]?.loaderType === "file" && preload(fileLayoutQuery(collection)),
+      collectionKind(collection) === "file" && preload(fileLayoutQuery(collection)),
     ]),
   pendingComponent: ListSkeleton,
   component: CollectionPage,
-  validateSearch: (search: Record<string, unknown>): { dir?: string } => {
-    const dir = typeof search.dir === "string" ? search.dir : "";
-    return dir ? { dir } : {};
-  },
+  validateSearch: validateDirSearch,
 });
 
 /** Loads the entries once for every kind of collection, which each start fresh per collection. */
@@ -77,7 +74,7 @@ function CollectionPage() {
     );
   }
 
-  if (config.collections[collection]?.loaderType === "file") {
+  if (collectionKind(collection) === "file") {
     return <FileCollectionEditor key={collection} collection={collection} entries={entries} />;
   }
 
@@ -90,14 +87,7 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
   const { dir = "" } = Route.useSearch();
   const collectionInfo = config.collections[collection];
   const [showNewDialog, setShowNewDialog] = useState(false);
-  const allowedFormats = useMemo(
-    () =>
-      extractFormatsFromLoader(
-        collectionInfo?.loaderPattern ?? null,
-        collectionInfo?.loaderFileName ?? null,
-      ),
-    [collectionInfo?.loaderPattern, collectionInfo?.loaderFileName],
-  );
+  const allowedFormats = collectionInfo ? collectionFormats(collectionInfo) : null;
   const i18n = useCollectionI18n(entries);
   const locales = i18n?.locales ?? [];
   const { activeLocale, subDir, browseDir } = browseLocation(i18n, dir);

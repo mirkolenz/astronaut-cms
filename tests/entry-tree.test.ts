@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dirSegments, listDirectory, parentDir } from "@/client/lib/entry-tree";
+import { dirSegments, listDirectory, parentDir, validateDirSearch } from "@/client/lib/entry-tree";
 import type { EntryMeta } from "@/shared/types";
 
 const entries: EntryMeta[] = [
@@ -48,5 +48,13 @@ describe("path helpers", () => {
       { name: "advanced", path: "guides/advanced" },
     ]);
     expect(dirSegments("")).toEqual([]);
+  });
+});
+
+describe("validateDirSearch", () => {
+  it("keeps a folder and leaves out the root", () => {
+    expect(validateDirSearch({ dir: "guides" })).toEqual({ dir: "guides" });
+    expect(validateDirSearch({ dir: "" })).toEqual({});
+    expect(validateDirSearch({ dir: 1 })).toEqual({});
   });
 });

@@ -10,6 +10,7 @@ import {
 import {
   BranchedStorage,
   fromBase64,
+  memoized,
   type BranchHead,
   type BranchOptions,
   type StorageOptions,
@@ -22,10 +23,11 @@ import type {
 } from "@/server/storage/types";
 import {
   MergeConflictError,
+  StaleWriteError,
   exists,
+  found,
   getErrorStatus,
   satisfies,
-  staleWrite,
   versioned,
 } from "@/server/storage/types";
 import { ApiClient } from "@/server/storage/api";
@@ -58,6 +60,14 @@ interface TreeEntry {
   type: "blob";
   sha: string | null;
 }
+
+/** A regular file at `path` in a commit's tree, or its deletion with a null `sha`. */
+const blobEntry = (path: string, sha: string | null): TreeEntry => ({
+  path,
+  mode: "100644",
+  type: "blob",
+  sha,
+});
 
 // GitHub reports "copied" and "changed" alongside the familiar statuses; both
 // read as an ordinary modification to a content editor.
@@ -126,7 +136,8 @@ export class GitHubStorage extends BranchedStorage {
   private readonly config: GitHubConfig;
   private readonly api: ApiClient;
   protected readonly lfsRemote: LfsRemote;
-  private treeCache: { ref: string; entries: Promise<TreeFile[]> } | null = null;
+  /** The repository listing of each ref this request read, see {@link tree}. */
+  private readonly trees = new Map<string, Promise<TreeFile[]>>();
 
   constructor(config: GitHubConfig, options: StorageOptions, token: string) {
     super(options, config);
@@ -145,7 +156,7 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   protected async checkBranchExists(branch: string): Promise<boolean> {
-    return exists(this.api.send({ path: `${this.repo}/git/ref/heads/${branch}` }));
+    return exists(this.api.send({ path: `${this.repo}/git/ref/heads/${encodeKeyPath(branch)}` }));
   }
 
   /**
@@ -156,43 +167,31 @@ export class GitHubStorage extends BranchedStorage {
   private async tree(): Promise<TreeFile[]> {
     const ref = await this.readRef();
 
-    if (this.treeCache?.ref === ref) return this.treeCache.entries;
+    return memoized(this.trees, ref, async () => {
+      const { tree, truncated } = await this.api.json<{
+        tree: Array<{
+          type: string;
+          path: string;
+          size?: number;
+          sha: string;
+        }>;
+        truncated?: boolean;
+      }>({
+        path: `${this.repo}/git/trees/${encodeKeyPath(ref)}`,
+        query: { recursive: "1" },
+      });
 
-    const cache = {
-      ref,
-      entries: this.api
-        .json<{
-          tree: Array<{
-            type: string;
-            path: string;
-            size?: number;
-            sha: string;
-          }>;
-          truncated?: boolean;
-        }>({
-          path: `${this.repo}/git/trees/${ref}`,
-          query: { recursive: "1" },
-        })
-        .then(({ tree, truncated }) => {
-          if (truncated) throw new Error("GitHub returned an incomplete repository tree.");
+      if (truncated) throw new Error("GitHub returned an incomplete repository tree.");
 
-          return tree
-            .filter((item) => item.type === "blob")
-            .map((item) => ({ path: item.path, size: item.size ?? 0, version: item.sha }));
-        })
-        .catch((error: unknown): never => {
-          // A failed listing must not become what every later call reads: the
-          // cache is dropped so the next caller retries instead of seeing an
-          // empty repository.
-          if (this.treeCache === cache) this.treeCache = null;
+      return tree
+        .filter((item) => item.type === "blob")
+        .map((item) => ({ path: item.path, size: item.size ?? 0, version: item.sha }));
+    });
+  }
 
-          throw error;
-        }),
-    };
-
-    this.treeCache = cache;
-
-    return cache.entries;
+  protected override invalidate(): void {
+    super.invalidate();
+    this.trees.clear();
   }
 
   protected async globPaths(col: CollectionManifestEntry): Promise<Iterable<string>> {
@@ -244,13 +243,7 @@ export class GitHubStorage extends BranchedStorage {
    * states.
    */
   private async blobShaAt(path: string, ref: string): Promise<string | undefined> {
-    try {
-      return (await this.getRepoFile(path, false, ref)).sha;
-    } catch (err) {
-      if (getErrorStatus(err) === 404) return undefined;
-
-      throw err;
-    }
+    return (await found(this.getRepoFile(path, false, ref)))?.sha;
   }
 
   async listMedia(): Promise<MediaFile[]> {
@@ -272,7 +265,7 @@ export class GitHubStorage extends BranchedStorage {
     expectedVersion?: string,
   ): Promise<void> {
     await this.commitTree(
-      [{ path, mode: "100644", type: "blob", sha: null }],
+      [blobEntry(path, null)],
       message,
       undefined,
       preconditionsFor(path, versioned(expectedVersion)),
@@ -296,10 +289,8 @@ export class GitHubStorage extends BranchedStorage {
   /**
    * A repository file has no public URL. The contents API answers with a
    * `download_url` carrying its own short-lived token for a private repository,
-   * so the browser loads the bytes itself rather than through this server,
-   * except when the caller addressed a version, which a redirect cannot promise
-   * to keep and which the route therefore serves itself. The blob hash comes
-   * back from the same call, so naming it costs nothing.
+   * which the route fetches the bytes from. The blob hash comes back from the
+   * same call, so naming it costs nothing.
    *
    * An LFS file comes back as its pointer, which this call carries inline, and
    * is served from the LFS server instead.
@@ -316,17 +307,16 @@ export class GitHubStorage extends BranchedStorage {
 
     if (!download_url) throw new Error(`No download URL for ${path}`);
 
-    return { redirect: download_url, version: sha };
+    return { download: download_url, version: sha };
   }
 
-  protected async moveMedia(from: string, to: string): Promise<void> {
+  protected async moveFile(from: string, to: string, expectedVersion?: string): Promise<void> {
     const { sha } = await this.getRepoFile(from);
 
+    if (expectedVersion !== undefined && expectedVersion !== sha) throw new StaleWriteError(from);
+
     await this.commitTree(
-      [
-        { path: to, mode: "100644", type: "blob", sha },
-        { path: from, mode: "100644", type: "blob", sha: null },
-      ],
+      [blobEntry(to, sha), blobEntry(from, null)],
       `Rename ${from} to ${to}`,
       undefined,
       [
@@ -336,14 +326,7 @@ export class GitHubStorage extends BranchedStorage {
     );
   }
 
-  protected async removeMedia(repoPath: string): Promise<void> {
-    await this.removeFile(repoPath, `Delete ${repoPath}`);
-  }
-
   protected async doUpdate(branch: string, message: string): Promise<void> {
-    // Merging rewrites the branch this reads from, so the cached listing goes too.
-    this.treeCache = null;
-
     try {
       await this.api.run({
         path: `${this.repo}/merges`,
@@ -373,7 +356,9 @@ export class GitHubStorage extends BranchedStorage {
         patch?: string;
         sha: string;
       }>;
-    }>({ path: `${this.repo}/compare/${this.config.branch}...${branch}` });
+    }>({
+      path: `${this.repo}/compare/${encodeKeyPath(this.config.branch)}...${encodeKeyPath(branch)}`,
+    });
   }
 
   protected async computeBehind(branch: string): Promise<number> {
@@ -399,7 +384,7 @@ export class GitHubStorage extends BranchedStorage {
         sha: string;
         commit: { message: string; tree: { sha: string }; committer: { date: string } };
       };
-    }>({ path: `${this.repo}/branches/${branch}` });
+    }>({ path: `${this.repo}/branches/${encodeKeyPath(branch)}` });
 
     return {
       sha: head.sha,
@@ -420,7 +405,7 @@ export class GitHubStorage extends BranchedStorage {
   /** Moves the draft branch without `force`, so a commit that landed in between fails this one. */
   private async advanceBranch(sha: string): Promise<void> {
     await this.api.run({
-      path: `${this.repo}/git/refs/heads/${this.branch}`,
+      path: `${this.repo}/git/refs/heads/${encodeKeyPath(this.branch)}`,
       method: "PATCH",
       body: { sha },
     });
@@ -504,7 +489,10 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   protected async deleteUserBranch(branch: string): Promise<void> {
-    await this.api.run({ path: `${this.repo}/git/refs/heads/${branch}`, method: "DELETE" });
+    await this.api.run({
+      path: `${this.repo}/git/refs/heads/${encodeKeyPath(branch)}`,
+      method: "DELETE",
+    });
   }
 
   /**
@@ -529,7 +517,7 @@ export class GitHubStorage extends BranchedStorage {
     ]);
 
     await this.commitTree(
-      [{ path, mode: "100644", type: "blob", sha: blob.sha }],
+      [blobEntry(path, blob.sha)],
       message,
       parentSha,
       preconditionsFor(path, precondition),
@@ -544,13 +532,13 @@ export class GitHubStorage extends BranchedStorage {
   private async parentSha(): Promise<string> {
     const branchExists = await this.branchExists();
     const parent = await this.api.json<{ object: { sha: string } }>({
-      path: `${this.repo}/git/ref/heads/${branchExists ? this.branch : this.config.branch}`,
+      path: `${this.repo}/git/ref/heads/${encodeKeyPath(branchExists ? this.branch : this.config.branch)}`,
     });
 
     return parent.object.sha;
   }
 
-  /** The commit funnel, and therefore where the cached tree stops being current. */
+  /** The commit funnel every write comes down to. */
   private async commitTree(
     treeEntries: TreeEntry[],
     message: string,
@@ -575,7 +563,7 @@ export class GitHubStorage extends BranchedStorage {
     ]);
     const failed = checked.find(({ actual, precondition }) => !satisfies(actual, precondition));
 
-    if (failed) throw staleWrite(failed.path);
+    if (failed) throw new StaleWriteError(failed.path);
 
     const tree = await this.api.json<{ sha: string }>({
       path: `${this.repo}/git/trees`,
@@ -598,8 +586,6 @@ export class GitHubStorage extends BranchedStorage {
       });
       this.markBranchExists(true);
     }
-
-    this.treeCache = null;
   }
 }
 

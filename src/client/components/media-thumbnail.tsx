@@ -1,5 +1,5 @@
-import type { SyntheticEvent } from "react";
 import { extname } from "pathe";
+import { useLoadFailure } from "@/client/hooks/use-load-failure";
 import { mediaUrl } from "@/client/lib/media";
 import { mediaKind, type MediaLibraryId } from "@/shared/media";
 import type { MediaFile } from "@/shared/types";
@@ -23,18 +23,21 @@ export function MediaThumbnail({
 }) {
   const { path } = file;
   const kind = mediaKind(path);
-  const src = mediaUrl({ library, path }, file.version);
-  const hide = (e: SyntheticEvent<HTMLElement>) => {
-    e.currentTarget.style.display = "none";
-  };
+  const src = mediaUrl(library, file);
+  const { failed, onError } = useLoadFailure(src);
+
+  // Only a preview can fail to load, and a failed one shows nothing.
+  if (failed) return null;
 
   // A video's thumbnail is its first frame, which `preload="metadata"` is enough
   // to paint without fetching the whole file.
   if (kind === "video") {
-    return <video src={src} className={className} preload="metadata" muted onError={hide} />;
+    return <video src={src} className={className} preload="metadata" muted onError={onError} />;
   }
 
-  if (kind === "image") return <img src={src} alt="" className={className} onError={hide} />;
+  if (kind === "image") {
+    return <img src={src} alt="" className={className} onError={onError} />;
+  }
 
   return (
     <span className="text-lg font-medium text-muted-foreground">

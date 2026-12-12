@@ -17,6 +17,9 @@
     "type": "git",
     "url": "git+https://github.com/mirkolenz/astronaut-cms.git"
   },
+  "bin": {
+    "astronaut-cms": "./dist/server/cli.js"
+  },
   "workspaces": [
     "docs",
     "demo"
@@ -27,9 +30,6 @@
     "src/astro/theme.css"
   ],
   "type": "module",
-  "bin": {
-    "astronaut-cms": "./dist/server/cli.js"
-  },
   "exports": {
     ".": "./dist/server/integration.js",
     "./config": "./dist/server/config.js",
@@ -66,9 +66,7 @@
     "github-slugger": "^2",
     "jose": "^6",
     "mdast-util-from-markdown": "^2",
-    "mdast-util-frontmatter": "^2",
     "mdast-util-mdx": "^3",
-    "micromark-extension-frontmatter": "^2",
     "micromark-extension-mdxjs": "^3",
     "mime": "^4",
     "pathe": "^2",

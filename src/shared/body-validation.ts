@@ -36,6 +36,7 @@ import { diagnostic, type Diagnostic } from "@/shared/diagnostics";
 import { imageUrls } from "@/shared/markdown-images";
 import { isAllowedLink, LINK_MESSAGE } from "@/shared/links";
 import { errorMessage } from "@/shared/errors";
+import { isDataFormat, type EntryFormat } from "@/shared/types";
 
 // The HTML an MDX body may use directly, enough to wrap content in utility classes.
 const HTML_ELEMENTS: ReadonlySet<string> = new Set(["div", "span"]);
@@ -294,12 +295,14 @@ export interface BodyValidation {
 
 // Markdoc is read as the CommonMark it builds on, which is all its links,
 // images and raw HTML need. Its tags have no schema in `cms.config`.
-function parseBody(body: string, format: string): Root | null {
+function parseBody(body: string, format: EntryFormat): Root | null {
+  if (isDataFormat(format)) return null;
+
   if (format === "mdx") {
     return fromMarkdown(body, { extensions: [mdxjs()], mdastExtensions: [mdxFromMarkdown()] });
   }
 
-  return format === "md" || format === "mdoc" ? fromMarkdown(body) : null;
+  return fromMarkdown(body);
 }
 
 /**
@@ -311,7 +314,7 @@ function parseBody(body: string, format: string): Root | null {
  */
 export function validateBody(
   body: string,
-  format: string,
+  format: EntryFormat,
   components: ComponentSchemaMap,
 ): BodyValidation {
   const empty = (diagnostics: Diagnostic[] = []): BodyValidation => ({

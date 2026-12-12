@@ -13,12 +13,11 @@
 import type { MediaBackend, MediaContent, UploadTicket } from "@/server/storage/types";
 import type { MediaFile, TrashedFile } from "@/shared/types";
 import type { MediaServerConfig } from "@/integration/types";
-import { HttpError, checked } from "@/server/errors";
+import { HttpError } from "@/server/errors";
 import { getErrorStatus } from "@/server/storage/types";
 import { libraryPathError, mediaPathError } from "@/shared/validation";
 import { inParallel } from "@/server/parallel";
 import {
-  assertWithinSizeLimit,
   isLibraryFile,
   isActiveContentType,
   mediaContentType,
@@ -26,7 +25,7 @@ import {
   type ClientLibrary,
 } from "@/shared/media";
 import type { MediaStore, UploadTerms } from "@/media/s3-store";
-import { assertLibraryPath } from "@/server/library-path";
+import { assertLibraryPath, assertSize, occupied } from "@/server/library-path";
 
 /**
  * Where a deletion goes instead of being dropped, and what `listTrash` reads
@@ -100,7 +99,7 @@ export class ObjectStoreLibrary implements MediaBackend {
    * the caller choose how the bytes are interpreted.
    */
   private terms(path: string, length: number, overwrite: boolean): UploadTerms {
-    checked(413, () => assertWithinSizeLimit(length, this.library));
+    assertSize(length, this.library);
 
     const contentType = mediaContentType(path);
 
@@ -120,18 +119,12 @@ export class ObjectStoreLibrary implements MediaBackend {
    * refuses rather than being quietly replaced.
    */
   private async moveInto(from: string, key: string, path: string): Promise<void> {
-    const occupied = () =>
-      new HttpError(
-        `A file already exists at "${path}". Use a different name, or replace it deliberately.`,
-        409,
-      );
-
-    if (await this.store.head(key)) throw occupied();
+    if (await this.store.head(key)) throw occupied(path);
 
     try {
       await this.store.copy(from, key, true);
     } catch (err) {
-      throw getErrorStatus(err) === 412 ? occupied() : err;
+      throw getErrorStatus(err) === 412 ? occupied(path) : err;
     }
 
     await this.store.remove(from);
@@ -175,7 +168,7 @@ export class ObjectStoreLibrary implements MediaBackend {
     // Checked exactly as a write is, so no read reaches the trash or leaves the library.
     this.toKey(path);
 
-    return { redirect: remoteMediaUrl(path, this.config.publicUrl) };
+    return { download: remoteMediaUrl(path, this.config.publicUrl) };
   }
 
   /** A library file's bytes, from the store rather than through `publicUrl`. */
