@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { zodToFieldSchema } from "@/shared/zod-to-field";
 import { CMS_IMAGE, CMS_REFERENCE } from "@/shared/field-schema";
-import { libraryImage, localizedMarker, repoImageMarker } from "@/shared/cms-markers";
+import {
+  inlineMarkdownMarker,
+  libraryImage,
+  localizedMarker,
+  repoImageMarker,
+} from "@/shared/cms-markers";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
 import type { FieldSchema } from "@/shared/field-schema";
 
@@ -353,5 +358,26 @@ describe("tool JSON Schema stays simple", () => {
     expect(JSON.stringify(jsonSchema({ type: "string", pattern: "^[a-z]+$" }))).toContain(
       "pattern",
     );
+  });
+});
+
+describe("inlineMarkdown", () => {
+  const schema = inlineMarkdownMarker();
+  const refused = ["- a list", "<b>raw</b>", "![image](/a.png)", "[link](javascript:alert(1))"];
+
+  it("lowers to a markdown string and parses to inline HTML", () => {
+    expect(zodToFieldSchema(schema)).toEqual({ type: "string", format: "markdown" });
+    expect(schema.parse("Wine with **sulfites** & [more](/info)")).toBe(
+      'Wine with <strong>sulfites</strong> &#x26; <a href="/info">more</a>',
+    );
+  });
+
+  it("refuses blocks, images, raw HTML and unsafe links in both directions", () => {
+    const rebuilt = fieldSchemaToZod({ type: "string", format: "markdown" });
+
+    for (const text of refused) {
+      expect(schema.safeParse(text).success).toBe(false);
+      expect(rebuilt.safeParse(text).success).toBe(false);
+    }
   });
 });

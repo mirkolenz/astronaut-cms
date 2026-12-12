@@ -72,12 +72,17 @@ function mediaRemotePattern(publicUrl: string) {
   };
 }
 
+/** The names as a TypeScript union of string literals, `never` for none. */
+const typeUnion = (names: string[]) =>
+  names.map((name) => JSON.stringify(name)).join(" | ") || "never";
+
 /**
  * Narrows `resolveImage` to the libraries the site configures, so the call
  * sites of a site without an object store never handle a URL they cannot receive,
- * and names the collections `cms.config` may point to.
+ * and names the collections `cms.config` may point to and the pages
+ * `cms.server` may answer for.
  */
-function registryTypes(s3: boolean, collections: string[]): string {
+function registryTypes(s3: boolean, collections: string[], pages: string[]): string {
   return `declare module "astronaut-cms/assets" {
   interface MediaRegistry {
     s3: ${s3};
@@ -86,7 +91,11 @@ function registryTypes(s3: boolean, collections: string[]): string {
 
 declare module "astronaut-cms/config" {
   interface CollectionRegistry {
-    name: ${collections.map((name) => JSON.stringify(name)).join(" | ") || "never"};
+    name: ${typeUnion(collections)};
+  }
+
+  interface PageRegistry {
+    key: ${typeUnion(pages)};
   }
 }
 
@@ -181,6 +190,11 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
             logger.info("No cms.config found, using defaults");
           }
         }
+
+        // Beside cms.config, the functions only the server runs, which no Node step loads.
+        const userServerPath = findConfig(rootDir, "src/cms.server");
+
+        if (userServerPath) logger.info(`Found CMS server module at ${userServerPath}`);
 
         // Auto-discover and load content.config.{ts,mts,js,mjs}
         const contentConfigPath = findConfig(rootDir, "src/content.config");
@@ -303,7 +317,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         injectedTypes = [
           {
             filename: "types.d.ts",
-            content: registryTypes(s3Library != null, Object.keys(collections)),
+            content: registryTypes(s3Library != null, Object.keys(collections), Object.keys(pages)),
           },
           {
             filename: "components.d.ts",
@@ -341,6 +355,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
                 clientConfig,
                 serverConfig,
                 userConfigPath,
+                userServerPath,
                 components,
                 componentsEntry: join(codegenDir, "components/index.ts"),
                 pages,

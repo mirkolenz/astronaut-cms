@@ -7,7 +7,7 @@ import {
 } from "@/shared/types";
 import type { FieldSchema } from "@/shared/field-schema";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
-import { diagnostic, type Diagnostic } from "@/shared/diagnostics";
+import { diagnostic, diagnosticPath, type Diagnostic } from "@/shared/diagnostics";
 
 /**
  * Collection-shaped Zod schemas, built on the shared {@link fieldSchemaToZod}
@@ -42,36 +42,53 @@ function patchField(field: FieldSchema): z.ZodType {
 // Data without a schema is still content, so it is held to the same link policy.
 const UNTYPED_DATA: FieldSchema = { type: "record", value: { type: "unknown" } };
 
-/**
- * Full data/frontmatter schema for a collection, for a complete overwrite. Falls
- * back to a free record, still link-checked, only when the collection declares
- * no schema.
- */
-export function collectionDataSchema(
-  col: CollectionManifestEntry,
-): z.ZodType<Record<string, unknown>> {
-  const schema = fieldSchemaToZod(col.schema ?? UNTYPED_DATA);
+type DataSchema = z.ZodType<Record<string, unknown>>;
 
-  return schema as z.ZodType<Record<string, unknown>>;
+/** `build` run once per collection schema, which the manifest holds for good. */
+function perSchema(
+  build: (schema: FieldSchema) => DataSchema,
+): (col: CollectionManifestEntry) => DataSchema {
+  const cache = new WeakMap<FieldSchema, DataSchema>();
+
+  return (col) => {
+    const schema = col.schema ?? UNTYPED_DATA;
+    const cached = cache.get(schema);
+
+    if (cached) return cached;
+
+    const built = build(schema);
+
+    cache.set(schema, built);
+
+    return built;
+  };
 }
 
 /**
- * Patch schema for a collection, for a partial update: every top-level field is
- * optional and nullable. Falls back to a free record when the collection has no
- * object schema to derive fields from.
+ * Full data/frontmatter schema for a collection, as an agent writes it: a
+ * complete overwrite, which refuses a top-level key the schema lacks, so a typo
+ * is reported rather than dropped. Falls back to a free record, still
+ * link-checked, only when the collection declares no schema.
  */
-export function collectionPatchSchema(
-  col: CollectionManifestEntry,
-): z.ZodType<Record<string, unknown>> {
-  if (col.schema?.type === "object") {
-    const shape: Record<string, z.ZodType> = {};
-    for (const [key, field] of Object.entries(col.schema.shape)) shape[key] = patchField(field);
+export const collectionDataSchema = perSchema(
+  (schema) =>
+    fieldSchemaToZod(schema.type === "object" ? { ...schema, strict: true } : schema) as DataSchema,
+);
 
-    return z.object(shape) as z.ZodType<Record<string, unknown>>;
-  }
-
-  return fieldSchemaToZod(UNTYPED_DATA) as z.ZodType<Record<string, unknown>>;
-}
+/**
+ * Patch schema for a collection, as an agent writes it: every top-level field
+ * is optional and nullable, and any other key refused. Falls back to a free
+ * record when the collection has no object schema to derive fields from.
+ */
+export const collectionPatchSchema = perSchema((schema) =>
+  schema.type === "object"
+    ? z.strictObject(
+        Object.fromEntries(
+          Object.entries(schema.shape).map(([key, field]) => [key, patchField(field)]),
+        ),
+      )
+    : (fieldSchemaToZod(schema) as DataSchema),
+);
 
 /**
  * Starting data for a new entry: the defaults the schema declares and nothing
@@ -129,11 +146,11 @@ export function validateAgainstSchema(
   col: CollectionManifestEntry,
   data: Record<string, unknown>,
 ): Diagnostic[] {
-  const result = collectionDataSchema(col).safeParse(normalizeDates(data));
+  const result = fieldSchemaToZod(col.schema ?? UNTYPED_DATA).safeParse(normalizeDates(data));
 
   if (result.success) return [];
 
   return result.error.issues.map((issue) =>
-    diagnostic(issue.message, issue.path.join(".") || undefined),
+    diagnostic(issue.message, diagnosticPath(issue.path) || undefined),
   );
 }

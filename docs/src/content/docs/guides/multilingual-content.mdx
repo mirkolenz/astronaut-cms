@@ -5,8 +5,7 @@ description: Edit content in several languages, and see which translations are m
 
 import { Aside } from "@astrojs/starlight/components";
 
-Astronaut CMS reads the languages your site already declares in `astro.config.ts` and edits localized collections language by language.
-There is nothing to configure.
+Astronaut CMS reads the languages your site already declares in `astro.config.ts` and edits the collections you mark as localized language by language.
 
 ## Setup
 
@@ -36,23 +35,33 @@ src/content/posts/
 Entry ids become `en/hello-world` and `de/hello-world`.
 The part after the language is the same across translations, and that is how the CMS pairs them up.
 
+Finally, mark the collection as localized in `cms.config.ts`:
+
+```ts title="src/cms.config.ts"
+import { defineCollection } from "astronaut-cms/config";
+
+export const collections = {
+  posts: defineCollection({ localized: true }),
+};
+```
+
 ## In the admin panel
 
-A collection organized this way is edited one language at a time:
+A localized collection is edited one language at a time:
 
 - **Language tabs** replace the locale directories in the collection listing, and switching keeps the folder you were browsing (`en/guides` lands on `de/guides`).
-- **Translation badges** on every entry show which languages it exists in. A dashed, faded badge means that translation is missing — useful when your site silently falls back to the default language, where a missing translation is otherwise invisible.
+- **Translation badges** on every entry show which languages it exists in. A dashed, faded badge means that translation is missing, which helps when your site silently falls back to the default language, where a missing translation is otherwise invisible.
 - **A language switcher** in the entry editor jumps between an entry's translations. Languages it does not have yet appear with a `+`: choosing one creates the translation as a copy of the entry on screen, so you translate real text and keep its frontmatter, components and media instead of starting from an empty form.
 - **New entries** get a language dropdown, so the CMS writes the file into the right directory for you.
 - **The AI assistant** is told your languages and the id convention, so you can ask it to translate an entry and it will write the counterpart under the target language.
 
 ## Which collections are localized
 
-The CMS decides per collection, from the entries themselves: a collection is localized when every one of its entries sits inside a language directory.
-So a localized `posts` collection and a language-neutral `publications` collection can live side by side without any per-collection configuration.
-
-A single entry outside a language directory switches the collection back to the plain folder view, so no entry is ever hidden behind a language tab.
-An empty collection counts as localized, which lets you create its first entry straight into a language.
+Only the collections with `localized: true` are, so a localized `posts` collection and a language-neutral `publications` collection can live side by side.
+Every entry of a localized collection has to sit inside a language directory.
+An entry outside one fails the build (`astro dev` warns), and the admin and the AI assistant refuse to create or rename an entry without a language.
+The admin lists such an entry at the root of the collection, marked as having no language, so it can be moved or deleted.
+Marking a collection as localized without content languages, or marking a file collection, fails the build too.
 
 <Aside>
   File collections (a single JSON, YAML, or TOML file) are never split by language, since their
@@ -62,8 +71,8 @@ An empty collection counts as localized, which lets you create its first entry s
 
 ## Localized singletons
 
-A singleton can hold one file per language, such as the texts of a site's header and footer.
-Its pattern is a language folder followed by one literal file:
+A localized singleton holds one file per language, such as the texts of a site's header and footer.
+Its pattern is a language folder followed by one literal file, and `cms.config.ts` marks it as `localized` like any other collection:
 
 ```ts title="src/content.config.ts"
 const texts = defineCollection({
@@ -130,7 +139,7 @@ Each localized entry comes with its `slug`, the id without the language, which i
 
 ## Overriding the languages
 
-Pass `i18n` to `cms()` to use a different set of languages than the site routes with, or `false` to turn the feature off and treat language directories as ordinary folders:
+Pass `i18n` to `cms()` to use a different set of languages than the site routes with, or `false` to turn the feature off, which leaves no collection to mark as localized:
 
 ```ts title="astro.config.ts"
 cms({

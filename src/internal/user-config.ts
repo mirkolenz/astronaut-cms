@@ -10,6 +10,7 @@ import type {
   CollectionOptions,
   ComponentDefinition,
   ComponentIcon,
+  HooksOptions,
   JsxEditor,
   SidebarEntry,
   PageModule,
@@ -18,6 +19,7 @@ import type { DescribedComponent } from "@/shared/field-schema";
 import type { ContentI18n } from "@/shared/i18n";
 import { zodToFieldSchema } from "@/shared/zod-to-field";
 import { componentSchema } from "@/shared/component-props";
+import { componentIndex } from "@/shared/component-lookup";
 
 export interface ClientComponentDef extends DescribedComponent {
   icon: ComponentIcon | null;
@@ -31,50 +33,38 @@ export interface CmsConfigModule {
   components?: Record<string, ComponentDefinition>;
   collections?: Record<string, CollectionOptions>;
   sidebar?: Record<string, SidebarEntry>;
+  hooks?: HooksOptions;
 }
 
 /**
- * An MDX body refers to a component by its name alone, so one name may stand
- * for one definition only. A child set may reuse a definition under the same name.
+ * Lowers the components after {@link componentIndex} has checked their names.
  * `i18n` lays out the `localized()` props, see {@link zodToFieldSchema}.
  */
 export function processUserConfig(
-  components: Record<string, ComponentDefinition> | undefined,
+  components: Record<string, ComponentDefinition> = {},
   i18n: ContentI18n | null,
 ): ComponentManifest {
-  const seen = new Map<string, ComponentDefinition>();
+  componentIndex(components);
 
-  const walk = (defs: Record<string, ComponentDefinition>): ComponentManifest => {
-    const result: ComponentManifest = {};
+  const lower = (defs: Record<string, ComponentDefinition>): ComponentManifest =>
+    Object.fromEntries(
+      Object.entries(defs).map(([name, def]) => [
+        name,
+        {
+          props: zodToFieldSchema(componentSchema(def), i18n),
+          children: typeof def.children === "object" ? lower(def.children) : def.children,
+          kind: def.kind ?? "flow",
+          label: def.label ?? name,
+          description: def.description ?? null,
+          summary: def.summary ?? null,
+          icon: def.icon ?? null,
+          editor: def.editor ?? null,
+          collections: def.collections ?? [],
+        },
+      ]),
+    );
 
-    for (const [name, def] of Object.entries(defs)) {
-      const previous = seen.get(name);
-
-      if (previous && previous !== def) {
-        throw new Error(
-          `Component name "${name}" is defined twice in cms.config: names must be unique.`,
-        );
-      }
-
-      seen.set(name, def);
-
-      result[name] = {
-        props: zodToFieldSchema(componentSchema(def), i18n),
-        children: typeof def.children === "object" ? walk(def.children) : def.children,
-        kind: def.kind ?? "flow",
-        label: def.label ?? name,
-        description: def.description ?? null,
-        summary: def.summary ?? null,
-        icon: def.icon ?? null,
-        editor: def.editor ?? null,
-        collections: def.collections ?? [],
-      };
-    }
-
-    return result;
-  };
-
-  return walk(components ?? {});
+  return lower(components);
 }
 
 /** An entry of the `sidebar` export, a page of the admin or a link out of it. */
@@ -88,6 +78,7 @@ export interface UserModule {
   components: ComponentManifest;
   collectionIcons: Record<string, ComponentIcon>;
   sidebar: SidebarItem[];
+  hooks: HooksOptions;
 }
 
 /**
@@ -98,7 +89,7 @@ export interface UserModule {
  * page of `sidebar`, which only generated code can name.
  */
 export function processUserModule(
-  { components, collections = {}, sidebar = {} }: CmsConfigModule,
+  { components, collections = {}, sidebar = {}, hooks = {} }: CmsConfigModule,
   i18n: ContentI18n | null,
   pages: Record<string, PageModule>,
 ): UserModule {
@@ -118,5 +109,6 @@ export function processUserModule(
 
       return { ...item, kind: "page", load };
     }),
+    hooks,
   };
 }

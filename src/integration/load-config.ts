@@ -102,7 +102,7 @@ async function withConfigImport<T>(
   await using cleanup = new AsyncDisposableStack();
   cleanup.defer(() => environment.close());
 
-  return await load(
+  const value = await load(
     async <M>(path: string) => {
       try {
         return await environment.runner.import<M>(path);
@@ -114,6 +114,12 @@ async function withConfigImport<T>(
     },
     async (id, importer) => (await environment.pluginContainer.resolveId(id, importer))?.id ?? null,
   );
+  // The site's own modules the configs import, packages being external.
+  const dependencies = [...environment.moduleGraph.fileToModulesMap.keys()].filter(
+    (path) => !path.includes("/node_modules/"),
+  );
+
+  return { value, dependencies };
 }
 
 // Astro hands a function-style schema exactly one helper, `image`. Standing a
@@ -133,8 +139,14 @@ export type SchemaHelpersMirrorAstro = AssertNever<
 interface RawCollection {
   type?: string;
   schema?: unknown;
-  loader?: LoaderMarker;
+  loader?: unknown;
 }
+
+/** Whether a loader is a `glob()` or `file()` stub, rather than one the CMS cannot mirror. */
+const isLoaderMarker = (loader: unknown): loader is LoaderMarker =>
+  typeof loader === "object" &&
+  loader !== null &&
+  ("__cmsPattern" in loader || "__cmsFileName" in loader);
 
 /**
  * A loader path as the CMS addresses entries, relative to the project root.
@@ -147,9 +159,12 @@ function rootRelative(rootDir: string, path: string | URL | null | undefined): s
   return relative(rootDir, resolve(rootDir, typeof path === "string" ? path : fileURLToPath(path)));
 }
 
+/** A collection as the content config declares it, before `cms.config` adds its options. */
+type DeclaredCollection = Omit<CollectionManifestEntry, "i18n" | "singleton">;
+
 /**
  * Loads the user's content config and lowers every collection into a fully
- * serializable {@link CollectionManifest}, each in astro's own id order until
+ * serializable {@link DeclaredCollection}, each in astro's own id order until
  * `cms.config` says otherwise.
  */
 async function loadCollections(
@@ -158,18 +173,26 @@ async function loadCollections(
   contentConfigPath: string,
   i18n: ContentI18n | null,
   warn: (message: string) => void,
-): Promise<CollectionManifest> {
+): Promise<Record<string, DeclaredCollection>> {
   const mod = await load<{ collections?: Record<string, RawCollection> }>(contentConfigPath);
-  const manifest: CollectionManifest = {};
+  const manifest: Record<string, DeclaredCollection> = {};
+  const unmirrored: string[] = [];
 
   for (const [name, collection] of Object.entries(mod.collections ?? {})) {
+    const loader = collection.loader;
+
+    // An inline loader, or one wrapping glob(), loads files the CMS cannot tell.
+    if (!isLoaderMarker(loader)) {
+      unmirrored.push(name);
+      continue;
+    }
+
     const rawSchema =
       typeof collection.schema === "function"
         ? (collection.schema as (helpers: typeof SCHEMA_HELPERS) => unknown)(SCHEMA_HELPERS)
         : collection.schema;
-    const loader = collection.loader;
 
-    if (loader?.__cmsFileName != null) {
+    if (loader.__cmsFileName != null) {
       if (loader.__cmsCustomParser || !dataFormatOf(loader.__cmsFileName)) {
         throw new Error(
           `Collection "${name}" uses file("${loader.__cmsFileName}") with a custom parser or unsupported format. The CMS can edit only JSON, YAML, and TOML file collections without a custom parser.`,
@@ -177,27 +200,28 @@ async function loadCollections(
       }
     }
 
-    if (loader?.__cmsCustomId) {
+    if (loader.__cmsCustomId) {
       warn(
         `Collection "${name}" passes its own generateId to glob(), which the CMS cannot mirror. The admin names its entries by astro's default ids, so a reference it writes may not resolve.`,
       );
     }
 
-    const source: Pick<CollectionManifestEntry, "loaderType" | "loaderPattern" | "loaderBase"> = {
-      loaderType: loader?.__cmsFileName != null ? "file" : "glob",
-      loaderPattern: loader?.__cmsPattern ?? null,
-      loaderBase: rootRelative(rootDir, loader?.__cmsBase),
-    };
-
     manifest[name] = {
       name,
       type: collection.type === "data" ? "data" : "content",
       schema: rawSchema == null ? null : zodToFieldSchema(rawSchema, i18n),
-      ...source,
-      loaderFileName: rootRelative(rootDir, loader?.__cmsFileName),
+      loaderType: loader.__cmsFileName != null ? "file" : "glob",
+      loaderPattern: loader.__cmsPattern ?? null,
+      loaderBase: rootRelative(rootDir, loader.__cmsBase),
+      loaderFileName: rootRelative(rootDir, loader.__cmsFileName),
       sort: DEFAULT_SORT,
-      singleton: findSingleton(source, i18n),
-    } satisfies CollectionManifestEntry;
+    };
+  }
+
+  if (unmirrored.length > 0) {
+    warn(
+      `The collections ${unmirrored.map((name) => `"${name}"`).join(", ")} use a loader other than astro's glob() or file(), which the CMS cannot mirror, so the admin leaves them out.`,
+    );
   }
 
   return manifest;
@@ -217,23 +241,24 @@ const SORTABLE_TYPES = new Set<FieldSchema["type"] | undefined>([
 /**
  * The content config's collections with the options `cms.config` gives them.
  * An option naming no collection, a file order for entries that are separate
- * files, or a field order by no comparable field, is a mistake the site would
- * otherwise never notice.
+ * files, a field order by no comparable field, or a localized collection
+ * without content languages, is a mistake the site would otherwise never notice.
  */
 function withOptions(
-  manifest: CollectionManifest,
+  collections: Record<string, DeclaredCollection>,
   options: Record<string, CollectionOptions>,
+  i18n: ContentI18n | null,
 ): CollectionManifest {
-  const resolved = { ...manifest };
+  const unknown = Object.keys(options).find((name) => !Object.hasOwn(collections, name));
 
-  for (const [name, { sort, label, description, preview }] of Object.entries(options)) {
-    const collection = resolved[name];
+  if (unknown !== undefined) {
+    throw new Error(
+      `cms.config collections: "${unknown}" is not a collection of the content config.`,
+    );
+  }
 
-    if (!collection) {
-      throw new Error(
-        `cms.config collections: "${name}" is not a collection of the content config.`,
-      );
-    }
+  const manifest = Object.entries(collections).map(([name, collection]) => {
+    const { sort, label, description, preview, localized } = options[name] ?? {};
 
     if (sort?.by === "file" && collection.loaderType !== "file") {
       throw new Error(
@@ -250,33 +275,44 @@ function withOptions(
       );
     }
 
+    if (localized && collection.loaderType !== "glob") {
+      throw new Error(
+        `cms.config collections: "${name}" cannot be localized, which needs a glob() collection. The entries of a file() collection share one file.`,
+      );
+    }
+
+    if (localized && !i18n) {
+      throw new Error(
+        `cms.config collections: "${name}" is localized, which needs content languages. Set \`i18n\` in astro.config.`,
+      );
+    }
+
     // The icon is a live component, which the admin reads off `cms.config` itself.
-    resolved[name] = {
+    const resolved = {
       ...collection,
       sort: sort ?? collection.sort,
       label,
       description,
       preview,
+      i18n: localized ? i18n : null,
     };
-  }
 
-  return resolved;
+    return [name, { ...resolved, singleton: findSingleton(resolved) }] as const;
+  });
+
+  return Object.fromEntries(manifest);
 }
 
 /** What {@link loadConfigs} reads off the site's two configs. */
-export interface LoadedConfigs {
+interface LoadedConfigs {
   collections: CollectionManifest;
   components: ComponentManifest;
   /** The file of each component's `component`, by name, nested ones included. */
   componentFiles: Record<string, string>;
-  /** The files of each page of `sidebar`, by key. */
+  /** The component and handler files of each page of `sidebar`, by key. */
   pages: Record<string, PageFiles>;
-}
-
-/** The files of a page of `sidebar`. */
-export interface PageFiles {
-  component: string;
-  handler: string | null;
+  /** The site's files the configs import, themselves included, whose edits change all of the above. */
+  dependencies: string[];
 }
 
 /**
@@ -286,19 +322,19 @@ export interface PageFiles {
  * React refs, and a build wants nothing but the lowered prop schemas. What the
  * CMS can load but not mirror is reported through `warn`.
  */
-export function loadConfigs(
+export async function loadConfigs(
   rootDir: string,
   paths: { content: string | null; cms: string | null },
   i18n: ContentI18n | null,
   warn: (message: string) => void,
 ): Promise<LoadedConfigs> {
-  return withConfigImport(rootDir, async (load, resolve) => {
+  const { value, dependencies } = await withConfigImport(rootDir, async (load, resolve) => {
     const [collections, cms] = await Promise.all([
       paths.content ? loadCollections(load, rootDir, paths.content, i18n, warn) : {},
       paths.cms ? load<CmsConfigModule>(paths.cms) : undefined,
     ]);
 
-    const manifest = withOptions(collections, cms?.collections ?? {});
+    const manifest = withOptions(collections, cms?.collections ?? {}, i18n);
     const components = processUserConfig(cms?.components, i18n);
     const [componentFiles, pages] = paths.cms
       ? await Promise.all([
@@ -309,6 +345,8 @@ export function loadConfigs(
 
     return { collections: manifest, components, componentFiles, pages };
   });
+
+  return { ...value, dependencies };
 }
 
 /**
@@ -350,6 +388,12 @@ async function resolveComponents(
   return Object.fromEntries(files);
 }
 
+/** The files of one page of `sidebar`. */
+export interface PageFiles {
+  component: string;
+  handler: string | null;
+}
+
 /** A key of `sidebar`, which names its page in the admin's URLs. */
 const SIDEBAR_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -359,18 +403,6 @@ async function resolvePages(
   configPath: string,
   resolve: ConfigResolve,
 ): Promise<Record<string, PageFiles>> {
-  const file = async (key: string, option: string, specifier: string) => {
-    const path = await existingFile(resolve, specifier, configPath);
-
-    if (!path) {
-      throw new Error(
-        `cms.config sidebar: the ${option} of "${key}", "${specifier}", names no file.`,
-      );
-    }
-
-    return path;
-  };
-
   const pages = await Promise.all(
     Object.entries(sidebar).map(async ([key, options]) => {
       if (!SIDEBAR_KEY.test(key)) {
@@ -381,12 +413,23 @@ async function resolvePages(
 
       if ("href" in options) return [];
 
+      const file = async (option: "component" | "handler", path: string) => {
+        const found = await existingFile(resolve, path, configPath);
+
+        if (!found) {
+          throw new Error(
+            `cms.config sidebar: the ${option} of "${key}", "${path}", names no file.`,
+          );
+        }
+
+        return found;
+      };
       const [component, handler] = await Promise.all([
-        file(key, "component", options.component),
-        options.handler ? file(key, "handler", options.handler) : null,
+        file("component", options.component),
+        options.handler ? file("handler", options.handler) : null,
       ]);
 
-      return [[key, { component, handler } satisfies PageFiles] as const];
+      return [[key, { component, handler }] as const];
     }),
   );
 

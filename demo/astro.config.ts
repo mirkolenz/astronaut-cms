@@ -27,7 +27,7 @@ export default defineConfig({
       ai: {
         enabled: true,
         gateway: { type: "custom", baseUrl: "http://localhost:18000/v1" },
-        models: ["qwen3.6-35b-a3b"],
+        models: [{ id: "qwen3.6-35b-a3b", reasoning: ["low", "medium", "high"] }],
       },
     }),
   ],

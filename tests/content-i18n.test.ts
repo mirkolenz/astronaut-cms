@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isLocalized, joinLocale, splitLocale, translationsOf } from "@/shared/i18n";
+import { joinLocale, splitLocale, translationsOf } from "@/shared/i18n";
 import { resolveContentI18n } from "@/integration/resolve-config";
 
 const locales = ["en", "de"];
@@ -16,12 +16,6 @@ describe("locale ids", () => {
   it("leaves an id under an unknown first segment alone", () => {
     expect(splitLocale("guides/setup", locales)).toEqual({ locale: null, slug: "guides/setup" });
     expect(splitLocale("about", locales)).toEqual({ locale: null, slug: "about" });
-  });
-
-  it("treats a collection as localized only when no entry sits outside a locale", () => {
-    expect(isLocalized(["en/about", "de/about"], locales)).toBe(true);
-    expect(isLocalized(["en/about", "drafts/note"], locales)).toBe(false);
-    expect(isLocalized([], locales)).toBe(true);
   });
 
   it("reports the missing translations of an entry", () => {

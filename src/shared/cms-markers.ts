@@ -21,9 +21,11 @@ import {
   CMS_LINK,
   CMS_ANCHOR,
   CMS_LOCALIZED,
+  CMS_MARKDOWN,
 } from "@/shared/field-schema";
 import { allowedLinks } from "@/shared/links";
 import { anchorIds } from "@/shared/anchors";
+import { inlineMarkdown, inlineMarkdownToHtml } from "@/shared/inline-markdown";
 
 /** What a component's `image()` prop is resolved with, `resolveImage` on the site. */
 export type ImageResolver = (path: string) => Promise<ResolvedImage>;
@@ -67,6 +69,18 @@ export const linkMarker = () => allowedLinks(z.string()).meta({ [CMS_LINK]: true
 export const anchorMarker = () => anchorIds(z.string()).meta({ [CMS_ANCHOR]: true });
 
 /**
+ * A Zod string holding one paragraph of Markdown, parsed into the HTML of its
+ * inline content, such as a list of ingredients with the allergens in bold.
+ * Render it with `set:html`, which is safe: blocks, images, raw HTML and unsafe
+ * links are refused, and the text is escaped. The marker sits on the transform,
+ * the side of the pipe that `zodToFieldSchema` lowers.
+ */
+export const inlineMarkdownMarker = () =>
+  inlineMarkdown(z.string()).pipe(
+    z.transform((text: string) => inlineMarkdownToHtml(text)).meta({ [CMS_MARKDOWN]: true }),
+  );
+
+/**
  * One value per content language, such as a translated title in an otherwise
  * language-neutral entry. Stored as `{ de: "…", en: "…" }` and read with
  * `pickLocale` from `astronaut-cms/content`. The admin edits it in a tab per
@@ -99,6 +113,7 @@ export function schemaHelpers(resolveImage: ImageResolver) {
     file: fileMarker,
     link: linkMarker,
     anchor: anchorMarker,
+    inlineMarkdown: inlineMarkdownMarker,
     localized: localizedMarker,
     reference: referenceMarker,
   };

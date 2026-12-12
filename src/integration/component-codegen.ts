@@ -90,8 +90,8 @@ export function componentTypes(
   return `declare module "${COMPONENTS_MODULE}" {
   type Infer<Side extends "input" | "output"> = import("astronaut-cms/internal").InferComponentProps<${components}, Side>;
   type Input = Infer<"input">;
-  // As astro declares any \`.astro\` module, taking the props MDX writes and any attribute besides.
-  type Wrapper<Name extends keyof Input> = (props: Input[Name] & Record<string, unknown>) => any;
+  // As astro declares any \`.astro\` module, taking the props the schema declares and no other.
+  type Wrapper<Name extends keyof Input> = (props: Input[Name]) => any;
 
   /** The props each component renders with, every default of its schema applied and every image resolved. */
   export type ComponentProps = Infer<"output">;

@@ -4,11 +4,17 @@ import type { Plugin } from "vite";
 import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
 import { dataFormatOf, type CollectionSort } from "@/shared/types";
 import type { ComponentManifest } from "@/internal/user-config";
-import type { PageFiles } from "@/integration/load-config";
 import { parseMultiEntryFile } from "@/shared/content-parser";
 import { referenceSchema, type ReferenceSchema } from "@/shared/entry-references";
 import { ASTRO_IMAGE_FORMATS } from "@/shared/image-formats";
-import { libraryDirectories, type ClientMediaConfig, type MediaRefConfig } from "@/shared/media";
+import {
+  libraryDirectories,
+  libraryFile,
+  type ClientMediaConfig,
+  type MediaRefConfig,
+} from "@/shared/media";
+import type { ContentCheck } from "@/integration/check-content";
+import type { PageFiles } from "@/integration/load-config";
 import { DEV_API_ENVIRONMENT } from "@/integration/dev-api";
 import { COMPONENTS_MODULE } from "@/integration/component-codegen";
 
@@ -21,9 +27,11 @@ export interface CmsVitePluginOptions {
   components: ComponentManifest;
   /** The generated module behind `astronaut-cms:components`. */
   componentsEntry: string;
-  /** The files of the pages of `sidebar`, by key. */
+  /** The component and handler files of each page of `sidebar`, by key. */
   pages: Record<string, PageFiles>;
   rootDir: string;
+  /** The library files a build bundles, null to glob every one, as dev does. */
+  referenced: ContentCheck["referenced"] | null;
 }
 
 /** What a module generated per load is told: whether it runs in the dev API, and how to watch a file. */
@@ -52,7 +60,15 @@ export function editorStubPlugin(): Plugin {
 }
 
 export function cmsVitePlugin(options: CmsVitePluginOptions): Plugin[] {
-  const { clientConfig, serverConfig, userConfigPath } = options;
+  const { clientConfig, serverConfig, userConfigPath, pages } = options;
+  const files = (pick: (page: PageFiles) => string | null) =>
+    Object.fromEntries(
+      Object.entries(pages).flatMap(([key, page]) => {
+        const path = pick(page);
+
+        return path ? [[key, path]] : [];
+      }),
+    );
 
   const virtualModules: Record<string, string | ((ctx: LoadContext) => string)> = {
     // Everything the injected routes read, which no browser bundle imports. The
@@ -62,7 +78,7 @@ export function cmsVitePlugin(options: CmsVitePluginOptions): Plugin[] {
 export const client = ${JSON.stringify(clientConfig)};
 export const server = ${JSON.stringify(serverConfig)};
 export const components = ${JSON.stringify(options.components)};
-export const pages = ${lazyImports(options.pages, ({ handler }) => handler)};`,
+export const handlers = ${lazyImports(files((page) => page.handler))};`,
     "virtual:astronaut-cms/local-storage": ({ devApi }) =>
       generateLocalStorageModule(options, devApi),
     "virtual:astronaut-cms/content": ({ watch }) =>
@@ -70,11 +86,11 @@ export const pages = ${lazyImports(options.pages, ({ handler }) => handler)};`,
     "virtual:astronaut-cms/user-config": generateUserConfigModule(
       userConfigPath,
       clientConfig,
-      options.pages,
+      files((page) => page.component),
     ),
     // The media config comes along so the resolver reads no config module, which
     // would take the whole admin config into a site island that resolves an asset.
-    "virtual:astronaut-cms/assets": `export const media = ${JSON.stringify(assetsMedia(clientConfig.media))};\n${generateAssetsModule(clientConfig.media)}`,
+    "virtual:astronaut-cms/assets": `export const media = ${JSON.stringify(assetsMedia(clientConfig.media))};\n${generateAssetsModule(clientConfig.media, options.rootDir, options.referenced)}`,
   };
 
   const virtualModulesPlugin: Plugin = {
@@ -98,7 +114,7 @@ export const pages = ${lazyImports(options.pages, ({ handler }) => handler)};`,
       });
     },
 
-    // The asset maps import every library file lazily, only so a render loads no
+    // The asset maps import library files lazily, only so a render loads no
     // more than it shows. A file the site also imports statically stays in its
     // chunk, which is fine, so the warning that it does says nothing to act on.
     onLog(_level, log) {
@@ -153,29 +169,57 @@ function generateLocalStorageModule(options: CmsVitePluginOptions, devApi: boole
     : `export const LocalStorage = null;`;
 }
 
+/**
+ * How a file is loaded rather than as an image: as its URL, never inlined as a
+ * data URL, which would lose its name as a download and its caching as a video.
+ */
+const FILE_QUERY = "?url&no-inline";
+
+/** A path as a glob that matches it literally, as a directory may hold glob syntax. */
+const escapeGlob = (path: string): string => path.replace(/[()[\]{}*?!+@|]/g, "\\$&");
+
 // Emits the lazy loader maps that back `astronaut-cms/assets`, keyed by
-// root-absolute path, one glob over each library directory in the project. A
-// file is never inlined as a data URL, which would lose its name as a download
-// and its caching as a video. A build emits every file the globs match, and the
-// integration deletes those nothing delivered links once the build is done.
+// `libraryFile`, as the resolver looks a file up. A build maps exactly the
+// library files content references, which the content check found, so it emits
+// no other. Dev globs every library directory in the project instead, so a
+// fresh upload resolves without a restart.
 //
 // The object store has nothing to bundle: its files are never in the project, so
 // the resolver hands back their URL and astro treats it as a remote image. Only a
 // dev run standing in for the store with the working tree globs its directory
 // too, exactly as it does the repository library's.
-function generateAssetsModule(media: ClientMediaConfig): string {
+function generateAssetsModule(
+  media: ClientMediaConfig,
+  rootDir: string,
+  referenced: ContentCheck["referenced"] | null,
+): string {
+  if (referenced) {
+    const imports = (kind: "image" | "file", query: string) =>
+      lazyImports(
+        Object.fromEntries(
+          referenced.flatMap((ref) => {
+            const key = ref.kind === kind && libraryFile(ref.location, media);
+
+            return key ? [[key, join(rootDir, key) + query]] : [];
+          }),
+        ),
+      );
+
+    return `\
+export const images = ${imports("image", "")};
+export const files = ${imports("file", FILE_QUERY)};`;
+  }
+
   // join normalizes any leading/trailing slashes into a single root-absolute base.
-  const bases = libraryDirectories(media).map((dir) => join("/", dir));
+  const bases = libraryDirectories(media).map((dir) => escapeGlob(join("/", dir)));
   // The glob arguments have to be static literals, which is why these live here
   // rather than in the (type-checked) resolver in src/assets/index.ts.
-  const imagesGlob = JSON.stringify(
-    bases.map((base) => `${base}/**/*.{${ASTRO_IMAGE_FORMATS.join(",")}}`),
-  );
-  const filesGlob = JSON.stringify(bases.map((base) => `${base}/**/*`));
+  const glob = (pattern: string, query = "") =>
+    `import.meta.glob(${JSON.stringify(bases.map((base) => `${base}/${pattern}`))}, { caseSensitive: false${query && `, query: ${JSON.stringify(query)}`} })`;
 
   return `\
-export const images = import.meta.glob(${imagesGlob}, { import: "default" });
-export const files = import.meta.glob(${filesGlob}, { query: "?url&no-inline", import: "default" });`;
+export const images = ${glob(`**/*.{${ASTRO_IMAGE_FORMATS.join(",")}}`)};
+export const files = ${glob("**/*", FILE_QUERY)};`;
 }
 
 // What `astronaut-cms/content` reads: the order behind `sortEntries`, the
@@ -220,16 +264,14 @@ export const references = ${JSON.stringify(references)};
 export const contentI18n = ${JSON.stringify(contentI18n)};`;
 }
 
-/** An object literal importing the file `pick` names of each page on first use, leaving out pages without one. */
-function lazyImports(
-  pages: Record<string, PageFiles>,
-  pick: (files: PageFiles) => string | null,
-): string {
-  const entries = Object.entries(pages).flatMap(([key, files]) => {
-    const path = pick(files);
+/** A function importing `path` on first use. */
+const lazyImport = (path: string) => `() => import(${JSON.stringify(path)})`;
 
-    return path ? [`${JSON.stringify(key)}: () => import(${JSON.stringify(path)})`] : [];
-  });
+/** An object literal importing the file of each key on first use. */
+function lazyImports(modules: Record<string, string>): string {
+  const entries = Object.entries(modules).map(
+    ([key, path]) => `${JSON.stringify(key)}: ${lazyImport(path)}`,
+  );
 
   return `{ ${entries.join(", ")} }`;
 }
@@ -239,7 +281,7 @@ function lazyImports(
 function generateUserConfigModule(
   configPath: string | null,
   { contentI18n }: CmsClientConfig,
-  pages: Record<string, PageFiles>,
+  pages: Record<string, string>,
 ): string {
   const source = configPath
     ? `import * as config from ${JSON.stringify(configPath)};`
@@ -248,5 +290,5 @@ function generateUserConfigModule(
   return `\
 ${source}
 import { processUserModule } from "astronaut-cms/internal";
-export const { components, collectionIcons, sidebar } = processUserModule(config, ${JSON.stringify(contentI18n)}, ${lazyImports(pages, ({ component }) => component)});`;
+export const { components, collectionIcons, sidebar, hooks } = processUserModule(config, ${JSON.stringify(contentI18n)}, ${lazyImports(pages)});`;
 }

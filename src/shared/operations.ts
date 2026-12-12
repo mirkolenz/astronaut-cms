@@ -19,6 +19,7 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<string> = new Set<OperationName>(
   "listMedia",
   "getReferences",
   "listTrash",
+  "uploadPath",
 ]);
 
 export const isWriteOperation = (name: string): boolean => !READ_ONLY_OPERATIONS.has(name);

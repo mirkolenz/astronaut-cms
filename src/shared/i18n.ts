@@ -14,7 +14,7 @@ export interface ContentI18n {
   defaultLocale: string;
 }
 
-export interface LocalizedId {
+interface LocalizedId {
   /** Leading locale segment, or `null` when the id carries none. */
   locale: string | null;
   /** The id without its locale segment, stable across translations. */
@@ -38,19 +38,6 @@ export function splitLocale(id: string, locales: string[]): LocalizedId {
 export function joinLocale(locale: string, slug: string): string {
   return slug ? `${locale}/${slug}` : locale;
 }
-
-/**
- * Whether a collection's entries follow the locale-directory convention.
- *
- * Detecting this from the entries themselves keeps multilingual support
- * zero-config: no collection has to declare itself localized. The rule is
- * deliberately strict. A single entry outside a locale directory opts the whole
- * collection back into the plain folder view, so no entry can ever be hidden
- * behind a locale tab. An empty collection counts as localized, so the first
- * entry of a new collection can be created straight into a language.
- */
-export const isLocalized = (ids: Iterable<string>, locales: string[]): boolean =>
-  Iterator.from(ids).every((id) => localeOf(id, locales) !== null);
 
 export interface Translation {
   locale: string;

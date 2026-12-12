@@ -1,5 +1,5 @@
 import type { ClientComponentDef, ComponentManifest } from "@/internal/user-config";
-import type { ComponentIcon } from "@/config";
+import type { ComponentIcon, HooksOptions } from "@/config";
 
 // Stand-in for the build-time `virtual:astronaut-cms/user-config` module, which
 // the admin bundle types as the full `ComponentManifest`. A component with an
@@ -33,3 +33,5 @@ export const components: ComponentManifest = {
 };
 
 export const collectionIcons: Record<string, ComponentIcon> = {};
+
+export const hooks: HooksOptions = {};

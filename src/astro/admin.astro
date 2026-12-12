@@ -19,12 +19,11 @@ import { ADMIN_ROOT_ID, ADMIN_SIGNIN_ID, HARDENING_HEADERS } from "astronaut-cms
 // `script-src 'self'` with no inline scripts is what carries the weight, by
 // keeping injected markup from becoming script in the first place.
 //
-// The exceptions are the two places bytes deliberately do not pass through this
-// deployment: a presigned upload, which goes browser-to-store, and an assistant
-// whose editors bring their own key, which goes browser-to-gateway. Both origins
-// have to be reachable or the browser refuses the request before sending it, and
-// both are configuration this page cannot hold back, since a policy has to be in
-// place before any script runs.
+// The exception is a presigned upload, which goes browser-to-store and so does
+// not pass through this deployment. Its origin has to be reachable or the
+// browser refuses the request before sending it, and it is configuration this
+// page cannot hold back, since a policy has to be in place before any script
+// runs.
 
 // Dev serves inline scripts this page does not write, such as Astro's toolbar,
 // so only dev admits them. A production page has none.
@@ -40,10 +39,6 @@ if (config.media.s3) {
   connectSrc.push(config.media.s3.storeOrigin);
   mediaSrc.push(new URL(config.media.s3.publicUrl).origin);
 }
-
-// Named as an origin rather than the full base, which is all a policy can say,
-// and all it needs to, since the key only ever travels to this one host.
-if (config.ai?.byok) connectSrc.push(new URL(config.ai.byok.baseUrl).origin);
 
 const csp = [
   "default-src 'none'",

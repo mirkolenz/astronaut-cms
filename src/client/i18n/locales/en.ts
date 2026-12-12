@@ -219,6 +219,7 @@ const en = {
     noChildren: "No contents yet.",
     searchEntries: "Search entries...",
     browse: "Browse",
+    markdownHint: "Markdown: **bold**, *italic*, [link](https://example.com).",
     clear: "Clear",
     setValue: "Set value",
     addItem: "Add item",

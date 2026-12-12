@@ -6,7 +6,6 @@ import { z } from "zod";
 import {
   client as clientConfig,
   handlers,
-  pages,
   server as serverConfig,
 } from "virtual:astronaut-cms/server";
 import {
@@ -623,7 +622,7 @@ const isUnsafeSegment = (segment: string): boolean =>
 /** A request of a site's page to its handler, `path` being the page's key followed by the handler's path. */
 async function servePage(path: string, request: Request, session: Session): Promise<Response> {
   const [key = "", ...rest] = path.split("/");
-  const load = Object.hasOwn(pages, key) ? pages[key] : undefined;
+  const load = Object.hasOwn(handlers, key) ? handlers[key] : undefined;
 
   if (!load) return fail("Unknown page.", "notFound");
 
@@ -645,7 +644,6 @@ async function servePage(path: string, request: Request, session: Session): Prom
     throw new Error(`The handler module of page "${key}" has no default export function.`);
   }
 
-  const { default: handler } = await load();
   const answer = await handler({ request, segments, editor: { login: session.login } });
   // Copied, since a response the handler fetched has immutable headers.
   const response = new Response(answer.body, answer);

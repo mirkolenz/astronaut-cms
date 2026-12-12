@@ -17,8 +17,10 @@ it("hands a page's handler its decoded path and the editor", async () => {
   });
 });
 
-it("refuses an unknown page and a cross-origin request, a read included", async () => {
+it("refuses an unknown page, a path that decodes past its segment, and a cross-origin request", async () => {
   expect((await request("missing")).status).toBe(404);
+  expect((await request("echo/a%2Fb")).status).toBe(400);
+  expect((await request("echo/a%00")).status).toBe(400);
   const write = await request("echo", { method: "POST", headers: { origin: "https://evil.test" } });
   const read = await request("echo", { headers: { "sec-fetch-site": "cross-site" } });
 

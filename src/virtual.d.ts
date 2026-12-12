@@ -5,13 +5,13 @@
 declare module "virtual:astronaut-cms/server" {
   import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
   import type { ComponentSchemaMap } from "@/shared/field-schema";
-  import type { PageHandler } from "@/config";
+  import type { PageHandlerModule } from "@/config";
 
   export const client: CmsClientConfig;
   export const server: CmsServerConfig;
   export const components: ComponentSchemaMap;
-  /** The `handler` module of each page of `sidebar` that has one, imported on first use. */
-  export const pages: Record<string, () => Promise<{ default: PageHandler }>>;
+  /** The `handler` module of each page of `sidebar` that has one, by key, imported on first use. */
+  export const handlers: Record<string, PageHandlerModule>;
 }
 
 /** The filesystem backend, linked only into the dev API, the one build that runs in Node for certain. */
@@ -27,9 +27,9 @@ declare module "virtual:astronaut-cms/assets" {
   import type { MediaRefConfig } from "@/shared/media";
 
   export const media: MediaRefConfig;
-  /** Lazy asset loader maps, keyed by root-absolute path. */
-  export const images: Record<string, () => Promise<ImageMetadata>>;
-  export const files: Record<string, () => Promise<string>>;
+  /** Lazy asset loader maps, keyed by `libraryFile`. */
+  export const images: Record<string, () => Promise<{ default: ImageMetadata }>>;
+  export const files: Record<string, () => Promise<{ default: string }>>;
 }
 
 /** What `astronaut-cms/content` reads off the site's content config. */
@@ -55,4 +55,5 @@ declare module "virtual:astronaut-cms/user-config" {
   export const components: UserModule["components"];
   export const collectionIcons: UserModule["collectionIcons"];
   export const sidebar: UserModule["sidebar"];
+  export const hooks: UserModule["hooks"];
 }

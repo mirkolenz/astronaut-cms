@@ -124,6 +124,11 @@ function contactRefusal(file: File): string {
   });
 }
 
+/** Where a new upload goes, as the site names it, asked before it is checked against the files there. */
+export async function uploadPath(location: MediaLocation): Promise<string> {
+  return (await call("uploadPath", location)).path;
+}
+
 /**
  * Uploads a file, straight to an object store or through the server into a
  * repository library, as the server says.

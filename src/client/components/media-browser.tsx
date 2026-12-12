@@ -8,7 +8,7 @@ import { useUploadMedia } from "@/client/queries/use-media";
 import config from "@/client/lib/config";
 import { dirSegments } from "@/client/lib/entry-tree";
 import { optimizeImage } from "@/client/lib/image-utils";
-import { libraryLabel } from "@/client/lib/media";
+import { libraryLabel, uploadPath } from "@/client/lib/media";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import {
@@ -28,6 +28,7 @@ import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { MediaThumbnail } from "@/client/components/media-thumbnail";
 import { PathDialog } from "@/client/components/path-dialog";
 import { toastError } from "@/client/components/toast";
+import { errorMessage } from "@/shared/errors";
 
 /**
  * The pieces the media library view and the media picker share: walking the
@@ -282,7 +283,17 @@ export function useMediaUpload(
 
     if (!file) return;
 
-    const write = { path: join(dir, file.name), file, replacing: false };
+    let path: string;
+
+    try {
+      path = await uploadPath({ library, path: join(dir, file.name) });
+    } catch (error) {
+      toastError(errorMessage(error));
+
+      return;
+    }
+
+    const write = { path, file, replacing: false };
 
     if (mediaPathTaken(latest.current, write.path)) setPending(write);
     else send(write, false);

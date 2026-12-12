@@ -1,5 +1,5 @@
 import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
-import type { PageHandler } from "@/config";
+import type { PageHandlerModule } from "@/config";
 import { repoMedia } from "@tests/fixtures/media";
 
 // Stand-in for the build-time `virtual:astronaut-cms/server` module. Local
@@ -22,6 +22,7 @@ export const client: CmsClientConfig = {
       loaderBase: "src/content/blog",
       loaderFileName: null,
       sort: { by: "id" },
+      i18n: null,
       singleton: null,
       schema: { type: "object", shape: { title: { type: "string" } } },
     },
@@ -40,8 +41,8 @@ export const server: CmsServerConfig = {
 
 export { components } from "@tests/fixtures/user-config";
 
-/** A page whose handler echoes what it was asked, as `virtual:astronaut-cms/server` imports it. */
-export const pages: Record<string, () => Promise<{ default: PageHandler }>> = {
+/** The page handlers, as `virtual:astronaut-cms/server` imports them: one that echoes what it was asked. */
+export const handlers: Record<string, PageHandlerModule> = {
   echo: async () => ({
     default: async ({ request, segments, editor }) =>
       Response.json({ method: request.method, segments, login: editor.login }),

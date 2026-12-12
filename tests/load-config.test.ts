@@ -28,6 +28,25 @@ it("rejects file collections the CMS cannot serialize safely", async () => {
   }
 });
 
+it("leaves out a collection whose loader the CMS cannot mirror, and says so", async () => {
+  const root = project({
+    "src/content.config.ts": `export const collections = {
+  jobs: { loader: { __cmsPattern: "**/*.md" } },
+  docs: { loader: { name: "docs", load: async () => {} } },
+};`,
+  });
+  const warnings: string[] = [];
+  const { collections } = await loadConfigs(
+    root,
+    { content: join(root, "src/content.config.ts"), cms: null },
+    null,
+    (message) => warnings.push(message),
+  );
+
+  expect(Object.keys(collections)).toEqual(["jobs"]);
+  expect(warnings).toEqual([expect.stringContaining('"docs"')]);
+});
+
 it("carries a collection's label and description into the manifest", async () => {
   const root = project({
     "src/content.config.ts": `export const collections = { jobs: { loader: { __cmsPattern: "**/*.md" } } };`,
@@ -49,6 +68,23 @@ it("carries a collection's label and description into the manifest", async () =>
     label: "Jobs",
     description: "Open positions.",
   });
+});
+
+it("carries a localized collection's languages, which it needs", async () => {
+  const root = project({
+    "src/content.config.ts": `export const collections = { jobs: { loader: { __cmsPattern: "**/*.md" } } };`,
+    "src/cms.config.ts": `export const collections = { jobs: { localized: true } };`,
+  });
+  const paths = {
+    content: join(root, "src/content.config.ts"),
+    cms: join(root, "src/cms.config.ts"),
+  };
+  const i18n = { locales: ["en", "de"], defaultLocale: "en" };
+
+  await expect(loadConfigs(root, paths, i18n, warn)).resolves.toMatchObject({
+    collections: { jobs: { i18n } },
+  });
+  await expect(loadConfigs(root, paths, null, warn)).rejects.toThrow('"jobs" is localized');
 });
 
 it("rejects a field sort by no comparable top-level field", async () => {

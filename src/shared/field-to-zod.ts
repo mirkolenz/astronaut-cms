@@ -8,6 +8,7 @@ import {
   PLAIN_TEXT_MESSAGE,
 } from "@/shared/links";
 import { ANCHOR_DESCRIPTION, anchorIds } from "@/shared/anchors";
+import { INLINE_MARKDOWN_DESCRIPTION, inlineMarkdown } from "@/shared/inline-markdown";
 
 // Hoisted out of the refinement below so the check reuses one validator instead
 // of building a fresh one per value.
@@ -50,6 +51,10 @@ function base(field: FieldSchema): z.ZodType {
       // one may be a URL at all (see `links.ts`).
       if (field.format === "url") return allowedLinks(s);
       if (field.format === "link") return allowedLinks(s).describe(LINK_DESCRIPTION);
+      // Its links are checked as Markdown links, not as text that acts as one.
+      if (field.format === "markdown") {
+        return inlineMarkdown(s).describe(INLINE_MARKDOWN_DESCRIPTION);
+      }
 
       const text = s.refine((value) => !isLinkLike(value), PLAIN_TEXT_MESSAGE);
 

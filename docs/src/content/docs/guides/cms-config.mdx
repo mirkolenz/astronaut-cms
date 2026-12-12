@@ -5,7 +5,7 @@ description: Define collection options, the pages and links of the admin's sideb
 
 import { Aside } from "@astrojs/starlight/components";
 
-The CMS config file (`src/cms.config.ts`) holds everything the CMS adds to your content collections: the MDX block components editors can use in entry bodies, options per collection, and the pages and links of the admin's sidebar.
+The CMS config file (`src/cms.config.ts`, in the site's `srcDir`) holds everything the CMS adds to your content collections: the MDX block components editors can use in entry bodies, options per collection, the pages and links of the admin's sidebar, and the hooks the admin runs.
 Everything else, such as storage, media and the assistant, is configured in `astro.config.ts`.
 
 The file is bundled into the admin and loaded on the server to render components, so keep secrets and Node-only imports out of it.
@@ -60,6 +60,7 @@ See [Entry order](/astronaut-cms/guides/content-collections/#entry-order) for th
 The `label` (default: the name, title-cased), `description` and `icon` are what the admin shows for the collection in its navigation and pages.
 Agents read the `label` and `description` to learn what the collection is for.
 The `preview` path names an entry's page on the site, with `{id}` standing for the entry's id, see [Branch Previews](/astronaut-cms/guides/branch-previews/).
+Set `localized: true` for a collection that keeps one directory per language, see [Multilingual Content](/astronaut-cms/guides/multilingual-content/#which-collections-are-localized).
 
 ## Sidebar
 
@@ -75,7 +76,6 @@ export const sidebar = {
     label: "Shop",
     icon: Store,
     component: "@/admin/shop/Page.tsx",
-    handler: "@/admin/shop/handler.ts",
   }),
   website: defineLink({ label: "Website", href: "/", icon: Globe }),
 };
@@ -138,8 +138,22 @@ Printing a page prints its content without the admin's sidebar and bars, so `tw:
 
 ### Handlers
 
-The `handler` module's default export answers the page's requests on the server, in the runtime of the adapter, also during `astro dev`.
-Every request has passed the CMS sign-in and its same-origin check, so a `GET` another site causes never reaches the handler:
+A page that reads or writes on the server names a `handler` module beside its `component`:
+
+```ts title="src/cms.config.ts"
+export const sidebar = {
+  shop: definePage({
+    label: "Shop",
+    component: "@/admin/shop/Page.tsx",
+    handler: "@/admin/shop/handler.ts",
+  }),
+};
+```
+
+Its default export, typed with `defineHandler`, answers the page's requests.
+It runs in the runtime of the adapter, also during `astro dev`, so it may import what only that runtime has, such as `cloudflare:workers`.
+The admin bundle never imports it, and the server loads it on the first request of its page.
+Every request has passed the CMS sign-in and its same-origin check, so a `GET` another site causes never reaches a handler:
 
 ```ts title="src/admin/shop/handler.ts"
 import { defineHandler, pageError } from "astronaut-cms/config";
@@ -157,9 +171,39 @@ export default defineHandler(async ({ request, segments, editor }) => {
 A failure answered with `pageError` shows in place of the page for a query, and rejects `send` for a mutation.
 An answer is never cached unless the handler sets its own `Cache-Control`.
 
+## Hooks
+
+The `hooks` export holds functions the admin runs at fixed points.
+They run in the browser, like everything else of `cms.config.ts`.
+
+### `uploadPath`
+
+Names every new upload before the admin checks it against the files already there, so its dialog asks about the path the file will really take.
+It receives the library and the path the editor chose (the open folder and the file's name), and returns the path to store the file at:
+
+```ts title="src/cms.config.ts"
+import { defineHooks } from "astronaut-cms/config";
+
+export const hooks = defineHooks({
+  // Gallery photos sort by name, so each gets the moment of its upload in front.
+  uploadPath: ({ path }) => {
+    if (!path.startsWith("gallery/")) return path;
+
+    const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "");
+
+    return `gallery/${stamp}-${path.slice("gallery/".length)}`;
+  },
+});
+```
+
+The returned path stays in the same library and has to keep the file's type, since the library's rules and the optimized bytes were chosen for it.
+The server checks it like the path of any other upload.
+It runs for uploads in the media view, the media picker and the assistant's attachments, not for replacing a file, which keeps its path, and not for `astronaut-cms media push`, which mirrors paths content already references.
+
 ## Component Definition
 
-Each component is defined using `defineComponent()` with the following options:
+Each component is defined using `defineComponent()` with the following options.
+Its key in `components` is its name in MDX, an uppercase letter followed by letters and digits, such as `HeroBanner`, and unique regardless of case.
 
 ### `props`
 
@@ -307,7 +351,7 @@ Two parents may share a child definition under the same name, but two different 
 
 A prop that names a media file is declared with the `image()` / `file()` helpers your props
 function is handed, the same way a collection schema is handed astro's `image()`. Write `props` as
-a function only when you need them; otherwise declare the object directly.
+a function only when you need them, otherwise declare the object directly.
 
 ```ts title="src/cms.config.ts"
 import { defineComponent } from "astronaut-cms/config";
@@ -360,10 +404,11 @@ See [Asset Handling](/astronaut-cms/guides/asset-handling/) for how the matching
 Entries are held to a small subset of their format, so neither an editor nor the assistant can put code into the site.
 
 - **MDX** may use registered components by name, pass them literal props, and use `<div>` and `<span>` with a literal `class` as wrappers. Any other element, attribute, directive, expression, spread, import or export is refused. `{/* comments */}` are allowed.
-- **Markdown and Markdoc** may not contain raw HTML.
+- **Markdown and Markdoc** may not contain raw HTML, apart from a comment such as `<!-- more -->`, which the editor shows as written and keeps. Edit one in the source view.
 - **Links and images** may only point to relative, `http`, `https`, `mailto` or `tel` URLs.
-- **URLs in fields** may only be stored in a [`link()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-file-link-anchor-reference) or `z.url()` field, with the same schemes. Any other string field, in frontmatter, data or component props, refuses a value that would act as a link.
-- **Links to `#id`** have to name an [`anchor()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-file-link-anchor-reference) or a Markdown heading of the same entry.
+- **URLs in fields** may only be stored in a [`link()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-file-link-anchor-inlinemarkdown-localized-reference) or `z.url()` field, with the same schemes. Any other string field, in frontmatter, data or component props, refuses a value that would act as a link.
+  Prose that names a scheme followed by a space, such as `Data: what we collect`, is no link, but `javascript:` always is.
+- **Links to `#id`** have to name an [`anchor()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-file-link-anchor-inlinemarkdown-localized-reference) or a Markdown heading of the same entry.
 
 Anything beyond that belongs in a registered component.
 `astro build` fails on committed content outside the subset or its collection schema, and `astro dev` warns about it, so editors never open an entry they cannot save.
@@ -372,6 +417,7 @@ Anything beyond that belongs in a registered component.
 
 The integration generates the module `astronaut-cms:components` from `cms.config.ts`.
 It wraps each component, nested ones included, so that its schema parses the props MDX passes as written, and every `.default()` and transform applies before the component renders.
+A prop the schema does not declare is refused in the body, and the wrapper passes only the parsed props on.
 
 Pass `mdxComponents` to every rendered body, so the body uses each component by name and never imports one:
 

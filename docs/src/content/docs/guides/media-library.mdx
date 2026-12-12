@@ -80,6 +80,10 @@ Uploads land in the folder you have open, and **New folder** opens one that does
 Neither a repository nor an object store keeps an empty directory, so a new folder exists once its first file is uploaded.
 Renaming a file to `2026/summer/hero.png` moves it into that folder.
 
+### Naming uploads
+
+A file is stored under its own name in the open folder, unless the site's [`uploadPath` hook](/astronaut-cms/guides/cms-config/#uploadpath) names it, such as with a timestamp that sorts a gallery by upload.
+
 ### Image optimization on upload
 
 Images are reshaped in the browser before they are uploaded, so a 12 MP phone original never enters the library at full size.

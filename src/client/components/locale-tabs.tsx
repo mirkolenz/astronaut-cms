@@ -31,60 +31,75 @@ interface LocaleTabsProps {
  */
 export function LocaleTabs({ collection, tabs, active, onCreate, canCreate }: LocaleTabsProps) {
   const { t } = useTranslation();
+  // A disabled button shows no tooltip, so why it is disabled is said below the tabs.
+  const blocked =
+    onCreate !== undefined && !canCreate && tabs.some((tab) => "exists" in tab && !tab.exists);
 
   return (
-    <ButtonGroup aria-label={t(($) => $.i18n.language)}>
-      {tabs.map((tab) => {
-        const language = localeLabel(tab.locale);
-        const current = tab.locale === active ? "page" : undefined;
+    <div className="space-y-1">
+      <ButtonGroup aria-label={t(($) => $.i18n.language)}>
+        {tabs.map((tab) => {
+          const language = localeLabel(tab.locale);
+          const current = tab.locale === active ? "page" : undefined;
 
-        if ("dir" in tab || tab.exists) {
-          const link =
-            "dir" in tab
-              ? { to: "/collections/$collection", params: { collection }, search: { dir: tab.dir } }
-              : { to: "/collections/$collection/$entry", params: { collection, entry: tab.entry } };
+          if ("dir" in tab || tab.exists) {
+            const link =
+              "dir" in tab
+                ? {
+                    to: "/collections/$collection",
+                    params: { collection },
+                    search: { dir: tab.dir },
+                  }
+                : {
+                    to: "/collections/$collection/$entry",
+                    params: { collection, entry: tab.entry },
+                  };
 
-          return (
-            <Button
-              key={tab.locale}
-              asChild
-              variant="outline"
-              size="sm"
-              className="aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
-            >
-              <Link
-                aria-current={current}
-                to={link.to}
-                params={link.params}
-                search={link.search ?? {}}
-              >
-                {language}
-              </Link>
-            </Button>
-          );
-        }
-
-        const { entry } = tab;
-
-        return (
-          <Tooltip key={tab.locale}>
-            <TooltipTrigger asChild>
+            return (
               <Button
+                key={tab.locale}
+                asChild
                 variant="outline"
                 size="sm"
-                className={MISSING}
-                disabled={!onCreate || !canCreate}
-                onClick={() => onCreate?.(entry)}
+                className="aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
               >
-                <Plus />
-                {language}
+                <Link
+                  aria-current={current}
+                  to={link.to}
+                  params={link.params}
+                  search={link.search ?? {}}
+                >
+                  {language}
+                </Link>
               </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t(($) => $.i18n.createTranslation, { language })}</TooltipContent>
-          </Tooltip>
-        );
-      })}
-    </ButtonGroup>
+            );
+          }
+
+          const { entry } = tab;
+
+          return (
+            <Tooltip key={tab.locale}>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={MISSING}
+                  disabled={!onCreate || !canCreate}
+                  onClick={() => onCreate?.(entry)}
+                >
+                  <Plus />
+                  {language}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t(($) => $.i18n.createTranslation, { language })}</TooltipContent>
+            </Tooltip>
+          );
+        })}
+      </ButtonGroup>
+      {blocked && (
+        <p className="text-xs text-muted-foreground">{t(($) => $.i18n.saveToTranslate)}</p>
+      )}
+    </div>
   );
 }
 

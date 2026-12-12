@@ -8,7 +8,7 @@ import {
   uniqueMediaPath,
   type MediaLibraryId,
 } from "@/shared/media";
-import { refusalOf, uploadMedia } from "@/client/lib/media";
+import { refusalOf, uploadMedia, uploadPath } from "@/client/lib/media";
 import { queryClient } from "@/client/lib/query-client";
 import { mediaQuery } from "@/client/queries/use-media";
 import { optimizeImage } from "@/client/lib/image-utils";
@@ -143,8 +143,11 @@ export async function prepareMessage(
   for (const { file, save } of images) {
     if (save) {
       const { library, optimized } = await placeAttachment(file);
-      const names = await takenIn(library);
-      const path = uniqueMediaPath(optimized.name, names);
+      const [names, named] = await Promise.all([
+        takenIn(library),
+        uploadPath({ library, path: optimized.name }),
+      ]);
+      const path = uniqueMediaPath(named, names);
 
       names.add(path);
       await uploadMedia({ library, path }, optimized);

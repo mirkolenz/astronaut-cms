@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { EntryMeta } from "@/shared/types";
-import { type ContentI18n, isLocalized, joinLocale, localeOf, splitLocale } from "@/shared/i18n";
+import { type ContentI18n, joinLocale, localeOf, splitLocale } from "@/shared/i18n";
 import config from "@/client/lib/config";
 
 export interface CollectionI18n extends ContentI18n {
@@ -8,23 +8,23 @@ export interface CollectionI18n extends ContentI18n {
   ids: ReadonlySet<string>;
 }
 
-/**
- * The locale set to edit a collection with, or null when it is not organized by
- * locale. Derived from the entries themselves (see {@link isLocalized}), so a
- * localized and a plain collection can sit side by side without any per-collection
- * configuration.
- */
-export function useCollectionI18n(entries: EntryMeta[] | undefined): CollectionI18n | null {
+/** The content languages of a localized collection, null for any other. */
+export const collectionI18n = (collection: string): ContentI18n | null =>
+  config.collections[collection]?.i18n ?? null;
+
+/** The languages of a localized collection with its entry ids, null for any other or while they load. */
+export function useCollectionI18n(
+  collection: string,
+  entries: EntryMeta[] | undefined,
+): CollectionI18n | null {
   return useMemo(() => {
-    if (!config.contentI18n || !entries) return null;
+    const i18n = collectionI18n(collection);
 
-    const ids = new Set(entries.map((e) => e.id));
-
-    return isLocalized(ids, config.contentI18n.locales) ? { ...config.contentI18n, ids } : null;
-  }, [entries]);
+    return i18n && entries ? { ...i18n, ids: new Set(entries.map((e) => e.id)) } : null;
+  }, [collection, entries]);
 }
 
-export interface BrowseLocation {
+interface BrowseLocation {
   /** Locale being browsed, or null when the collection is not localized. */
   activeLocale: string | null;
   /** Folder below the locale. */

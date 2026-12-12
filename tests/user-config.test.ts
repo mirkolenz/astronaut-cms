@@ -109,4 +109,12 @@ describe("processUserConfig", () => {
       ),
     ).toThrow(/defined twice/);
   });
+
+  it("refuses a name MDX cannot render or that differs from another in case alone", () => {
+    const def = defineComponent({ component });
+
+    expect(() => processUserConfig({ "Hero-Banner": def }, null)).toThrow(/uppercase letter/);
+    expect(() => processUserConfig({ hero: def }, null)).toThrow(/uppercase letter/);
+    expect(() => processUserConfig({ Foo: def, FOO: def }, null)).toThrow(/differ in case/);
+  });
 });

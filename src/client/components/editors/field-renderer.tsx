@@ -178,6 +178,10 @@ export function FieldRenderer({
         return <StringField {...common} value={asString(resolved)} format={schema.format} />;
       }
 
+      if (schema.format === "markdown") {
+        return <MarkdownField {...common} value={asString(resolved)} />;
+      }
+
       if (schema.multiline) {
         return <TextareaField {...common} value={asString(resolved)} />;
       }
@@ -435,6 +439,13 @@ function TextareaField({ value, onChange, ...shell }: FieldProps<string>) {
       )}
     </FieldShell>
   );
+}
+
+// Says how to write Markdown below its label, unless its schema describes it.
+function MarkdownField({ description, ...props }: FieldProps<string>) {
+  const { t } = useTranslation();
+
+  return <TextareaField {...props} description={description ?? t(($) => $.editors.markdownHint)} />;
 }
 
 function NumberField({

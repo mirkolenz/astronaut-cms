@@ -1,15 +1,25 @@
 ---
+import { getEntry } from "astro:content";
 import { DEFAULT_MOUNT_POINT } from "astronaut-cms/config";
 
+const studio = (await getEntry("studio", "studio"))?.data;
 const year = new Date().getFullYear();
 ---
 
 <footer class="site-footer">
   <div class="wrap site-footer__inner">
-    <span>© {year} Meridian Studio. A demo powered by Astronaut CMS.</span>
+    <span>© {year} {studio?.name}. A demo powered by Astronaut CMS.</span>
+    {
+      studio && (
+        <span>
+          {studio.address} · <a href={`mailto:${studio.email}`}>{studio.email}</a>
+        </span>
+      )
+    }
     <span>
-      <a href="/blog">Journal</a> · <a href="/about">Studio</a> ·
-      <a href={DEFAULT_MOUNT_POINT}>Edit content</a>
+      <a href="/blog">Journal</a> · <a href="/about">Studio</a>
+      {/* The static build ships no admin, only `astro dev` serves it. */}
+      {import.meta.env.DEV && <> · <a href={DEFAULT_MOUNT_POINT}>Edit content</a></>}
     </span>
   </div>
 </footer>

@@ -23,7 +23,7 @@ Edits made in the admin panel are written straight to the files in `src/`, so th
 ## What it demonstrates
 
 - **Schema-driven forms.** The editor UI is generated from the Zod schemas in [`src/content.config.ts`](src/content.config.ts). Text inputs, a date picker, a category dropdown, a featured toggle, and a media picker for images all appear automatically.
-- **Three collection shapes.** Markdown/MDX pages (`pages`), blog posts (`posts`, stored in `src/content/blog`), and a JSON file collection (`team`), with posts referencing team members by id.
+- **Four collection shapes.** Markdown/MDX pages (`pages`), blog posts (`posts`, stored in `src/content/blog`), a JSON file collection (`team`), with posts referencing team members by id, and a singleton (`studio`), the contact details in the footer.
 - **Visual block editor.** Pages are composed from a small set of custom MDX components defined in [`src/cms.config.ts`](src/cms.config.ts) — a hero, a feature grid, a call to action, a quote, and a figure — arranged with drag-and-drop instead of raw MDX.
 - **Render-time assets.** `image()` fields are stored as plain paths and resolved to optimized assets by `astronaut-cms/Image.astro`.
 
@@ -36,7 +36,7 @@ demo/
 │   ├── content.config.ts     # collections → drives the admin forms
 │   ├── cms.config.ts         # block components → drives the block editor
 │   ├── components/           # .astro renderers for each block
-│   ├── content/              # pages/ and blog/ entries (edited via the CMS)
+│   ├── content/              # pages/, blog/ and studio.yml (edited via the CMS)
 │   ├── data/team.json        # the team file collection
 │   ├── assets/               # images referenced by content
 │   ├── layouts/ + pages/     # the public site

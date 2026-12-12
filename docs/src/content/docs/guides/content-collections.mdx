@@ -37,6 +37,7 @@ The admin panel will display a form with fields for `title`, `description`, `dat
 The CMS reads the pattern exactly as Astro's loader does.
 The admin lists, and the build checks, only the files under `base` that the pattern matches.
 Without a `base`, that is the project root, as in Astro.
+Local storage in `astro dev` refuses a collection whose pattern starts at the project root, since editing it would hand every project file to the CMS, so give such a loader a `base`.
 Dotfiles never match, and a pattern starting with `!` excludes what the others match, such as `["**/*.md", "!drafts/**"]`.
 Creating or renaming an entry to a path the pattern does not match is refused, since the site would never load it.
 
@@ -44,6 +45,7 @@ Entries have the ids Astro gives them, so `Über Uns.md` is the entry `über-uns
 A new entry is written to its id with the format's extension, so the CMS refuses an id Astro would spell differently and suggests Astro's spelling.
 A `slug` field that gives an entry another id than its file fails the build, since the CMS names entries by their files.
 A `generateId` passed to `glob()` cannot be mirrored, and the CMS warns about it at startup.
+A collection with any other loader, an inline one or one wrapping `glob()` such as Starlight's `docsLoader()`, is left out of the admin, and the CMS names it in a warning at startup.
 
 ## File Collections
 
@@ -151,6 +153,7 @@ export const collections = { authors, blog };
 ```
 
 The admin panel renders reference fields as dropdown selectors populated with entries from the referenced collection.
+Renaming an entry updates every reference to it in the same commit, and deleting one is refused while another entry still references it.
 
 ## Schema Field Types
 
@@ -170,6 +173,11 @@ The CMS admin panel generates appropriate form controls based on the Zod schema 
 
 The fields of an entry are listed above its body, each label next to its control once the page is wide enough.
 An object is shown in place as a framed section, and an optional field left empty is left out of the file.
+A required field emptied is left out too, so the form flags it until it has a value, while a field with a `.default()` keeps an empty text rather than falling back to its default.
+A date picker writes a date alone, such as `2026-05-01`, unless the value is already a full timestamp, which it keeps.
+A control that cannot show that it has no value, such as a toggle, a list or an object, offers to set one first.
+A date written as a day, such as `2026-04-02`, is picked as a day and stays one, and a timestamp is edited in the time zone it is written in.
+A value of a type the field does not take, such as a number in a text field, is shown as raw JSON to correct, and a `z.literal()` is shown but not edited.
 
 ### Lists of Objects
 
@@ -243,12 +251,18 @@ The history starts over with each page, so leaving a page with unsaved changes a
 
 Glob collections support the following file formats:
 
-- **Markdown** (`.md`) — YAML frontmatter + body
-- **MDX** (`.mdx`) — YAML frontmatter + body with JSX components
-- **Markdoc** (`.mdoc`) — YAML frontmatter + body
+- **Markdown** (`.md`): YAML frontmatter + body
+- **MDX** (`.mdx`): YAML frontmatter + body with JSX components
+- **Markdoc** (`.mdoc`): YAML frontmatter + body
+
+Frontmatter may also be TOML between `+++` fences, as astro reads it, and a save keeps it TOML.
 
 File collections support:
 
-- **JSON** (`.json`) — arrays or objects with `id` fields
-- **YAML** (`.yaml`, `.yml`) — objects with `id` keys
-- **TOML** (`.toml`) — objects
+- **JSON** (`.json`): arrays or objects with `id` fields
+- **YAML** (`.yaml`, `.yml`): objects with `id` keys
+- **TOML** (`.toml`): objects
+
+A save edits a YAML or JSON file in place, so its comments, quoting and layout stay as they are.
+A TOML file, TOML frontmatter included, is written anew, so a save drops its comments.
+A file collection with an item that has no `id` or a duplicate one is read as astro reads it, but not saved until the file is fixed, since the save would drop that item.

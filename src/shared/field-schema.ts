@@ -52,9 +52,10 @@ export type FieldSchema = FieldMods &
         type: "string";
         /**
          * `url` is `z.url()`, `link` the CMS `link()` helper, which also takes a
-         * relative URL, and `anchor` its `anchor()`, an element id a link may target.
+         * relative URL, `anchor` its `anchor()`, an element id a link may target,
+         * and `markdown` its `inlineMarkdown()`, rendered to HTML when parsed.
          */
-        format?: "email" | "url" | "link" | "anchor";
+        format?: "email" | "url" | "link" | "anchor" | "markdown";
         minLength?: number;
         maxLength?: number;
         pattern?: string;
@@ -155,5 +156,6 @@ export const CMS_FILE = "x-cms-file";
 export const CMS_REFERENCE = "x-cms-reference";
 export const CMS_LINK = "x-cms-link";
 export const CMS_ANCHOR = "x-cms-anchor";
+export const CMS_MARKDOWN = "x-cms-markdown";
 /** Tags a record as one value per content language, see `localized()`. */
 export const CMS_LOCALIZED = "x-cms-localized";

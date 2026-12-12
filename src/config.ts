@@ -3,6 +3,7 @@ import type { JsxEditor, JsxEditorProps } from "@/shared/jsx-editor";
 import type { z } from "zod";
 import type { schemaHelpers } from "@/shared/cms-markers";
 import type { CollectionSort } from "@/shared/types";
+import type { MediaLibraryId } from "@/shared/media";
 
 export type { JsxEditor, JsxEditorProps };
 
@@ -22,6 +23,7 @@ export type ComponentIcon = (props: { className?: string }) => ReactNode;
 export {
   anchorMarker as anchor,
   fileMarker as file,
+  inlineMarkdownMarker as inlineMarkdown,
   libraryImage,
   linkMarker as link,
   localizedMarker as localized,
@@ -41,9 +43,9 @@ export type CollectionName = CollectionRegistry extends { name: infer N extends 
 type Helpers = ReturnType<typeof schemaHelpers>;
 
 /**
- * The asset, link, anchor and reference helpers a component's props function
- * receives. An `image()` prop is written as a path and rendered as the image it
- * resolves to, as a collection's `image()` field arrives.
+ * The asset, link, anchor, inline Markdown and reference helpers
+ * a component's props function receives. An `image()` prop is written as a path
+ * and rendered as the image it resolves to, as a collection's `image()` field arrives.
  */
 export type SchemaHelpers = Omit<Helpers, "reference"> & {
   reference: (collection: CollectionName) => ReturnType<Helpers["reference"]>;
@@ -108,6 +110,12 @@ export interface CollectionOptions {
    * such as `"/blog/{id}/"`. The admin opens it on the branch preview.
    */
   preview?: string;
+  /**
+   * Whether every entry sits under a language of the site's content languages,
+   * such as `en/about` and `de/about`, which the admin then edits language by
+   * language. Needs `i18n` in astro.config and a `glob()` collection.
+   */
+  localized?: boolean;
 }
 
 /**
@@ -144,8 +152,10 @@ export interface PageOptions {
    */
   component: string;
   /**
-   * The module whose default export, a {@link PageHandler}, answers the page's
-   * requests on the server, behind the CMS sign-in, see `usePageQuery`.
+   * The module whose default export answers the page's requests on the server,
+   * a {@link PageHandler}, imported as `component` is. It runs in the adapter's
+   * runtime, so it may import what only that runtime has, and loads on the first
+   * request of its page.
    */
   handler?: string;
 }
@@ -186,6 +196,34 @@ export type PageHandler = (page: PageRequest) => Response | Promise<Response>;
 export function defineHandler(handler: PageHandler): PageHandler {
   return handler;
 }
+
+/** A page's `handler` module as the server imports it. */
+export type PageHandlerModule = () => Promise<{ default: PageHandler }>;
+
+/** The `hooks` export of `cms.config`: functions the admin runs at fixed points. */
+export interface HooksOptions {
+  /** Names each new upload. */
+  uploadPath?: UploadPathHook;
+}
+
+/** The `hooks` export of `cms.config`. */
+export function defineHooks(hooks: HooksOptions): HooksOptions {
+  return hooks;
+}
+
+/** A new upload, before it has a path of its own. */
+export interface UploadPathRequest {
+  /** The library the file goes to. */
+  library: MediaLibraryId;
+  /** Where the editor put it in that library, the folder that was open and the file's name. */
+  path: string;
+}
+
+/**
+ * The path a new upload is stored at, within the same library and with the same
+ * type. Replacing a file keeps its path and never asks.
+ */
+export type UploadPathHook = (upload: UploadPathRequest) => string | Promise<string>;
 
 /**
  * A failure of a page handler, whose message the page shows in its place, or
