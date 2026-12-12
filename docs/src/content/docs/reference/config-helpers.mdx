@@ -5,6 +5,9 @@ description: API reference for defineCollection, definePage, defineHandler, page
 
 These functions and types are exported from `astronaut-cms/config`, except for the generated [`astronaut-cms:components`](#astronaut-cmscomponents) module.
 
+The other entry points are `astronaut-cms` (the integration), `astronaut-cms/assets`, `astronaut-cms/content`, `astronaut-cms/admin`, `astronaut-cms/editor`, `astronaut-cms/ui/*`, the `Image.astro` and `Video.astro` components, and the `styles.css` and `theme.css` stylesheets.
+`astronaut-cms/internal`, `astronaut-cms/endpoint`, `astronaut-cms/server-local` and `astronaut-cms/bootstrap` are imported by the code the integration generates, they are no API of their own and change without notice.
+
 ## `defineCollection()`
 
 Types one entry of the `collections` export of `cms.config.ts`, keyed by collection name like `content.config.ts`.
@@ -115,7 +118,7 @@ function defineComponent<T extends z.ZodType, C extends ChildrenConfig>(
 
 ```ts
 import { defineComponent } from "astronaut-cms/config";
-import { z } from "zod";
+import { z } from "astro/zod";
 
 const Alert = defineComponent({
   props: z.object({
@@ -154,7 +157,7 @@ path string. The component wrapper resolves an `image()` prop before the compone
 
 ```ts
 import { defineComponent } from "astronaut-cms/config";
-import { z } from "zod";
+import { z } from "astro/zod";
 
 const Hero = defineComponent({
   props: ({ image }) => z.object({ cover: image() }),

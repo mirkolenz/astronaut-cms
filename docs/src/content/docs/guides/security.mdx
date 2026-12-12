@@ -224,6 +224,8 @@ An object-store library adds its store origin to `connect-src`, because presigne
 
 The CMS needs an SSR adapter, so the admin always renders on demand and the policy always reaches the browser as a header, which is what lets it carry `frame-ancestors`, something a `<meta>` policy cannot.
 Every CMS response also carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin` and `X-Robots-Tag: noindex, nofollow`.
+A site's own policy does not reach the admin where it applies only to static assets, as one in Cloudflare's `_headers` file does, so it may be as strict as the site needs.
+Middleware that sets headers on every response must skip the mount point, or it replaces the admin's policy with the site's.
 Media served through the CMS adds `Content-Security-Policy: sandbox` and keeps its own type only for images, videos and audio, everything else is `application/octet-stream`, so no library file can run as a page or load as a script on the admin's origin.
 
 `worker-src blob:` admits only workers started from a blob, because a blob worker inherits this policy.
@@ -326,6 +328,14 @@ The integration refuses the configuration when it shares the origin of the `site
 
 Serve the bucket from a dedicated host (a CDN subdomain), without cookies, and with `X-Content-Type-Options: nosniff` on its responses.
 
+### SVG in the repository library
+
+The repository library is part of the site, so the site serves its files from its own origin, and the CMS does not sanitize them.
+An SVG opened as a page of its own runs its scripts there, which is the admin's origin too.
+The CMS's own media route sends every file with `Content-Security-Policy: sandbox`, but the published site is served by your host.
+Adding a file there takes write access to the repository, which already allows committing any script to the site, so this grants an editor nothing new.
+If your editors are less trusted than your developers, set the library's [`allowedExtensions`](../../reference/configuration/#mediaconfig) without `.svg`, or serve the site's assets with `Content-Security-Policy: sandbox` for `image/svg+xml`.
+
 ## The AI assistant
 
 ### Indirect prompt injection
@@ -366,6 +376,17 @@ Request rate and concurrency are capped too, but follow from `ai.maxSteps` rathe
     Install it only on the repository the CMS edits, grant Contents + Pull requests, and enable
     expiring user tokens.
   </StepItem>
+
+<StepItem title="Put the admin behind an access proxy">
+  Set [`access`](../../reference/configuration/#access), so only your team reaches the CMS and
+  revoking someone there ends their session at once.
+</StepItem>
+
+<StepItem title="Rate-limit sign-in at the edge">
+  Without a proxy, add a CDN rate-limiting rule for the `login` and `callback` routes below the API
+  path, such as a Cloudflare WAF rule or the Vercel or Netlify firewall. It counts across instances,
+  which the CMS's own limits do not.
+</StepItem>
 
 <StepItem title="Serve media from a separate origin">
   A CDN subdomain, cookieless, with `nosniff`.

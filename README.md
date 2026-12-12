@@ -30,7 +30,7 @@ Builds fail on content the admin could not save, and bundle only the library fil
 
 Every edit becomes a Git commit or pull/merge request.
 You get version history, diffs, branching, and code review for content without any additional tooling.
-No database to provision, no server to run, fully compatible with static builds.
+No database to provision, and the site stays prerendered, only the admin and its API render on demand.
 
 ### Atomic Batch Publishing
 

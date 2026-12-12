@@ -125,6 +125,7 @@ One secret, the one your OAuth app already gave you:
 The integration declares these through [`astro:env`](https://docs.astro.build/en/guides/environment-variables/#type-safe-environment-variables), so Astro validates and types them without an `env.schema` entry of yours.
 Every secret is optional, so a build with `env.validateSecrets` passes without it, as it must where the host provides secrets only at runtime (Workers secrets, Netlify and Vercel environment variables).
 Sign-in reports a missing one when it needs it.
+On Cloudflare Workers, declare it in the Worker configuration as well, such as with `bindings.secret()` in `cloudflare.config.ts`, so a deploy without it fails rather than the first sign-in.
 
 The session cookie's key is derived from it, so there is nothing else to generate or seed.
 See [Where the cookie key comes from](/astronaut-cms/guides/security/#where-the-cookie-key-comes-from).
@@ -159,29 +160,47 @@ Either way the draft branch (`cms/<username>`) is the changeset: everything on i
 
 An access proxy sits in front of the whole site and demands a sign-in before any request reaches it: [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/), Vercel's [Deployment Protection](https://vercel.com/docs/deployment-protection), or Netlify's [password and SSO protection](https://docs.netlify.com/manage/security/secure-access-to-sites/password-protection/).
 Putting one in front of the admin panel is worth doing: it keeps unauthenticated traffic away from `/cms` entirely, and the admin bundle with it.
+Only a proxy that signs who is asking, such as Cloudflare Access, also lets the CMS check that every request came through it, see [Behind an access proxy](/astronaut-cms/guides/security/#behind-an-access-proxy).
 
-### The editor still signs in twice, but barely
+### Setting up Cloudflare Access
 
-Pointing the proxy at the same identity provider the CMS uses does not remove the CMS's own sign-in, and no configuration can make it.
-The two prove different things:
+1. In Cloudflare Zero Trust, add [GitHub as a login method](https://developers.cloudflare.com/cloudflare-one/identity/idp-integration/github/), or whichever provider your team signs in with.
+2. Add a [self-hosted application](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/) for your site's hostname with the path `cms`, or your `mountPoint`, and a policy that allows your editors, by email or GitHub organization.
+3. Copy the application's [Application Audience (AUD) tag](https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/) and set [`access`](/astronaut-cms/reference/configuration/#access):
 
-- The proxy establishes **identity**. It runs its own OAuth exchange, consumes the resulting token itself, and issues a session cookie for your hostname. The provider's token never reaches the application: Cloudflare passes through custom OIDC claims, Vercel Passport a signed JWT of claims, neither the upstream access token.
-- The CMS needs a **capability**: a repository-scoped token it uses against the Git provider's API. Only a grant the editor makes to the CMS's own app produces one.
+```ts title="astro.config.ts"
+cms({
+  storage: { type: "github", repo: "owner/repo", clientId: "your-github-app-client-id" },
+  access: {
+    type: "cloudflare",
+    teamDomain: "acme.cloudflareaccess.com",
+    audience: "<AUD tag>",
+  },
+});
+```
 
-The CMS makes the second one invisible, with or without a proxy.
-It starts the provider redirect as soon as the admin opens without a session, and an editor with a live provider session is approved without a prompt and returned to the admin panel.
+A build then refuses every CMS request without a valid Access token for this application, including requests to a `*.workers.dev`, preview, or origin address that Access does not cover.
+`astro dev` checks nothing, since nothing stands in front of it.
 
-### Expired proxy sessions
+### What editors see
 
-When a proxy session lapses mid-edit, the proxy answers requests with a redirect to its own login origin, which a browser can only surface as an opaque network failure.
-The CMS detects it and says so, asking for a page reload, which is the only thing that can complete the proxy's sign-in.
-To make it rare, set the proxy's session lifetime longer than the CMS session's.
+On their first visit, editors sign in at Access and are then sent to GitHub once more, to let the CMS's GitHub App act on the repository.
+After that consent, the second step passes without a prompt, so signing in looks like a single login.
+
+Both steps are needed because they prove different things:
+
+- Access establishes **identity**. It runs its own OAuth exchange, consumes the resulting token itself, and issues a session cookie for your hostname. The provider's token never reaches the application.
+- The CMS needs a **capability**: a repository-scoped token it uses against the Git provider's API, so every commit is made as the editor and the provider enforces their write access. Only a grant the editor makes to the CMS's own app produces one.
+
+### Expired sessions
+
+When the Access session or the CMS session lapses mid-edit, the admin keeps the page as it is and asks the editor to sign in again in a new tab.
+Once they have, it sends the refused requests again, so nothing unsaved is lost.
+To make it rare, set the Access application's session duration to a working day or longer.
 
 <Aside type="caution">
-  Deployment Protection and Access gate the CMS API along with everything else, so it is unreachable
-  to anything that cannot sign in. That is the intent for editors, but it also means uptime checks
-  and automation need the platform's bypass mechanism (Vercel's [Protection Bypass for
-  Automation](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation),
-  a Cloudflare Access [service
-  token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)).
+  Access gates the CMS along with everything else under its path. With `access` set, the CMS also
+  refuses an Access [service
+  token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/),
+  since it names no editor, so point uptime checks and automation at a page outside `/cms`.
 </Aside>
