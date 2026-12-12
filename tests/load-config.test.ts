@@ -6,26 +6,41 @@ import { project } from "@tests/fixtures/project";
 
 const warn = () => {};
 
-it("rejects file collections the CMS cannot serialize safely", async () => {
+it("lowers a file collection with a parser or format of its own to a source collection", async () => {
   const custom = file("src/data.json", { parser: JSON.parse });
 
-  for (const loader of [{ __cmsFileName: "src/data.csv" }, custom]) {
+  for (const loader of [{ __cmsFileName: "src/publications.bib" }, custom]) {
     const root = project({
       "src/content.config.ts": `export const collections = { records: { loader: ${JSON.stringify(loader)} } };`,
     });
+    const { collections } = await loadConfigs(
+      root,
+      { content: join(root, "src/content.config.ts"), cms: null },
+      null,
+      warn,
+    );
 
-    await expect(
-      loadConfigs(
-        root,
-        {
-          content: join(root, "src/content.config.ts"),
-          cms: null,
-        },
-        null,
-        warn,
-      ),
-    ).rejects.toThrow('Collection "records" uses file(');
+    expect(collections.records).toMatchObject({
+      loaderType: "source",
+      loaderFileName: loader.__cmsFileName,
+    });
   }
+});
+
+it("refuses to sort a source collection by file", async () => {
+  const root = project({
+    "src/content.config.ts": `export const collections = { records: { loader: { __cmsFileName: "src/publications.bib" } } };`,
+    "src/cms.config.ts": `export const collections = { records: { sort: { by: "file" } } };`,
+  });
+
+  await expect(
+    loadConfigs(
+      root,
+      { content: join(root, "src/content.config.ts"), cms: join(root, "src/cms.config.ts") },
+      null,
+      warn,
+    ),
+  ).rejects.toThrow('"records" cannot sort by file');
 });
 
 it("leaves out a collection whose loader the CMS cannot mirror, and says so", async () => {
@@ -90,7 +105,7 @@ it("carries a localized collection's languages, which it needs", async () => {
 it("rejects a field sort by no comparable top-level field", async () => {
   const root = project({
     // The throwaway project has no node_modules, so zod is imported from ours.
-    "src/content.config.ts": `import { z } from "${import.meta.resolve("zod")}";
+    "src/content.config.ts": `import { z } from "${import.meta.resolve("astro/zod")}";
 export const collections = { jobs: { loader: { __cmsPattern: "**/*.yaml" }, schema: z.object({ tags: z.array(z.string()) }) } };`,
     "src/cms.config.ts": `export const collections = { jobs: { sort: { by: "field", field: "tags" } } };`,
   });

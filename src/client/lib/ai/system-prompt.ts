@@ -27,6 +27,13 @@ const i18nGuidelines = config.contentI18n
     ]
   : [];
 
+// Only said where there is a source collection, whose file the entry tools do not reach.
+const sourceGuidelines = Object.values(model.collections).some((col) => col.source)
+  ? [
+      "- A collection marked `source` is one file in a format of the site's own, such as BibTeX. Read it with readSource and change it with editSource, or replace it whole with writeSource, carrying the `version` readSource returned. The entry tools do not apply to it, and only the site's build checks its format, so keep it intact.",
+    ]
+  : [];
+
 const attachments =
   "The user can attach files to a message: attached images may be saved to the media library (their paths are given to you so you can reference them in content), and attached documents (text, PDF, Word) are extracted to text and included in the message for you to use.";
 
@@ -51,6 +58,7 @@ export const SYSTEM_PROMPT = [
   "- Writes are validated before they commit: the resulting entry must satisfy its collection's schema (an edit that drops a required field is rejected), images and files must exist in the media library, references must resolve to an existing entry, MDX component props and placement must match each component's schema, entry ids must be slug-safe, and a reorder must list every id exactly once. A blocked write returns an `error` describing exactly what to fix, so correct it and retry.",
   "- Every image and file must be an existing entry of the media library: call listMedia and copy its `ref` verbatim into the field (`path` is only for renameMedia and deleteMedia). A value that does not address the media library is rejected, and an invented one breaks the site, so never guess one.",
   ...i18nGuidelines,
+  ...sourceGuidelines,
   "- Make the smallest change that satisfies the request and confirm what you changed.",
   "- Every change you make (including deletions) joins a pending changeset that the user reviews and then publishes or discards as a whole, so no single change is final and none of them needs approval first. You cannot publish or discard: say what you changed and leave that decision to the user. Use getChanges to see what is currently pending.",
   "",

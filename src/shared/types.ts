@@ -32,7 +32,13 @@ export function dataFormatOf(path: string): DataFormat | null {
 
 type CollectionType = "content" | "data";
 export type FileEntryLayout = "array" | "object";
-type LoaderType = "glob" | "file";
+/**
+ * How a collection's loader reads it: a file per entry (`glob`), every entry in
+ * one JSON, YAML or TOML file (`file`), or one file in a format of the site's
+ * own, which its parser reads (`source`). The CMS edits the file of a source
+ * collection as text and never reads its entries.
+ */
+type LoaderType = "glob" | "file" | "source";
 
 /**
  * How a collection's entries are ordered, for the site (see
@@ -117,6 +123,7 @@ export interface CollectionManifestEntry {
   loaderPattern: string | string[] | null;
   /** Where a `glob()` loader reads from, `""` for the project root, null for any other loader. */
   loaderBase: string | null;
+  /** The file a `file()` loader reads, of a file or a source collection, null for any other. */
   loaderFileName: string | null;
   sort: CollectionSort;
   /** The content languages of a localized collection, see `CollectionOptions.localized`, null for any other. */
@@ -398,6 +405,16 @@ export interface SaveEntryRequest {
    * registry exists to keep out of a caller's hands.
    */
   expectedVersion?: string;
+}
+
+/** The file of a source collection, as text. */
+export interface SourceContent {
+  /** Project-relative path of the file. */
+  path: string;
+  /** Empty for a file that does not exist yet. */
+  content: string;
+  /** See {@link EntryContent.version}, absent for a file that does not exist yet. */
+  version?: string;
 }
 
 /** One file in the media library, addressed relative to the library root. */

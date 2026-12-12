@@ -28,6 +28,7 @@ import type {
   Deployment,
   DeploymentTarget,
   GlobEntry,
+  SourceContent,
   TrashedFile,
 } from "@/shared/types";
 import {
@@ -384,7 +385,8 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return memoized(this.listings, collection, async () => {
       const col = this.schemas[collection];
 
-      if (!col) return [];
+      // Only the site's parser knows the entries of a source collection.
+      if (!col || col.loaderType === "source") return [];
 
       if (this.isFileCollection(collection)) return this.listFileCollectionEntries(collection);
 
@@ -761,7 +763,8 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   /** What entry validation resolves references and assets against. */
   protected get contentSource(): ContentSource {
     return {
-      listEntries: (collection) => this.listEntries(collection),
+      listEntries: (collection) =>
+        this.schemas[collection]?.loaderType === "source" ? null : this.listEntries(collection),
       existingMedia: (library, paths) => this.libraryOf(library).existingMedia(paths),
       media: this.options.media,
       components: this.options.components,
@@ -881,12 +884,53 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       .toArray();
   }
 
+  /** A collection whose entries the CMS writes, which a source collection has none of. */
   private schema(collection: string): CollectionManifestEntry {
     const col = this.schemas[collection];
 
     if (!col) throw new Error(`Unknown collection: ${collection}`);
 
+    if (col.loaderType === "source") {
+      throw new ContentValidationError([
+        diagnostic(
+          `"${collection}" is a source collection, whose file is edited as a whole with getSource and saveSource.`,
+        ),
+      ]);
+    }
+
     return col;
+  }
+
+  // --- Source collection helpers ---
+
+  /** The file of a source collection, the only path its operations reach. */
+  private sourcePath(collection: string): string {
+    const col = this.schemas[collection];
+
+    if (col?.loaderType !== "source" || !col.loaderFileName) {
+      throw new ContentValidationError([
+        diagnostic(`"${collection}" is not a source collection, whose file is edited as text.`),
+      ]);
+    }
+
+    return col.loaderFileName;
+  }
+
+  async getSource(collection: string): Promise<SourceContent> {
+    const path = this.sourcePath(collection);
+    const file = await found(this.readFile(path));
+
+    return { path, content: file?.content ?? "", ...(file?.version && { version: file.version }) };
+  }
+
+  async saveSource(
+    collection: string,
+    content: string,
+    expectedVersion?: string,
+  ): Promise<string | undefined> {
+    const path = this.sourcePath(collection);
+
+    return this.persist(path, content, `Update ${collection}`, versioned(expectedVersion));
   }
 
   // --- File collection helpers ---
@@ -905,9 +949,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   }
 
   private async loadFileCollection(collection: string): Promise<FileCollection> {
-    const path = this.schemas[collection]?.loaderFileName;
-    // The loader's own file name, so an unknown extension means a loader the CMS
-    // cannot read rather than a caller mistake. JSON parses most of them.
+    // Only a file collection's file is parsed, which has a data format. A source
+    // collection's file is the site's to parse, so it reads as an empty container.
+    const path = this.isFileCollection(collection)
+      ? this.schemas[collection]?.loaderFileName
+      : null;
     const format = (path && dataFormatOf(path)) || "json";
     const empty: FileCollection = {
       path: path ?? "",

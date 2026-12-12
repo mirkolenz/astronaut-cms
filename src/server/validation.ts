@@ -25,7 +25,8 @@ export interface MediaSource {
 
 export interface ContentSource {
   existingMedia(library: MediaLibraryId, paths: readonly string[]): Promise<Set<string>>;
-  listEntries(collection: string): Promise<{ id: string }[]>;
+  /** Null for a source collection, whose ids only the site's parser knows. */
+  listEntries(collection: string): Promise<{ id: string }[]> | null;
   /** How an asset value addresses the libraries. */
   media: ClientMediaConfig;
   /** The components a body may use, with the prop schemas their values follow. */
@@ -74,7 +75,12 @@ async function checkReferences(
 
   const groups = await Promise.all(
     [...byCollection].map(async ([collection, refs]) => {
-      const ids = new Set((await source.listEntries(collection)).map((e) => e.id));
+      const listed = source.listEntries(collection);
+
+      // An id the CMS cannot check is left to the site's build, which resolves it.
+      if (!listed) return [];
+
+      const ids = new Set((await listed).map((e) => e.id));
 
       return refs
         .filter((ref) => !ids.has(ref.value))

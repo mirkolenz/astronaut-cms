@@ -63,6 +63,9 @@ export function contentEntries(
   const problems: string[] = [];
 
   for (const collection of Object.values(collections)) {
+    // The file of a source collection is the site's parser's to read and check.
+    if (collection.loaderType === "source") continue;
+
     // A file collection names a literal path, which may contain glob characters.
     const isFile = collection.loaderType === "file";
     const files = isFile

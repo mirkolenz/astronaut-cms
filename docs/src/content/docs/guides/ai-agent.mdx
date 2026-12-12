@@ -169,6 +169,9 @@ A collection named otherwise (`"blog posts"`, `"news.de"`) is left out of the ag
 It stays fully editable by hand, and the agent can still read it through `listEntries` and `getEntry`, it just cannot write to it.
 Renaming the collection is the fix.
 
+A [source collection](/astronaut-cms/guides/content-collections/#source-collections) gets no entry tools, since only the site's parser knows its entries.
+The agent reads its file with `readSource` and changes it with `editSource`, which replaces one passage, or `writeSource`, which replaces the whole file, each at the version it read.
+
 ### Components
 
 The agent knows the components of your `cms.config.ts`.

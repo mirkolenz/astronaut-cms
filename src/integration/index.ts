@@ -270,6 +270,9 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         // take the assistant down with a message nobody can act on.
         if (options.ai?.enabled || options.webmcp?.enabled) {
           for (const [name, col] of Object.entries(collections)) {
+            // A source collection gets no entry tools, its file is read and written as text.
+            if (col.loaderType === "source") continue;
+
             const reason = unexposable(name, col);
 
             if (reason) {

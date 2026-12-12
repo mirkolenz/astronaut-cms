@@ -159,6 +159,16 @@ function rootRelative(rootDir: string, path: string | URL | null | undefined): s
   return relative(rootDir, resolve(rootDir, typeof path === "string" ? path : fileURLToPath(path)));
 }
 
+/**
+ * A `file()` loader with a parser of its own, or a file the CMS cannot parse, is
+ * a source collection, whose file the admin edits as text.
+ */
+function loaderType(loader: LoaderMarker): CollectionManifestEntry["loaderType"] {
+  if (loader.__cmsFileName == null) return "glob";
+
+  return loader.__cmsCustomParser || !dataFormatOf(loader.__cmsFileName) ? "source" : "file";
+}
+
 /** A collection as the content config declares it, before `cms.config` adds its options. */
 type DeclaredCollection = Omit<CollectionManifestEntry, "i18n" | "singleton">;
 
@@ -192,14 +202,6 @@ async function loadCollections(
         ? (collection.schema as (helpers: typeof SCHEMA_HELPERS) => unknown)(SCHEMA_HELPERS)
         : collection.schema;
 
-    if (loader.__cmsFileName != null) {
-      if (loader.__cmsCustomParser || !dataFormatOf(loader.__cmsFileName)) {
-        throw new Error(
-          `Collection "${name}" uses file("${loader.__cmsFileName}") with a custom parser or unsupported format. The CMS can edit only JSON, YAML, and TOML file collections without a custom parser.`,
-        );
-      }
-    }
-
     if (loader.__cmsCustomId) {
       warn(
         `Collection "${name}" passes its own generateId to glob(), which the CMS cannot mirror. The admin names its entries by astro's default ids, so a reference it writes may not resolve.`,
@@ -210,7 +212,7 @@ async function loadCollections(
       name,
       type: collection.type === "data" ? "data" : "content",
       schema: rawSchema == null ? null : zodToFieldSchema(rawSchema, i18n),
-      loaderType: loader.__cmsFileName != null ? "file" : "glob",
+      loaderType: loaderType(loader),
       loaderPattern: loader.__cmsPattern ?? null,
       loaderBase: rootRelative(rootDir, loader.__cmsBase),
       loaderFileName: rootRelative(rootDir, loader.__cmsFileName),
@@ -262,7 +264,7 @@ function withOptions(
 
     if (sort?.by === "file" && collection.loaderType !== "file") {
       throw new Error(
-        `cms.config collections: "${name}" cannot sort by file, which needs a file() collection. The entries of a glob() collection are separate files.`,
+        `cms.config collections: "${name}" cannot sort by file, which needs a file() collection of JSON, YAML or TOML without a parser of its own. ${collection.loaderType === "glob" ? "The entries of a glob() collection are separate files." : "The CMS edits the file of a source collection as text, so it knows no order of its entries."}`,
       );
     }
 

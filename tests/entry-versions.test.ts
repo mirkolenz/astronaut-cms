@@ -447,3 +447,62 @@ describe("file collections", () => {
     expect(Object.keys(JSON.parse(store.file.content))).toEqual(["first", "new", "last"]);
   });
 });
+
+const BIB = "src/assets/publications.bib";
+
+const sourceCollections: CollectionManifest = {
+  ...collections,
+  publications: {
+    name: "publications",
+    type: "content",
+    loaderType: "source",
+    loaderPattern: null,
+    loaderBase: null,
+    loaderFileName: BIB,
+    sort: { by: "id" },
+    i18n: null,
+    singleton: null,
+    schema: null,
+  },
+};
+
+// The file of a source collection is the site's parser's to read, so the CMS
+// writes it whole, guarded by its version as an entry's file is.
+describe("source collections", () => {
+  it("reads a missing file as empty and writes the file against the version read", async () => {
+    const store = new MemoryStorage(storageOptions(sourceCollections));
+
+    await expect(store.getSource("publications")).resolves.toEqual({ path: BIB, content: "" });
+
+    const version = await store.saveSource("publications", "@article{a}");
+
+    await expect(store.getSource("publications")).resolves.toEqual({
+      path: BIB,
+      content: "@article{a}",
+      version,
+    });
+
+    store.seed(BIB, "someone else wrote this");
+
+    await expect(store.saveSource("publications", "@article{b}", version)).rejects.toBeInstanceOf(
+      StaleWriteError,
+    );
+    await expect(store.getSource("posts")).rejects.toBeInstanceOf(ContentValidationError);
+  });
+
+  it("lists no entries of its own and leaves the other collections' as they are", async () => {
+    const store = new MemoryStorage(storageOptions(sourceCollections));
+
+    store.seed(PATH, "---\ntitle: Hello\n---\n");
+    store.seed(BIB, "@article{a, title = {A}}");
+
+    await expect(store.listEntries("publications")).resolves.toEqual([]);
+    await expect(store.getFileLayout("publications")).resolves.toEqual({ layout: "object" });
+    await expect(store.listEntries("posts")).resolves.toEqual([
+      expect.objectContaining({ id: "hello", path: PATH }),
+    ]);
+    await expect(
+      store.saveEntry("publications", "a", { data: {}, body: "", format: "json" }),
+    ).rejects.toBeInstanceOf(ContentValidationError);
+  });
+});

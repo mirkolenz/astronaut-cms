@@ -22,6 +22,7 @@ import { contentModel } from "@/shared/tools/content-model";
 import {
   defineTool,
   entryToolName,
+  type CmsCall,
   type CmsToolSet,
   type EntryTool,
   type ToolContext,
@@ -29,18 +30,19 @@ import {
 
 const entryId = z.string().describe('Id of an entry, as listEntries reports it (e.g. "about").');
 
-// One passage of the body, replaced. No line ranges, since lines shift with
-// every edit and the agent would be counting in a body it last saw before them.
-const bodyEdit = z
-  .object({
-    find: z
-      .string()
-      .min(1)
-      .describe(
-        "Exact text to replace, which must occur exactly once in the body. Include surrounding text to make it unique.",
-      ),
-    replace: z.string().describe("Text to put in its place."),
-  })
+// One passage of a text, replaced. No line ranges, since lines shift with
+// every edit and the agent would be counting in a text it last saw before them.
+const textEdit = z.object({
+  find: z
+    .string()
+    .min(1)
+    .describe(
+      "Exact text to replace, which must occur exactly once. Include surrounding text to make it unique.",
+    ),
+  replace: z.string().describe("Text to put in its place."),
+});
+
+const bodyEdit = textEdit
   .describe("One edit to the markdown body, replacing a passage that occurs exactly once.")
   .optional();
 
@@ -91,7 +93,10 @@ const refuseAs =
 const STALE =
   "The entry changed since you read it. Read it again with getEntry and retry with its current version.";
 
-type BodyEdit = NonNullable<z.infer<typeof bodyEdit>>;
+const SOURCE_STALE =
+  "The file changed since you read it. Read it again with readSource and retry with its current version.";
+
+type TextEdit = z.infer<typeof textEdit>;
 
 /**
  * Merges a partial patch into existing data: provided fields are set, `null` (or
@@ -111,25 +116,25 @@ function applyDataPatch(
   return result;
 }
 
-/** Applies an optional body edit, or refuses with why it cannot, so the agent can retry. */
-function applyBodyEdit(body: string, edit: BodyEdit | undefined): string {
-  if (!edit) return body;
+/** Applies an optional edit to a body or a file, or refuses with why it cannot, so the agent can retry. */
+function applyEdit(text: string, edit: TextEdit | undefined): string {
+  if (!edit) return text;
 
-  const at = body.indexOf(edit.find);
+  const at = text.indexOf(edit.find);
 
   if (at === -1) {
     throw new RefusalError(
-      "The text to replace was not found. Copy it exactly from the current body.",
+      "The text to replace was not found. Copy it exactly from the text as you last read it.",
     );
   }
 
-  if (body.includes(edit.find, at + 1)) {
+  if (text.includes(edit.find, at + 1)) {
     throw new RefusalError(
       "The text to replace occurs more than once. Include more surrounding text so it matches exactly once.",
     );
   }
 
-  return body.slice(0, at) + edit.replace + body.slice(at + edit.find.length);
+  return text.slice(0, at) + edit.replace + text.slice(at + edit.find.length);
 }
 
 /** Refusals turned into results once for the whole catalog, so no tool can forget to. */
@@ -156,12 +161,90 @@ function guarded(tools: CmsToolSet): CmsToolSet {
 }
 
 /**
+ * The tools of the source collections, whose files are read and written as
+ * text, since only the site's parser knows their entries.
+ */
+function createSourceTools(call: CmsCall, names: string[]): CmsToolSet {
+  const collection = z
+    .enum(names)
+    .describe("Name of a source collection, as getContentModel marks it.");
+  const version = z
+    .string()
+    .optional()
+    .describe(
+      "The `version` readSource or the last write of this file returned, omitted only where readSource returned none, for a file that does not exist yet. A write is refused when the file changed since.",
+    );
+
+  /** The file rewritten from its current text, only where it is still at the version the agent read. */
+  const writeAt = async (
+    name: string,
+    expected: string | undefined,
+    rewrite: (current: string) => string,
+  ) => {
+    const current = await call("getSource", { collection: name });
+
+    if (current.version !== expected) throw new RefusalError(SOURCE_STALE);
+
+    return call("saveSource", {
+      collection: name,
+      content: rewrite(current.content),
+      expectedVersion: expected,
+    }).catch(refuseAs("staleVersion", SOURCE_STALE));
+  };
+
+  return {
+    readSource: defineTool({
+      title: "Read a source file",
+      description:
+        "Read the whole file of a source collection as text, with the `version` a write to it has to carry. A source collection is one file in a format of the site's own, such as BibTeX, whose entries only the site's parser reads, so listEntries and the entry tools do not apply to it.",
+      inputSchema: z.object({ collection }),
+      annotations: { readOnly: true, untrustedOutput: true },
+      execute: ({ collection: name }) => call("getSource", { collection: name }),
+    }),
+
+    writeSource: defineTool({
+      title: "Write a source file",
+      description:
+        "Replace the whole file of a source collection with `content`, at the `version` readSource returned. Only the site's build checks the file with its own parser, so keep its format intact. Use editSource to change a part of it.",
+      inputSchema: z.object({
+        collection,
+        version,
+        content: z.string().describe("Complete text of the file, replacing whatever is there."),
+      }),
+      execute: ({ collection: name, version, content }) => writeAt(name, version, () => content),
+    }),
+
+    editSource: defineTool({
+      title: "Edit a source file",
+      description:
+        "Replace one passage of a source collection's file that occurs exactly once, at the `version` readSource returned. Prefer it to writeSource for a change to a part of the file.",
+      inputSchema: z.object({
+        collection,
+        version,
+        edit: textEdit.describe(
+          "One edit to the file, replacing a passage that occurs exactly once.",
+        ),
+      }),
+      execute: ({ collection: name, version, edit }) =>
+        writeAt(name, version, (current) => applyEdit(current, edit)),
+    }),
+  };
+}
+
+/**
  * The catalog, bound to one runtime. Everything a tool needs beyond its own
  * arguments arrives in {@link ToolContext}, which is what lets the same
  * definitions serve the browser and, in time, an MCP server.
  */
 export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
-  const collection = collectionEnum(config.collections).describe(
+  // A source collection has no entries the CMS reads, so its file has tools of its own.
+  const entryCollections = Object.fromEntries(
+    Object.entries(config.collections).filter(([, col]) => col.loaderType !== "source"),
+  );
+  const sourceNames = Object.keys(config.collections).filter(
+    (name) => !Object.hasOwn(entryCollections, name),
+  );
+  const collection = collectionEnum(entryCollections).describe(
     "Name of a content or data collection.",
   );
   const libraries = mediaLibraries(config.media);
@@ -271,13 +354,13 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
       id: string,
       expected: string,
       patch?: Record<string, unknown>,
-      body?: BodyEdit,
+      body?: TextEdit,
     ) => {
       const current = await readAt(name, id, expected);
 
       return saveAt(name, id, {
         data: patch ? applyDataPatch(current.data, patch) : current.data,
-        body: applyBodyEdit(current.body, body),
+        body: applyEdit(current.body, body),
         format: current.format,
         expectedVersion: expected,
       });
@@ -303,7 +386,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
   // name, so including it would cost the whole catalog rather than that one
   // collection. Reading it still works, through the tools that take a name.
   const entryTools: CmsToolSet = Object.fromEntries(
-    Object.entries(config.collections)
+    Object.entries(entryCollections)
       .filter(([name, col]) => unexposable(name, col) === null)
       .flatMap(([name, col]) => [
         [entryToolName("write", name), writeEntryTool(name, col)],
@@ -332,6 +415,9 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
       }
     : {};
 
+  // Offered only where there is a source collection, for the same reason as the components.
+  const sourceTools: CmsToolSet = sourceNames.length ? createSourceTools(call, sourceNames) : {};
+
   return guarded({
     getContentModel: defineTool({
       title: "Describe the content model",
@@ -343,6 +429,8 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     }),
 
     ...componentTools,
+
+    ...sourceTools,
 
     listEntries: defineTool({
       title: "List entries",

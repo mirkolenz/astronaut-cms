@@ -1,4 +1,4 @@
-import { BarChart3, FileText, NotebookPen } from "lucide-react";
+import { BarChart3, FileCode, FileText, NotebookPen } from "lucide-react";
 import i18n from "i18next";
 import { collectionIcons } from "virtual:astronaut-cms/user-config";
 import config from "@/client/lib/config";
@@ -10,23 +10,30 @@ export function collectionLabel(name: string): string {
   return labelOf(config.collections[name] ?? { name });
 }
 
-type CollectionKind = "file" | "content" | "data";
+type CollectionKind = "file" | "source" | "content" | "data";
 
-/** What kind of collection it is: all entries in one file, or content or data in a file each. */
+/**
+ * What kind of collection it is: all entries in one file, one file edited as
+ * text, or content or data in a file each.
+ */
 export function collectionKind(name: string): CollectionKind {
   const col = config.collections[name];
 
-  return col?.loaderType === "file" ? "file" : (col?.type ?? "data");
+  return col?.loaderType === "file" || col?.loaderType === "source"
+    ? col.loaderType
+    : (col?.type ?? "data");
 }
 
 const DESCRIPTIONS = {
   file: "fileCollection",
+  source: "sourceCollection",
   content: "contentCollection",
   data: "dataCollection",
 } as const;
 
 const ICONS: Record<CollectionKind, ComponentIcon> = {
   file: FileText,
+  source: FileCode,
   content: NotebookPen,
   data: BarChart3,
 };

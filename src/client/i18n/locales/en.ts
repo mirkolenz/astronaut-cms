@@ -45,6 +45,7 @@ const en = {
     contentCollection: "Content collection",
     dataCollection: "Data collection",
     fileCollection: "File collection",
+    sourceCollection: "Source collection",
     entries: "Entries: {{count}}",
     failedLoad: "Failed to load entries: {{message}}",
     entryCreated: "Entry created",
@@ -71,6 +72,11 @@ const en = {
     noSchemaShort: "No schema available.",
     modified: "modified",
     failedLoad: "Failed to load entry: {{message}}",
+  },
+  source: {
+    failedLoad: "Failed to load the file: {{message}}",
+    staleWrite:
+      "This file changed since you opened it. Reload to see the current version, then apply your edit again.",
   },
   media: {
     actionsFor: "Actions for {{name}}",
@@ -367,6 +373,9 @@ const en = {
       renameMedia: "Rename a media file",
       deleteMedia: "Delete a media file",
       getChanges: "List pending changes",
+      readSource: "Read a source file",
+      writeSource: "Write a source file",
+      editSource: "Edit a source file",
     },
     entryToolTitles: {
       write: "Write {{collection}} entry",
@@ -379,6 +388,7 @@ const en = {
       renamedEntry: "Renamed {{collection}} / {{id}} to {{newId}}",
       duplicatedEntry: "Duplicated {{collection}} / {{id}} as {{newId}}",
       reordered: "Reordered {{collection}}",
+      editedSource: "Edited {{collection}}",
       renamedMedia: "Renamed {{oldPath}} to {{newPath}}",
       deletedMedia: "Deleted {{path}}",
     },

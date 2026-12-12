@@ -3,7 +3,12 @@ import { useTranslation } from "react-i18next";
 import { ChevronRight, File, Folder } from "lucide-react";
 import { Link, Navigate, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { basename } from "pathe";
-import { entriesQuery, fileLayoutQuery, useEntries } from "@/client/queries/use-entries";
+import {
+  entriesQuery,
+  fileLayoutQuery,
+  sourceQuery,
+  useEntries,
+} from "@/client/queries/use-entries";
 import { preload } from "@/client/lib/query-client";
 import { NewEntryDialog } from "@/client/components/new-entry-dialog";
 import { ErrorBanner } from "@/client/components/error-banner";
@@ -22,6 +27,7 @@ import {
   type EntryMeta,
 } from "@/shared/types";
 import { FileCollectionEditor } from "@/client/components/file-collection-editor";
+import { SourceCollectionEditor } from "@/client/components/source-collection-editor";
 import { Button } from "@/client/components/ui/button";
 import { Badge } from "@/client/components/ui/badge";
 import config from "@/client/lib/config";
@@ -36,17 +42,34 @@ import {
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/ui/empty";
 
 export const Route = createFileRoute("/collections/$collection/")({
-  loader: ({ params: { collection } }) =>
-    Promise.all([
+  loader: ({ params: { collection } }) => {
+    const kind = collectionKind(collection);
+
+    // A source collection has no entries, only its file.
+    if (kind === "source") return preload(sourceQuery(collection));
+
+    return Promise.all([
       preload(entriesQuery(collection)),
-      collectionKind(collection) === "file" && preload(fileLayoutQuery(collection)),
-    ]),
+      kind === "file" && preload(fileLayoutQuery(collection)),
+    ]);
+  },
   pendingComponent: ListSkeleton,
-  component: CollectionPage,
+  component: CollectionRoute,
   validateSearch: validateDirSearch,
 });
 
-/** Loads the entries once for every kind of collection, which each start fresh per collection. */
+/** A source collection's file, or the entries of any other collection. */
+function CollectionRoute() {
+  const { collection } = Route.useParams();
+
+  return collectionKind(collection) === "source" ? (
+    <SourceCollectionEditor key={collection} collection={collection} />
+  ) : (
+    <CollectionPage />
+  );
+}
+
+/** Loads the entries once for every kind of collection with entries, which each start fresh per collection. */
 function CollectionPage() {
   const { t } = useTranslation();
   const { collection } = Route.useParams();

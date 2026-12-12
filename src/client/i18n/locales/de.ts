@@ -48,6 +48,7 @@ const de: TranslationShape<typeof en> = {
     contentCollection: "Inhaltssammlung",
     dataCollection: "Datensammlung",
     fileCollection: "Dateisammlung",
+    sourceCollection: "Quelltextsammlung",
     entries: "Einträge: {{count}}",
     failedLoad: "Einträge konnten nicht geladen werden: {{message}}",
     entryCreated: "Eintrag erstellt",
@@ -75,6 +76,11 @@ const de: TranslationShape<typeof en> = {
     noSchemaShort: "Kein Schema verfügbar.",
     modified: "geändert",
     failedLoad: "Eintrag konnte nicht geladen werden: {{message}}",
+  },
+  source: {
+    failedLoad: "Datei konnte nicht geladen werden: {{message}}",
+    staleWrite:
+      "Diese Datei hat sich seit dem Öffnen geändert. Laden Sie sie neu, um die aktuelle Fassung zu sehen, und wenden Sie Ihre Änderung erneut an.",
   },
   media: {
     actionsFor: "Aktionen für {{name}}",
@@ -380,6 +386,9 @@ const de: TranslationShape<typeof en> = {
       renameMedia: "Mediendatei umbenennen",
       deleteMedia: "Mediendatei löschen",
       getChanges: "Ausstehende Änderungen auflisten",
+      readSource: "Quelldatei lesen",
+      writeSource: "Quelldatei schreiben",
+      editSource: "Quelldatei bearbeiten",
     },
     entryToolTitles: {
       write: "Eintrag in {{collection}} schreiben",
@@ -392,6 +401,7 @@ const de: TranslationShape<typeof en> = {
       renamedEntry: "{{collection}} / {{id}} in {{newId}} umbenannt",
       duplicatedEntry: "{{collection}} / {{id}} als {{newId}} dupliziert",
       reordered: "{{collection}} neu sortiert",
+      editedSource: "{{collection}} bearbeitet",
       renamedMedia: "{{oldPath}} in {{newPath}} umbenannt",
       deletedMedia: "{{path}} gelöscht",
     },

@@ -47,7 +47,7 @@ import {
   type ItemKey,
   type ValuePath,
 } from "@/client/lib/field-values";
-import { collectionLabel } from "@/client/lib/collections";
+import { collectionKind, collectionLabel } from "@/client/lib/collections";
 import { activeVariant } from "@/shared/field-to-zod";
 import { useEntries } from "@/client/queries/use-entries";
 import { MediaPickerDialog } from "@/client/components/media-picker-dialog";
@@ -709,13 +709,19 @@ function FileField(props: FieldProps<string>) {
   return <AssetField {...props} assetType="file" />;
 }
 
+type ReferenceProps = FieldProps<string> & { collection: string };
+
+/** An entry of a collection, typed in for a source collection, whose ids only the site's parser knows. */
+function ReferenceField(props: ReferenceProps) {
+  return collectionKind(props.collection) === "source" ? (
+    <TypedReferenceField {...props} />
+  ) : (
+    <PickedReferenceField {...props} />
+  );
+}
+
 /** Picks an entry of a collection, searching them by id. */
-function ReferenceField({
-  value,
-  onChange,
-  collection,
-  ...shell
-}: FieldProps<string> & { collection: string }) {
+function PickedReferenceField({ value, onChange, collection, ...shell }: ReferenceProps) {
   const { t } = useTranslation();
   const { data: entries, isLoading } = useEntries(collection);
   const [open, setOpen] = useState(false);
@@ -765,6 +771,15 @@ function ReferenceField({
           </PopoverContent>
         </Popover>
       )}
+    </FieldShell>
+  );
+}
+
+/** An entry of a source collection, typed in by its id. */
+function TypedReferenceField({ value, onChange, collection, ...shell }: ReferenceProps) {
+  return (
+    <FieldShell {...shell} hint={{ icon: LinkIcon, text: collectionLabel(collection) }}>
+      {(control) => <Input {...control} value={value} onChange={(e) => onChange(e.target.value)} />}
     </FieldShell>
   );
 }

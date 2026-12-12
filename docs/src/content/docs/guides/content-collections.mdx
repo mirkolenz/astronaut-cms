@@ -71,6 +71,33 @@ export const collections = { authors };
 
 File collections support both array and object layouts, which the admin panel detects automatically.
 
+## Source Collections
+
+A `file()` collection whose loader has a parser of its own, or whose file is not JSON, YAML or TOML, is a source collection, such as a BibTeX bibliography.
+
+```ts title="src/content.config.ts"
+import { defineCollection } from "astro:content";
+import { file } from "astro/loaders";
+import { z } from "astro/zod";
+import { parse } from "@/lib/bibtex";
+
+const publications = defineCollection({
+  loader: file("src/assets/publications.bib", { parser: parse }),
+  schema: z.object({ title: z.string(), year: z.number() }),
+});
+
+export const collections = { publications };
+```
+
+The admin opens the whole file as plain text and saves it whole, so a save joins the pending changes like any other edit.
+The CMS neither parses the file nor checks it against the schema, the site's own parser and schema do that when it builds.
+A file that does not exist yet starts empty.
+A save is refused when the file changed since it was opened, and the editor offers to reload it.
+
+A source collection cannot be sorted by file or localized, since the CMS knows none of its entries.
+A field order still sorts its entries on the site with `sortEntries()`.
+A `reference()` to a source collection is typed in as an id rather than picked from a list, and the site's build resolves it.
+
 ## Singletons
 
 A glob collection whose pattern names one literal file is a singleton, such as the master data of a company.
@@ -99,7 +126,7 @@ Set `sort` per collection in the `collections` export of `src/cms.config.ts` to 
 | ---------------------------------- | ----------------------------------------------------------------------------- |
 | `{ by: "id" }` (default)           | By id, as astro returns them                                                  |
 | `{ by: "natural" }`                | By id, with numbers compared as numbers (`2` before `10`)                     |
-| `{ by: "file" }`                   | The order of the file, for `file()` collections only                          |
+| `{ by: "file" }`                   | The order of the file, for file collections only                              |
 | `{ by: "field", field: "number" }` | By a top-level scalar field, compared like `natural`, entries without it last |
 
 ```ts title="src/cms.config.ts"
@@ -152,7 +179,7 @@ const blog = defineCollection({
 export const collections = { authors, blog };
 ```
 
-The admin panel renders reference fields as dropdown selectors populated with entries from the referenced collection.
+The admin panel renders reference fields as dropdown selectors populated with entries from the referenced collection, except for a [source collection](#source-collections), whose ids are typed in.
 Renaming an entry updates every reference to it in the same commit, and deleting one is refused while another entry still references it.
 
 ## Schema Field Types

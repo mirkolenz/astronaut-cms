@@ -19,7 +19,21 @@ import { s3Media } from "@tests/fixtures/media";
 const config: ToolConfig = {
   media: client.media,
   contentI18n: null,
-  collections: client.collections,
+  collections: {
+    ...client.collections,
+    publications: {
+      name: "publications",
+      type: "content",
+      loaderType: "source",
+      loaderPattern: null,
+      loaderBase: null,
+      loaderFileName: "src/assets/publications.bib",
+      sort: { by: "id" },
+      i18n: null,
+      singleton: null,
+      schema: null,
+    },
+  },
   // A block rendering a collection's entries, whose content is edited there.
   components: { ...components, Gallery: { ...components.Gallery!, collections: ["posts"] } },
 };
@@ -93,6 +107,37 @@ describe("the tool catalog", () => {
         expect.stringContaining("Title is required."),
       );
     }
+  });
+});
+
+// Only the site's parser knows the entries of a source collection, so an agent
+// edits its file, and only at the version it read.
+describe("source writes", () => {
+  it("edits the file instead of entries, refusing a stale version", async () => {
+    const written: string[] = [];
+    const { call, calls } = fakeServer({
+      getSource: async () => ({
+        path: "src/assets/publications.bib",
+        content: "@a{x}",
+        version: "v1",
+      }),
+      saveSource: async ({ content }) => {
+        written.push(content);
+
+        return { ok: true, version: "v2" };
+      },
+    });
+    const tools = catalog(call);
+    const edit = { collection: "publications", edit: { find: "x", replace: "y" } };
+
+    expect(tools).not.toHaveProperty("writeEntry_publications");
+    await expect(tools.editSource!.execute({ ...edit, version: "v0" })).resolves.toHaveProperty(
+      "error",
+    );
+    await tools.editSource!.execute({ ...edit, version: "v1" });
+
+    expect(calls).toEqual(["getSource", "getSource", "saveSource"]);
+    expect(written).toEqual(["@a{y}"]);
   });
 });
 

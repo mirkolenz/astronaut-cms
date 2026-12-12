@@ -18,7 +18,9 @@ interface ContentModel {
    * with a language of `i18n`. `singleton` names the entries of a collection that
    * can neither gain nor rename one: its only entry, or one per language for a
    * localized singleton, the default language's first, which cannot be deleted.
-   * It is empty for any other collection.
+   * It is empty for any other collection. `source` marks a collection that is
+   * one file in a format of the site's own, read and written whole with
+   * readSource, writeSource and editSource rather than as entries.
    */
   collections: Record<
     string,
@@ -30,6 +32,7 @@ interface ContentModel {
       reorderable: boolean;
       localized: boolean;
       singleton: string[];
+      source: boolean;
     }
   >;
   /** How an image or file field spells a reference to the media library. */
@@ -49,10 +52,11 @@ export function contentModel(config: ToolConfig): ContentModel {
           label: collectionLabel(col),
           description: col.description ?? null,
           type: col.type,
-          formats: collectionFormats(col),
+          formats: col.loaderType === "source" ? [] : collectionFormats(col),
           reorderable: col.sort.by === "file",
           localized: col.i18n !== null,
           singleton: singletonIds(col),
+          source: col.loaderType === "source",
         },
       ]),
     ),

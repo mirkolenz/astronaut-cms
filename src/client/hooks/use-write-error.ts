@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { errorCode, errorMessage } from "@/shared/errors";
 
-/** What a write puts at a path, which names what already took it. */
-export type WriteSubject = "entry" | "media";
+/** What a write puts at a path, which names what already took it or moved under it. */
+export type WriteSubject = "entry" | "media" | "source";
 
 /**
  * How a failed write reads to the editor, in the admin's words for the failures they can act on
@@ -18,7 +18,7 @@ export function useWriteError(subject: WriteSubject = "media"): (error: unknown)
       case "mergeConflict":
         return t(($) => $.publish.mergeConflict);
       case "staleVersion":
-        return t(($) => $.entry.staleWrite);
+        return subject === "source" ? t(($) => $.source.staleWrite) : t(($) => $.entry.staleWrite);
       case "staleChangeset":
         return t(($) => $.publish.stale);
       default:

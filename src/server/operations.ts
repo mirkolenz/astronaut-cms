@@ -344,6 +344,21 @@ export const operations = {
     ctx.storage.getFileLayout(input.collection),
   ),
 
+  // --- Source collections --------------------------------------------------
+
+  /** The file of a source collection as text, refused for any other collection. */
+  getSource: op(z.object({ collection }), (ctx, input) => ctx.storage.getSource(input.collection)),
+
+  /** Answers with the file's new version, as `saveEntry` does. */
+  saveSource: op(
+    z.object({ collection, content: z.string(), expectedVersion }),
+    async (ctx, { collection, content, expectedVersion }) => {
+      const version = await ctx.storage.saveSource(collection, content, expectedVersion);
+
+      return { ...ok, ...(version && { version }) };
+    },
+  ),
+
   // --- The changeset -------------------------------------------------------
 
   getStatus: op(none, (ctx) => ctx.storage.getStatus()),

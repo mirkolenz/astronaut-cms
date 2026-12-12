@@ -8,6 +8,7 @@ import type {
   DeploymentTarget,
   MediaFile,
   SaveEntryRequest,
+  SourceContent,
   TrashedFile,
 } from "@/shared/types";
 import type { PresignedUpload } from "@/media/s3-store";
@@ -214,6 +215,18 @@ export interface StorageBackend {
   duplicateEntry(collection: string, sourceId: string, targetId: string): Promise<void>;
   reorderEntries(collection: string, ids: string[], expectedVersion?: string): Promise<void>;
   getFileLayout(collection: string): Promise<FileCollectionInfo>;
+  /** The file of a source collection as text, empty where it does not exist yet. */
+  getSource(collection: string): Promise<SourceContent>;
+  /**
+   * Writes the whole file of a source collection, answering with its new
+   * version as {@link saveEntry} does. Refused where the file is no longer at
+   * `expectedVersion`.
+   */
+  saveSource(
+    collection: string,
+    content: string,
+    expectedVersion?: string,
+  ): Promise<string | undefined>;
 
   /**
    * Publishes the changeset `digest` names (see `changesetDigest`), and nothing

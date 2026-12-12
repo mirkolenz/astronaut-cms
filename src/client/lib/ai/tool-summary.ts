@@ -95,6 +95,10 @@ export function describeToolCall(part: CmsToolUIPart, t: TFunction): ToolSummary
     case "reorderEntries":
       return collection ? { description: t(($) => $.ai.tools.reordered, { collection }) } : null;
 
+    case "writeSource":
+    case "editSource":
+      return collection ? { description: t(($) => $.ai.tools.editedSource, { collection }) } : null;
+
     case "renameMedia":
       return oldPath && newPath
         ? { description: t(($) => $.ai.tools.renamedMedia, { oldPath, newPath }) }

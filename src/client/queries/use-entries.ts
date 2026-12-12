@@ -5,7 +5,13 @@ import { cmsKeys } from "@/client/lib/query-keys";
 import { queryClient } from "@/client/lib/query-client";
 import config from "@/client/lib/config";
 import { buildPreviewUrl } from "@/client/lib/preview-url";
-import type { Deployment, DeploymentTarget, EntryContent, SaveEntryRequest } from "@/shared/types";
+import type {
+  Deployment,
+  DeploymentTarget,
+  EntryContent,
+  SaveEntryRequest,
+  SourceContent,
+} from "@/shared/types";
 
 // None of these mutations invalidates anything: what a write ages is stated once
 // per operation in `lib/query-keys.ts` and applied by `call` itself, so the
@@ -30,6 +36,12 @@ export const fileLayoutQuery = (collection: string) =>
   queryOptions({
     queryKey: cmsKeys.fileLayout(collection),
     queryFn: () => call("getFileLayout", { collection }),
+  });
+
+export const sourceQuery = (collection: string) =>
+  queryOptions({
+    queryKey: cmsKeys.source(collection),
+    queryFn: () => call("getSource", { collection }),
   });
 
 export function useEntries(collection: string) {
@@ -105,6 +117,26 @@ export function useDuplicateEntry(collection: string) {
   return useMutation({
     mutationFn: ({ sourceId, newId }: { sourceId: string; newId: string }) =>
       call("duplicateEntry", { collection, id: sourceId, newId }),
+  });
+}
+
+export function useSource(collection: string) {
+  return useQuery(sourceQuery(collection));
+}
+
+/** Saves the file of a source collection, which the editor then holds at its new version. */
+export function useSaveSource(collection: string) {
+  return useMutation({
+    mutationFn: ({ content, expectedVersion }: { content: string; expectedVersion?: string }) =>
+      call("saveSource", { collection, content, expectedVersion }),
+    // As with an entry, the refetch the save triggered is still in flight.
+    onSuccess: ({ version }, { content }) => {
+      queryClient.setQueryData(
+        cmsKeys.source(collection),
+        (current: SourceContent | undefined) =>
+          current && { ...current, content, ...(version && { version }) },
+      );
+    },
   });
 }
 

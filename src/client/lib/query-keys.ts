@@ -20,6 +20,7 @@ export const cmsKeys = {
   entry: (collection: string, id?: string) =>
     id === undefined ? [...root, "entry", collection] : [...root, "entry", collection, id],
   fileLayout: (collection: string) => [...root, "file-layout", collection],
+  source: (collection: string) => [...root, "source", collection],
   branchStatus: [...root, "branch-status"],
   deployment: (target: DeploymentTarget) => [...root, "deployment", target],
   changes: [...root, "changes"],
@@ -92,6 +93,8 @@ export const INVALIDATIONS: { [K in OperationName]?: (input: OperationInput<K>) 
   renameEntry: () => RENAME,
   duplicateEntry: collectionWrite,
   reorderEntries: collectionWrite,
+  // A source collection has no entries the CMS reads, so its file is all a save ages.
+  saveSource: ({ collection }) => [cmsKeys.source(collection), ...CHANGESET],
   publish: () => [...CHANGESET, cmsKeys.deployment("production")],
   // An empty commit leaves the tree as it is, but GitLab pins files without a
   // diff to the head, so the changeset's versions move with it.
