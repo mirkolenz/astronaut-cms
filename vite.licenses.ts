@@ -1,128 +1,48 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { findPackageJSON } from "node:module";
-import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { isCSSRequest, type Plugin } from "vite";
+import { dirname, join } from "node:path";
+import type { Plugin } from "vite";
+import { LICENSES_FILE, packageLicense, type License } from "./src/integration/licenses.ts";
 
-// The root of a package in node_modules, skipping tool caches such as `.vite` or `.nitro`.
-const PACKAGE_DIR = /^.*\/node_modules\/(?:@[^/]+\/)?[^/.][^/]*/;
+/** A package by name, or with the notice files, relative to it, of the code it bundles in turn. */
+export type LicensedPackage = string | { name: string; notices: string[] };
 
-const STYLESHEET_IMPORTS = /@(?:import|plugin)\s+["']([^"']+)["']/g;
+async function licenseOf(pkg: LicensedPackage): Promise<License> {
+  const { name, notices = [] } = typeof pkg === "string" ? { name: pkg } : pkg;
+  const manifest = findPackageJSON(name, import.meta.url);
 
-const LICENSE_FILE = /^(licen[cs]e|copying)/i;
+  if (!manifest) throw new Error(`Cannot find the package.json of ${name}.`);
 
-/**
- * The packages a stylesheet pulls in through `@import` and `@plugin`, following
- * its relative imports. Tailwind inlines them itself, so they never reach the
- * module graph. Node resolves them, since a package of only CSS exports nothing
- * under the conditions of a script.
- */
-function stylesheetPackages(file: string): string[] {
-  return [...readFileSync(file, "utf8").matchAll(STYLESHEET_IMPORTS)].flatMap(
-    ([, specifier = ""]) => {
-      if (!specifier.startsWith(".")) return findPackageJSON(specifier, pathToFileURL(file)) ?? [];
+  const dir = dirname(manifest);
+  const license = await packageLicense(dir);
+  const texts = await Promise.all(notices.map((file) => readFile(join(dir, file), "utf8")));
 
-      return specifier.endsWith(".css")
-        ? stylesheetPackages(resolve(dirname(file), specifier))
-        : [];
-    },
-  );
-}
-
-/** The notice of the package in `dir`, keyed by name and version. */
-function packageNotice(dir: string): [string, string] {
-  const {
-    name,
-    version = "0.0.0",
-    license,
-  } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
-    name: string;
-    version?: string;
-    license?: string;
-  };
-  const file = readdirSync(dir).find((entry) => LICENSE_FILE.test(entry));
-  const heading = `## ${name} - ${version}${license ? ` (${license.trim()})` : ""}`;
-
-  return [
-    `${name}@${version}`,
-    file ? `${heading}\n\n${readFileSync(join(dir, file), "utf8").trim()}` : heading,
-  ];
+  return { ...license, text: [license.text, ...texts].filter(Boolean).join("\n\n") };
 }
 
 /**
- * Notices of the third-party packages a build inlines, written as `fileName` to
- * the output of each environment that inlines any, after an optional `preamble`
- * such as the app's own license. In place of Vite's
- * `build.license`, which lists only the module graph of the main build, this
- * also lists the packages behind emitted assets such as fonts, those Tailwind
- * inlines into a client stylesheet, those of worker bundles, which are built on
- * their own, and those of another environment's output a bundle inlines, as
- * Nitro does with the `ssr` environment's. Packages left external keep their
- * own license files.
+ * Writes the licenses `build.license` finds for the admin together with those of `packages`,
+ * which it misses since only the admin's workers or the stylesheet import them.
+ * A site's build serves them with those of what it bundles into the admin, see `licensesPlugin`.
  */
-export function thirdPartyLicenses(fileName: string, preamble?: string): Plugin {
-  // Package roots and output directory per environment, which worker builds share under the name `client`.
-  const packages = new Map<string, Set<string>>();
-  const outDirs = new Map<string, string>();
-
-  const plugin: Plugin = {
-    name: "third-party-licenses",
-    config: () => ({ worker: { plugins: () => [plugin] } }),
+export function licenses(packages: LicensedPackage[]): Plugin {
+  return {
+    name: "licenses",
+    config: () => ({
+      environments: { client: { build: { license: { fileName: LICENSES_FILE } } } },
+    }),
     generateBundle: {
-      // After Vite has emitted the stylesheets.
+      // After Vite has emitted its JSON.
       order: "post",
-      handler(_, bundle) {
-        const { name, config } = this.environment;
-        const dirs = packages.getOrInsertComputed(name, () => new Set());
-        outDirs.set(name, resolve(config.root, config.build.outDir));
+      async handler(_, bundle) {
+        const asset = bundle[LICENSES_FILE];
 
-        const ids = Object.values(bundle).flatMap((output) =>
-          output.type === "chunk"
-            ? output.moduleIds
-            : output.originalFileNames.map((file) => resolve(config.root, file)),
-        );
-        // Server builds emit stylesheets only for their manifests.
-        const stylesheets =
-          config.consumer === "client"
-            ? [
-                ...new Set(
-                  ids.filter(
-                    (id) =>
-                      isCSSRequest(id) && id.startsWith("/") && !id.includes("/node_modules/"),
-                  ),
-                ),
-              ]
-            : [];
+        if (asset?.type !== "asset" || typeof asset.source !== "string") return;
 
-        for (const id of [
-          ...ids,
-          ...stylesheets.flatMap((id) => stylesheetPackages(id.split("?")[0] ?? id)),
-        ]) {
-          const inlined = [...outDirs].find(
-            ([env, outDir]) => env !== name && id.startsWith(`${outDir}/`),
-          );
-          const dir = PACKAGE_DIR.exec(id)?.[0];
-
-          if (inlined) for (const found of packages.get(inlined[0]) ?? []) dirs.add(found);
-          else if (dir) dirs.add(dir);
-        }
-
-        // Each worker ends before the build that imports it does.
-        if (config.isWorker || dirs.size === 0) return;
-
-        const notices = [...new Map([...dirs].map(packageNotice))].sort(([a], [b]) =>
-          a.localeCompare(b),
-        );
-        const sections = [preamble?.trim(), "# Licenses", ...notices.map(([, notice]) => notice)];
-
-        this.emitFile({
-          type: "asset",
-          fileName,
-          source: `${sections.filter(Boolean).join("\n\n")}\n`,
-        });
+        const extra = await Promise.all(packages.map(licenseOf));
+        const found = JSON.parse(asset.source) as License[];
+        asset.source = JSON.stringify([...found, ...extra]);
       },
     },
   };
-
-  return plugin;
 }

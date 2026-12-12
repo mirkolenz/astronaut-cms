@@ -7,6 +7,7 @@
  * own and answers before the adapter's handler sees the request. Every adapter
  * takes this path, so the demo exercises the one a Workers site runs.
  */
+import type { IncomingMessage } from "node:http";
 import { createRequestFromNodeRequest, writeResponse } from "astro/app/node";
 import {
   createRunnableDevEnvironment,
@@ -14,6 +15,7 @@ import {
   type RunnableDevEnvironment,
   type ViteDevServer,
 } from "vite";
+import { isWithin } from "@/server/storage/paths";
 
 /** The Vite environment the dev API runs in. */
 export const DEV_API_ENVIRONMENT = "astronaut_cms";
@@ -28,21 +30,28 @@ export const devApiEnvironment: EnvironmentOptions = {
   dev: { createEnvironment: (name, config) => createRunnableDevEnvironment(name, config) },
 };
 
+/** Whether a request is for `path` or anything below it, whatever its query. */
+export const requestsPath = (req: IncomingMessage, path: string): boolean =>
+  isWithin(req.url?.split("?")[0] ?? "/", path);
+
 /** Answers every request below `apiPath` from the dev API environment. */
 export function serveDevApi(server: ViteDevServer, apiPath: string): void {
   const environment = server.environments[DEV_API_ENVIRONMENT] as RunnableDevEnvironment;
 
   server.middlewares.use((req, res, next) => {
-    const path = req.url?.split("?")[0] ?? "";
+    if (!requestsPath(req, apiPath)) return next();
 
-    if (path !== apiPath && !path.startsWith(`${apiPath}/`)) return next();
+    // Astro's own bridge, the one its Node adapter serves production with, so
+    // a browser that goes away aborts `request.signal` and cancels the body.
+    // Created before the import resolves, since a body stream aborted meanwhile
+    // can no longer become a `Request`.
+    const request = createRequestFromNodeRequest(req);
 
     environment.runner
       .import<Endpoint>("astronaut-cms/endpoint")
-      // Astro's own bridge, the one its Node adapter serves production with, so
-      // a browser that goes away aborts `request.signal` and cancels the body.
-      .then(({ handle }) => handle(createRequestFromNodeRequest(req), req.socket.remoteAddress))
+      .then(({ handle }) => handle(request, req.socket.remoteAddress))
       .then((response) => writeResponse(response, res))
-      .catch(next);
+      // An aborted request has nobody left to answer, so its error is no failure.
+      .catch((error: unknown) => (request.signal.aborted ? res.destroy() : next(error)));
   });
 }

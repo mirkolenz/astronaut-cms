@@ -3,16 +3,16 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "pathe";
 import type { CmsConfig } from "@/integration/types";
-import { API_BASE, API_CALLBACK, API_PATTERN, LICENSES_PATH } from "@/shared/auth";
+import { ADMIN_PATTERN, API_CALLBACK, API_PATTERN, LICENSES_PATH } from "@/shared/auth";
 import { gatewayAddress } from "@/shared/ai";
-import { conformTrailingSlash, trimSlashes } from "@/shared/url";
-import { megabytes } from "@/shared/media";
+import { trimSlashes } from "@/shared/url";
+import { mediaOriginError, megabytes } from "@/shared/media";
 import { cmsVitePlugin } from "@/integration/vite-plugin";
 import { cmsDevPlugin } from "@/integration/dev-middleware";
+import { licensesPlugin } from "@/integration/licenses";
 import { loadConfigs } from "@/integration/load-config";
 import { findConfig } from "@/integration/config-files";
 import { secretsSchema } from "@/integration/env-schema";
-import { sitemapListsAdmin } from "@/integration/sitemap-check";
 import { checkContent, missingSingletons } from "@/integration/check-content";
 import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
 import { mediaGraph, type MediaGraph } from "@/integration/media-graph";
@@ -24,6 +24,7 @@ import {
   resolveClientConfig,
   resolveContentI18n,
   resolveMediaServer,
+  resolveMountPoint,
   resolveServerConfig,
   s3DevDirectory,
   storageType,
@@ -69,22 +70,13 @@ function mediaRemotePattern(publicUrl: string) {
 }
 
 /**
- * Uploaded files are attacker-influenced bytes the site serves back, and some of
- * the library's default types (SVG) are documents a browser will run. Serving
- * them from the admin's own origin would make every upload a candidate for
- * same-origin script in the CMS, so the two origins have to differ.
- *
- * Only checkable when the site declares its own URL; `site` is optional in Astro,
- * so this is enforced where it is knowable and documented where it is not.
+ * Refuses a library on the origin of `site`, where the admin usually runs, see
+ * {@link mediaOriginError}. The server checks the origin the admin really runs on.
  */
 function validateMediaOrigin(publicUrl: string, site: string | undefined): void {
-  const siteOrigin = site && new URL(site).origin;
+  const error = site && mediaOriginError(publicUrl, new URL(site).origin);
 
-  if (!siteOrigin || new URL(publicUrl).origin !== siteOrigin) return;
-
-  throw new Error(
-    `media: 'publicUrl' (${publicUrl}) must not share an origin with the site itself (${siteOrigin}). Uploaded files would be same-origin content in the admin; serve the library from its own host, e.g. a separate CDN subdomain.`,
-  );
+  if (error) throw new Error(error);
 }
 
 // The oldest Node the server code runs on, as `engines` declares it. It uses
@@ -178,7 +170,6 @@ export interface CmsIntegration extends AstroIntegration {
 }
 
 export default function cms(config: CmsConfig = {}): CmsIntegration {
-  let adminPath = "/";
   let graph: MediaGraph | null = null;
   // Written once the config is set up, injected once astro allows it.
   let injectedTypes: { filename: string; content: string }[] = [];
@@ -213,7 +204,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         // exists where content is edited locally too.
         if (dev && s3 && configuredStorage !== "local" && config.localStorageInDev === false) {
           throw new Error(
-            "astronaut-cms: media.s3 keeps its files in media.s3.devDirectory during \"astro dev\", which needs local storage. Remove localStorageInDev: false.",
+            'astronaut-cms: media.s3 keeps its files in media.s3.devDirectory during "astro dev", which needs local storage. Remove localStorageInDev: false.',
           );
         }
 
@@ -322,10 +313,12 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
         // Every default is applied once, here; `clientConfig` is what the admin
         // and the rest of this hook both read.
-        const clientConfig = resolveClientConfig(effectiveConfig, astroConfig.i18n, dev, collections);
-        const mountPoint = clientConfig.mountPoint;
-        adminPath = join("/", astroConfig.base, mountPoint);
-
+        const clientConfig = resolveClientConfig(
+          effectiveConfig,
+          astroConfig.i18n,
+          dev,
+          collections,
+        );
         if (clientConfig.contentI18n) {
           const { locales, defaultLocale } = clientConfig.contentI18n;
           logger.info(
@@ -380,8 +373,14 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           effectiveConfig,
           rootDir,
           mediaServer,
+          astroConfig.base,
           astroConfig.trailingSlash,
         );
+        // Route patterns are relative to `base`, the CMS's own URLs start at its root, which includes it.
+        const mountPoint = resolveMountPoint(effectiveConfig);
+        const adminPattern = join(mountPoint, ADMIN_PATTERN);
+        const apiPattern = join(mountPoint, API_PATTERN);
+        const { root } = serverConfig;
 
         // The working tree is only reachable from Node, so `astro dev` answers the
         // API itself there, whatever runtime the adapter renders in.
@@ -403,7 +402,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           rootDir,
           srcDir: fileURLToPath(astroConfig.srcDir),
           media: clientConfig.media,
-          ignore: [mountPoint, API_PATTERN],
+          ignore: [adminPattern, apiPattern],
         });
 
         // Dev renders the store's files from its dev directory, so only a build
@@ -435,11 +434,11 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
                 rootDir,
               }),
               ...graph.plugins,
+              // A deployed admin distributes the packages it bundles, so their notices travel with it.
+              licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
               // The admin writes files the dev server watches; without this every
               // save reloads the page and wipes its state.
-              ...(dev
-                ? [cmsDevPlugin(devApi ? join("/", astroConfig.base, API_BASE) : null)]
-                : []),
+              ...(dev ? [cmsDevPlugin(root, devApi)] : []),
             ],
             // Every entry ships bundled already, and a site's editors import the
             // admin's primitives, which have to be its own module instances.
@@ -471,35 +470,28 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           );
         }
 
+        // The more specific API route wins over the admin's catch-all.
         injectRoute({
-          pattern: mountPoint,
+          pattern: adminPattern,
           entrypoint: "astronaut-cms/admin.astro",
           prerender: false,
         });
         injectRoute({
-          pattern: API_PATTERN,
+          pattern: apiPattern,
           entrypoint: "astronaut-cms/endpoint",
           prerender: false,
         });
-        // A deployed admin distributes the packages its bundles inline, so their notices travel with it.
-        injectRoute({
-          pattern: LICENSES_PATH,
-          entrypoint: "astronaut-cms/licenses",
-          prerender: true,
-        });
 
-        logger.info(`Admin panel will be available at ${mountPoint}`);
+        logger.info(`Admin panel will be available at ${root}`);
 
         // What the OAuth app has to name, spelled the way this site's routes
-        // answer, since a provider matches the redirect URI exactly.
+        // answer, since a provider matches the redirect URI exactly. Only the
+        // path, since the origin is whichever host serves the admin.
         if (serverConfig.storage.type !== "local") {
-          const callback = new URL(
-            join("/", astroConfig.base, API_CALLBACK),
-            astroConfig.site ?? "https://your-site.example",
-          ).href;
+          const callback = join(root, API_CALLBACK);
 
           logger.info(
-            `OAuth callback URL: ${conformTrailingSlash(callback, astroConfig.trailingSlash)}`,
+            `OAuth callback path: ${astroConfig.trailingSlash === "always" ? `${callback}/` : callback} on the host that serves the admin`,
           );
         }
 
@@ -523,14 +515,6 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
       "astro:build:done": ({ dir, logger }) => {
         const clientDir = fileURLToPath(dir);
-
-        // The sitemap lists every page route, the injected admin included, and
-        // exposes no way for another integration to take one out.
-        if (sitemapListsAdmin(clientDir, adminPath)) {
-          logger.warn(
-            `The sitemap lists the admin at ${adminPath}. Exclude it with sitemap({ filter: (page) => !new URL(page).pathname.startsWith("${adminPath}") }).`,
-          );
-        }
 
         const prune = config.media?.repo?.prune;
 

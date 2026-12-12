@@ -66,16 +66,22 @@ describe("resolveContentI18n", () => {
   it("lets the CMS config override the site's locales", () => {
     expect(
       resolveContentI18n(
-        { i18n: { locales: ["en", "fr"] } },
+        { i18n: { locales: ["en", "fr"], defaultLocale: "en" } },
         { defaultLocale: "de", locales: ["de"] },
       ),
     ).toEqual({ locales: ["en", "fr"], defaultLocale: "en" });
   });
 
+  it("rejects overridden locales without the site's default", () => {
+    expect(() =>
+      resolveContentI18n({ i18n: { locales: ["en", "fr"] } }, { defaultLocale: "de", locales: ["de"] }),
+    ).toThrow('Content default locale "de" is not in the configured locales');
+  });
+
   it("rejects an explicit default locale outside the configured languages", () => {
     expect(() =>
       resolveContentI18n({ i18n: { locales: ["en"], defaultLocale: "de" } }, undefined),
-    ).toThrow('Content default locale "de" is not in the configured locales.');
+    ).toThrow('Content default locale "de" is not in the configured locales');
   });
 
   it("uses a CMS default locale literally when the site maps codes to paths", () => {

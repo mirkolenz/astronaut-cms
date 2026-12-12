@@ -1,5 +1,6 @@
 import { StorageBase } from "@/server/storage/base";
-import type { BranchStatus, Precondition } from "@/server/storage/types";
+import type { BranchStatus, Precondition, VersionedContent } from "@/server/storage/types";
+import { HttpError } from "@/server/errors";
 import type { StorageOptions } from "@/server/storage/base";
 import type { CollectionManifest, FileChange, MediaFile } from "@/shared/types";
 import { repoMedia } from "@tests/fixtures/media";
@@ -70,13 +71,19 @@ export class StubStorage extends StorageBase {
   }
 }
 
-/** A backend whose repository holds the paths in `tree`, recording the files it writes. */
+/** A backend whose repository holds empty files at the paths in `tree`, recording the files it writes. */
 export class TreeStorage extends StubStorage {
   tree: string[] = [];
   written: string[] = [];
 
   protected override globPaths(): Promise<string[]> {
     return Promise.resolve(this.tree);
+  }
+
+  protected override fetchFileContent(path: string): Promise<VersionedContent> {
+    return this.tree.includes(path)
+      ? Promise.resolve({ content: "" })
+      : Promise.reject(new HttpError(`Not found: ${path}`, 404));
   }
 
   protected override commitFile(path: string): Promise<undefined> {

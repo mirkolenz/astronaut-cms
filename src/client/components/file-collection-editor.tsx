@@ -41,7 +41,7 @@ import { EntryContextProvider } from "@/client/lib/entry-context";
 import { arrayMove } from "@/client/lib/arrays";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { collectionDescription, collectionLabel } from "@/client/lib/collections";
-import { getFileExtension } from "@/shared/content-parser";
+import { getFileExtension } from "@/shared/paths";
 import { Button } from "@/client/components/ui/button";
 import { Badge } from "@/client/components/ui/badge";
 import config from "@/client/lib/config";

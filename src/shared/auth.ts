@@ -15,14 +15,22 @@ export type Provider = (typeof PROVIDERS)[number];
 /** The element the shell renders and the admin mounts into, carrying the site's routing. */
 export const ADMIN_ROOT_ID = "astronaut-cms-root";
 
-/** Root-relative prefix of everything the CMS serves. Astro prepends the site `base`. */
-const CMS_BASE = "/_astronaut-cms";
+/** Where the CMS is mounted unless `mountPoint` says otherwise, relative to the site `base`. */
+export const DEFAULT_MOUNT_POINT = "/cms";
 
-/** Root-relative base of the CMS API. */
-export const API_BASE = `${CMS_BASE}/api`;
+/*
+ * Every path below is relative to the CMS root, the site `base` joined with the
+ * `mountPoint`, so everything the CMS serves lives under that one prefix.
+ */
+
+/** Base of the CMS API, which takes precedence over the admin's own routes. */
+export const API_BASE = "/api";
 
 /** Injected-route pattern covering every CMS API path (see `server/endpoint.ts`). */
 export const API_PATTERN = `${API_BASE}/[...path]`;
+
+/** Injected-route pattern covering every route of the admin, which routes in the browser. */
+export const ADMIN_PATTERN = "/[...path]";
 
 /**
  * The API's paths. Everything except the session probe and the sign-in dance is
@@ -36,8 +44,8 @@ export const API_CALLBACK = `${API_BASE}/callback`;
 export const API_LOGOUT = `${API_BASE}/logout`;
 export const API_RPC = `${API_BASE}/rpc`;
 
-/** Root-relative path of the notices of the packages the admin bundles. */
-export const LICENSES_PATH = `${CMS_BASE}/THIRD_PARTY_LICENSES.txt`;
+/** Path of the notices of the packages the admin bundles. */
+export const LICENSES_PATH = "/THIRD_PARTY_LICENSES.txt";
 
 /**
  * Operations one {@link API_RPC} request may carry. Part of the protocol rather

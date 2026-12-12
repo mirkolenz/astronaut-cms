@@ -23,7 +23,7 @@ async function versionOf(): Promise<string> {
 }
 
 const get = (query: string, headers: HeadersInit = {}) =>
-  handle(new Request(`https://cms.test${API_MEDIA}/repo/${NAME}${query}`, { headers }));
+  handle(new Request(`https://cms.test/cms${API_MEDIA}/repo/${NAME}${query}`, { headers }));
 
 beforeAll(async () => {
   await mkdir(join(process.cwd(), "src/assets"), { recursive: true });
@@ -62,7 +62,7 @@ describe("media caching", () => {
 // A media element asks for ranges, and Safari plays nothing that refuses them.
 describe("media ranges", () => {
   it("rejects a malformed encoded path as a client error", async () => {
-    const response = await handle(new Request(`https://cms.test${API_MEDIA}/repo/%`));
+    const response = await handle(new Request(`https://cms.test/cms${API_MEDIA}/repo/%`));
 
     expect(response.status).toBe(400);
   });

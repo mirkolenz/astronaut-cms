@@ -88,8 +88,8 @@ export class ApiClient {
 
 const failureSchema = z.object({ message: z.string().optional(), error: z.string().optional() });
 
-/** Both providers answer a failure with `{ message }`; the status is the fallback. */
-async function describe(response: Response): Promise<string> {
+/** Both providers answer a failure with `{ message }`, as does an LFS server; the status is the fallback. */
+export async function describe(response: Response): Promise<string> {
   const body = failureSchema.safeParse(await response.json().catch(() => null)).data;
 
   return body?.message ?? body?.error ?? `${response.status} ${response.statusText}`;

@@ -96,8 +96,8 @@ Everything an anonymous request can reach, and what it costs:
 
 | Request                           | Answer                                      | Work done                                                                                              |
 | --------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `GET /admin`                      | A shell, a stylesheet and a ~1 kB bootstrap | None: the page reads no cookie                                                                         |
-| `GET /_astronaut-cms/api/session` | Where to sign in, and no config             | Read one cookie header                                                                                 |
+| `GET /cms`                      | A shell, a stylesheet and a ~1 kB bootstrap | None: the page reads no cookie                                                                         |
+| `GET /cms/api/session` | Where to sign in, and no config             | Read one cookie header                                                                                 |
 | `GET /login`                      | Redirect to the provider                    | One token encrypt                                                                                      |
 | `GET /callback`                   | Redirect back                               | One SHA-256, then **an outbound call to the provider** only if the callback matches the sign-in cookie |
 | Anything else                     | `401 Not signed in.`                        | Read one cookie header                                                                                 |
@@ -112,7 +112,7 @@ It used to be compiled into the admin bundle, where anyone who knew the chunk's 
 Be precise about what the rest of that split buys, because it is less than it looks.
 The admin bundle sits behind a dynamic import, so an anonymous visitor does not download it, but a dynamic import is not an access check.
 The chunk is a static asset your host serves to whoever asks for it by name, and the collection manifest inside it, which describes every collection's fields and file layout, is still compiled in.
-So treat the bundle as public and the config as private, and if the manifest is sensitive for your site, put an access proxy in front of `/admin`.
+So treat the bundle as public and the config as private, and if the manifest is sensitive for your site, put an access proxy in front of `/cms`.
 
 One piece of configuration the shell cannot hold back either.
 A content security policy has to be in place before any script runs, so if your media library uploads straight to an object store, that store's origin is named in the page's `connect-src` to anyone who loads it.
@@ -217,9 +217,10 @@ The session cookie is `HttpOnly`, every write is validated on the server, and pu
 Attached documents are the one place the admin parses bytes from outside the repository.
 A PDF or Word file is read in a worker of its own that has no DOM and no admin state, runs under the admin's policy and is terminated after that one file.
 
-The licenses of the bundled packages ship in the package as `THIRD_PARTY_LICENSES.md` in `dist/admin` for the scripts and in `dist/styles` for the stylesheet and its fonts.
-A deployment that serves the admin also distributes that code, so wherever the admin runs, both are served at `/_astronaut-cms/THIRD_PARTY_LICENSES.txt`, which its header links to.
-Your site's own bundled dependencies remain yours to credit.
+The licenses of the bundled packages, including those of the stylesheet and its fonts, ship in the package as `dist/admin/THIRD_PARTY_LICENSES.json`.
+A deployment that serves the admin also distributes that code, so wherever the admin runs, it is served at `/cms/THIRD_PARTY_LICENSES.txt`, which its header links to.
+Your site's build adds the packages it bundles into the admin, such as React and whatever your `cms.config` imports.
+The dependencies of your site's own pages remain yours to credit.
 
 ## Media
 
@@ -287,7 +288,8 @@ Restoring and purging are the media view's alone, so the assistant cannot undo i
 ### Serve the library from its own origin
 
 Uploaded files are attacker-influenced bytes your site serves back, and some allowed types are documents a browser will run.
-`media.publicUrl` must therefore not share an origin with the site itself; the integration refuses the configuration when your `astro.config` declares a `site` it can check against.
+`media.publicUrl` must therefore not share an origin with the admin.
+The integration refuses the configuration when it shares the origin of the `site` in your `astro.config`, and the server refuses every request when it shares the origin the admin is served from.
 
 Serve the bucket from a dedicated host (a CDN subdomain), without cookies, and with `X-Content-Type-Options: nosniff` on its responses.
 

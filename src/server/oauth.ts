@@ -22,7 +22,8 @@ import { encode as base64url } from "jose/base64url";
 import { z } from "zod";
 import { GITHUB_CLIENT_SECRET_ENV, GITLAB_CLIENT_SECRET_ENV } from "@/shared/auth";
 import type { Provider } from "@/shared/auth";
-import { parseRepo } from "@/shared/repo";
+import { GITLAB_CLOUD, parseRepo } from "@/shared/repo";
+import { basicAuthorization } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
 import { getSecret } from "astro:env/server";
 import type { Session } from "@/server/session";
@@ -31,9 +32,6 @@ import { gitlabClient } from "@/server/storage/gitlab";
 
 /** GitLab access levels: 30 = Developer, the lowest that may push and open MRs. */
 const MIN_GITLAB_ACCESS_LEVEL = 30;
-
-/** Where a GitLab backend points when the deployment does not host its own. */
-const GITLAB_CLOUD = "https://gitlab.com";
 
 /** The providers that actually sign anyone in: everything but the dev-only local one. */
 type OAuthProvider = Exclude<Provider, "local">;
@@ -249,7 +247,7 @@ export async function revokeSession(config: ProviderConfig, session: Session): P
         method: "DELETE",
         headers: {
           // The app revoking its own grant, so it authenticates as the app.
-          authorization: `Basic ${btoa(`${config.clientId}:${secret}`)}`,
+          authorization: basicAuthorization(config.clientId, secret),
           accept: "application/vnd.github+json",
           "content-type": "application/json",
           // Required by the API, which refuses a request without one.

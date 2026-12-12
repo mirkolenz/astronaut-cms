@@ -6,6 +6,8 @@
  * site, and nothing server-only can reach the browser by accident.
  */
 import type { AstroConfig } from "astro";
+import { join } from "pathe";
+import { DEFAULT_MOUNT_POINT } from "@/shared/auth";
 import type {
   AiLimits,
   AiServerConfig,
@@ -33,10 +35,12 @@ import {
   type AiGateway,
   type GatewayEndpoint,
 } from "@/shared/ai";
-import { parseRepo } from "@/shared/repo";
+import { GITLAB_CLOUD, parseRepo } from "@/shared/repo";
 import type { CollectionManifest } from "@/shared/types";
 
-const DEFAULT_MOUNT_POINT = "/admin";
+/** Where the CMS is mounted, relative to the site `base`, which Astro prepends to the injected routes. */
+export const resolveMountPoint = (config: CmsConfig): string =>
+  config.mountPoint ?? DEFAULT_MOUNT_POINT;
 const DEFAULT_MEDIA_DIRECTORY = "src/assets";
 const DEFAULT_S3_DEV_DIRECTORY = ".astronaut-cms/s3";
 const DEFAULT_S3_CACHE_CONTROL = "public, max-age=3600";
@@ -81,14 +85,15 @@ export function resolveContentI18n(
   if (!locales?.length) return null;
 
   const inherited = astroI18n?.defaultLocale && localePath(astroI18n.defaultLocale, astroI18n);
-  const defaultLocale =
-    config.i18n?.defaultLocale ??
-    (inherited && locales.includes(inherited) ? inherited : locales[0]);
+  // Astro's own default is inherited too, so overridden locales have to include it or name another.
+  const defaultLocale = config.i18n?.defaultLocale ?? inherited ?? locales[0];
 
   if (!defaultLocale) return null;
 
   if (!locales.includes(defaultLocale)) {
-    throw new Error(`Content default locale "${defaultLocale}" is not in the configured locales.`);
+    throw new Error(
+      `Content default locale "${defaultLocale}" is not in the configured locales, set 'i18n.defaultLocale' to one of them.`,
+    );
   }
 
   return { locales, defaultLocale };
@@ -106,7 +111,6 @@ export function resolveClientConfig(
   const type = storageType(config);
 
   return {
-    mountPoint: config.mountPoint ?? DEFAULT_MOUNT_POINT,
     storageType: type,
     media: resolveClientMedia(config, dev),
     locale: config.locale ?? "en",
@@ -252,7 +256,7 @@ function resolveServerStorage(config: CmsConfig, rootDir: string): ServerStorage
       type: "gitlab",
       project: storage.project,
       branch: storage.branch ?? "main",
-      instanceUrl: storage.instanceUrl ?? "https://gitlab.com",
+      instanceUrl: storage.instanceUrl ?? GITLAB_CLOUD,
       clientId: storage.clientId,
       scopes: storage.scopes ?? ["api"],
       publishMode: storage.publishMode ?? "direct",
@@ -266,9 +270,11 @@ export function resolveServerConfig(
   config: CmsConfig,
   rootDir: string,
   media: MediaServerConfig | null,
+  base: string,
   trailingSlash: AstroConfig["trailingSlash"],
 ): CmsServerConfig {
   return {
+    root: join("/", base, resolveMountPoint(config)),
     trailingSlash,
     storage: resolveServerStorage(config, rootDir),
     media,

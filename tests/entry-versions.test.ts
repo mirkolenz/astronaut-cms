@@ -338,9 +338,9 @@ it("keeps untyped TOML dates and quoted date-looking text distinct", async () =>
 
   await store.saveEntry("events", "launch", { data, body: "", format: "toml" });
 
-  expect(store.content(path)).toContain("published = 2026-01-01\n");
-  expect(store.content(path)).toContain("updated = 2026-01-01T10:00:00.000+02:00\n");
-  expect(store.content(path)).toContain('note = "2026-01-01"\n');
+  expect(store.content(path)).toBe(
+    'published = 2026-01-01\nupdated = 2026-01-01T10:00:00+02:00\nnote = "2026-01-01"\n',
+  );
 
   await store.saveEntry("events", "launch", {
     data: { ...data, published: "not-a-date" },

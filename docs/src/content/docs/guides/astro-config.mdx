@@ -32,7 +32,7 @@ Pass options to `cms()` to customize the integration:
 
 ```ts title="astro.config.ts"
 cms({
-  mountPoint: "/admin",
+  mountPoint: "/cms",
   locale: "en",
   storage: { type: "local" },
   media: {
@@ -44,17 +44,10 @@ cms({
 ### `mountPoint`
 
 - **Type:** `string`
-- **Default:** `"/admin"`
+- **Default:** `"/cms"`
 
-The URL path where the admin panel is served.
-
-`@astrojs/sitemap` lists every page route, the admin included, and another integration cannot take one out.
-Exclude it with the sitemap's `filter`.
-The integration warns when a built sitemap still lists the admin, provided `sitemap()` comes before `cms()` in `integrations`, since it reads the files the sitemap wrote.
-
-```ts title="astro.config.ts"
-sitemap({ filter: (page) => !new URL(page).pathname.startsWith("/admin") });
-```
+The URL path everything the CMS serves lives under: the admin and its views, such as `/cms/collections/posts/`, its API at `/cms/api/`, and the license notices at `/cms/THIRD_PARTY_LICENSES.txt`.
+Under a site `base`, the paths start with it.
 
 ### `config`
 

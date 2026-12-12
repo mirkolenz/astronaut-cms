@@ -9,9 +9,15 @@
  */
 import type { IncomingMessage } from "node:http";
 import type { Plugin } from "vite";
-import { API_BASE } from "@/shared/auth";
+import { join } from "pathe";
+import { API_BASE, API_UPLOAD } from "@/shared/auth";
 import { WRITE_HEADER } from "@/shared/http";
-import { DEV_API_ENVIRONMENT, devApiEnvironment, serveDevApi } from "@/integration/dev-api";
+import {
+  DEV_API_ENVIRONMENT,
+  devApiEnvironment,
+  requestsPath,
+  serveDevApi,
+} from "@/integration/dev-api";
 
 // How long after a CMS write to keep suppressing the dev-server reload it
 // triggers. It has to outlast the whole chain of write, content-layer sync,
@@ -26,8 +32,8 @@ const SUPPRESS_WINDOW_MS = 5000;
  * ones that change content (see `WRITE_HEADER`), and an upload is a write by its
  * path alone.
  */
-function isWrite(req: IncomingMessage): boolean {
-  return req.headers[WRITE_HEADER] != null || req.url?.includes(`${API_BASE}/upload`) === true;
+function isWrite(req: IncomingMessage, uploadPath: string): boolean {
+  return req.headers[WRITE_HEADER] != null || requestsPath(req, uploadPath);
 }
 
 /**
@@ -64,10 +70,11 @@ function suppressReloads(
  * it drop its evaluated modules and re-import its entrypoints, which fails on
  * Astro's own `astro:server-app.js` and leaves the dev server unable to render.
  *
- * `apiPath` is where the dev server answers the API itself, or null when the
- * adapter's route does.
+ * `root` is where the CMS lives, and `serveApi` whether the dev server answers
+ * it itself rather than the adapter's route.
  */
-export function cmsDevPlugin(apiPath: string | null): Plugin {
+export function cmsDevPlugin(root: string, serveApi: boolean): Plugin {
+  const uploadPath = join(root, API_UPLOAD);
   let suppressReloadUntil = 0;
 
   return {
@@ -75,7 +82,7 @@ export function cmsDevPlugin(apiPath: string | null): Plugin {
     enforce: "post",
 
     config: () =>
-      apiPath ? { environments: { [DEV_API_ENVIRONMENT]: devApiEnvironment } } : undefined,
+      serveApi ? { environments: { [DEV_API_ENVIRONMENT]: devApiEnvironment } } : undefined,
 
     configureServer(server) {
       // Appended from the body so it runs before Astro's own catch-all handler
@@ -86,7 +93,7 @@ export function cmsDevPlugin(apiPath: string | null): Plugin {
 
         // Armed again once the write is answered, so one that outlasts the
         // window, such as a large upload, still has its reload dropped.
-        if (isWrite(req)) {
+        if (isWrite(req, uploadPath)) {
           arm();
           res.once("close", arm);
         }
@@ -95,7 +102,7 @@ export function cmsDevPlugin(apiPath: string | null): Plugin {
       });
 
       // After the window is armed, since the API answers without passing the request on.
-      if (apiPath) serveDevApi(server, apiPath);
+      if (serveApi) serveDevApi(server, join(root, API_BASE));
 
       for (const environment of Object.values(server.environments)) {
         suppressReloads(environment.hot, () => Date.now() < suppressReloadUntil);

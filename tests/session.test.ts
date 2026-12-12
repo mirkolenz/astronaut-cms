@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   cmsCookie,
-  basePath,
   isSameOrigin,
   needsRefresh,
   readCookie,
@@ -88,21 +87,16 @@ describe("sealed session", () => {
 });
 
 describe("cookie scope", () => {
-  it("finds the site base under the API path", () => {
-    expect(basePath("/_astronaut-cms/api/rpc", "/_astronaut-cms/api")).toBe("");
-    expect(basePath("/docs/_astronaut-cms/api/rpc", "/_astronaut-cms/api")).toBe("/docs");
-  });
-
   it("is HttpOnly and Lax, and Secure everywhere but loopback", () => {
     // Plain http, as a TLS-terminating proxy may forward it.
     const attributes = cmsCookie({
       name: "s",
-      url: new URL("http://x.test/_astronaut-cms/api/rpc"),
-      path: "/_astronaut-cms/api",
+      url: new URL("http://x.test/cms/api/rpc"),
+      path: "/cms/api",
       value: "v",
     });
 
-    expect(attributes).toContain("Path=/_astronaut-cms/api");
+    expect(attributes).toContain("Path=/cms/api");
     expect(attributes).toContain("HttpOnly");
     expect(attributes).toContain("SameSite=Lax");
     expect(attributes).toContain("Secure");
@@ -110,8 +104,8 @@ describe("cookie scope", () => {
     expect(
       cmsCookie({
         name: "s",
-        url: new URL("http://localhost:4321/_astronaut-cms/api/rpc"),
-        path: "/_astronaut-cms/api",
+        url: new URL("http://localhost:4321/cms/api/rpc"),
+        path: "/cms/api",
         value: "v",
       }),
     ).not.toContain("Secure");
@@ -121,8 +115,8 @@ describe("cookie scope", () => {
     expect(
       cmsCookie({
         name: "s",
-        url: new URL("https://x.test/docs/_astronaut-cms/api/logout"),
-        path: "/docs/_astronaut-cms/api",
+        url: new URL("https://x.test/docs/cms/api/logout"),
+        path: "/docs/cms/api",
       }),
     ).toContain("Max-Age=0");
   });
@@ -140,7 +134,7 @@ describe("cookie scope", () => {
 // Cookie auth is ambient: the browser attaches it to any request to this origin,
 // whoever caused it. This is the check that a third-party page did not.
 describe("same-origin gate", () => {
-  const url = new URL("https://x.test/_astronaut-cms/api/rpc");
+  const url = new URL("https://x.test/cms/api/rpc");
   const withHeaders = (headers: Record<string, string>) =>
     isSameOrigin(new Request(url, { method: "POST", headers }), url);
 

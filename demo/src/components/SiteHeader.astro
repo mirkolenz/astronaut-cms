@@ -1,4 +1,6 @@
 ---
+import { DEFAULT_MOUNT_POINT } from "astronaut-cms/config";
+
 const path = Astro.url.pathname;
 const isActive = (href: string) =>
   href === "/" ? path === "/" : path.startsWith(href);
@@ -28,7 +30,7 @@ const links = [
           </a>
         ))
       }
-      <a class="btn btn-primary nav__cta" href="/admin">Open CMS</a>
+      <a class="btn btn-primary nav__cta" href={DEFAULT_MOUNT_POINT}>Open CMS</a>
     </nav>
   </div>
 </header>

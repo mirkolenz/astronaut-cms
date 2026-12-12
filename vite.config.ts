@@ -5,7 +5,7 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { defineConfig, perEnvironmentPlugin } from "vite";
 import { dts } from "rolldown-plugin-dts";
 import pkg from "./package.json" with { type: "json" };
-import { thirdPartyLicenses } from "./vite.licenses.ts";
+import { licenses } from "./vite.licenses.ts";
 import { dependencyPolicy, environmentAliases } from "./vite.plugins.ts";
 
 const src = (path: string) => resolve(import.meta.dirname, "src", path);
@@ -29,7 +29,40 @@ export default defineConfig({
     }),
     tailwindcss(),
     // The licenses of the packages compiled in, which their terms require to travel with them.
-    thirdPartyLicenses("THIRD_PARTY_LICENSES.md"),
+    licenses([
+      // The stylesheet and its fonts.
+      "@fontsource-variable/geist",
+      "@mdxeditor/editor",
+      "@tailwindcss/typography",
+      "tailwindcss",
+      "tw-animate-css",
+      // The PDF worker, with the pdf.js build and image decoders unpdf bundles.
+      {
+        name: "unpdf",
+        notices: [
+          "LICENSE_PDFJS",
+          "LICENSE_PDFJS_JBIG2",
+          "LICENSE_PDFJS_OPENJPEG",
+          "LICENSE_JBIG2",
+          "LICENSE_OPENJPEG",
+        ].map((file) => `dist/licenses/${file}`),
+      },
+      // The Word worker, mammoth and the dependencies its browser build bundles,
+      // among them those of jszip's dist: pako, lie, immediate and setimmediate.
+      "@xmldom/xmldom",
+      "base64-js",
+      "dingbat-to-unicode",
+      "immediate",
+      "jszip",
+      "lie",
+      "lop",
+      "mammoth",
+      "option",
+      "pako",
+      "setimmediate",
+      "underscore",
+      "xmlbuilder",
+    ]),
     tanstackRouter({
       target: "react",
       autoCodeSplitting: true,

@@ -36,7 +36,6 @@ import {
   parseMultiEntryFile,
   serializeContent,
   serializeMultiEntryFile,
-  getFileExtension,
   type FileEntries,
   type MultiEntryFile,
 } from "@/shared/content-parser";
@@ -55,7 +54,7 @@ import {
 } from "@/shared/media";
 import { isRecord, type ComponentSchemaMap, type FieldSchema } from "@/shared/field-schema";
 import { activeVariant } from "@/shared/field-to-zod";
-import { stripMediaPrefix } from "@/shared/paths";
+import { getFileExtension, stripMediaPrefix } from "@/shared/paths";
 import { HttpError, checked } from "@/server/errors";
 import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
 import { assertLibraryPath } from "@/server/library-path";
@@ -274,24 +273,6 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     this.listings.clear();
   }
 
-  private async tomlEntryData(
-    path: string,
-    data: Record<string, unknown>,
-    schema: FieldSchema | null,
-    createOnly: boolean,
-  ): Promise<Record<string, unknown>> {
-    let previous: Record<string, unknown> | undefined;
-
-    try {
-      if (!createOnly)
-        previous = parseContent((await this.fetchFileContent(path)).content, "toml").data;
-    } catch (err) {
-      if (!isNotFound(err)) throw err;
-    }
-
-    return restoreTomlDates(data, previous, schema);
-  }
-
   /**
    * The two file primitives every content write comes down to. Which file and
    * what goes in it is decided here, uniformly, so a backend only has to know
@@ -356,17 +337,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
               : data.data,
           );
         })
-      : {
-          path,
-          content: serializeContent(
-            data.format === "toml"
-              ? await this.tomlEntryData(path, data.data, col.schema, data.createOnly ?? false)
-              : data.data,
-            data.body,
-            data.format,
-          ),
-          version: undefined,
-        };
+      : await this.editEntryFile(path, data, col.schema, !data.createOnly && stored?.path === path);
 
     // A new entry claims its path by requiring it to be absent. In a file
     // collection the path is the container, which may well exist already.
@@ -726,6 +697,32 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       .keys()
       .map((id) => ({ id, collection, format, path }))
       .toArray();
+  }
+
+  /**
+   * An entry's own file written with `entry`. When it `replaces` the stored
+   * file, the content is that file edited, so the save changes nothing else.
+   */
+  private async editEntryFile(
+    path: string,
+    entry: SaveEntryRequest,
+    schema: FieldSchema | null,
+    replaces: boolean,
+  ): Promise<{ path: string; content: string; version?: string }> {
+    let source: string | undefined;
+
+    try {
+      if (replaces) source = (await this.fetchFileContent(path)).content;
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+
+    const data =
+      entry.format === "toml"
+        ? restoreTomlDates(entry.data, source && parseContent(source, "toml").data, schema)
+        : entry.data;
+
+    return { path, content: serializeContent(data, entry.body, entry.format, source) };
   }
 
   /**

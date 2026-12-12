@@ -8,7 +8,7 @@ export type { AiGateway };
 export interface CmsConfig {
   /** Path to the CMS config file, relative to the project root (default: auto-discovered from src/cms.config.{ts,tsx,mts,js,jsx,mjs}) */
   config?: string;
-  /** Mount point for the admin panel (default: "/admin") */
+  /** Mount point for the admin panel (default: "/cms") */
   mountPoint?: string;
   /** Ship the admin and its API in `astro build`, `astro dev` always serves them (default: true for a Git backend, false for local storage) */
   admin?: boolean;
@@ -403,6 +403,8 @@ export type ServerStorageConfig =
  * alone.
  */
 export interface CmsServerConfig {
+  /** Path everything the CMS serves lives under, the site `base` joined with the `mountPoint`. */
+  root: string;
   /** The site's `trailingSlash` policy, which the CMS's own URLs have to follow for Astro to match them. */
   trailingSlash: "always" | "never" | "ignore";
   storage: ServerStorageConfig;
@@ -413,7 +415,6 @@ export interface CmsServerConfig {
 }
 
 export interface CmsClientConfig {
-  mountPoint: string;
   storageType: "local" | "github" | "gitlab";
   /** The media libraries, minus everything only the server may know. */
   media: ClientMediaConfig;

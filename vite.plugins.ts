@@ -1,41 +1,9 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+
 import { esmExternalRequirePlugin, type Plugin } from "vite";
+import { owningPackage } from "./src/integration/licenses.ts";
 
-interface Package {
-  dir: string;
-  name: string;
-  version?: string;
-  license?: string;
-}
-
-const packages = new Map<string, Package | null>();
-
-/**
- * The package a resolved file belongs to: the nearest `package.json` with a
- * name, since a nested one may only set the module type of its directory.
- */
-function owningPackage(file: string): Package | undefined {
-  for (let dir = dirname(file); dir !== dirname(dir); dir = dirname(dir)) {
-    if (!packages.has(dir)) {
-      try {
-        const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as Omit<
-          Package,
-          "dir"
-        >;
-        packages.set(dir, manifest.name ? { ...manifest, dir } : null);
-      } catch {
-        packages.set(dir, null);
-      }
-    }
-
-    const found = packages.get(dir);
-
-    if (found) return found;
-  }
-
-  return undefined;
-}
+/** A declaration file, such as those the dts plugin generates and bundles. */
+const DECLARATION = /\.d\.[cm]?ts$/;
 
 interface DependencyPolicy {
   /** This package, whose own modules are always compiled in. */

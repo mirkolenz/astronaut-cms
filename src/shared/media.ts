@@ -325,6 +325,19 @@ export function s3BaseUrl(target: S3Target): URL {
 }
 
 /** The public URL a library path is served under by a remote backend. */
+/**
+ * Why a library served from `origin` is refused, or nothing when it is not.
+ * Uploaded files are attacker-influenced bytes the site serves back, and some of
+ * the library's default types (SVG) are documents a browser will run. Serving
+ * them from the admin's own origin would make every upload a candidate for
+ * same-origin script in the CMS, so the two origins have to differ.
+ */
+export function mediaOriginError(publicUrl: string, origin: string): string | undefined {
+  if (new URL(publicUrl).origin !== origin) return undefined;
+
+  return `media: 'publicUrl' (${publicUrl}) must not share an origin with the admin (${origin}). Uploaded files would be same-origin content in the admin; serve the library from its own host, e.g. a separate CDN subdomain.`;
+}
+
 export function remoteMediaUrl(path: string, publicUrl: string): string {
   return joinUrl(publicUrl, encodeKeyPath(path));
 }

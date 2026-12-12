@@ -16,7 +16,7 @@ Run `npm run dev` in the repository root beside it to rebuild the package on eve
 Then open two tabs:
 
 - **http://localhost:4321/** — the public site
-- **http://localhost:4321/admin** — the CMS admin panel
+- **http://localhost:4321/cms** — the CMS admin panel
 
 Edits made in the admin panel are written straight to the files in `src/`, so the site updates live.
 

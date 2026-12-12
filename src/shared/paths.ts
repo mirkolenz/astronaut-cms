@@ -2,7 +2,10 @@
  * Path shapes both sides of the CMS have to agree on: the storage backends build
  * them, the admin reads them back off a changeset.
  */
-import { join, relative } from "pathe";
+import { extname, join, relative } from "pathe";
+
+/** The extension of a file name or path, without its dot. */
+export const getFileExtension = (fileName: string): string => extname(fileName).slice(1);
 
 /** The project-relative path joining `parts`, the project root spelled `""` rather than `"."`. */
 export function projectPath(...parts: string[]): string {

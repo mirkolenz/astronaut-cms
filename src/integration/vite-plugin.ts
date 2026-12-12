@@ -4,7 +4,8 @@ import type { Plugin } from "vite";
 import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
 import type { CollectionSort } from "@/shared/types";
 import type { ComponentManifest } from "@/internal/user-config";
-import { getFileExtension, parseMultiEntryFile } from "@/shared/content-parser";
+import { parseMultiEntryFile } from "@/shared/content-parser";
+import { getFileExtension } from "@/shared/paths";
 import { ASTRO_IMAGE_FORMATS } from "@/shared/image-formats";
 import { libraryDirectories, type ClientMediaConfig, type MediaRefConfig } from "@/shared/media";
 import { DEV_API_ENVIRONMENT } from "@/integration/dev-api";
@@ -100,21 +101,20 @@ export const components = ${JSON.stringify(options.components)};`,
     },
   };
 
-  // The top-level `optimizeDeps` reaches only the client. A server environment,
-  // such as one in workerd, would pre-bundle the licenses route, and the optimizer
-  // cannot load its `?raw` imports. The scanner never sees the API route, the
-  // editor stub, or the generated components and asset helpers that resolve media,
+  // The top-level `optimizeDeps` reaches only the client. In a server environment,
+  // such as one in workerd, the scanner never sees the API route, the editor stub,
+  // or the generated components and asset helpers that resolve media,
   // so finding them while rendering would reload the server mid-request.
   const optimizeDepsPlugin: Plugin = {
     name: "astronaut-cms:optimize-deps",
-    configEnvironment: (name) => ({
-      optimizeDeps: {
-        exclude: ["astronaut-cms/licenses"],
-        ...(name !== "client" && {
-          include: ["astronaut-cms/assets", "astronaut-cms/endpoint", "astronaut-cms/internal"],
-        }),
-      },
-    }),
+    configEnvironment: (name) =>
+      name === "client"
+        ? undefined
+        : {
+            optimizeDeps: {
+              include: ["astronaut-cms/assets", "astronaut-cms/endpoint", "astronaut-cms/internal"],
+            },
+          },
   };
 
   return [editorStubPlugin(), virtualModulesPlugin, optimizeDepsPlugin];

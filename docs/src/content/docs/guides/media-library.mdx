@@ -182,9 +182,9 @@ Content stores each of its files as its public URL under `publicUrl`, which astr
     [Reading the library](#reading-the-library) for the three ways to provide one, including
     keeping the bucket itself closed.
 
-    Whatever serves it must **not** share an origin with the site, since uploaded files would then be
-    same-origin content in the admin. The integration refuses the configuration when your
-    `astro.config` declares a `site` it can check against. See
+    Whatever serves it must **not** share an origin with the admin, since uploaded files would then be
+    same-origin content in the admin. The integration refuses the configuration on the origin of
+    your `site`, and the server on the origin the admin is served from. See
     [Security Model](/astronaut-cms/guides/security/#serve-the-library-from-its-own-origin).
 
   </StepItem>

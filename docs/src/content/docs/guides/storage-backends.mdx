@@ -67,7 +67,7 @@ A GitHub App issues a token limited to the installation that expires in hours an
 
 1. Go to **Settings > Developer Settings > GitHub Apps** and create a new app.
 2. Under **Permissions**, grant **Repository permissions → Contents: Read and write** and **Pull requests: Read and write**. Nothing else is needed.
-3. Set **Callback URL** to `https://your-site.example/_astronaut-cms/api/callback`. Under a site `base`, include it: `https://your-site.example/docs/_astronaut-cms/api/callback`. With `trailingSlash: "always"`, end it with a slash, since the routes only answer in that form. The integration logs the exact URL on startup.
+3. Set **Callback URL** to `https://your-site.example/cms/api/callback`. Under a site `base`, include it: `https://your-site.example/docs/cms/api/callback`. With `trailingSlash: "always"`, end it with a slash, since the routes only answer in that form. The integration logs the exact path on startup.
 4. Enable **Expire user authorization tokens**. The CMS refreshes them on its own, so editors never notice.
 5. Install the app on the content repository.
 6. Copy the **Client ID** into `clientId`, generate a **Client secret**, and set it as `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` on the server.
@@ -104,7 +104,7 @@ cms({
 
 1. Go to **User Settings > Applications** (or **Admin > Applications** for instance-wide).
 2. Create a **confidential** application with the `api` scope.
-3. Set the redirect URI to `https://your-site.example/_astronaut-cms/api/callback`, with a trailing slash under `trailingSlash: "always"` (the integration logs the exact URL on startup).
+3. Set the redirect URI to `https://your-site.example/cms/api/callback`, with a trailing slash under `trailingSlash: "always"` (the integration logs the exact path on startup).
 4. Copy the **Application ID** into `clientId` and set the **Secret** as `ASTRONAUT_CMS_GITLAB_CLIENT_SECRET` on the server.
 
 <Aside type="note">
@@ -136,8 +136,8 @@ To build a purely static site without the admin, for example for a deployment no
 ## How signing in works
 
 1. The editor opens the admin panel. The browser asks the server whether it has a session.
-2. If not, they click sign in and the browser navigates to `/_astronaut-cms/api/login`, which redirects to the provider.
-3. The provider sends them back to `/_astronaut-cms/api/callback` with a code. The server redeems it, checks that they may write to the configured repository, and sets an encrypted `HttpOnly` cookie.
+2. If not, they click sign in and the browser navigates to `/cms/api/login`, which redirects to the provider.
+3. The provider sends them back to `/cms/api/callback` with a code. The server redeems it, checks that they may write to the configured repository, and sets an encrypted `HttpOnly` cookie.
 4. Every later call carries that cookie. The token inside it never reaches the browser.
 
 The `state` parameter travels in its own short-lived encrypted cookie rather than in `sessionStorage`, so script in the admin can neither read it nor plant one.
@@ -154,7 +154,7 @@ Either way the draft branch (`cms/<username>`) is the changeset: everything on i
 ## Access proxies
 
 An access proxy sits in front of the whole site and demands a sign-in before any request reaches it: [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/), Vercel's [Deployment Protection](https://vercel.com/docs/deployment-protection), or Netlify's [password and SSO protection](https://docs.netlify.com/manage/security/secure-access-to-sites/password-protection/).
-Putting one in front of the admin panel is worth doing: it keeps unauthenticated traffic away from `/admin` entirely, and the admin bundle with it.
+Putting one in front of the admin panel is worth doing: it keeps unauthenticated traffic away from `/cms` entirely, and the admin bundle with it.
 
 ### The editor still signs in twice, but barely
 

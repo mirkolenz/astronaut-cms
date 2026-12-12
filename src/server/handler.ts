@@ -31,8 +31,8 @@ import {
   readBytes,
 } from "@/shared/http";
 import { fetchRange } from "@/server/ranges";
-import { mediaLibrary, parseMediaLibrary, servedContentType } from "@/shared/media";
-import { conformTrailingSlash, withoutTrailingSlash } from "@/shared/url";
+import { mediaLibrary, mediaOriginError, parseMediaLibrary, servedContentType } from "@/shared/media";
+import { conformTrailingSlash, joinUrl, withoutTrailingSlash } from "@/shared/url";
 import { getSecret } from "astro:env/server";
 import { RateLimiter, limited } from "@/shared/rate-limit";
 import { Coalesced } from "@/shared/coalesce";
@@ -56,7 +56,6 @@ import {
 import {
   SESSION_COOKIE,
   SESSION_TTL,
-  basePath,
   cmsCookie,
   isSameOrigin,
   issue,
@@ -119,20 +118,18 @@ function fail(message: string, status: number, validation?: Diagnostic[]): Respo
   return json({ error: { message, ...(validation && { validation }) } }, status);
 }
 
-/** The site's `base`, read off the API path every CMS request is under. */
-const sitePath = (url: URL): string => basePath(url.pathname, API_BASE);
-
 /**
- * Where the CMS's cookies apply: its own API routes and nothing else, so they are
- * never attached to a request for the site's own pages. The admin page is a
- * static shell that reads no session (see `astro/admin.astro`), which is what
- * lets the scope stay this narrow.
+ * Path of the CMS API, which is also where the CMS's cookies apply: its own API
+ * routes and nothing else, so they are never attached to a request for the
+ * site's own pages or the admin's. The admin page is a static shell that reads
+ * no session (see `astro/admin.astro`), which is what lets the scope stay this
+ * narrow.
  */
-const cookieScope = (url: URL): string => `${sitePath(url)}${API_BASE}`;
+const apiPath = joinUrl(serverConfig.root, API_BASE);
 
 /** The session cookie, or the expired form of it that signing out sets. */
 function sessionCookie(url: URL, value?: string): string {
-  return cmsCookie({ name: SESSION_COOKIE, url, path: cookieScope(url), value });
+  return cmsCookie({ name: SESSION_COOKIE, url, path: apiPath, value });
 }
 
 /**
@@ -144,7 +141,7 @@ function loginCookie(url: URL, value?: string): string {
   return cmsCookie({
     name: LOGIN_COOKIE,
     url,
-    path: cookieScope(url),
+    path: apiPath,
     value,
     maxAge: LOGIN_MAX_AGE,
   });
@@ -154,10 +151,10 @@ function loginCookie(url: URL, value?: string): string {
 const issueSession = (session: Session, secret: string): Promise<string> =>
   issue("session", session, secret, SESSION_TTL);
 
-/** The CMS's own absolute URL for a path under {@link API_BASE} or the admin. */
-function siteUrl(url: URL, path: string): string {
+/** The CMS's own absolute URL for a path under its root. */
+function cmsUrl(url: URL, path: string): string {
   return conformTrailingSlash(
-    new URL(`${sitePath(url)}${path}`, url.origin).href,
+    new URL(joinUrl(serverConfig.root, path), url.origin).href,
     serverConfig.trailingSlash,
   );
 }
@@ -367,7 +364,7 @@ function checkAccess(provider: ProviderConfig, token: string): Promise<AccessChe
  */
 function sessionState(request: Request, url: URL, authenticated: Authenticated): SessionState {
   return {
-    loginUrl: siteUrl(url, API_LOGIN),
+    loginUrl: cmsUrl(url, API_LOGIN),
     // Already signed in at the edge, so the provider round trip can be made
     // invisible. Suppressed once a sign-in is in flight, so a browser that drops
     // the session cookie lands on the page rather than in a redirect loop; the
@@ -389,9 +386,13 @@ function sessionState(request: Request, url: URL, authenticated: Authenticated):
  */
 export async function handle(request: Request, clientAddress?: string): Promise<Response> {
   const url = new URL(request.url);
-  // The same split the cookie scope uses, so a site base that itself contains
-  // the API segment cannot be read one way here and another way there.
-  const path = withoutTrailingSlash(url.pathname.slice(sitePath(url).length + API_BASE.length));
+  // The build can only compare the library with `site`, the admin may run on another host.
+  const originError = clientConfig.media.s3 && mediaOriginError(clientConfig.media.s3.publicUrl, url.origin);
+
+  if (originError) return fail(originError, 500);
+
+  // The injected route only matches below the API path, so it is a prefix.
+  const path = withoutTrailingSlash(url.pathname.slice(apiPath.length));
 
   try {
     return await route(path, request, url, clientAddress);
@@ -654,7 +655,7 @@ async function startLogin(url: URL): Promise<Response> {
   if (!provider) return fail("This deployment does not sign in.", 400);
 
   const verifier = createVerifier();
-  const redirectUri = siteUrl(url, API_CALLBACK);
+  const redirectUri = cmsUrl(url, API_CALLBACK);
 
   return new Response(null, {
     status: 302,
@@ -681,7 +682,7 @@ async function completeLogin(request: Request, url: URL): Promise<Response> {
 
   if (!provider) return fail("This deployment does not sign in.", 400);
 
-  const admin = siteUrl(url, clientConfig.mountPoint);
+  const admin = cmsUrl(url, "/");
 
   // However this ends, the verifier is spent: every answer tears up the cookie
   // carrying it, so one code can be redeemed against it and no more.
@@ -715,7 +716,7 @@ async function completeLogin(request: Request, url: URL): Promise<Response> {
   }
 
   const session = await limited(exchanges, "all", tooManySignIns, () =>
-    exchangeCode(provider, code, siteUrl(url, API_CALLBACK), login.verifier),
+    exchangeCode(provider, code, cmsUrl(url, API_CALLBACK), login.verifier),
   );
 
   return redirect(admin, sessionCookie(url, await issueSession(session, secret)));

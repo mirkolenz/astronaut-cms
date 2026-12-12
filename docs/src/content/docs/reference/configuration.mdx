@@ -26,7 +26,7 @@ interface CmsConfig {
 | Property            | Type                   | Default                 | Description                                                                                                           |
 | ------------------- | ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `config`            | `string`               | auto-discovered         | Path to the CMS config file relative to the project root                                                              |
-| `mountPoint`        | `string`               | `"/admin"`              | URL path for the admin panel                                                                                          |
+| `mountPoint`        | `string`               | `"/cms"`              | URL path of the admin panel and its API                                                                               |
 | `admin`             | `boolean`              | `true` for Git storage  | Ship the admin and its API in `astro build`, `false` builds a purely static site. `astro dev` always serves the admin |
 | `storage`           | `StorageConfig`        | `{ type: "local" }`     | Storage backend configuration                                                                                         |
 | `localStorageInDev` | `boolean`              | `true`                  | Edit the working tree during `astro dev` instead of the configured backend. Required with `media.s3`                  |

@@ -76,6 +76,10 @@ export async function readBytes(
   return new Blob(await Array.fromAsync(chunks(request, maxBytes))).bytes();
 }
 
+/** HTTP Basic credentials, as an `authorization` header value. */
+export const basicAuthorization = (user: string, password: string): string =>
+  `Basic ${btoa(`${user}:${password}`)}`;
+
 /**
  * The body as text, for the routes whose bodies are JSON. Decoded as it arrives,
  * so a multi-byte character split across two chunks survives and the bytes are

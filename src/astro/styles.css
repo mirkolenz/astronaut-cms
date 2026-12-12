@@ -1,7 +1,7 @@
-/*! shadcn/tailwind.css | MIT License | https://github.com/shadcn-ui/ui */
 @import "@mdxeditor/editor/style.css";
 @import "tailwindcss" source(none);
 @import "tw-animate-css";
+/*! shadcn | MIT License | https://github.com/shadcn-ui/ui */
 @import "./shadcn.css";
 @import "@fontsource-variable/geist";
 

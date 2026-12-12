@@ -1,4 +1,6 @@
 ---
+import { DEFAULT_MOUNT_POINT } from "astronaut-cms/config";
+
 const year = new Date().getFullYear();
 ---
 
@@ -7,7 +9,7 @@ const year = new Date().getFullYear();
     <span>© {year} Meridian Studio. A demo powered by Astronaut CMS.</span>
     <span>
       <a href="/blog">Journal</a> · <a href="/about">Studio</a> ·
-      <a href="/admin">Edit content</a>
+      <a href={DEFAULT_MOUNT_POINT}>Edit content</a>
     </span>
   </div>
 </footer>

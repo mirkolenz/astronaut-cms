@@ -7,7 +7,7 @@ It provides a visual admin interface for managing structured content directly in
 
 ### Zero-Config Setup
 
-Add the integration to your Astro config and the admin panel appears at `/admin`.
+Add the integration to your Astro config and the admin panel appears at `/cms`.
 Astronaut CMS auto-discovers your content collections, so there is nothing else to configure to get started.
 
 ### Your Zod Schemas Drive the UI

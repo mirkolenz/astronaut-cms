@@ -13,7 +13,7 @@ Every tool the agent calls is one operation on the CMS server, so it reaches exa
 The agent loop and the chat interface run in the browser; the tools it calls and the credential it spends do not.
 
 A tool call is an ordinary CMS API request, authenticated by the same session cookie everything else uses.
-Model requests go to a relay the integration serves at `/_astronaut-cms/api/ai/chat/completions`, which adds your gateway credential and forwards the request.
+Model requests go to a relay the integration serves at `/cms/api/ai/chat/completions`, which adds your gateway credential and forwards the request.
 The relay holds no secret of its own: credentials come only from the server environment, most of it injected by your platform.
 
 Keeping the loop in the browser is deliberate.

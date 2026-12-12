@@ -163,20 +163,6 @@ export function readCookie(request: Request, name: string): string | undefined {
   return undefined;
 }
 
-/**
- * The site's `base`, recovered from the request rather than configured.
- *
- * Astro prepends `base` to an injected route, so at runtime it appears only as
- * whatever precedes the mounted path being answered. The cookie's scope and the
- * sign-in link both hang off it, and both are built from an API request, which
- * is the one path guaranteed to carry it.
- */
-export function basePath(pathname: string, mounted: string): string {
-  const index = pathname.lastIndexOf(mounted);
-
-  return index > 0 ? pathname.slice(0, index) : "";
-}
-
 interface CookieOptions {
   name: string;
   url: URL;

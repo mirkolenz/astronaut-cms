@@ -23,8 +23,7 @@
   ],
   "files": [
     "dist",
-    "src/astro/*.astro",
-    "src/astro/licenses.ts"
+    "src/astro/*.astro"
   ],
   "type": "module",
   "bin": {
@@ -41,8 +40,7 @@
     "./bootstrap": "./dist/admin/bootstrap.js",
     "./internal": "./dist/server/internal.js",
     "./endpoint": "./dist/server/endpoint.js",
-    "./server-local": "./dist/server/server-local.js",
-    "./licenses": "./src/astro/licenses.ts"
+    "./server-local": "./dist/server/server-local.js"
   },
   "publishConfig": {
     "access": "public",

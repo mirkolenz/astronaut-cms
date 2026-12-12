@@ -102,3 +102,43 @@ it("refuses TOML values that would be dropped or cannot be represented", () => {
   const { data } = parseContent("published = 2026-01-01\n", "toml");
   expect(serializeContent(data, "", "toml")).toContain("published = 2026-01-01");
 });
+
+// A save edits the stored file, so it changes only what the editor changed.
+describe("rewriting a stored entry", () => {
+  const save = (raw: string, format: string, edit: (data: Record<string, unknown>) => void) => {
+    const { data, body } = parseContent(raw, format);
+
+    edit(data);
+
+    return serializeContent(data, body, format, raw);
+  };
+
+  it.each([
+    ["mdx", '---\ntitle: "Hello"\ntags:\n- a\n---\n\n# Body\n'],
+    ["json", '{\n    "title": "Hello",\n    "tags": ["a", "b"]\n}'],
+    ["yaml", "# Comment\ntitle: 'Hello'\ntags:\n- a\n"],
+    ["toml", 'title = "Hello"   # comment\n'],
+  ])("keeps an unchanged %s file as it is", (format, raw) => {
+    expect(save(raw, format, () => {})).toBe(raw);
+  });
+
+  it("keeps the quoting and list style of frontmatter", () => {
+    const raw = '---\ntitle: "Hello"\nlede: \'Hi\'\ntags:\n- a\n---\nBody\n';
+
+    expect(save(raw, "mdx", (data) => (data.lede = "Hey"))).toBe(raw.replace("Hi", "Hey"));
+  });
+
+  it("keeps the formatting of untouched JSON", () => {
+    const raw = '{\n    "title": "Hello",\n    "tags": ["a", "b"]\n}';
+
+    expect(save(raw, "json", (data) => (data.title = "Hey"))).toBe(raw.replace("Hello", "Hey"));
+  });
+
+  it("replaces a file too broken to edit", () => {
+    expect(serializeContent({ title: "Hey" }, "", "json", "{")).toBe('{\n  "title": "Hey"\n}\n');
+  });
+
+  it("writes no frontmatter that the file did not have", () => {
+    expect(save("# Body\n", "md", () => {})).toBe("# Body\n");
+  });
+});

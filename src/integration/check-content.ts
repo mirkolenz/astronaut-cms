@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { join } from "pathe";
 import { diagnostic, formatDiagnostic, type Diagnostic } from "@/shared/diagnostics";
-import { getFileExtension } from "@/shared/content-parser";
+import { getFileExtension } from "@/shared/paths";
 import {
   mediaLibrary,
   mediaPath,

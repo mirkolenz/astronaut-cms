@@ -1,6 +1,7 @@
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { join, relative } from "pathe";
-import { getFileExtension, parseContent, parseMultiEntryFile } from "@/shared/content-parser";
+import { parseContent, parseMultiEntryFile } from "@/shared/content-parser";
+import { getFileExtension } from "@/shared/paths";
 import { validateBody, type BodyValidation } from "@/shared/body-validation";
 import type { ComponentSchemaMap } from "@/shared/field-schema";
 import {

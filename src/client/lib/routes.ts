@@ -10,25 +10,34 @@
 import { ADMIN_ROOT_ID } from "@/shared/auth";
 import { conformTrailingSlash, joinUrl } from "@/shared/url";
 
-const rootData = (): DOMStringMap => document.getElementById(ADMIN_ROOT_ID)?.dataset ?? {};
+interface RootData {
+  /** Path everything the CMS serves lives under, the site `base` joined with the `mountPoint`. */
+  root: string;
+  /** The host's `trailingSlash` policy, which every URL under `root` has to follow. */
+  trailingSlash: "always" | "never" | "ignore";
+}
 
-const absoluteUrl = (base = "/", path: string): string =>
-  new URL(joinUrl(base, path), window.location.origin).href;
+let rootData: RootData | undefined;
+
+/** What the shell renders onto its root, fixed for the page's lifetime, so read once and on first use. */
+export function adminRoot(): RootData {
+  if (!rootData) {
+    const { root = "/", trailingSlash } = document.getElementById(ADMIN_ROOT_ID)?.dataset ?? {};
+    rootData = {
+      root,
+      trailingSlash: trailingSlash === "always" || trailingSlash === "never" ? trailingSlash : "ignore",
+    };
+  }
+
+  return rootData;
+}
 
 /** Absolute URL for a CMS file route, whose extension exempts it from `trailingSlash`. */
-export function fileUrl(path: string): string {
-  return absoluteUrl(rootData().base, path);
-}
+export const fileUrl = (path: string): string =>
+  new URL(joinUrl(adminRoot().root, path), window.location.origin).href;
 
 /** Absolute URL for a CMS API path, in the form the host's `trailingSlash` makes Astro match. */
-export function apiUrl(path: string): string {
-  const { base, trailingSlash } = rootData();
-
-  return conformTrailingSlash(
-    absoluteUrl(base, path),
-    trailingSlash === "always" || trailingSlash === "never" ? trailingSlash : "ignore",
-  );
-}
+export const apiUrl = (path: string): string => conformTrailingSlash(fileUrl(path), adminRoot().trailingSlash);
 
 const ACCESS_PROXY_MESSAGE =
   "The request never reached the CMS. If an access proxy protects this site " +

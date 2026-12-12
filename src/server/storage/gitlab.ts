@@ -17,6 +17,7 @@ import type {
 } from "@/server/storage/types";
 import { MergeConflictError, exists, getErrorStatus, staleWrite } from "@/server/storage/types";
 import { ApiClient } from "@/server/storage/api";
+import { chunked } from "@/server/parallel";
 import { fetchRange } from "@/server/ranges";
 import type { ByteRange } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
@@ -229,7 +230,7 @@ export class GitLabStorage extends BranchedStorage {
   private async blobSizes(paths: string[]): Promise<Map<string, number>> {
     const ref = await this.readRef();
     const batches = await Promise.all(
-      Array.from({ length: Math.ceil(paths.length / BLOB_BATCH) }, async (_, i) => {
+      chunked(paths, BLOB_BATCH).map(async (batch) => {
         const { data, errors } = blobSizesSchema.parse(
           await this.graphql.json({
             path: "",
@@ -239,7 +240,7 @@ export class GitLabStorage extends BranchedStorage {
               variables: {
                 project: this.config.project,
                 ref,
-                paths: paths.slice(i * BLOB_BATCH, (i + 1) * BLOB_BATCH),
+                paths: batch,
               },
             },
           }),

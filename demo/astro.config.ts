@@ -5,8 +5,8 @@ import cms from "astronaut-cms";
 
 // A deliberately minimal setup: the CMS auto-discovers the collections in
 // `src/content.config.ts` and the block components in `src/cms.config.ts`, then
-// serves a schema-driven admin panel at `/admin`. Local storage keeps the demo
-// zero-config. Run `npm run dev` and open `/admin`, no OAuth required. Swap in
+// serves a schema-driven admin panel at `/cms`. Local storage keeps the demo
+// zero-config. Run `npm run dev` and open `/cms`, no OAuth required. Swap in
 // a `{ type: "github", repo, clientId }` backend to publish edits as commits.
 //
 // There is no server adapter: the demo exists to be run locally, so it builds

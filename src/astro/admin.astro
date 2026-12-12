@@ -112,7 +112,7 @@ window.$RefreshSig$ = () => (type) => type;`;
   <body>
     <div
       id={ADMIN_ROOT_ID}
-      data-base={import.meta.env.BASE_URL}
+      data-root={server.root}
       data-trailing-slash={server.trailingSlash}
     ></div>
     <!-- The whole of the anonymous admin, rendered here rather than built in

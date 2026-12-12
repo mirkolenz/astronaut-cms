@@ -4,6 +4,9 @@
  * them because an import in the other direction drags a runtime module into the
  * Astro config, where the CMS's virtual modules do not exist yet.
  */
+/** Where a GitLab backend points when the deployment does not host its own. */
+export const GITLAB_CLOUD = "https://gitlab.com";
+
 export function parseRepo(repo: string): { owner: string; repo: string } {
   const parts = repo.split("/");
   const [owner, name] = parts;

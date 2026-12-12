@@ -6,6 +6,8 @@ import type { CollectionSort } from "@/shared/types";
 
 export type { JsxEditor, JsxEditorProps };
 
+export { DEFAULT_MOUNT_POINT } from "@/shared/auth";
+
 /** An icon for the admin, such as one of `lucide-react`'s. */
 export type ComponentIcon = (props: { className?: string }) => ReactNode;
 
