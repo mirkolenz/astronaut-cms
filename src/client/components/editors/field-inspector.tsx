@@ -73,6 +73,7 @@ export function EntryFields({ form: id }: { form: string }) {
           shape={form.shape}
           values={form.values}
           onChange={(key, value) => setField(id, key, value)}
+          errors={form.errors}
         />
       </FieldNavContext>
     )
@@ -256,6 +257,9 @@ export function FieldInspector({
           value={step.value}
           onChange={(value) => setAtPath(path, value)}
           path={path}
+          label={stepLabel(step)}
+          hideLabel
+          item
         />
       </InspectorView>
     );

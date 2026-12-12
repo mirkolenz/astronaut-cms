@@ -24,7 +24,7 @@ The admin and its API are injected as on-demand routes served by your SSR adapte
 In `astro dev`, it edits the working tree directly, so local editing needs no OAuth app.
 Collections and MDX components get generated types, and secrets are declared through `astro:env`.
 Media flows through `astro:assets` with ready-made `Image` and `Video` components.
-Builds fail on content the admin could not save, and unreferenced library files are pruned from the output.
+Builds fail on content the admin could not save, and bundle only the library files content references.
 
 ### Git-Native Storage
 

@@ -1,11 +1,11 @@
 import { compareIds, DEFAULT_SORT } from "@/shared/types";
 
-export interface DirectoryListing<T> {
+interface DirectoryListing<T> {
   folders: PathSegment[];
   files: T[];
 }
 
-export interface PathSegment {
+interface PathSegment {
   name: string;
   path: string;
 }
@@ -21,6 +21,10 @@ export function parentDir(id: string): string {
 export function validateDirSearch(search: Record<string, unknown>): { dir?: string } {
   return typeof search.dir === "string" && search.dir ? { dir: search.dir } : {};
 }
+
+/** The search of the folder an entry is in, which leads back to it. */
+export const folderSearch = (id: string): { dir?: string } =>
+  validateDirSearch({ dir: parentDir(id) });
 
 /** Cumulative segments of a directory path, each carrying its full path for linking. */
 export function dirSegments(dir: string): PathSegment[] {

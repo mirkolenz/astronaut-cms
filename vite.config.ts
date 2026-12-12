@@ -88,7 +88,12 @@ export default defineConfig({
     format: "es",
     rolldownOptions: { output: { codeSplitting: false } },
   },
-  builder: {},
+  // The environments share nothing, so they build side by side.
+  builder: {
+    buildApp: async (builder) => {
+      await Promise.all(Object.values(builder.environments).map((env) => builder.build(env)));
+    },
+  },
   environments: {
     server: {
       consumer: "server",

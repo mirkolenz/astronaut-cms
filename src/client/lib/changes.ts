@@ -5,7 +5,7 @@ import { globEntry, type FileChange } from "@/shared/types";
 import { collectionLabel } from "@/client/lib/collections";
 
 /** A changed file mapped back onto the content model the user recognizes. */
-export interface DescribedChange extends FileChange {
+interface DescribedChange extends FileChange {
   /** Collection the file belongs to, when it is a collection entry. */
   collection?: string;
   /** Entry id, for a one-file-per-entry (glob) collection. */

@@ -41,7 +41,14 @@ export function licenses(packages: LicensedPackage[]): Plugin {
 
         const extra = await Promise.all(packages.map(licenseOf));
         const found = JSON.parse(asset.source) as License[];
-        asset.source = JSON.stringify([...found, ...extra]);
+        const all = [...found, ...extra];
+        const missing = all.filter(({ text }) => !text).map(({ name }) => name);
+
+        if (missing.length > 0) {
+          this.warn(`No license text found for ${missing.join(", ")}: their packages ship none.`);
+        }
+
+        asset.source = JSON.stringify(all);
       },
     },
   };

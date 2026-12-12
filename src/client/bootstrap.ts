@@ -22,7 +22,7 @@ import {
 import { setConfig } from "@/client/lib/config";
 import { apiFetch, apiUrl, returningTo } from "@/client/lib/routes";
 import { announceSignedIn } from "@/client/lib/reauth";
-import { errorMessage } from "@/shared/errors";
+import { errorMessage, readFailure } from "@/shared/errors";
 
 const root = document.getElementById(ADMIN_ROOT_ID);
 const panel = document.getElementById(ADMIN_SIGNIN_ID);
@@ -47,7 +47,11 @@ async function start(): Promise<void> {
 
   const response = await apiFetch(apiUrl(API_SESSION), { headers: { accept: "application/json" } });
 
-  if (!response.ok) throw new Error(`The CMS did not answer (${response.status}).`);
+  if (!response.ok) {
+    const failure = await readFailure(response);
+
+    throw new Error(failure?.message ?? `The CMS did not answer (${response.status}).`);
+  }
 
   const state = (await response.json()) as SessionState;
   const page = new URL(window.location.href);

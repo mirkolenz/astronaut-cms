@@ -1,25 +1,8 @@
 /**
- * The tools themselves.
- *
- * Every one is a single call into the server's operation registry, so an agent
- * reaches exactly what the UI reaches and is bound by the same rules. A refusal
- * the content caused comes back as a result rather than a failure: it says what
- * to fix, so the agent corrects and retries, while a real failure (offline, the
- * session lapsed) still surfaces as a failed call.
- *
- * Nothing here runs behind an approval prompt, and nothing publishes: a
- * repository change lands in the pending changeset, which the user reviews and
- * then publishes or discards as a whole, and an object-store deletion is moved
- * to the library's trash prefix rather than dropped. What keeps an agent talked
- * into a destructive call by text it read (an entry body, an attached document)
- * from doing real damage is that the server refuses to remove or move a file
- * anything still references, and only a human who has been shown those
- * references can say otherwise.
- *
- * That last guarantee is what makes the same catalog safe to hand to an agent we
- * did not write. Descriptions and annotations therefore carry their full weight
- * here: an agent arriving over WebMCP has no system prompt of ours, and the tool
- * list is the whole of what it is told.
+ * The tools, each a single call into the server's operation registry, bound by the same rules as the UI.
+ * A refusal the content caused comes back as a result the agent can correct, a real failure as a failed call.
+ * Nothing publishes, and the server refuses to remove or move anything still referenced,
+ * which is what makes the catalog safe for an agent we did not write.
  */
 import { z } from "zod";
 import {
@@ -32,38 +15,75 @@ import { componentEntries } from "@/shared/component-lookup";
 import { ContentValidationError } from "@/shared/diagnostics";
 import { mediaLibraries, mediaRef } from "@/shared/media";
 import { unexposable } from "@/shared/tools/exposable";
-import { singletonIds, type CollectionManifestEntry } from "@/shared/types";
+import { singletonIds, type CollectionManifestEntry, type SaveEntryRequest } from "@/shared/types";
+import { errorCode, errorMessage, type ErrorCode } from "@/shared/errors";
 import { componentDetails } from "@/shared/tools/components";
 import { contentModel } from "@/shared/tools/content-model";
-import {
-  defineTool,
-  entryToolName,
-  isRefusal,
-  type CmsToolSet,
-  type ToolContext,
-  type ToolRefusal,
-} from "@/shared/tools/types";
+import { defineTool, entryToolName, type CmsToolSet, type ToolContext } from "@/shared/tools/types";
 
 const entryId = z.string().describe('Id of an entry, as listEntries reports it (e.g. "about").');
 
-// A single body edit for partial updates: either replace a 1-based inclusive line
-// range, or replace the first occurrence of a substring.
+// One passage of the body, replaced. No line ranges, since lines shift with
+// every edit and the agent would be counting in a body it last saw before them.
 const bodyEdit = z
-  .discriminatedUnion("mode", [
-    z.object({
-      mode: z.literal("lines"),
-      startLine: z.int().describe("First line to replace, 1-based and inclusive."),
-      endLine: z.int().describe("Last line to replace, 1-based and inclusive."),
-      text: z.string().describe("Replacement text, which may span any number of lines."),
-    }),
-    z.object({
-      mode: z.literal("replace"),
-      find: z.string().describe("Exact text to find. Only the first occurrence is replaced."),
-      replace: z.string().describe("Text to put in its place."),
-    }),
-  ])
-  .describe("One edit to the markdown body, by line range or by text replacement.")
+  .object({
+    find: z
+      .string()
+      .min(1)
+      .describe(
+        "Exact text to replace, which must occur exactly once in the body. Include surrounding text to make it unique.",
+      ),
+    replace: z.string().describe("Text to put in its place."),
+  })
+  .describe("One edit to the markdown body, replacing a passage that occurs exactly once.")
   .optional();
+
+const version = z
+  .string()
+  .describe(
+    "The `version` getEntry or the last write of this entry returned. A write is refused when the entry changed since.",
+  );
+
+const PAGE_SIZE = 100;
+
+const page = {
+  offset: z
+    .int()
+    .min(0)
+    .default(0)
+    .describe("Items to skip, the `nextOffset` of the previous page."),
+  limit: z.int().min(1).max(PAGE_SIZE).default(PAGE_SIZE).describe("Most items to return."),
+};
+
+interface Page<T> {
+  items: T[];
+  total: number;
+  /** Where the next page starts, absent on the last one. */
+  nextOffset?: number;
+}
+
+function paginate<T>(items: T[], { offset, limit }: { offset: number; limit: number }): Page<T> {
+  const next = offset + limit;
+
+  return {
+    items: items.slice(offset, next),
+    total: items.length,
+    ...(next < items.length && { nextOffset: next }),
+  };
+}
+
+/** A refusal the agent can correct, which {@link guarded} returns as the tool's result. */
+class RefusalError extends Error {}
+
+/** Rethrows a failure with `code` as a {@link RefusalError} saying `message`. */
+const refuseAs =
+  (code: ErrorCode, message: string) =>
+  (error: unknown): never => {
+    throw errorCode(error) === code ? new RefusalError(message) : error;
+  };
+
+const STALE =
+  "The entry changed since you read it. Read it again with getEntry and retry with its current version.";
 
 type BodyEdit = NonNullable<z.infer<typeof bodyEdit>>;
 
@@ -85,46 +105,28 @@ function applyDataPatch(
   return result;
 }
 
-/**
- * Applies an optional body edit, returning the new body or an actionable error so
- * the agent can re-read and retry.
- */
-function applyBodyEdit(body: string, edit: BodyEdit | undefined): { body: string } | ToolRefusal {
-  if (!edit) return { body };
+/** Applies an optional body edit, or refuses with why it cannot, so the agent can retry. */
+function applyBodyEdit(body: string, edit: BodyEdit | undefined): string {
+  if (!edit) return body;
 
-  if (edit.mode === "lines") {
-    const lines = body.split("\n");
+  const at = body.indexOf(edit.find);
 
-    if (edit.startLine < 1 || edit.startLine > lines.length || edit.endLine < edit.startLine) {
-      return {
-        error: `Invalid line range ${edit.startLine}-${edit.endLine} for a ${lines.length}-line body.`,
-      };
-    }
-
-    const end = Math.min(edit.endLine, lines.length);
-
-    return {
-      body: lines
-        .toSpliced(edit.startLine - 1, end - edit.startLine + 1, ...edit.text.split("\n"))
-        .join("\n"),
-    };
+  if (at === -1) {
+    throw new RefusalError(
+      "The text to replace was not found. Copy it exactly from the current body.",
+    );
   }
 
-  if (!body.includes(edit.find)) return { error: "Body text to replace was not found." };
+  if (body.includes(edit.find, at + 1)) {
+    throw new RefusalError(
+      "The text to replace occurs more than once. Include more surrounding text so it matches exactly once.",
+    );
+  }
 
-  // Function replacement so `$`-sequences in `replace` are inserted literally.
-  return { body: body.replace(edit.find, () => edit.replace) };
+  return body.slice(0, at) + edit.replace + body.slice(at + edit.find.length);
 }
 
-/**
- * Refusals, turned into results once for the whole catalog rather than at each
- * tool.
- *
- * Doing it here covers everything a tool does, including the read an edit
- * derives its patch from (which, guarded per call, was the one place a
- * correctable refusal still ended the call outright), and means a tool added
- * later cannot forget to.
- */
+/** Refusals turned into results once for the whole catalog, so no tool can forget to. */
 function guarded(tools: CmsToolSet): CmsToolSet {
   return Object.fromEntries(
     Object.entries(tools).map(([name, tool]) => [
@@ -135,7 +137,9 @@ function guarded(tools: CmsToolSet): CmsToolSet {
           try {
             return await tool.execute(input);
           } catch (error) {
-            if (error instanceof ContentValidationError) return { error: error.message };
+            if (error instanceof ContentValidationError || error instanceof RefusalError) {
+              return { error: error.message };
+            }
 
             throw error;
           }
@@ -170,6 +174,19 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
       : entryId;
   };
 
+  /** The entry as the agent last read it, refused when it changed since. */
+  const readAt = async (collection: string, id: string, expected: string) => {
+    const current = await call("getEntry", { collection, id });
+
+    if (current.version !== expected) throw new RefusalError(STALE);
+
+    return current;
+  };
+
+  /** A save at the version the agent read, which the server refuses where the entry changed since. */
+  const saveAt = (collection: string, id: string, entry: SaveEntryRequest) =>
+    call("saveEntry", { collection, id, entry }).catch(refuseAs("staleVersion", STALE));
+
   /**
    * One full-overwrite tool per collection, carrying that collection's exact
    * data schema and format set. The two kinds differ only in the markdown
@@ -180,19 +197,36 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     const fields = content ? "frontmatter" : "fields";
     const common = {
       title: `Write ${name} entry`,
-      description: `Create or fully overwrite an entry in the "${name}" ${col.type} collection. \`data\` is the entry's ${fields}, described by this tool's schema${content ? ", and `body` its markdown content" : ""}. Use ${entryToolName("edit", name)} to change only part of an existing entry.`,
+      description: `Create or fully overwrite an entry in the "${name}" ${col.type} collection. \`data\` is the entry's ${fields}, described by this tool's schema${content ? ", and `body` its markdown content" : ""}. Overwriting needs the entry's \`version\` and keeps its \`format\`. Omit \`version\` only to create a new entry. Use ${entryToolName("edit", name)} to change only part of an existing entry.`,
     };
     const data = collectionDataSchema(col).describe(`Complete ${fields} of the "${name}" entry.`);
     const format = collectionFormatEnum(col).describe(
       "File format to store the entry in, which decides its file extension.",
     );
 
+    // Without a version the entry has to be new. With one, the write lands only on the read it names.
+    const write = async (id: string, entry: SaveEntryRequest, expected: string | undefined) => {
+      if (expected === undefined) {
+        return call("saveEntry", {
+          collection: name,
+          id,
+          entry: { ...entry, createOnly: true },
+        }).catch(
+          refuseAs(
+            "occupied",
+            `An entry "${id}" already exists. Read it with getEntry and pass its version to overwrite it.`,
+          ),
+        );
+      }
+
+      return saveAt(name, id, { ...entry, expectedVersion: expected });
+    };
+
     if (!content) {
       return defineTool({
         ...common,
-        inputSchema: z.object({ id: entryIdOf(col), data, format }),
-        execute: ({ id, data, format }) =>
-          call("saveEntry", { collection: name, id, entry: { data, body: "", format } }),
+        inputSchema: z.object({ id: entryIdOf(col), version: version.optional(), data, format }),
+        execute: ({ id, version, data, format }) => write(id, { data, body: "", format }, version),
       });
     }
 
@@ -200,64 +234,59 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
       ...common,
       inputSchema: z.object({
         id: entryIdOf(col),
+        version: version.optional(),
         data,
         body: z.string().describe("Complete markdown body, replacing whatever is there."),
         format,
       }),
-      execute: ({ id, data, body, format }) =>
-        call("saveEntry", { collection: name, id, entry: { data, body, format } }),
+      execute: ({ id, version, data, body, format }) => write(id, { data, body, format }, version),
     });
   }
 
   /**
    * One partial-update tool per collection. `data` is a patch (every field
-   * optional; set a field to null to remove it), and a content collection also
-   * accepts an edit to the markdown `body`, which is what makes its patch
-   * optional in turn. Both kinds then save the same way.
+   * optional, null removes one), and a content collection also accepts an edit
+   * to the markdown `body`, which is what makes its patch optional in turn.
    */
   function editEntryTool(name: string, col: CollectionManifestEntry) {
     const content = col.type === "content";
     const fields = content ? "frontmatter fields" : "fields";
     const common = {
       title: `Edit ${name} entry`,
-      description: `Partially update an existing entry in the "${name}" ${col.type} collection. \`data\` changes only the ${fields} you provide; set a field to null to remove it.${content ? " `body` edits the markdown by line range or text replacement, and both are optional." : ""}`,
+      description: `Partially update an existing entry in the "${name}" ${col.type} collection, at the \`version\` it was read at. \`data\` changes only the ${fields} you provide, set a field to null to remove it.${content ? " `body` replaces one passage of the markdown that occurs exactly once, and both are optional." : ""}`,
     };
     const data = collectionPatchSchema(col).describe(
-      `${content ? "Frontmatter fields" : "Fields"} to change. Omitted fields keep their value; null removes one.`,
+      `${content ? "Frontmatter fields" : "Fields"} to change. Omitted fields keep their value, null removes one.`,
     );
 
-    const edit = async (id: string, patch?: Record<string, unknown>, body?: BodyEdit) => {
-      const current = await call("getEntry", { collection: name, id });
-      const edited = applyBodyEdit(current.body, body);
+    const edit = async (
+      id: string,
+      expected: string,
+      patch?: Record<string, unknown>,
+      body?: BodyEdit,
+    ) => {
+      const current = await readAt(name, id, expected);
 
-      if (isRefusal(edited)) return edited;
-
-      // The read this edit is derived from, so a human saving the same entry
-      // mid-run refuses the agent's write rather than losing their own.
-      return call("saveEntry", {
-        collection: name,
-        id,
-        entry: {
-          data: patch ? applyDataPatch(current.data, patch) : current.data,
-          body: edited.body,
-          format: current.format,
-          expectedVersion: current.version,
-        },
+      return saveAt(name, id, {
+        data: patch ? applyDataPatch(current.data, patch) : current.data,
+        body: applyBodyEdit(current.body, body),
+        format: current.format,
+        expectedVersion: expected,
       });
     };
 
     if (!content) {
       return defineTool({
         ...common,
-        inputSchema: z.object({ id: entryIdOf(col), data }),
-        execute: ({ id, data }) => edit(id, data),
+        inputSchema: z.object({ id: entryIdOf(col), version, data }),
+        execute: ({ id, version, data }) => edit(id, version, data),
       });
     }
 
     return defineTool({
       ...common,
-      inputSchema: z.object({ id: entryIdOf(col), data: data.optional(), body: bodyEdit }),
-      execute: ({ id, data, body }) => edit(id, data, body),
+      inputSchema: z.object({ id: entryIdOf(col), version, data: data.optional(), body: bodyEdit }),
+      execute: ({ id, version, data, body }) => edit(id, version, data, body),
     });
   }
 
@@ -310,16 +339,17 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     listEntries: defineTool({
       title: "List entries",
       description:
-        "List the ids of all entries in a collection. Ids are what every other entry tool takes.",
-      inputSchema: z.object({ collection }),
+        "List the entries of a collection, a page at a time, in the collection's order. Ids are what every other entry tool takes.",
+      inputSchema: z.object({ collection, ...page }),
       annotations: { readOnly: true, untrustedOutput: true },
-      execute: ({ collection: name }) => call("listEntries", { collection: name }),
+      execute: async ({ collection: name, ...range }) =>
+        paginate(await call("listEntries", { collection: name }), range),
     }),
 
     getEntry: defineTool({
       title: "Read an entry",
       description:
-        "Read an entry's full content: its `data` fields, its markdown `body`, the `format` it is stored in and the `version` a write may carry.",
+        "Read an entry's full content: its `data` fields, its markdown `body`, the `format` it is stored in and the `version` a write to it has to carry.",
       inputSchema: z.object({ collection, id: entryId }),
       annotations: { readOnly: true, untrustedOutput: true },
       execute: ({ collection: name, id }) => call("getEntry", { collection: name, id }),
@@ -341,7 +371,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     renameEntry: defineTool({
       title: "Rename an entry",
       description:
-        "Rename an entry (change its id) while keeping its content. Fails if an entry with the new id already exists, and in a singleton collection.",
+        "Rename an entry (change its id) while keeping its content. Every reference to it in other entries is updated in the same change. Fails if an entry with the new id already exists, and in a singleton collection.",
       inputSchema: z.object({
         collection,
         id: entryId,
@@ -367,7 +397,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     deleteEntry: defineTool({
       title: "Delete an entry",
       description:
-        "Delete an entry. The deletion joins the pending changeset, so a human still reviews it before it is published. Fails in a singleton collection.",
+        "Delete an entry. The deletion joins the pending changeset, so a human still reviews it before it is published. Refused while another entry still references it, which names those entries so they can be updated first. Fails in a singleton collection.",
       inputSchema: z.object({ collection, id: entryId }),
       annotations: { destructive: true },
       execute: ({ collection: name, id }) => call("deleteEntry", { collection: name, id }),
@@ -376,29 +406,39 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     listMedia: defineTool({
       title: "List media files",
       description:
-        "List all media files (images and documents) of every media library. `library` and `path` address a file for renameMedia and deleteMedia; `ref` is the value to write into an image or file field, verbatim.",
-      inputSchema: z.object({}),
+        "List the media files (images and documents) of every media library, a page at a time. `library` and `path` address a file for renameMedia and deleteMedia, `ref` is the value to write into an image or file field, verbatim. A library that could not be listed is named in `errors`.",
+      inputSchema: z.object(page),
       annotations: { readOnly: true, untrustedOutput: true },
       // The library addresses a file by its own path, while content stores a
       // reference built from it, so both are reported rather than left to be guessed.
-      execute: async () =>
-        (
-          await Promise.all(
-            libraries.map(async (library) =>
-              (await call("listMedia", { library })).map((file) => ({
-                library,
-                ...file,
-                ref: mediaRef({ library, path: file.path }, config.media),
-              })),
+      execute: async (range) => {
+        const listings = await Promise.all(
+          libraries.map((library) =>
+            call("listMedia", { library }).then(
+              (files) => ({ library, files, error: null }),
+              (error: unknown) => ({ library, files: [], error: errorMessage(error) }),
             ),
-          )
-        ).flat(),
+          ),
+        );
+        const files = listings.flatMap(({ library, files }) =>
+          files.map((file) => ({
+            library,
+            ...file,
+            ref: mediaRef({ library, path: file.path }, config.media),
+          })),
+        );
+        const errors = listings.flatMap(({ library, error }) =>
+          error ? [{ library, error }] : [],
+        );
+
+        return { ...paginate(files, range), ...(errors.length > 0 && { errors }) };
+      },
     }),
 
     renameMedia: defineTool({
       title: "Rename a media file",
       description:
-        "Rename or move a media file within its library. Refused while content still references the file, since references keep the old path. Update the entries first.",
+        "Rename or move a media file within its library. Every image or file field, component prop and markdown image referencing it is updated in the same change, a path mentioned only as plain text is not. An object-store file the published site still uses is refused.",
       inputSchema: z.object({
         library: librarySchema,
         oldPath: z.string().describe("Current path of the file, as listMedia reports it."),
@@ -412,7 +452,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     deleteMedia: defineTool({
       title: "Delete a media file",
       description:
-        "Delete a media file. Refused while content still references it. In an object store the file is moved to the library's trash rather than dropped.",
+        "Delete a media file. Refused while content still references it, in the published site too for an object store, which names those entries so they can be updated first. In an object store the file is moved to the library's trash rather than dropped.",
       inputSchema: z.object({
         library: librarySchema,
         path: z.string().describe("Path of the file, as listMedia reports it."),
@@ -427,7 +467,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
         "List the changes pending in the current changeset: every file changed since the last publish, with how it changed. Only a human can publish or discard them.",
       inputSchema: z.object({}),
       annotations: { readOnly: true, untrustedOutput: true },
-      // The diffs themselves are for the user to read in the review screen; the
+      // The diffs themselves are for the user to read in the review screen, the
       // agent only needs to know what is pending.
       execute: async () =>
         (await call("getChanges", {})).map(({ path, kind, previousPath }) => ({

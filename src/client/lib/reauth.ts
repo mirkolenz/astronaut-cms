@@ -11,6 +11,14 @@
  * Kept free of dependencies, since the bootstrap reaches it through `apiFetch`.
  */
 import { SIGNED_IN_CHANNEL } from "@/shared/auth";
+import { abortable } from "@/client/lib/abort";
+
+const LAPSED_MESSAGE =
+  "The session has expired, either the CMS's own or that of an access proxy in front " +
+  "of this site. Reload the page to sign in again.";
+
+/** The failure of a request whose session lapsed where nobody can sign in again. */
+export const lapsedError = (): Error => new Error(LAPSED_MESSAGE);
 
 let lapse: Promise<void> | null = null;
 
@@ -53,6 +61,15 @@ export function signedInAgain(): Promise<void> | null {
   changed();
 
   return lapse;
+}
+
+/** Waits until the editor signed in again, or fails where nobody can be asked or `signal` aborts. */
+export async function waitForSignIn(signal?: AbortSignal | null): Promise<void> {
+  const signedIn = signedInAgain();
+
+  if (!signedIn) throw lapsedError();
+
+  await (signal ? abortable(signedIn, signal) : signedIn);
 }
 
 /** Tells every tab of this admin that the editor signed in again. */

@@ -1,21 +1,28 @@
 import { useTranslation } from "react-i18next";
-import { isMergeConflict, isStaleWrite } from "@/client/lib/api";
-import { errorMessage } from "@/shared/errors";
+import { errorCode, errorMessage } from "@/shared/errors";
+
+/** What a write puts at a path, which names what already took it. */
+export type WriteSubject = "entry" | "media";
 
 /**
- * How a failed write reads to the editor.
- *
- * Stale reads and merge conflicts are the failures they can act on directly,
- * so they get the admin's own words in their own language.
- * Everything else keeps the server's, which is already specific.
+ * How a failed write reads to the editor, in the admin's words for the failures they can act on
+ * (stale reads, merge conflicts, taken paths), else in the server's, which are already specific.
  */
-export function useWriteError(): (error: unknown) => string {
+export function useWriteError(subject: WriteSubject = "media"): (error: unknown) => string {
   const { t } = useTranslation();
 
   return (error) => {
-    if (isMergeConflict(error)) return t(($) => $.publish.mergeConflict);
-    if (isStaleWrite(error)) return t(($) => $.entry.staleWrite);
-
-    return errorMessage(error);
+    switch (errorCode(error)) {
+      case "occupied":
+        return subject === "entry" ? t(($) => $.entry.occupied) : t(($) => $.media.occupied);
+      case "mergeConflict":
+        return t(($) => $.publish.mergeConflict);
+      case "staleVersion":
+        return t(($) => $.entry.staleWrite);
+      case "staleChangeset":
+        return t(($) => $.publish.stale);
+      default:
+        return errorMessage(error);
+    }
   };
 }

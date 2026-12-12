@@ -1,34 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { Folder } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { basename, extname, join } from "pathe";
+import { basename, join } from "pathe";
 import { cn } from "cn";
-import { useUploadMedia } from "@/client/queries/use-media";
-import config from "@/client/lib/config";
 import { dirSegments } from "@/client/lib/entry-tree";
-import { optimizeImage } from "@/client/lib/image-utils";
-import { libraryLabel, uploadPath } from "@/client/lib/media";
+import { libraryLabel, mediaPathTaken, pickFiles } from "@/client/lib/media";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
-import { useRunMutation } from "@/client/hooks/use-run-mutation";
-import {
-  mediaContentType,
-  mediaKind,
-  mediaLibrary,
-  type MediaKind,
-  type MediaLibraryId,
-} from "@/shared/media";
+import type { PendingWrite, UploadStatus } from "@/client/hooks/use-media-upload";
+import type { MediaLibraryId } from "@/shared/media";
 import type { MediaFile } from "@/shared/types";
 import { Button } from "@/client/components/ui/button";
 import { Card, CardContent } from "@/client/components/ui/card";
+import { ActionsMenu } from "@/client/components/actions-menu";
 import { Skeleton } from "@/client/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/client/components/ui/tooltip";
 import { ButtonBreadcrumbs } from "@/client/components/button-breadcrumbs";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { MediaThumbnail } from "@/client/components/media-thumbnail";
 import { PathDialog } from "@/client/components/path-dialog";
-import { toastError } from "@/client/components/toast";
-import { errorMessage } from "@/shared/errors";
 
 /**
  * The pieces the media library view and the media picker share: walking the
@@ -80,14 +70,14 @@ export function FileName({ path, label = path }: { path: string; label?: string 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <p className="truncate font-medium">{label}</p>
+        <span className="block truncate font-medium">{label}</span>
       </TooltipTrigger>
       <TooltipContent>{path}</TooltipContent>
     </Tooltip>
   );
 }
 
-const PREVIEW = "flex h-28 items-center justify-center bg-muted";
+const PREVIEW = "flex h-28 w-full items-center justify-center bg-muted";
 
 /** A file in a grid of files: its thumbnail, then its name and `children` below. */
 export function MediaTile({
@@ -103,40 +93,52 @@ export function MediaTile({
   file: MediaFile;
   /** The name shown, the full path shows on hover. */
   label?: string;
-  /** Makes the thumbnail a button, such as one that previews or picks the file. */
+  /** Makes the whole tile a button, such as one that previews or picks the file. */
   open?: { label: string; onClick: () => void };
-  /** Shown over the thumbnail while the tile is hovered or focused. */
+  /** Menu items, behind a button that is always there, for keyboard and touch alike. */
   actions?: ReactNode;
   /** Sizes the thumbnail. */
   className?: string;
   children?: ReactNode;
 }) {
-  return (
-    <Card className="group relative gap-0 py-0">
-      {open ? (
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={open.onClick}
-          aria-label={open.label}
-          className={cn(PREVIEW, "w-full cursor-pointer rounded-none", className)}
-        >
-          <MediaThumbnail library={library} file={file} className="h-full w-full object-contain" />
-        </Button>
-      ) : (
-        <div className={cn(PREVIEW, className)}>
-          <MediaThumbnail library={library} file={file} />
-        </div>
-      )}
-      {actions && (
-        <div className="absolute right-1 top-1 hidden gap-1 group-focus-within:flex group-hover:flex">
-          {actions}
-        </div>
-      )}
-      <CardContent className="border-t px-3 py-2 text-xs">
+  const { t } = useTranslation();
+  // Spans only, since a button may hold nothing else.
+  const body = (
+    <>
+      <span className={cn(PREVIEW, className)}>
+        <MediaThumbnail library={library} file={file} className="h-full w-full object-contain" />
+      </span>
+      <span className="block w-full border-t px-3 py-2 text-left text-xs">
         <FileName path={file.path} label={label} />
         {children}
-      </CardContent>
+      </span>
+    </>
+  );
+
+  return (
+    <Card className="relative gap-0 overflow-hidden py-0">
+      {open ? (
+        <button
+          type="button"
+          onClick={open.onClick}
+          aria-label={open.label}
+          className="flex cursor-pointer flex-col outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          {body}
+        </button>
+      ) : (
+        body
+      )}
+      {actions && (
+        <ActionsMenu
+          label={t(($) => $.media.actionsFor, { name: label })}
+          variant="secondary"
+          size="icon-sm"
+          className="absolute right-1 top-1"
+        >
+          {actions}
+        </ActionsMenu>
+      )}
     </Card>
   );
 }
@@ -152,11 +154,6 @@ export function MediaTileSkeleton({ className }: { className?: string }) {
       </CardContent>
     </Card>
   );
-}
-
-/** Whether a library path is already a file or a folder holding files. */
-export function mediaPathTaken(files: MediaFile[] | undefined, path: string): boolean {
-  return !!files?.some((file) => file.path === path || file.path.startsWith(`${path}/`));
 }
 
 /**
@@ -197,149 +194,7 @@ export function NewFolderButton({
   );
 }
 
-/** Asks the browser for one file, without a file input in the page. */
-function pickFile(accept?: string): Promise<File | undefined> {
-  return new Promise((resolve) => {
-    const input = document.createElement("input");
-
-    input.type = "file";
-
-    if (accept) input.accept = accept;
-
-    input.addEventListener("change", () => resolve(input.files?.[0]));
-    input.addEventListener("cancel", () => resolve(undefined));
-    input.click();
-  });
-}
-
-type UploadStatus = "idle" | "optimizing" | "uploading";
-
-/** A file about to land on a path that already holds one, which waits for confirmation. */
-interface PendingWrite {
-  path: string;
-  file: File;
-  /** Picked to replace that file, rather than uploaded under its own name. */
-  replacing: boolean;
-}
-
-/**
- * An upload into a folder of one library, asking before it replaces a file of
- * the same name. The name is checked against the full library path it would land
- * at, so a file of the same name in another folder is neither mistaken for it
- * nor replaced. The image is optimized as that library says, which is what its
- * size bounds are then checked against.
- */
-export function useMediaUpload(
-  library: MediaLibraryId,
-  files: MediaFile[] | undefined,
-  onUploaded?: (path: string) => void,
-) {
-  const { t } = useTranslation();
-  const run = useRunMutation();
-  const mutation = useUploadMedia();
-  const [optimizing, setOptimizing] = useState(false);
-  const [pending, setPending] = useState<PendingWrite | null>(null);
-  const settings = mediaLibrary(config.media, library).imageOptimization;
-  const latest = useRef(files);
-
-  useEffect(() => {
-    latest.current = files;
-  }, [files]);
-
-  // A replacement keeps its format, since references address it by its path and extension.
-  const optimize = async (file: File, keepFormat: boolean): Promise<File | null> => {
-    setOptimizing(true);
-
-    try {
-      return await optimizeImage(
-        file,
-        settings && keepFormat ? { ...settings, format: null } : settings,
-      );
-    } catch {
-      toastError(t(($) => $.media.optimizeFailed, { name: file.name }));
-
-      return null;
-    } finally {
-      setOptimizing(false);
-    }
-  };
-
-  const send = (write: PendingWrite, overwrite: boolean): void => {
-    run(
-      mutation,
-      { library, path: write.path, file: write.file, overwrite },
-      {
-        success: write.replacing ? t(($) => $.media.replaced) : t(($) => $.media.uploaded),
-        onSuccess: () => {
-          setPending(null);
-          onUploaded?.(write.path);
-        },
-      },
-    );
-  };
-
-  const add = async (raw: File, dir: string): Promise<void> => {
-    const file = await optimize(raw, false);
-
-    if (!file) return;
-
-    let path: string;
-
-    try {
-      path = await uploadPath({ library, path: join(dir, file.name) });
-    } catch (error) {
-      toastError(errorMessage(error));
-
-      return;
-    }
-
-    const write = { path, file, replacing: false };
-
-    if (mediaPathTaken(latest.current, write.path)) setPending(write);
-    else send(write, false);
-  };
-
-  const replace = async (path: string): Promise<void> => {
-    const raw = await pickFile(extname(path));
-
-    if (!raw) return;
-
-    if (mediaContentType(raw.name) !== mediaContentType(path)) {
-      toastError(t(($) => $.media.replaceType, { name: basename(path) }));
-
-      return;
-    }
-
-    const file = await optimize(raw, true);
-
-    if (file) setPending({ path, file, replacing: true });
-  };
-
-  const status: UploadStatus = optimizing
-    ? "optimizing"
-    : mutation.isPending
-      ? "uploading"
-      : "idle";
-
-  return {
-    status,
-    /** Uploads a file into `dir` under its own name. */
-    add,
-    /** Picks a file of the same type to put in place of the one at `path`. */
-    replace,
-    /** The props of the {@link OverwriteDialog} that confirms a write over an existing file. */
-    overwrite: {
-      write: pending,
-      isPending: mutation.isPending,
-      onConfirm: () => {
-        if (pending) send(pending, true);
-      },
-      onCancel: () => setPending(null),
-    },
-  };
-}
-
-/** Confirms a write over an existing file, from {@link useMediaUpload}. */
+/** Confirms a write over an existing file, for `useMediaUpload`. */
 export function OverwriteDialog({
   write,
   isPending,
@@ -373,32 +228,17 @@ export function OverwriteDialog({
   );
 }
 
-/**
- * What an upload control offers to pick: the library's own extensions where it
- * restricts them, narrowed to `kind` when one is asked for.
- */
-export function uploadAccept(
-  library: MediaLibraryId,
-  kind?: Exclude<MediaKind, "file">,
-): string | undefined {
-  const extensions = mediaLibrary(config.media, library).extensions;
-
-  if (!extensions) return kind && `${kind}/*`;
-
-  const offered = kind ? extensions.filter((ext) => mediaKind(ext) === kind) : extensions;
-
-  return offered.join(",") || undefined;
-}
-
-/** The upload control of {@link useMediaUpload}. */
+/** The upload control of `useMediaUpload`. */
 export function UploadButton({
   accept,
+  multiple = false,
   status,
   onPick,
 }: {
   accept?: string;
+  multiple?: boolean;
   status: UploadStatus;
-  onPick: (file: File) => void;
+  onPick: (files: File[]) => void;
 }) {
   const { t } = useTranslation();
 
@@ -407,12 +247,12 @@ export function UploadButton({
       type="button"
       disabled={status !== "idle"}
       onClick={() => {
-        void pickFile(accept).then((file) => {
-          if (file) onPick(file);
+        void pickFiles(accept, multiple).then((files) => {
+          if (files.length) onPick(files);
         });
       }}
     >
-      {status === "optimizing"
+      {status === "preparing"
         ? t(($) => $.common.optimizing)
         : status === "uploading"
           ? t(($) => $.common.uploading)

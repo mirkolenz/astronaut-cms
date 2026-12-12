@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, File, Folder } from "lucide-react";
 import { Link, Navigate, createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -11,7 +11,7 @@ import { ListSkeleton } from "@/client/components/list-skeleton";
 import { PageHeader } from "@/client/components/page-header";
 import { collectionDescription, collectionKind, collectionLabel } from "@/client/lib/collections";
 import { listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
-import { joinLocale, localeLabel, splitLocale } from "@/shared/i18n";
+import { joinLocale, localeLabel, localeOf, splitLocale } from "@/shared/i18n";
 import { browseLocation, countIn, useCollectionI18n } from "@/client/lib/content-i18n";
 import { LocaleTabs, TranslationStatus } from "@/client/components/locale-tabs";
 import {
@@ -54,13 +54,14 @@ function CollectionPage() {
   // A localized singleton opens the default language.
   const singleton = config.collections[collection]?.singleton?.main;
 
-  if (error) {
-    return (
-      <ErrorBanner>{t(($) => $.collection.failedLoad, { message: error.message })}</ErrorBanner>
-    );
-  }
+  const failure = error && (
+    <ErrorBanner className="mb-4 shrink-0">
+      {t(($) => $.collection.failedLoad, { message: error.message })}
+    </ErrorBanner>
+  );
 
-  if (!entries) return <ListSkeleton />;
+  // Only entries that never loaded are replaced by the failure, a failed refetch keeps them.
+  if (!entries) return failure || <ListSkeleton />;
 
   // A singleton opens its one entry, as a draft until its file exists.
   if (singleton) {
@@ -74,11 +75,16 @@ function CollectionPage() {
     );
   }
 
-  if (collectionKind(collection) === "file") {
-    return <FileCollectionEditor key={collection} collection={collection} entries={entries} />;
-  }
-
-  return <GlobCollectionPage key={collection} collection={collection} entries={entries} />;
+  return (
+    <>
+      {failure}
+      {collectionKind(collection) === "file" ? (
+        <FileCollectionEditor key={collection} collection={collection} entries={entries} />
+      ) : (
+        <GlobCollectionPage key={collection} collection={collection} entries={entries} />
+      )}
+    </>
+  );
 }
 
 function GlobCollectionPage({ collection, entries }: { collection: string; entries: EntryMeta[] }) {
@@ -88,7 +94,7 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
   const collectionInfo = config.collections[collection];
   const [showNewDialog, setShowNewDialog] = useState(false);
   const allowedFormats = collectionInfo ? collectionFormats(collectionInfo) : null;
-  const i18n = useCollectionI18n(entries);
+  const i18n = useCollectionI18n(collection, entries);
   const locales = i18n?.locales ?? [];
   const { activeLocale, subDir, browseDir } = browseLocation(i18n, dir);
 
@@ -97,7 +103,13 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
     () => listDirectory(entries, browseDir, (entry) => entry.id, compareIds(sort)),
     [entries, browseDir, sort],
   );
-  const isEmpty = folders.length === 0 && files.length === 0;
+  // Entries outside every language folder, listed at the root to be moved or deleted.
+  const stray = useMemo(
+    () =>
+      i18n && !subDir ? entries.filter((entry) => localeOf(entry.id, i18n.locales) === null) : [],
+    [entries, i18n, subDir],
+  );
+  const isEmpty = folders.length === 0 && files.length === 0 && stray.length === 0;
 
   // The header counts what the active language actually holds, so a half-translated
   // collection never reports one inflated total across all of them.
@@ -170,25 +182,19 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
             </Item>
           ))}
           {files.map((entry) => (
-            <Item key={entry.id} asChild variant="outline" size="sm">
-              <Link to="/collections/$collection/$entry" params={{ collection, entry: entry.id }}>
-                <ItemMedia variant="icon" className="text-muted-foreground">
-                  <File />
-                </ItemMedia>
-                <ItemContent>
-                  <ItemTitle>
-                    {basename(entry.id)}
-                    <Badge variant="outline">{entry.format}</Badge>
-                  </ItemTitle>
-                </ItemContent>
-                <ItemActions>
-                  {i18n && (
-                    <TranslationStatus i18n={i18n} slug={splitLocale(entry.id, locales).slug} />
-                  )}
-                  <ChevronRight className="size-4 text-muted-foreground" />
-                </ItemActions>
-              </Link>
-            </Item>
+            <EntryItem
+              key={entry.id}
+              collection={collection}
+              entry={entry}
+              title={basename(entry.id)}
+            >
+              {i18n && <TranslationStatus i18n={i18n} slug={splitLocale(entry.id, locales).slug} />}
+            </EntryItem>
+          ))}
+          {stray.map((entry) => (
+            <EntryItem key={entry.id} collection={collection} entry={entry} title={entry.id}>
+              <Badge variant="destructive">{t(($) => $.i18n.noLanguage)}</Badge>
+            </EntryItem>
           ))}
         </ItemGroup>
       )}
@@ -207,5 +213,38 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
         onCancel={() => setShowNewDialog(false)}
       />
     </div>
+  );
+}
+
+/** An entry of the listing, `children` showing beside it. */
+function EntryItem({
+  collection,
+  entry,
+  title,
+  children,
+}: {
+  collection: string;
+  entry: EntryMeta;
+  title: string;
+  children?: ReactNode;
+}) {
+  return (
+    <Item asChild variant="outline" size="sm">
+      <Link to="/collections/$collection/$entry" params={{ collection, entry: entry.id }}>
+        <ItemMedia variant="icon" className="text-muted-foreground">
+          <File />
+        </ItemMedia>
+        <ItemContent>
+          <ItemTitle>
+            {title}
+            <Badge variant="outline">{entry.format}</Badge>
+          </ItemTitle>
+        </ItemContent>
+        <ItemActions>
+          {children}
+          <ChevronRight className="size-4 text-muted-foreground" />
+        </ItemActions>
+      </Link>
+    </Item>
   );
 }

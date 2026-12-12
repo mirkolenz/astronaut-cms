@@ -12,9 +12,10 @@ import type { MediaFile } from "@/shared/types";
 /**
  * The reference scan. Derived from entries, not from the library, so it
  * deliberately sits outside the media key that every upload and delete
- * invalidates, and it reads every entry, so nothing fetches it eagerly.
+ * invalidates. The server remembers each entry's references by its contents,
+ * so a scan reads only the entries that changed.
  */
-const referencesQuery = queryOptions({
+export const referencesQuery = queryOptions({
   queryKey: cmsKeys.references,
   queryFn: () => call("getReferences", {}),
   staleTime: 5 * 60 * 1000,
@@ -49,15 +50,33 @@ export function useTrash(library: MediaLibraryId) {
   return useQuery(trashQuery(library));
 }
 
-/** Uploads a file. `overwrite` is what allows it to replace one already at its path. */
+/**
+ * Uploads files into a library, one after another, since each lands as a write
+ * of its own, resolving with those that failed. `overwrite` allows replacing files at their paths.
+ */
 export function useUploadMedia() {
   return useMutation({
-    mutationFn: ({
-      file,
+    mutationFn: async ({
+      library,
+      writes,
       overwrite,
-      ...location
-    }: MediaLocation & { file: File; overwrite?: boolean }) =>
-      uploadMedia(location, file, overwrite),
+    }: {
+      library: MediaLibraryId;
+      writes: readonly { path: string; file: File }[];
+      overwrite: boolean;
+    }) => {
+      const failures: { path: string; error: unknown }[] = [];
+
+      for (const { path, file } of writes) {
+        try {
+          await uploadMedia({ library, path }, file, overwrite);
+        } catch (error) {
+          failures.push({ path, error });
+        }
+      }
+
+      return failures;
+    },
   });
 }
 
@@ -132,31 +151,4 @@ function listedUrl(files: MediaFile[], { library, path }: MediaLocation): string
   const file = index.get(path);
 
   return file && mediaUrl(library, file);
-}
-
-/**
- * The reference index, and the one thing every caller needs to know about it:
- * whether it has been asked for yet. A disabled query reports `isPending`, so
- * "not scanned" and "scanning" are told apart here rather than at each use.
- */
-export function useReferenceIndex() {
-  const [requested, setRequested] = useState(false);
-  const { data, isFetching, error, refetch } = useQuery({
-    ...referencesQuery,
-    enabled: requested,
-  });
-
-  return {
-    index: data,
-    /** A scan is in flight, which is what the trigger and the empty state react to. */
-    scanning: isFetching,
-    /** Nothing can be said about references yet, whether or not a scan is running. */
-    pending: isFetching || data == null,
-    error,
-    /** Always rescans, joining a scan already in flight rather than restarting it. */
-    scan: () => {
-      setRequested(true);
-      void refetch({ cancelRefetch: false });
-    },
-  };
 }

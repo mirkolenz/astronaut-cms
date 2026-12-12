@@ -1,29 +1,27 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { relay, relayLimiter } from "@/ai/handler";
+import { bounded, createRelay } from "@/ai/handler";
 import type { AiServerConfig } from "@/integration/types";
 
 const ai: AiServerConfig = {
   gateway: { type: "custom", baseUrl: "https://gateway.example.com/v1" },
+  models: [{ id: "allowed" }],
   maxSteps: 4,
   limits: { maxRequestBytes: 1024, maxOutputTokens: 100 },
 };
 
-const limiter = relayLimiter(ai);
+const relay = createRelay(ai);
 
 const send = (caller: string, body = '{"model":"allowed"}'): Promise<Response> =>
-  relay({
-    request: new Request("https://site.example.com/ai/chat/completions", { method: "POST", body }),
-    ai,
-    models: ["allowed"],
-    limiter,
+  relay(
+    new Request("https://site.example.com/ai/chat/completions", { method: "POST", body }),
     caller,
-  });
+  );
 
 afterEach(() => vi.unstubAllGlobals());
 
 it("rejects a JSON null body and releases its slot without the body being read", async () => {
   for (let i = 0; i < 5; i++) {
-    await expect(send("null-body-test", "null")).rejects.toMatchObject({ status: 400 });
+    await expect(send("null-body-test", "null")).rejects.toMatchObject({ code: "invalid" });
   }
 });
 
@@ -51,6 +49,29 @@ it("preserves streamed bytes and releases the slot after completion", async () =
     expect(response.status).toBe(200);
     await expect(response.text()).resolves.toBe("answer");
   }
+});
+
+// A gateway's error body can quote the credential, so only the server log sees it.
+it("answers a gateway refusal without its body", async () => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(new Response("Incorrect API key provided: sk-secret", { status: 401 })),
+  );
+  vi.spyOn(console, "error").mockImplementationOnce(() => {});
+
+  // Not a status the SDK retries, since asking again cannot fix a credential.
+  await expect(send("gateway-error-test")).rejects.toMatchObject({
+    code: "invalid",
+    message: expect.not.stringContaining("sk-secret"),
+  });
+});
+
+it("clamps every output field a request sets, or max_tokens when it sets none", () => {
+  expect(bounded({ max_tokens: 10_000, max_completion_tokens: 50 }, 100)).toEqual({
+    max_tokens: 100,
+    max_completion_tokens: 50,
+  });
+  expect(bounded({ max_completion_tokens: "all" }, 100)).toEqual({ max_completion_tokens: 100 });
+  expect(bounded({}, 100)).toEqual({ max_tokens: 100 });
 });
 
 it("forwards only the fields a chat completion needs, under the output ceiling", async () => {

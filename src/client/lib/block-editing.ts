@@ -25,8 +25,8 @@ import {
   moveChild,
   newComponent,
   removeChild,
-  type JsxChild,
 } from "@/client/lib/component-tree";
+import type { JsxChild } from "@/shared/mdx-attributes";
 import { $isEmptyLine } from "@/client/lib/empty-lines";
 import { historicUpdate } from "@/client/lib/page-history";
 import { pasteClipboard, pastedChildren, toMdx, writeClipboard } from "@/client/lib/editor-content";
@@ -90,7 +90,7 @@ function readElement(block: BlockNode): JsxChild | undefined {
 }
 
 /** A value read from an editor, and read again after each of its updates. */
-export function useEditorValue<T>(editor: LexicalEditor, read: () => T): T {
+function useEditorValue<T>(editor: LexicalEditor, read: () => T): T {
   const subscribe = useCallback(
     (onChange: () => void) => editor.registerUpdateListener(onChange),
     [editor],

@@ -7,6 +7,7 @@ import { validateAgainstSchema } from "@/shared/collection-schema";
 import { checkAnchors } from "@/shared/anchors";
 import type { BodyValidation } from "@/shared/body-validation";
 import { diagnostic, type Diagnostic } from "@/shared/diagnostics";
+import { localeOf } from "@/shared/i18n";
 import { dataLeaves, type ResolvableLeaf } from "@/shared/resolvable-leaves";
 import {
   collectionBase,
@@ -16,7 +17,7 @@ import {
   type CollectionManifestEntry,
 } from "@/shared/types";
 
-export interface EntryCheck {
+interface EntryCheck {
   diagnostics: Diagnostic[];
   /** The resolvable values of the data and the body, which only a lookup can check. */
   leaves: ResolvableLeaf[];
@@ -24,8 +25,9 @@ export interface EntryCheck {
 
 /**
  * A glob loader reads only the files its pattern matches, each under the id
- * astro derives from it. A write anywhere else, or to a file astro names
- * differently, adds an entry the site never sees under this id. A `slug` that
+ * astro derives from it, which a localized collection starts with a language.
+ * A write anywhere else, or to a file astro names differently, adds an entry
+ * the site never sees under this id. A `slug` that
  * renames the entry is refused too, since the CMS lists entries by their files
  * without reading each and would know it under an id astro does not.
  */
@@ -43,6 +45,14 @@ function checkLoaded(
     return [
       diagnostic(
         `The "${col.name}" collection loads only files matching "${loaderPatterns(col).join(", ")}" in "${collectionBase(col) || "."}", which "${path}" does not. Use an id and format the pattern matches.`,
+      ),
+    ];
+  }
+
+  if (col.i18n && localeOf(loaded.id, col.i18n.locales) === null) {
+    return [
+      diagnostic(
+        `The "${col.name}" collection is localized, so the id "${loaded.id}" has to start with one of its languages: ${col.i18n.locales.join(", ")}.`,
       ),
     ];
   }

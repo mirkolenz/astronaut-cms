@@ -8,11 +8,8 @@ import { join, resolve } from "pathe";
 import { loadEnv, runnerImport } from "vite";
 import type { AstroUserConfig } from "astro";
 import type { CmsIntegration } from "@/integration/index";
-import {
-  resolveClientMedia,
-  resolveMediaServer,
-  s3DevDirectory,
-} from "@/integration/resolve-config";
+import { resolveClientMedia, resolveMediaServer } from "@/integration/resolve-config";
+import { parseConfig } from "@/integration/parse-config";
 import { S3Store, s3Credentials } from "@/media/s3-store";
 import { ObjectStoreLibrary } from "@/server/media";
 import { syncMedia, type SyncDirection, type SyncOptions } from "@/cli/media-sync";
@@ -59,10 +56,16 @@ async function media(
   root: string,
   options: SyncOptions,
 ): Promise<number> {
-  const config = await loadCmsConfig(root);
-  const s3 = config.media?.s3;
-  const server = resolveMediaServer(config);
-  const library = resolveClientMedia(config, false).s3;
+  // Like `astro dev`, the media commands reach no backend, whose credentials need not be set.
+  const { media } = parseConfig(await loadCmsConfig(root), {
+    rootDir: root,
+    site: undefined,
+    dev: false,
+    devStorage: true,
+  });
+  const { s3 } = media;
+  const server = resolveMediaServer(media);
+  const library = resolveClientMedia(media, false).s3;
 
   if (!s3 || !server || !library) throw new Error("The CMS config has no media.s3 library.");
 
@@ -75,7 +78,7 @@ async function media(
   const { plan, failures } = await syncMedia(
     direction,
     new ObjectStoreLibrary(store, server, library),
-    join(root, s3DevDirectory(s3)),
+    join(root, s3.devDirectory),
     options,
   );
   const lines = [
@@ -83,6 +86,9 @@ async function media(
     ...plan.replace.map((path) => `~ ${path}`),
     ...plan.remove.map((path) => `- ${path}`),
     ...plan.conflicts.map((path) => `! ${path} (differs, pass --overwrite to replace)`),
+    ...plan.unverified.map(
+      (path) => `? ${path} (same size, contents not comparable, pass --overwrite to replace)`,
+    ),
   ];
 
   console.log(lines.length ? lines.join("\n") : "Already in sync.");

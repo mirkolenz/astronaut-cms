@@ -14,11 +14,13 @@ import {
   UNDO_COMMAND,
   createEditor,
   createState,
+  type EditorState,
 } from "lexical";
-import { registerHistory } from "@lexical/history";
+import { registerHistory, type HistoryStateEntry } from "@lexical/history";
 import { isRecord, type FieldSchema } from "@/shared/field-schema";
-import { asRecord } from "@/client/lib/field-values";
+import { asRecord, editedText } from "@/client/lib/field-values";
 import { sameJson } from "@/shared/json";
+import { formatDiagnostic, type Diagnostic } from "@/shared/diagnostics";
 import {
   baseUpdate,
   clearPageHistory,
@@ -33,20 +35,24 @@ export type FormValues = Record<string, unknown>;
 
 export interface Form {
   values: FormValues;
-  /** The values as stored, or `null` for a draft that saving creates. */
-  saved: FormValues | null;
+  /** The values as stored, or those a draft starts from, the form being clean while it has them. */
+  saved: FormValues;
   shape: Record<string, FieldSchema>;
   /** What the form is called, as the way back to it from a value it opens. */
   label: string;
+  /** Why the last save refused a field, by its key, until the field is edited or saved. */
+  errors?: Record<string, string>;
 }
 
 const NO_STEPS = { undo: false, redo: false };
 
 const useFormStore = create<{
   forms: Record<string, Form>;
+  /** Whether the page's body, which no form holds, has unsaved edits. */
+  bodyDirty: boolean;
   /** Whether the page's history has a step to undo and to redo. */
   history: { undo: boolean; redo: boolean };
-}>()(() => ({ forms: {}, history: NO_STEPS }));
+}>()(() => ({ forms: {}, bodyDirty: false, history: NO_STEPS }));
 
 const formsState = createState("cms-forms", {
   parse: (value): Record<string, FormValues> =>
@@ -98,12 +104,57 @@ formsEditor.registerUpdateListener(({ editorState }) => {
   syncHistory();
 });
 
-// Writes a form's values, as a step to undo, or as where the history starts.
-function write(id: string, values: FormValues, mergeKey?: string): void {
-  const change = () => $setState($getRoot(), formsState, (forms) => ({ ...forms, [id]: values }));
+type AllForms = Record<string, FormValues>;
 
-  if (mergeKey === undefined) baseUpdate(formsEditor, change);
-  else historicUpdate(formsEditor, change, mergeKey);
+const omit = <T>(record: Record<string, T>, key: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(record).filter(([other]) => other !== key));
+
+// Every form, with one set, or left out once it closes.
+const withForm = <T>(
+  forms: Record<string, T>,
+  id: string,
+  form: T | undefined,
+): Record<string, T> => (form === undefined ? omit(forms, id) : { ...forms, [id]: form });
+
+const formsOf = (state: EditorState): AllForms =>
+  state.read(() => $getState($getRoot(), formsState));
+
+// Sets a form's values, or leaves them out, as where its history starts.
+const setBase = (id: string, values: FormValues | undefined) =>
+  baseUpdate(formsEditor, () =>
+    $setState($getRoot(), formsState, (forms) => withForm(forms, id, values)),
+  );
+
+/**
+ * Sets a form's values, or leaves them out, in every state the history
+ * restores, so undo passes over the form's earlier changes, as for a form
+ * loaded anew or closed.
+ */
+function rebaseHistory(id: string, values: FormValues | undefined): void {
+  const rebased = (entry: HistoryStateEntry): HistoryStateEntry => {
+    if (entry.editor !== formsEditor) return entry;
+
+    const before = formsOf(entry.editorState);
+
+    // Most states never held the form, or hold these very values, and stay as they are.
+    if (before[id] === values) return entry;
+
+    const forms = withForm(before, id, values);
+
+    // Parsed anew, the state still holds the very values of the other forms, which their dirtiness compares.
+    return {
+      ...entry,
+      editorState: formsEditor.parseEditorState(entry.editorState.toJSON(), () =>
+        $setState($getRoot(), formsState, forms),
+      ),
+    };
+  };
+
+  for (const stack of [pageHistory.undoStack, pageHistory.redoStack]) {
+    stack.splice(0, stack.length, ...stack.map(rebased));
+  }
+
+  if (pageHistory.current) pageHistory.current = rebased(pageHistory.current);
 }
 
 // The inspector closes with the forms it shows a value of.
@@ -113,25 +164,35 @@ function deselect(closes: (form: string) => boolean): void {
   if (selection && !isBlockSelection(selection) && closes(selection.form)) select(null);
 }
 
-/** Opens a form, or loads it anew, such as once its entry has been fetched. */
-export function openForm(id: string, form: Form): void {
+/**
+ * Opens a form with its values as saved, such as those of an entry once it has
+ * been fetched or the defaults of a draft, or loads it anew.
+ */
+export function openForm(id: string, { values, shape, label }: Omit<Form, "saved">): void {
   const current = useFormStore.getState().forms[id];
   // Loaded as they are, the values stay the same object, and so keep their place in the history.
-  const same = current !== undefined && sameJson(current.values, form.values);
-  const next = same
-    ? { ...form, values: current.values, saved: form.saved && current.values }
-    : form;
+  const same = current !== undefined && sameJson(current.values, values);
+  const loaded = same ? current.values : values;
 
-  useFormStore.setState(({ forms }) => ({ forms: { ...forms, [id]: next } }));
+  useFormStore.setState(({ forms }) => ({
+    forms: { ...forms, [id]: { values: loaded, saved: loaded, shape, label } },
+  }));
 
-  if (!same) write(id, next.values);
+  if (same) return;
+
+  if (current) rebaseHistory(id, loaded);
+
+  setBase(id, loaded);
 }
 
 export function closeForm(id: string): void {
   deselect((form) => form === id);
-  useFormStore.setState(({ forms }) => ({
-    forms: Object.fromEntries(Object.entries(forms).filter(([key]) => key !== id)),
-  }));
+
+  if (!useFormStore.getState().forms[id]) return;
+
+  useFormStore.setState(({ forms }) => ({ forms: withForm(forms, id, undefined) }));
+  rebaseHistory(id, undefined);
+  setBase(id, undefined);
 }
 
 /** Forgets the history, such as once the changes have been discarded. */
@@ -145,7 +206,7 @@ export function clearHistory(): void {
 export function resetForms(): void {
   deselect(() => true);
   clearHistory();
-  useFormStore.setState({ forms: {} });
+  useFormStore.setState({ forms: {}, bodyDirty: false });
   baseUpdate(formsEditor, () => $setState($getRoot(), formsState, {}));
 }
 
@@ -154,7 +215,33 @@ export function markSaved(id: string, values: FormValues): void {
   useFormStore.setState(({ forms }) => {
     const form = forms[id];
 
-    return form ? { forms: { ...forms, [id]: { ...form, saved: values } } } : {};
+    return form ? { forms: { ...forms, [id]: { ...form, saved: values, errors: undefined } } } : {};
+  });
+}
+
+// The field of `shape` a diagnostic path leads into, such as "items" for "items[0].title".
+const fieldAt = (shape: Record<string, FieldSchema>, path: string): string | undefined =>
+  Object.keys(shape).find(
+    (key) => path === key || path.startsWith(`${key}.`) || path.startsWith(`${key}[`),
+  );
+
+/** Shows the findings of a refused save at the fields of a form they are about. */
+export function showErrors(id: string, diagnostics: readonly Diagnostic[]): void {
+  useFormStore.setState(({ forms }) => {
+    const form = forms[id];
+
+    if (!form) return {};
+
+    const errors: Record<string, string> = {};
+
+    for (const diagnostic of diagnostics) {
+      const { path, message } = diagnostic;
+      const key = path === undefined ? undefined : fieldAt(form.shape, path);
+
+      if (key !== undefined) errors[key] ??= path === key ? message : formatDiagnostic(diagnostic);
+    }
+
+    return { forms: { ...forms, [id]: { ...form, errors } } };
   });
 }
 
@@ -176,20 +263,34 @@ export function useFormDirty(id: string): boolean {
   return useFormStore((state) => isDirty(state.forms[id]));
 }
 
-export function useAnyFormDirty(): boolean {
-  return useFormStore((state) => Object.values(state.forms).some(isDirty));
+/** Takes note of whether the page's body has unsaved edits, which count as the forms' do. */
+export function setBodyDirty(dirty: boolean): void {
+  useFormStore.setState({ bodyDirty: dirty });
 }
 
-/** Sets a field of a form, as a change to undo. */
+/** Whether the page has unsaved edits, in a form or in its body. */
+export function useUnsavedChanges(): boolean {
+  return useFormStore((state) => state.bodyDirty || Object.values(state.forms).some(isDirty));
+}
+
+/** Sets a field of a form, as a change to undo, which typing into one text merges into. */
 export function setField(id: string, key: string, value: unknown): void {
   const form = useFormStore.getState().forms[id];
 
   if (!form) return;
 
   const values = { ...form.values, [key]: value };
+  const typed = editedText(form.values[key], value);
+  const errors = form.errors && omit(form.errors, key);
 
-  useFormStore.setState(({ forms }) => ({ forms: { ...forms, [id]: { ...form, values } } }));
-  write(id, values, `${id}/${key}`);
+  useFormStore.setState(({ forms }) => ({
+    forms: { ...forms, [id]: { ...form, values, errors } },
+  }));
+  historicUpdate(
+    formsEditor,
+    () => $setState($getRoot(), formsState, (forms) => withForm(forms, id, values)),
+    typed && [id, key, ...typed].join("/"),
+  );
 }
 
 /** Undoes the page's latest change, of a form or of the body, which its editor then commits. */

@@ -6,24 +6,31 @@ import {
   useImperativeHandle,
   type ClipboardEvent,
   type CSSProperties,
+  type KeyboardEvent,
   type MouseEvent,
   type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { Root } from "mdast";
+import i18n from "i18next";
+import type { Heading, Paragraph, Root } from "mdast";
 import { defaultHandlers } from "mdast-util-to-markdown";
 import {
   $getRoot,
   $getSelection,
   $isNodeSelection,
+  $isRangeSelection,
   COMMAND_PRIORITY_BEFORE_CRITICAL,
   COMMAND_PRIORITY_HIGH,
   COMMAND_PRIORITY_LOW,
   COPY_COMMAND,
   CUT_COMMAND,
+  FORMAT_TEXT_COMMAND,
   KEY_BACKSPACE_COMMAND,
   KEY_DELETE_COMMAND,
   KEY_DOWN_COMMAND,
+  KEY_TAB_COMMAND,
+  SKIP_DOM_SELECTION_TAG,
+  $addUpdateTag,
   getNearestEditorFromDOMNode,
   mergeRegister,
   type LexicalEditor,
@@ -65,6 +72,7 @@ import {
   BlockTypeSelect,
   CreateLink,
   DiffSourceToggleWrapper,
+  type Translation,
 } from "@mdxeditor/editor";
 import { components } from "virtual:astronaut-cms/user-config";
 import { toJsxDescriptors } from "@/client/lib/component-descriptors";
@@ -77,9 +85,9 @@ import {
   $isSkippedLine,
   pruneEmptyLines,
 } from "@/client/lib/empty-lines";
-import { isComponentMdx, parseMdx, pasteText } from "@/client/lib/editor-content";
+import { ESM_ESCAPES, isComponentMdx, parseMdx, pasteText } from "@/client/lib/editor-content";
 import { textEditorAt } from "@/client/lib/text-editors";
-import { createSourcePreserver } from "@/client/lib/markdown-source";
+import { createSourcePreserver, trimEdges } from "@/client/lib/markdown-source";
 import { blockActions, isJsxNode } from "@/client/lib/block-editing";
 import {
   $isNodeSelected,
@@ -92,6 +100,7 @@ import { pageHistory, registerSkipUnchanged } from "@/client/lib/page-history";
 import { CmsImageDialog } from "@/client/components/editors/cms-image-dialog";
 import { useAssetResolver } from "@/client/queries/use-media";
 import { InsertButton, InsertMenu, insertEditor$ } from "@/client/components/editors/insert-menu";
+import { htmlCommentPlugin } from "@/client/components/editors/html-comment";
 
 // The style edited blocks are written in. The others keep their source text.
 const MARKDOWN_STYLE: MDXEditorProps["toMarkdownOptions"] = {
@@ -109,6 +118,35 @@ const MARKDOWN_STYLE: MDXEditorProps["toMarkdownOptions"] = {
 const UNLISTED_IMAGE = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect x="1" y="1" width="94" height="94" fill="none" stroke="gray" stroke-dasharray="4"/></svg>',
 )}`;
+
+/** MDXEditor's labels in the admin's language, by its own keys. */
+const translation: Translation = (key, defaultValue, interpolations = {}) => {
+  const language = i18n.resolvedLanguage ?? "en";
+  const label: unknown = i18n.getResource(language, "translation", `mdxEditor.${key}`);
+
+  return i18n.services.interpolator.interpolate(
+    typeof label === "string" ? label : defaultValue,
+    interpolations,
+    language,
+    {},
+  );
+};
+
+// Whether the caret is in a list item, which Tab indents.
+function $inListItem(): boolean {
+  const selection = $getSelection();
+
+  if (!$isRangeSelection(selection)) return false;
+
+  const node = selection.anchor.getNode();
+
+  return [node, ...node.getParents()].some((ancestor) => ancestor.getType() === "listitem");
+}
+
+// The editor's own chords, such as bold, stay in it, rather than also toggling the sidebar.
+function keepChords(event: KeyboardEvent<HTMLDivElement>): void {
+  if (event.defaultPrevented && (event.metaKey || event.ctrlKey)) event.stopPropagation();
+}
 
 export interface MdxEditorHandle {
   /** The current markdown, with an edit still pending in a nested editor written back first. */
@@ -253,9 +291,12 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
       codeMirrorPlugin({ codeBlockLanguages: {} }),
       diffSourcePlugin({ viewMode: "rich-text" }),
       toolbarPlugin({
+        // Wrapped, a narrow screen shows every tool.
+        toolbarClassName: "flex-wrap",
         toolbarContents: () => (
           <DiffSourceToggleWrapper options={["rich-text", "source"]}>
-            <BoldItalicUnderlineToggles />
+            {/* A body allows no <u>, so there is no underline. */}
+            <BoldItalicUnderlineToggles options={["Bold", "Italic"]} />
             <CodeToggle />
             <ListsToggle />
             <BlockTypeSelect />
@@ -288,10 +329,16 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
             visitLexicalNode: () => {},
             priority: 1,
           });
+          if (isMdx) realm.pub(addToMarkdownExtension$, { unsafe: ESM_ESCAPES });
+
           realm.pub(addToMarkdownExtension$, {
             handlers: {
               root: (node: Root, parent, state, info) =>
                 preserveSource(sourceRef.current, defaultHandlers.root(node, parent, state, info)),
+              paragraph: (node: Paragraph, parent, state, info) =>
+                defaultHandlers.paragraph(trimEdges(node), parent, state, info),
+              heading: (node: Heading, parent, state, info) =>
+                defaultHandlers.heading(trimEdges(node), parent, state, info),
             },
           });
           // The body's editors share the page's history with its forms, and the
@@ -403,6 +450,27 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
                 mark([]);
               };
             },
+            // Tab indents a list item, and elsewhere moves the focus on rather than typing a
+            // tab. The caret stays as it is, or setting it again would keep the focus here.
+            (editor: LexicalEditor) =>
+              editor.registerCommand(
+                KEY_TAB_COMMAND,
+                () => {
+                  if ($inListItem()) return false;
+
+                  $addUpdateTag(SKIP_DOM_SELECTION_TAG);
+
+                  return true;
+                },
+                COMMAND_PRIORITY_HIGH,
+              ),
+            // Its shortcut underlines no more than the toolbar does.
+            (editor: LexicalEditor) =>
+              editor.registerCommand(
+                FORMAT_TEXT_COMMAND,
+                (format) => format === "underline",
+                COMMAND_PRIORITY_HIGH,
+              ),
             // Typing `/` on an empty line, or between blocks, opens the insert menu.
             (editor: LexicalEditor) =>
               editor.registerCommand(
@@ -423,12 +491,12 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
       })(),
     ];
 
-    if (isMdx) {
-      const descriptors = toJsxDescriptors(components);
-      if (descriptors.length > 0) {
-        list.push(jsxPlugin({ jsxComponentDescriptors: descriptors }));
-      }
-    }
+    // MDX takes components and `{/* comments */}`, Markdown takes HTML comments.
+    list.push(
+      isMdx
+        ? jsxPlugin({ jsxComponentDescriptors: toJsxDescriptors(components) })
+        : htmlCommentPlugin(),
+    );
 
     return list;
   }, [isMdx, resolveAsset]);
@@ -438,6 +506,7 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
       onClick={handleClick}
       onMouseDown={handleMouseDown}
       onPasteCapture={handlePaste}
+      onKeyDown={keepChords}
       style={{ "--cms-empty-line": JSON.stringify(t(($) => $.editors.emptyLine)) } as CSSProperties}
     >
       <MDXEditor
@@ -446,7 +515,11 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
         onChange={handleChange}
         plugins={plugins}
         toMarkdownOptions={MARKDOWN_STYLE}
-        contentEditableClassName="prose dark:prose-invert min-h-48 max-w-none p-3"
+        translation={translation}
+        // Markdown has no JSX, so `<3` or an autolink is text and a link, not a broken tag.
+        suppressHtmlProcessing={!isMdx}
+        // No ligatures, so `-->` shows the characters it is rather than an arrow.
+        contentEditableClassName="prose dark:prose-invert min-h-48 max-w-none p-3 [font-variant-ligatures:none]"
       />
     </div>
   );

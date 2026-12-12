@@ -32,11 +32,10 @@ const components = {
 describe("propsResolver", () => {
   const resolveProps = propsResolver(components, async (path) => `https://cdn.test${path}`);
 
-  it("applies defaults, children included, and keeps attributes the schema does not declare", async () => {
+  it("applies defaults, children included, and drops attributes the schema does not declare", async () => {
     expect(await resolveProps("Section", { title: "Hi", class: "wide" })).toEqual({
       tone: "base",
       title: "Hi",
-      class: "wide",
     });
     expect(await resolveProps("Step", {})).toEqual({ href: "/" });
   });

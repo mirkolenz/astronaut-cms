@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { assertEntryWritable, type ContentSource } from "@/server/validation";
-import { collectionEnum, validateAgainstSchema } from "@/shared/collection-schema";
+import {
+  collectionEnum,
+  collectionPatchSchema,
+  validateAgainstSchema,
+} from "@/shared/collection-schema";
 import { ContentValidationError } from "@/shared/diagnostics";
 import type { CollectionManifestEntry } from "@/shared/types";
 import { repoMedia, s3Media } from "@tests/fixtures/media";
@@ -16,6 +20,7 @@ const posts: CollectionManifestEntry = {
   loaderBase: "src/content/blog",
   loaderFileName: null,
   sort: { by: "id" },
+  i18n: null,
   singleton: null,
   schema: {
     type: "object",
@@ -30,6 +35,12 @@ const posts: CollectionManifestEntry = {
 
 it("rejects collection names when the site has no collections", () => {
   expect(collectionEnum({}).safeParse("posts").success).toBe(false);
+});
+
+// An agent's typo would otherwise be dropped from its write without a word.
+it("refuses a key an agent's patch does not know", () => {
+  expect(collectionPatchSchema(posts).safeParse({ titel: "Hello" }).success).toBe(false);
+  expect(collectionPatchSchema(posts).safeParse({ title: "Hello" }).success).toBe(true);
 });
 
 describe("validateAgainstSchema", () => {
@@ -103,6 +114,16 @@ describe("assertEntryWritable", () => {
 
   it("allows a complete entry", async () => {
     await expect(assertEntryWritable(source, write(complete))).resolves.toBeUndefined();
+  });
+
+  it("refuses an id without a language in a localized collection", async () => {
+    const col = { ...posts, i18n: { locales: ["en", "de"], defaultLocale: "en" } };
+    const localized = { ...write(complete), col, id: "en/x", path: "src/content/blog/en/x.md" };
+
+    await expect(assertEntryWritable(source, localized)).resolves.toBeUndefined();
+    await expect(assertEntryWritable(source, { ...write(complete), col })).rejects.toThrow(
+      /has to start with one of its languages/,
+    );
   });
 
   // Astro types a plain image() field as imported metadata, which an

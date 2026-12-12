@@ -28,7 +28,7 @@ import {
   withProp,
 } from "@/client/lib/component-tree";
 import { updateBlock, useBlockActions, useBlockElement } from "@/client/lib/block-editing";
-import type { ValuePath } from "@/client/lib/field-values";
+import { editedText, type ValuePath } from "@/client/lib/field-values";
 import { textEditorAt } from "@/client/lib/text-editors";
 import { collectionIcon, collectionLabel } from "@/client/lib/collections";
 import {
@@ -155,13 +155,17 @@ function ComponentInspector({ selection, field }: { selection: BlockSelection; f
     onSelect: () => select(crumb.selection, { reveal: true }),
   }));
 
-  const setProp = (key: string, value: unknown) =>
+  const values = readProps(element);
+  // Typing into one text merges into one step, any other change is one of its own.
+  const setProp = (key: string, value: unknown) => {
+    const typed = editedText(values[key], value);
+
     updateBlock(
       selection,
       (target) => updateAt(target, path, (current) => withProp(current, key, value)),
-      `${selection.nodeKey}/${path.join("/")}/${key}`,
+      typed && [selection.nodeKey, ...path, key, ...typed].join("/"),
     );
-  const values = readProps(element);
+  };
 
   return (
     <FieldNavContext value={nav}>

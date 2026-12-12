@@ -1,13 +1,8 @@
-import {
-  ToolLoopAgent,
-  isStepCount,
-  type InferAgentUIMessage,
-  type InferUITools,
-  type ToolUIPart,
-} from "ai";
+import { ToolLoopAgent, isStepCount } from "ai";
 import { DEFAULT_AI_MAX_STEPS } from "@/shared/ai";
-import { useAiSettingsStore } from "@/client/stores/ai-settings-store";
-import { aiConfig } from "@/client/lib/ai/config";
+import { effortFor, modelConfig, useAiSettingsStore } from "@/client/stores/ai-settings-store";
+import config from "@/client/lib/config";
+import { boundHistory, requestBudget } from "@/client/lib/ai/history";
 import { aiProvider } from "@/client/lib/ai/provider";
 import { SYSTEM_PROMPT } from "@/client/lib/ai/system-prompt";
 import { cmsTools } from "@/client/lib/ai/tools";
@@ -16,9 +11,16 @@ import { cmsTools } from "@/client/lib/ai/tools";
 // outlives model and effort switches instead of being recreated.
 function callSettings() {
   const { model, effort } = useAiSettingsStore.getState();
+  const chosen = modelConfig(model);
 
-  return { model: aiProvider.chatModel(model), reasoning: effort };
+  return {
+    model: aiProvider.chatModel(chosen?.id ?? ""),
+    reasoning: effortFor(chosen, effort),
+  };
 }
+
+// What one step's messages may take, the rest left to the system prompt and the tool schemas.
+const historyBudget = requestBudget(3 / 4);
 
 // The whole agent loop runs in the browser: each step streams from the model
 // (through the relay) and executes its tool calls locally against the storage
@@ -28,20 +30,18 @@ function callSettings() {
 export const cmsAgent = new ToolLoopAgent({
   // Placeholder for a required setting: `prepareCall` supplies the real model on
   // every call, so this value is never used to run one.
-  model: aiProvider.chatModel(aiConfig?.models[0] ?? ""),
+  model: aiProvider.chatModel(config.ai?.models[0]?.id ?? ""),
   instructions: SYSTEM_PROMPT,
   tools: cmsTools,
-  stopWhen: isStepCount(aiConfig?.maxSteps ?? DEFAULT_AI_MAX_STEPS),
+  stopWhen: isStepCount(config.ai?.maxSteps ?? DEFAULT_AI_MAX_STEPS),
+  maxOutputTokens: config.ai?.limits.maxOutputTokens,
+  // One at a time, so the writes of a step land in the order the model gave them.
+  toolCallConcurrency: 1,
+  // Once, so a gateway that cannot be reached fails in seconds rather than after a long wait.
+  maxRetries: 1,
+  // A gateway that stops answering fails the step rather than hanging the turn. The first
+  // chunk may take minutes, as a gateway can hold back a reasoning model's thinking.
+  timeout: { firstChunkMs: 300_000, chunkMs: 60_000 },
+  prepareStep: ({ messages }) => ({ messages: boundHistory(messages, historyBudget) }),
   prepareCall: (settings) => ({ ...settings, ...callSettings() }),
 });
-
-/** Chat message type of this agent. */
-export type CmsUIMessage = InferAgentUIMessage<typeof cmsAgent>;
-
-/**
- * A single tool call within a `CmsUIMessage`. The catalog is projected into the
- * SDK's shape at runtime, so the tool set is erased here and the inputs arrive
- * as `unknown`; `tool-summary.ts` reads them by name, which is the only thing
- * the UI ever wanted from them.
- */
-export type CmsToolUIPart = ToolUIPart<InferUITools<typeof cmsTools>>;

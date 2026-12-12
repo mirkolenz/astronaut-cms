@@ -13,8 +13,9 @@ import {
   TraceTitle,
 } from "@/client/components/ui/trace";
 import { formatJson } from "@/shared/json";
-import { describeToolCall } from "@/client/lib/ai/tool-summary";
-import type { CmsToolUIPart } from "@/client/lib/ai/agent";
+import { describeToolCall, toolTitle } from "@/client/lib/ai/tool-summary";
+import { isRefusal } from "@/shared/tools/types";
+import type { CmsToolUIPart } from "@/client/lib/ai/messages";
 
 const STATUS: Partial<Record<CmsToolUIPart["state"], ComponentProps<typeof TraceLine>["status"]>> =
   {
@@ -66,11 +67,17 @@ export function ToolCall({ part }: { part: CmsToolUIPart }) {
     <TraceCollapsible>
       <div className="flex min-w-0 items-center gap-2">
         <TraceCollapsibleTrigger>
-          <TraceLine status={STATUS[part.state]}>
+          <TraceLine
+            status={
+              part.state === "output-available" && isRefusal(part.output)
+                ? "error"
+                : STATUS[part.state]
+            }
+          >
             <TraceIcon>
               <Wrench />
             </TraceIcon>
-            <TraceTitle>{summary?.description ?? getToolName(part)}</TraceTitle>
+            <TraceTitle>{summary?.description ?? toolTitle(getToolName(part), t)}</TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>
         {summary?.collection && summary.entryId && (

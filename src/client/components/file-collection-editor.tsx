@@ -18,13 +18,18 @@ import {
   closeForm,
   getForm,
   resetForms,
-  useAnyFormDirty,
+  showErrors,
+  useUnsavedChanges,
   useFormDirty,
 } from "@/client/stores/form-store";
 import { objectShape, type FieldSchema } from "@/shared/field-schema";
+import { ContentValidationError } from "@/shared/diagnostics";
 import { schemaDefaults } from "@/shared/collection-schema";
 import { asEntryFormat, type EntryFormat, type EntryMeta } from "@/shared/types";
+import type { EntryReference } from "@/shared/entry-references";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
+import { useReferenceCheck } from "@/client/hooks/use-reference-check";
+import { ReferenceConfirmDialog } from "@/client/components/reference-summary";
 import {
   UnsavedChangesDialog,
   useUnsavedChangesBlocker,
@@ -46,6 +51,10 @@ import { Button } from "@/client/components/ui/button";
 import { Badge } from "@/client/components/ui/badge";
 import config from "@/client/lib/config";
 import { Skeleton } from "@/client/components/ui/skeleton";
+import { ErrorBanner } from "@/client/components/error-banner";
+
+/** An entry to delete, with the version of the file it was read from. */
+type DeleteTarget = EntryReference & { expectedVersion?: string };
 
 const formId = (collection: string, id: string, draft: boolean) =>
   `${collection}/${draft ? "draft:" : ""}${id}`;
@@ -59,7 +68,7 @@ export function FileCollectionEditor({
   entries: EntryMeta[];
 }) {
   const { t } = useTranslation();
-  const run = useRunMutation();
+  const run = useRunMutation("entry");
   const meta = config.collections[collection];
   const shape = objectShape(meta?.schema) ?? NO_FIELDS;
   const format =
@@ -75,16 +84,14 @@ export function FileCollectionEditor({
   const reorderMutation = useOperation("reorderEntries");
   const [expandedEntries, setExpandedEntries] = useState<ReadonlySet<string>>(new Set());
   const [showAddDialog, setShowAddDialog] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<{
-    id: string;
-    expectedVersion?: string;
-  } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const deleteCheck = useReferenceCheck(deleteTarget, "delete");
   // A new entry is held here until its first save creates it, so an abandoned
   // one never lands in the file as an empty (schema-invalid) record.
   const [draft, setDraft] = useState<{ id: string; expanded: boolean } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // Leaving the page drops the history, so unsaved changes are confirmed first.
-  const blocker = useUnsavedChangesBlocker(useAnyFormDirty());
+  const blocker = useUnsavedChangesBlocker(useUnsavedChanges());
 
   // Keyed by the collection, so the entries and their history start over with each.
   useLayoutEffect(() => () => resetForms(), []);
@@ -110,12 +117,10 @@ export function FileCollectionEditor({
     run(reorderMutation, { collection, ids, expectedVersion: file?.version }, {});
   };
 
-  const handleDelete = () => {
-    if (!deleteTarget) return;
-
+  const handleDelete = ({ id, expectedVersion = file?.version }: DeleteTarget) => {
     run(
       deleteMutation,
-      { id: deleteTarget.id, expectedVersion: deleteTarget.expectedVersion ?? file?.version },
+      { id, expectedVersion },
       { success: t(($) => $.collection.entryDeleted), onSuccess: () => setDeleteTarget(null) },
     );
   };
@@ -167,6 +172,7 @@ export function FileCollectionEditor({
           <SortableList
             items={entries}
             getKey={(entry) => entry.id}
+            label={(entry) => entry.id}
             onMove={isOrderable ? handleMove : undefined}
             disabled={reorderMutation.isPending}
             className="space-y-2"
@@ -179,7 +185,9 @@ export function FileCollectionEditor({
                 expanded={expandedEntries.has(entry.id)}
                 handle={handle}
                 onToggle={() => toggleEntry(entry.id)}
-                onDelete={(expectedVersion) => setDeleteTarget({ id: entry.id, expectedVersion })}
+                onDelete={(expectedVersion) =>
+                  setDeleteTarget({ collection, id: entry.id, expectedVersion })
+                }
               />
             )}
           </SortableList>
@@ -217,14 +225,17 @@ export function FileCollectionEditor({
             onCancel={() => setShowAddDialog(false)}
           />
 
-          <ConfirmDialog
-            open={deleteTarget !== null}
+          <ReferenceConfirmDialog
+            check={deleteCheck}
             title={t(($) => $.entry.deleteEntry)}
-            description={t(($) => $.entry.deleteEntryMessage, { id: deleteTarget?.id ?? "" })}
-            confirmLabel={t(($) => $.common.delete)}
-            pendingLabel={t(($) => $.common.deleting)}
+            message={t(
+              ($) =>
+                config.capabilities.publish
+                  ? $.entry.deleteEntryOnPublish
+                  : $.entry.deleteEntryMessage,
+              { id: deleteTarget?.id ?? "" },
+            )}
             isPending={deleteMutation.isPending}
-            variant="destructive"
             onConfirm={handleDelete}
             onCancel={() => setDeleteTarget(null)}
           />
@@ -275,8 +286,12 @@ function FileEntryCard({
   onCreated?: () => void;
 }) {
   const { t } = useTranslation();
-  const run = useRunMutation();
-  const { data: entry, isLoading } = useEntry(collection, entryId, {
+  const run = useRunMutation("entry");
+  const {
+    data: entry,
+    isLoading,
+    error,
+  } = useEntry(collection, entryId, {
     enabled: expanded && !draft,
   });
   const saveMutation = useSaveEntry(collection, entryId);
@@ -313,6 +328,11 @@ function FileEntryCard({
       },
       {
         success: draft ? t(($) => $.collection.entryCreated) : t(($) => $.entry.changesSaved),
+        onError: (error) => {
+          if (error instanceof ContentValidationError) showErrors(form, error.diagnostics);
+
+          return undefined;
+        },
         onSuccess: ({ version }) => {
           commit(version, data);
           onCreated?.();
@@ -326,7 +346,8 @@ function FileEntryCard({
     else if (entry) load(entry);
   };
 
-  const save = { dirty: isDirty, saving: saveMutation.isPending, onSave: handleSave };
+  // A draft can be saved untouched, since saving is what creates it.
+  const save = { dirty: draft || isDirty, saving: saveMutation.isPending, onSave: handleSave };
 
   return (
     <CollapsibleItem
@@ -350,8 +371,10 @@ function FileEntryCard({
           <Trash2 />
         </IconButton>
       </ItemActions>
-      <CollapsibleContent inert={save.saving} className="basis-full border-t pt-3">
-        {isLoading ? (
+      <CollapsibleContent aria-busy={save.saving} className="basis-full border-t pt-3">
+        {error && !entry ? (
+          <ErrorBanner>{t(($) => $.entry.failedLoad, { message: error.message })}</ErrorBanner>
+        ) : isLoading ? (
           <Skeleton className="h-24" />
         ) : (
           <div className="space-y-3">

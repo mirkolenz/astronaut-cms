@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MdxJsxElement } from "@/shared/jsx-editor";
-import { attributeValue } from "@/shared/mdx-attributes";
+import { attributeValue, type JsxChild } from "@/shared/mdx-attributes";
 import type { ClientComponentDef } from "@/internal/user-config";
 import {
   childKey,
@@ -15,7 +15,6 @@ import {
   removeChild,
   updateAt,
   withProp,
-  type JsxChild,
 } from "@/client/lib/component-tree";
 
 const feature: ClientComponentDef = {

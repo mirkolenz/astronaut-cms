@@ -1,6 +1,7 @@
 import { extname } from "pathe";
 import { mediaContentType } from "@/shared/media";
-import type { ImageOutputFormat, ResolvedImageOptimization } from "@/integration/types";
+import type { ImageOutputFormat } from "@/integration/config-schema";
+import type { ResolvedImageOptimization } from "@/integration/types";
 import type { AstroImageFormat } from "@/shared/image-formats";
 
 /** How many quality attempts the `maxFileSize` ladder makes, endpoints included. */

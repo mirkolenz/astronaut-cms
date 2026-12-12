@@ -17,12 +17,22 @@ export const LICENSES_FILE = "THIRD_PARTY_LICENSES.json";
 
 const BOOTSTRAP = "astronaut-cms/bootstrap";
 
-/** The entry of the package installed in `dir`. */
+/** A license file by its conventional name, such as `LICENSE`, `LICENCE.md` or `COPYING`. */
+const LICENSE_FILE = /^(licen[cs]e|copying)/i;
+
+/** The file npm's `"license": "SEE LICENSE IN <file>"` names. */
+const SEE_LICENSE_IN = /^SEE LICEN[CS]E IN (.+)$/i;
+
+/** The entry of the package installed in `dir`, its text read from the file its manifest or the convention names. */
 export async function packageLicense(dir: string): Promise<License> {
   const { name, version, license } = JSON.parse(
     await readFile(join(dir, "package.json"), "utf8"),
   ) as { name: string; version: string; license?: string };
-  const file = (await readdir(dir)).find((entry) => /^(licen[cs]e|copying)/i.test(entry));
+  const file =
+    license?.match(SEE_LICENSE_IN)?.[1] ??
+    (await readdir(dir, { withFileTypes: true })).find(
+      (entry) => entry.isFile() && LICENSE_FILE.test(entry.name),
+    )?.name;
   const text = file && (await readFile(join(dir, file), "utf8"));
 
   return { name, version, identifier: license, text };

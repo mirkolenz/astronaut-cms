@@ -1,12 +1,20 @@
 import { useEffect, useEffectEvent } from "react";
 
 /** A key combination as `Shortcut` shows it, where "mod" is Cmd or Ctrl. */
-export type ShortcutKeys = readonly string[];
+type ShortcutKeys = readonly string[];
 
-type KeyEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
+type KeyEvent = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
 
-/** Whether the event presses exactly the keys, the last being the key and the others modifiers. */
+const isLatinLetter = (key: string) => key.length === 1 && key >= "a" && key <= "z";
+
+/**
+ * Whether the event presses exactly the keys, the last being the key and the
+ * others modifiers. A letter is the one the layout types, or on a layout
+ * without Latin letters, such as Cyrillic, the one at its place on a US keyboard.
+ */
 export function matchesShortcut(event: KeyEvent, keys: ShortcutKeys): boolean {
+  const key = keys.at(-1)?.toLowerCase() ?? "";
+  const typed = event.key.toLowerCase();
   const modifiers = {
     mod: event.metaKey || event.ctrlKey,
     Shift: event.shiftKey,
@@ -14,7 +22,8 @@ export function matchesShortcut(event: KeyEvent, keys: ShortcutKeys): boolean {
   };
 
   return (
-    event.key.toLowerCase() === keys.at(-1)?.toLowerCase() &&
+    (typed === key ||
+      (isLatinLetter(key) && !isLatinLetter(typed) && event.code === `Key${key.toUpperCase()}`)) &&
     Object.entries(modifiers).every(([name, pressed]) => keys.includes(name) === pressed)
   );
 }

@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { FieldSchema } from "@/shared/field-schema";
 import { FieldRenderer } from "@/client/components/editors/field-renderer";
 import {
+  editedText,
+  emptyValue,
   fieldsAlong,
   followKeys,
   getDefaultValue,
@@ -21,11 +23,13 @@ vi.mock("react-i18next", async (importOriginal) => ({
 // component it returned. This guards the switch: a new FieldSchema type added
 // without a matching case silently falls through to the raw FallbackField, and
 // that regression shows up here as the wrong component name.
-function dispatch(schema: FieldSchema): string {
-  const element = FieldRenderer({ schema, value: undefined, onChange: () => {}, label: "Field" });
+function rendered(schema: FieldSchema, value: unknown): string {
+  const element = FieldRenderer({ schema, value, onChange: () => {}, label: "Field" });
 
   return ((element as ReactElement).type as { name: string }).name;
 }
+
+const dispatch = (schema: FieldSchema) => rendered(schema, getDefaultValue(schema));
 
 describe("FieldRenderer dispatch", () => {
   const cases: [string, FieldSchema, string][] = [
@@ -34,7 +38,7 @@ describe("FieldRenderer dispatch", () => {
     ["reference", { type: "reference", collection: "posts" }, "ReferenceField"],
     ["string", { type: "string" }, "StringField"],
     ["string (email)", { type: "string", format: "email" }, "StringField"],
-    ["string (multiline)", { type: "string", multiline: true }, "TextareaField"],
+    ["string (multiline)", { type: "string", multiline: true }, "StringField"],
     ["number", { type: "number" }, "NumberField"],
     ["boolean", { type: "boolean" }, "BooleanField"],
     ["date", { type: "date" }, "DateField"],
@@ -77,13 +81,41 @@ describe("FieldRenderer dispatch", () => {
   });
 
   it("falls back to the raw editor only for unsupported shapes", () => {
-    expect(dispatch({ type: "literal", value: "x" })).toBe("FallbackField");
+    expect(dispatch({ type: "literal", value: "x" })).toBe("LiteralField");
     expect(dispatch({ type: "unknown" })).toBe("FallbackField");
     // A plain (non-discriminated) union has no selector key, so it degrades too.
     expect(dispatch({ type: "union", variants: [{ type: "string" }, { type: "number" }] })).toBe(
       "FallbackField",
     );
   });
+});
+
+it("asks to set a required value its control cannot show as missing", () => {
+  expect(rendered({ type: "boolean" }, undefined)).toBe("UnsetField");
+  expect(rendered({ type: "array", element: { type: "string" } }, undefined)).toBe("UnsetField");
+  expect(rendered({ type: "boolean", default: true }, undefined)).toBe("BooleanField");
+});
+
+it("shows a value of another type as raw JSON", () => {
+  expect(rendered({ type: "string" }, 2024)).toBe("FallbackField");
+  expect(rendered({ type: "number" }, "5")).toBe("FallbackField");
+});
+
+it("empties a field so that its default stays away and an item keeps a value", () => {
+  expect(emptyValue({ type: "string" })).toBeUndefined();
+  expect(emptyValue({ type: "string", optional: true })).toBeUndefined();
+  expect(emptyValue({ type: "string", default: "x" })).toBe("");
+  expect(emptyValue({ type: "string", nullable: true })).toBeNull();
+  expect(emptyValue({ type: "string", optional: true }, true)).toBe("");
+});
+
+it("finds the one text a change types into, and no other change", () => {
+  expect(editedText("a", "ab")).toEqual([]);
+  expect(editedText(["a", "b"], ["a", "bc"])).toEqual([1]);
+  expect(editedText({ x: { y: "a" } }, { x: { y: "ab" } })).toEqual(["x", "y"]);
+  expect(editedText(["a"], ["a", ""])).toBeUndefined();
+  expect(editedText(["a", "b"], ["b", "a"])).toBeUndefined();
+  expect(editedText(false, true)).toBeUndefined();
 });
 
 it("keeps enum options with identical labels distinct and preserves their value types", () => {

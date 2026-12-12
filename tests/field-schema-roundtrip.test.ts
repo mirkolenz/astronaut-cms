@@ -31,7 +31,9 @@ describe("zodToFieldSchema lowering", () => {
     expect(zodToFieldSchema(z.enum({ one: 1, two: 2 }))).toEqual({ type: "enum", options: [1, 2] });
     expect(zodToFieldSchema(z.literal("x"))).toEqual({ type: "literal", value: "x" });
     expect(zodToFieldSchema(z.literal(null))).toEqual({ type: "literal", value: null });
-    expect(() => zodToFieldSchema(z.literal(undefined))).toThrow(/CMS schema literals/);
+    expect(zodToFieldSchema(z.literal(undefined))).toEqual({ type: "unknown" });
+    expect(zodToFieldSchema(z.null())).toEqual({ type: "literal", value: null });
+    expect(zodToFieldSchema(z.tuple([z.string()], z.number()))).toEqual({ type: "unknown" });
   });
 
   it("lays a localized value out by the content languages, the default one required", () => {
@@ -132,6 +134,13 @@ describe("zodToFieldSchema lowering", () => {
     expect((plain as { discriminator?: string }).discriminator).toBeUndefined();
   });
 
+  it("lowers the input of a bare transform and the output of a preprocess", () => {
+    expect(zodToFieldSchema(z.string().transform((value) => value.length))).toEqual({
+      type: "string",
+    });
+    expect(zodToFieldSchema(z.preprocess(String, z.number()))).toEqual({ type: "number" });
+  });
+
   it("merges an intersection of objects into a single shape", () => {
     const merged = zodToFieldSchema(z.object({ a: z.string() }).and(z.object({ b: z.number() })));
     expect(merged).toEqual({
@@ -148,7 +157,7 @@ describe("zodToFieldSchema lowering", () => {
     });
     expect(zodToFieldSchema(z.string().regex(/^[a-z]+$/))).toEqual({
       type: "string",
-      pattern: "^[a-z]+$",
+      patterns: [{ source: "^[a-z]+$", flags: "" }],
     });
     expect(zodToFieldSchema(z.number().min(0).max(10))).toEqual({
       type: "number",
@@ -280,6 +289,12 @@ describe("fieldSchemaToZod reconstruction round-trip", () => {
     expect(pattern.safeParse("abc").success).toBe(true);
     expect(pattern.safeParse("ABC").success).toBe(false);
 
+    const flagged = fieldSchemaToZod(zodToFieldSchema(z.string().regex(/^abc$/i)));
+    expect(flagged.safeParse("ABC").success).toBe(true);
+    expect(
+      fieldSchemaToZod(zodToFieldSchema(z.string().regex(/\p{L}/u))).safeParse("ä").success,
+    ).toBe(true);
+
     const number = fieldSchemaToZod(zodToFieldSchema(z.number().min(0).max(10)));
     expect(number.safeParse(-1).success).toBe(false);
     expect(number.safeParse(11).success).toBe(false);
@@ -355,9 +370,9 @@ describe("tool JSON Schema stays simple", () => {
   });
 
   it("keeps a pattern the schema author wrote themselves", () => {
-    expect(JSON.stringify(jsonSchema({ type: "string", pattern: "^[a-z]+$" }))).toContain(
-      "pattern",
-    );
+    expect(
+      JSON.stringify(jsonSchema({ type: "string", patterns: [{ source: "^[a-z]+$", flags: "" }] })),
+    ).toContain("pattern");
   });
 });
 

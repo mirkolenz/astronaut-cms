@@ -14,11 +14,10 @@ import {
   NewFolderButton,
   OverwriteDialog,
   UploadButton,
-  uploadAccept,
-  useMediaUpload,
 } from "@/client/components/media-browser";
+import { useMediaUpload } from "@/client/hooks/use-media-upload";
 import config from "@/client/lib/config";
-import { libraryLabel } from "@/client/lib/media";
+import { libraryLabel, uploadAccept } from "@/client/lib/media";
 import {
   mediaKind,
   mediaLibraries,
@@ -122,13 +121,13 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
         <UploadButton
           accept={uploadAccept(library, kind)}
           status={upload.status}
-          onPick={(file) => void upload.add(file, dir)}
+          onPick={(picked) => void upload.add(picked, dir)}
         />
       </div>
 
       {!query && <MediaBreadcrumbs library={library} dir={dir} onNavigate={setDir} />}
 
-      {error ? (
+      {error && !data ? (
         <ErrorBanner>{t(($) => $.media.failedLoad, { message: error.message })}</ErrorBanner>
       ) : (
         <div className="grid max-h-[60vh] auto-rows-fr grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">

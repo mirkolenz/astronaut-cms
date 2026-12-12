@@ -1,12 +1,11 @@
-import { Fragment } from "react";
+import { Fragment, useEffect } from "react";
 import { Link, useMatches, useParams, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { collectionLabel, isSingleton } from "@/client/lib/collections";
 import { basename } from "pathe";
 import { dirSegments, parentDir } from "@/client/lib/entry-tree";
 import { joinLocale, splitLocale } from "@/shared/i18n";
-import { useEntries } from "@/client/queries/use-entries";
-import { useCollectionI18n } from "@/client/lib/content-i18n";
+import { collectionI18n } from "@/client/lib/content-i18n";
 import { Scale } from "lucide-react";
 import { fileUrl } from "@/client/lib/routes";
 import { libraryLabel } from "@/client/lib/media";
@@ -36,20 +35,25 @@ export function Header() {
   const { t } = useTranslation();
   const params = useParams({ strict: false });
   const search = useSearch({ strict: false });
-  const collection = params?.collection;
+  const { collection, library } = params;
   const routeId = useMatches({ select: (matches) => matches.at(-1)?.routeId });
-  const i18n = useCollectionI18n(useEntries(collection ?? "").data);
+  // A refused path names nothing, its params being as typed.
+  const notFound = useMatches({
+    select: (matches) => matches.some((match) => match.status === "notFound" || match._notFound),
+  });
 
   const segments: BreadcrumbSegment[] = [{ label: t(($) => $.layout.breadcrumbRoot), to: "/" }];
 
-  if (routeId === "/changes") {
+  if (notFound) {
+    segments.push({ label: t(($) => $.errors.notFound) });
+  } else if (routeId === "/changes") {
     segments.push({ label: t(($) => $.changes.title) });
   } else if (routeId === "/assistant") {
     segments.push({ label: t(($) => $.ai.title) });
   } else if (params.page) {
     segments.push({ label: sitePages.get(params.page)?.label ?? params.page });
-  } else if (params.library) {
-    segments.push({ label: libraryLabel(params.library) });
+  } else if (library) {
+    segments.push({ label: libraryLabel(library) });
   } else if (collection && isSingleton(collection)) {
     // A singleton's one entry is the collection, so there is no listing to link to.
     segments.push({ label: collectionLabel(collection) });
@@ -60,7 +64,7 @@ export function Header() {
     // than a folder, so it is dropped here but kept in every link, otherwise
     // going up would silently land in the default language.
     const dir = params.entry ? parentDir(params.entry) : (search.dir ?? "");
-    const { locale, slug } = splitLocale(dir, i18n?.locales ?? []);
+    const { locale, slug } = splitLocale(dir, collectionI18n(collection)?.locales ?? []);
     const dirLink = (path: string) => ({
       to: "/collections/$collection",
       params: { collection },
@@ -77,6 +81,19 @@ export function Header() {
       segments.push({ label: basename(params.entry) });
     }
   }
+
+  // The trail, innermost first, names the tab as well.
+  const title = [
+    ...segments
+      .slice(1)
+      .map((segment) => segment.label)
+      .reverse(),
+    t(($) => $.layout.appName),
+  ].join(" · ");
+
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4 print:hidden">

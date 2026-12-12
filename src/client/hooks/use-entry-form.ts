@@ -13,7 +13,7 @@ interface EntryFormOptions {
   label: string;
   /** The stored entry, which a draft has none of. */
   entry: EntryContent | undefined;
-  /** Opens with the defaults, saved as nothing yet. */
+  /** Opens with the defaults, clean until edited, though only saving creates the entry. */
   draft: boolean;
   /** Whether there are edits, which the stored entry then does not replace. */
   dirty: boolean;
@@ -39,7 +39,7 @@ export function useEntryForm({
   const baselineData = useRef<FormValues | undefined>(undefined);
 
   const load = (stored: EntryContent) => {
-    openForm(form, { values: stored.data, saved: stored.data, shape: fields, label });
+    openForm(form, { values: stored.data, shape: fields, label });
     baselineData.current = stored.data;
     baselineVersion.current = stored.version;
     onLoad?.(stored);
@@ -47,8 +47,7 @@ export function useEntryForm({
 
   // Layout effects, so the fields are filled before the first paint.
   useLayoutEffect(() => {
-    if (draft)
-      openForm(form, { values: schemaDefaults(fields), saved: null, shape: fields, label });
+    if (draft) openForm(form, { values: schemaDefaults(fields), shape: fields, label });
   }, [form, draft, fields, label]);
 
   useLayoutEffect(() => {

@@ -25,7 +25,7 @@ export interface ComponentOverview {
   collections?: string[];
 }
 
-export interface ComponentDetails {
+interface ComponentDetails {
   /** JSON Schema of its props. */
   props: z.core.JSONSchema.BaseSchema;
   /** The prop that names an instance, such as its title. */

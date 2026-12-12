@@ -70,6 +70,18 @@ const collectionWrite = ({ collection }: { collection: string }): QueryKey[] => 
 ];
 
 /**
+ * A rename rewrites the entries referencing what it renamed, in whichever
+ * collection they are, so it ages every entry rather than one collection's.
+ */
+const RENAME: QueryKey[] = [
+  [...root, "entries"],
+  [...root, "entry"],
+  [...root, "file-layout"],
+  cmsKeys.references,
+  ...CHANGESET,
+];
+
+/**
  * Total over the write operations, which is what the tests pin: an operation
  * missing from here is a write that leaves the admin showing what it replaced,
  * and an empty list is that decision made deliberately.
@@ -77,7 +89,7 @@ const collectionWrite = ({ collection }: { collection: string }): QueryKey[] => 
 export const INVALIDATIONS: { [K in OperationName]?: (input: OperationInput<K>) => QueryKey[] } = {
   saveEntry: collectionWrite,
   deleteEntry: collectionWrite,
-  renameEntry: collectionWrite,
+  renameEntry: () => RENAME,
   duplicateEntry: collectionWrite,
   reorderEntries: collectionWrite,
   publish: () => [...CHANGESET, cmsKeys.deployment("production")],
@@ -89,7 +101,7 @@ export const INVALIDATIONS: { [K in OperationName]?: (input: OperationInput<K>) 
   // no longer exists.
   update: () => [cmsKeys.all],
   discard: () => [cmsKeys.all],
-  renameMedia: mediaWrite,
+  renameMedia: (input) => [...mediaWrite(input), ...RENAME],
   deleteMedia: mediaWrite,
   restoreMedia: mediaWrite,
   purgeTrash: mediaWrite,

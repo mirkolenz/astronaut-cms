@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { ChangeKind, FileChange } from "@/shared/types";
 import { describeChange } from "@/client/lib/changes";
+import config from "@/client/lib/config";
 import { ItemActions, ItemDescription, ItemGroup, ItemTitle } from "@/client/components/ui/item";
 import { HighlightedCode } from "@/client/components/highlighted-code";
 import { CollapsibleItem } from "@/client/components/collapsible-item";
@@ -26,28 +27,25 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/client/components/ui/empty";
-import type en from "@/client/i18n/locales/en";
 
 interface KindPresentation {
   icon: typeof FilePen;
   variant: "default" | "secondary" | "destructive" | "outline";
-  label: (messages: typeof en) => string;
 }
 
-// How each kind of change presents itself. One table, so a new kind is one entry
-// rather than three parallel edits.
+// How each kind of change presents itself, its label being the message of the same name.
 const KIND: Record<ChangeKind, KindPresentation> = {
-  added: { icon: FilePlus2, variant: "default", label: ($) => $.changes.added },
-  modified: { icon: FilePen, variant: "secondary", label: ($) => $.changes.modified },
-  deleted: { icon: FileX2, variant: "destructive", label: ($) => $.changes.deleted },
-  renamed: { icon: FileSymlink, variant: "outline", label: ($) => $.changes.renamed },
+  added: { icon: FilePlus2, variant: "default" },
+  modified: { icon: FilePen, variant: "secondary" },
+  deleted: { icon: FileX2, variant: "destructive" },
+  renamed: { icon: FileSymlink, variant: "outline" },
 };
 
 /** One change, linking its entry and, given the preview's address, the entry's page there. */
 function ChangeRow({ change, preview }: { change: FileChange; preview?: string }) {
   const { t } = useTranslation();
   const described = describeChange(change);
-  const { icon: Icon, variant, label } = KIND[described.kind];
+  const { icon: Icon, variant } = KIND[described.kind];
   const reviewed = useIsReviewed(change);
   const [open, setOpen] = useState(false);
 
@@ -82,7 +80,7 @@ function ChangeRow({ change, preview }: { change: FileChange; preview?: string }
             aria-label={t(($) => $.changes.reviewed)}
           />
         )}
-        <Badge variant={variant}>{t(label)}</Badge>
+        <Badge variant={variant}>{t(($) => $.changes[described.kind])}</Badge>
         {/* A deleted entry has nowhere to navigate to. */}
         {described.collection && described.entryId && described.kind !== "deleted" && (
           <>
@@ -135,9 +133,12 @@ export function ChangeList({ changes }: { changes: FileChange[] }) {
 
   return (
     <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        {t(($) => $.changes.reviewProgress, { reviewed, count: changes.length })}
-      </p>
+      {/* Reviewing is what unlocks publishing, so without a publish step there is nothing to track. */}
+      {config.capabilities.publish && (
+        <p className="text-sm text-muted-foreground">
+          {t(($) => $.changes.reviewProgress, { reviewed, count: changes.length })}
+        </p>
+      )}
       <ItemGroup>
         {changes.map((change) => (
           <ChangeRow

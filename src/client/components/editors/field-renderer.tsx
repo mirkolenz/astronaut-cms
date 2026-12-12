@@ -28,12 +28,17 @@ import {
   collectionSummary,
   emptyValue,
   fieldLabel,
+  fitsType,
   followKeys,
   freeKey,
   getDefaultValue,
   isBlank,
   isUnsettable,
+  localDateTime,
   missingFields,
+  withLocalOffset,
+  DATE_ONLY,
+  WALL_TIME,
   seedValue,
   showsEmpty,
   switchVariant,
@@ -110,12 +115,15 @@ export const FieldNavContext = createContext<{
 
 /** What every field is shown with: its label, whether it is required, and its description. */
 interface ShellProps {
-  /** Left out for a field whose container already names it, such as an array item. */
   label?: string;
+  /** Announces the label without showing it, for a field its container already names, such as an item of a list. */
+  hideLabel?: boolean;
   required?: boolean;
   description?: string;
   /** Clears a field that may do without a value, while it has one. */
   onClear?: () => void;
+  /** Why the last save refused the value, shown until it is edited. */
+  error?: string;
 }
 
 interface FieldProps<V> extends ShellProps {
@@ -131,6 +139,10 @@ interface FieldRendererProps {
   required?: boolean;
   /** Where the value is in the values of its form, for the ones the inspector opens. */
   path?: ValuePath;
+  hideLabel?: boolean;
+  /** An item of a list or record, which holds a value in every case. */
+  item?: boolean;
+  error?: string;
 }
 
 export function FieldRenderer({
@@ -140,26 +152,40 @@ export function FieldRenderer({
   label,
   required,
   path = [],
+  hideLabel,
+  item = false,
+  error,
 }: FieldRendererProps) {
-  const blank = isBlank(value);
-  const unsettable = isUnsettable(schema);
+  // The default shows only while there is no value at all.
+  const resolved = value === undefined ? schema.default : value;
+  const blank = isBlank(resolved);
+  const empty = emptyValue(schema, item);
+  // An item is left out of its list only by removing it, so only null clears it.
+  const unsettable = item ? schema.nullable === true : isUnsettable(schema);
   const shell: ShellProps = {
     label,
+    hideLabel,
     required,
     description: schema.description,
-    onClear: unsettable && !blank ? () => onChange(emptyValue(schema)) : undefined,
+    onClear: unsettable && !blank ? () => onChange(empty) : undefined,
+    error,
   };
 
-  if (unsettable && blank && !showsEmpty(schema)) {
+  // A control that cannot show that it has no value, such as a switch, asks to set one first.
+  if (blank && !showsEmpty(schema)) {
     return <UnsetField {...shell} onSet={() => onChange(seedValue(schema))} />;
   }
 
   // An emptied input leaves the field as it is without a value.
   const common = {
     ...shell,
-    onChange: (next: unknown) => onChange(next === "" ? emptyValue(schema) : next),
+    onChange: (next: unknown) => onChange(next === "" ? empty : next),
   };
-  const resolved = value === undefined ? schema.default : value;
+
+  // A value of another type, as written by hand, is shown as it is rather than as no value.
+  if (!blank && !fitsType(schema, resolved)) {
+    return <FallbackField {...common} value={resolved} mismatch />;
+  }
 
   switch (schema.type) {
     case "image":
@@ -182,14 +208,18 @@ export function FieldRenderer({
         return <MarkdownField {...common} value={asString(resolved)} />;
       }
 
-      if (schema.multiline) {
-        return <TextareaField {...common} value={asString(resolved)} />;
-      }
-
-      return <StringField {...common} value={asString(resolved)} />;
+      return <StringField {...common} value={asString(resolved)} multiline={schema.multiline} />;
 
     case "number":
-      return <NumberField {...common} value={asNumber(resolved)} integer={schema.integer} />;
+      // No number is an empty input, so the default is the hint of one left empty.
+      return (
+        <NumberField
+          {...common}
+          value={asNumber(value)}
+          placeholder={asNumber(schema.default)}
+          integer={schema.integer}
+        />
+      );
 
     case "boolean":
       return <BooleanField {...common} value={asBoolean(resolved)} />;
@@ -208,6 +238,9 @@ export function FieldRenderer({
           value={resolved}
         />
       );
+
+    case "literal":
+      return <LiteralField {...shell} value={schema.value} />;
 
     case "array":
     case "record": {
@@ -265,11 +298,14 @@ export function FieldList({
   values,
   onChange,
   path = [],
+  errors,
 }: {
   shape: Record<string, FieldSchema>;
   values: Record<string, unknown>;
   onChange: (key: string, value: unknown) => void;
   path?: ValuePath;
+  /** Why the last save refused a field, by its key. */
+  errors?: Record<string, string>;
 }) {
   const groups = Map.groupBy(Object.entries(shape), ([, field]) => field.group ?? "");
   const render = ([key, field]: [string, FieldSchema]) => (
@@ -281,6 +317,7 @@ export function FieldList({
       label={fieldLabel(key, field)}
       required={isRequired(field)}
       path={[...path, key]}
+      error={errors?.[key]}
     />
   );
 
@@ -322,6 +359,7 @@ export function FieldList({
  */
 interface ControlProps {
   id: string;
+  "aria-label"?: string;
   "data-page-history": true;
 }
 
@@ -331,11 +369,13 @@ interface ControlProps {
  */
 function FieldShell({
   label,
+  hideLabel,
   required,
   hint,
   description,
   invalid,
   onClear,
+  error,
   children,
 }: ShellProps & {
   /** What kind of value the field takes, where its input does not show it. */
@@ -346,24 +386,36 @@ function FieldShell({
   const { t } = useTranslation();
   const id = useId();
   const single = typeof children === "function";
+  const failed = invalid || error !== undefined;
   const content = (
     <FieldContent className="min-w-0 gap-1.5">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-1.5">
-          {single ? children({ id, "data-page-history": true }) : children}
+          {single
+            ? children({
+                id,
+                "aria-label": hideLabel ? label : undefined,
+                "data-page-history": true,
+              })
+            : children}
         </div>
         {onClear && (
-          <IconButton label={t(($) => $.editors.clear)} className="mt-1.5" onClick={onClear}>
+          <IconButton
+            label={label ? t(($) => $.editors.clearNamed, { label }) : t(($) => $.editors.clear)}
+            className="mt-1.5"
+            onClick={onClear}
+          >
             <X />
           </IconButton>
         )}
       </div>
       {description && <FieldDescription>{description}</FieldDescription>}
+      {error && <FieldError>{error}</FieldError>}
     </FieldContent>
   );
 
   // Unlabelled, the field is one its container already names, such as an item of a list.
-  if (!label) return content;
+  if (!label || hideLabel) return content;
 
   const caption = (
     <>
@@ -389,7 +441,7 @@ function FieldShell({
 
   if (!single) {
     return (
-      <FieldSet className="min-w-0" data-invalid={invalid}>
+      <FieldSet className="min-w-0" data-invalid={failed}>
         <FieldLegend variant="label" className="flex flex-wrap items-center gap-2">
           {caption}
         </FieldLegend>
@@ -399,7 +451,7 @@ function FieldShell({
   }
 
   return (
-    <Field orientation="responsive" data-invalid={invalid}>
+    <Field orientation="responsive" data-invalid={failed}>
       <FieldLabel
         htmlFor={id}
         className="flex-wrap @md/field-group:min-h-9 @md/field-group:max-w-36"
@@ -415,28 +467,33 @@ function StringField({
   value,
   onChange,
   format,
+  multiline = false,
   ...shell
-}: FieldProps<string> & { format?: "email" | "url" }) {
-  return (
-    <FieldShell {...shell}>
-      {(control) => (
-        <Input
-          {...control}
-          type={format ?? "text"}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      )}
-    </FieldShell>
-  );
-}
+}: FieldProps<string> & { format?: "email" | "url"; multiline?: boolean }) {
+  // A text written with line breaks keeps them in a textarea, which stays one while it is edited.
+  const [wrapped, setWrapped] = useState(multiline);
 
-function TextareaField({ value, onChange, ...shell }: FieldProps<string>) {
+  if (!wrapped && value.includes("\n")) setWrapped(true);
+
   return (
     <FieldShell {...shell}>
-      {(control) => (
-        <Textarea {...control} value={value} onChange={(e) => onChange(e.target.value)} rows={4} />
-      )}
+      {(control) =>
+        wrapped ? (
+          <Textarea
+            {...control}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            rows={4}
+          />
+        ) : (
+          <Input
+            {...control}
+            type={format ?? "text"}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        )
+      }
     </FieldShell>
   );
 }
@@ -445,15 +502,22 @@ function TextareaField({ value, onChange, ...shell }: FieldProps<string>) {
 function MarkdownField({ description, ...props }: FieldProps<string>) {
   const { t } = useTranslation();
 
-  return <TextareaField {...props} description={description ?? t(($) => $.editors.markdownHint)} />;
+  return (
+    <StringField
+      {...props}
+      multiline
+      description={description ?? t(($) => $.editors.markdownHint)}
+    />
+  );
 }
 
 function NumberField({
   value,
   onChange,
   integer,
+  placeholder,
   ...shell
-}: FieldProps<number | undefined> & { integer?: boolean }) {
+}: FieldProps<number | undefined> & { integer?: boolean; placeholder?: number }) {
   return (
     <FieldShell {...shell}>
       {(control) => (
@@ -461,6 +525,7 @@ function NumberField({
           {...control}
           type="number"
           value={value ?? ""}
+          placeholder={placeholder?.toString()}
           onChange={(e) => {
             const v = e.target.value;
 
@@ -485,22 +550,40 @@ function BooleanField({ value, onChange, ...shell }: FieldProps<boolean>) {
   );
 }
 
+/**
+ * A date, or a date and time. An empty one takes a date alone, as content usually
+ * has. A timestamp is edited in the zone it is written in and keeps its seconds
+ * and offset, so only what is edited changes.
+ */
 function DateField({ value, onChange, ...shell }: FieldProps<string>) {
-  const date = new Date(value);
-  // Shifted by the offset, since the input shows and returns local wall time.
-  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
-  const dateStr = value && !Number.isNaN(date.getTime()) ? date.toISOString().slice(0, 16) : "";
+  const dateOnly = !value || DATE_ONLY.test(value);
+  const wallTime = WALL_TIME.exec(value)?.[0];
+
+  const change = (next: string) => {
+    if (!next || dateOnly) onChange(next);
+    else if (wallTime) onChange(next + value.slice(wallTime.length));
+    else onChange(withLocalOffset(next));
+  };
 
   return (
     <FieldShell {...shell}>
       {(control) => (
         <Input
           {...control}
-          type="datetime-local"
-          value={dateStr}
-          onChange={(e) => onChange(e.target.value ? new Date(e.target.value).toISOString() : "")}
+          type={dateOnly ? "date" : "datetime-local"}
+          value={dateOnly ? value : (wallTime ?? localDateTime(value))}
+          onChange={(e) => change(e.target.value)}
         />
       )}
+    </FieldShell>
+  );
+}
+
+/** A value fixed by the schema, shown but never edited. */
+function LiteralField({ value, ...shell }: ShellProps & { value: unknown }) {
+  return (
+    <FieldShell {...shell}>
+      {(control) => <Input {...control} readOnly value={String(value)} className="font-mono" />}
     </FieldShell>
   );
 }
@@ -586,7 +669,14 @@ function AssetField({
               placeholder={kind}
               className="flex-1"
             />
-            <Button type="button" variant="outline" onClick={() => setShowPicker(true)}>
+            <Button
+              type="button"
+              variant="outline"
+              aria-label={
+                shell.label ? t(($) => $.editors.browseNamed, { label: shell.label }) : undefined
+              }
+              onClick={() => setShowPicker(true)}
+            >
               {t(($) => $.editors.browse)}
             </Button>
           </div>
@@ -704,6 +794,7 @@ function TupleField({
             value={value[i]}
             onChange={(v) => updateItem(i, v)}
             label={`${i + 1}`}
+            item
             path={[...path, i]}
           />
         ))}
@@ -733,6 +824,7 @@ function ArrayField({
 }: FieldProps<unknown[]> & { element: FieldSchema }) {
   const { t } = useTranslation();
   const keys = useItemKeys(value);
+  const itemName = (index: number) => `${shell.label ?? ""} ${index + 1}`.trim();
 
   return (
     <FieldShell {...shell}>
@@ -740,6 +832,7 @@ function ArrayField({
         <SortableList
           items={value}
           getKey={(_, index) => keys[index] ?? String(index)}
+          label={(_, index) => itemName(index)}
           onMove={(from, to) => onChange(arrayMove(value, from, to))}
           className="space-y-2"
         >
@@ -751,10 +844,13 @@ function ArrayField({
                   schema={element}
                   value={item}
                   onChange={(v) => onChange(value.with(index, v))}
+                  label={itemName(index)}
+                  hideLabel
+                  item
                 />
               </div>
               <IconButton
-                label={t(($) => $.common.remove)}
+                label={t(($) => $.editors.removeNamed, { label: itemName(index) })}
                 onClick={() => onChange(value.toSpliced(index, 1))}
               >
                 <Trash2 />
@@ -822,7 +918,11 @@ function ObjectField({
   return (
     <FieldShell {...shell}>
       {/* Unlabelled, the object is an item its container already frames. */}
-      {shell.label ? <div className="rounded-md border border-border p-3">{fields}</div> : fields}
+      {shell.label && !shell.hideLabel ? (
+        <div className="rounded-md border border-border p-3">{fields}</div>
+      ) : (
+        fields
+      )}
     </FieldShell>
   );
 }
@@ -935,10 +1035,13 @@ function RecordField({
                 schema={valueSchema}
                 value={val}
                 onChange={(v) => onChange({ ...value, [key]: v })}
+                label={key}
+                hideLabel
+                item
               />
             </div>
             <IconButton
-              label={t(($) => $.common.remove)}
+              label={t(($) => $.editors.removeNamed, { label: key })}
               onClick={() =>
                 onChange(Object.fromEntries(entries.filter(([other]) => other !== key)))
               }
@@ -1040,8 +1143,13 @@ function parseJson(text: string): { value: unknown } | undefined {
   }
 }
 
-/** Any value as JSON, written only while it is valid. */
-function FallbackField({ value, onChange, ...shell }: FieldProps<unknown>) {
+/** Any value as JSON, written only while it is valid. A `mismatch` is one of a type the field does not take. */
+function FallbackField({
+  value,
+  onChange,
+  mismatch = false,
+  ...shell
+}: FieldProps<unknown> & { mismatch?: boolean }) {
   const { t } = useTranslation();
   const errorId = useId();
   const json = useMemo(() => toJson(value), [value]);
@@ -1049,7 +1157,8 @@ function FallbackField({ value, onChange, ...shell }: FieldProps<unknown>) {
   const [draft, setDraft] = useState<{ text: string; json: string; invalid: boolean }>();
   const current = draft?.json === json ? draft : undefined;
   const text = current?.text ?? json;
-  const invalid = current?.invalid ?? false;
+  const invalidJson = current?.invalid ?? false;
+  const invalid = invalidJson || mismatch;
 
   return (
     <FieldShell {...shell} hint={{ icon: Braces, text: t(($) => $.editors.raw) }} invalid={invalid}>
@@ -1057,6 +1166,8 @@ function FallbackField({ value, onChange, ...shell }: FieldProps<unknown>) {
         <>
           <Textarea
             {...control}
+            // Undo takes back the text typed while it is no JSON, which the page has none of.
+            data-page-history={invalidJson ? undefined : true}
             value={text}
             onChange={(e) => {
               const parsed = parseJson(e.target.value);
@@ -1074,7 +1185,11 @@ function FallbackField({ value, onChange, ...shell }: FieldProps<unknown>) {
             aria-invalid={invalid}
             aria-describedby={invalid ? errorId : undefined}
           />
-          {invalid && <FieldError id={errorId}>{t(($) => $.editors.invalidJson)}</FieldError>}
+          {invalid && (
+            <FieldError id={errorId}>
+              {invalidJson ? t(($) => $.editors.invalidJson) : t(($) => $.editors.wrongType)}
+            </FieldError>
+          )}
         </>
       )}
     </FieldShell>

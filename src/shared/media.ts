@@ -1,6 +1,5 @@
 import mime from "mime/lite";
-import { dirname, extname, relative } from "pathe";
-import { assetKey } from "@/shared/asset-path";
+import { dirname, extname, join, relative } from "pathe";
 import { uniqueName } from "@/shared/paths";
 import { isAbsoluteUrl, joinUrl, trimSlashes } from "@/shared/url";
 import type { ResolvedImageOptimization } from "@/integration/types";
@@ -45,7 +44,8 @@ export interface ClientLibrary extends SizeLimits {
   imageOptimization: ResolvedImageOptimization | null;
   /**
    * Project-relative directory holding the library's bytes in the working tree
-   * or repository, absent where they live in a store instead.
+   * or repository, without leading or trailing slashes, absent where they live
+   * in a store instead.
    */
   directory?: string;
 }
@@ -54,7 +54,7 @@ export interface ClientLibrary extends SizeLimits {
 export type WorkingTreeLibrary = ClientLibrary & { directory: string };
 
 /** What the admin bundle may know of the object store: never an endpoint, a bucket or a credential. */
-export interface ClientS3Library extends ClientLibrary {
+interface ClientS3Library extends ClientLibrary {
   /** The base the library's keys are publicly served under. */
   publicUrl: string;
   /**
@@ -130,8 +130,7 @@ export function isTransactionalMedia(media: ClientMediaConfig, library: MediaLib
 }
 
 /** A size in English for the server's messages, the admin formats its own with `formatSize`. */
-export const megabytes = (bytes: number): string =>
-  `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`;
+const megabytes = (bytes: number): string => `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`;
 
 /** Why a library refuses a file, as a stable code the admin translates. */
 type FileIssue = "type" | "tooLarge" | "tooSmall";
@@ -180,6 +179,12 @@ export function isLibraryFile(path: string, extensions: readonly string[] | null
   return extensions == null || hasAllowedExtension(path, extensions);
 }
 
+/** Whether a library takes the file at `path`, see {@link isLibraryFile}. */
+export const libraryAdmits = (
+  media: ClientMediaConfig,
+  { library, path }: MediaLocation,
+): boolean => isLibraryFile(path, mediaLibrary(media, library).extensions);
+
 /**
  * Whether a path ends in one of `extensions`. The configured list is already
  * lower-cased where the config is resolved, so a hot call, once per repository
@@ -201,7 +206,7 @@ export const encodeKeyPath = (path: string): string =>
 
 /** How a reference to the libraries reads, wherever one has to be explained. */
 export function describeMediaRef(media: MediaRefConfig): string {
-  const repo = `a path under the media directory ("/${trimSlashes(media.repo.directory)}/...")`;
+  const repo = `a path under the media directory ("/${media.repo.directory}/...")`;
 
   return media.s3 ? `${repo} or a URL under "${media.s3.publicUrl}/"` : repo;
 }
@@ -210,7 +215,7 @@ export function describeMediaRef(media: MediaRefConfig): string {
 export function mediaRef({ library, path }: MediaLocation, media: MediaRefConfig): string {
   if (library === "s3") return remoteMediaUrl(path, s3Library(media).publicUrl);
 
-  return `/${trimSlashes(media.repo.directory)}/${trimSlashes(path)}`;
+  return `/${media.repo.directory}/${trimSlashes(path)}`;
 }
 
 /**
@@ -229,13 +234,27 @@ export function mediaPath(ref: string, media: MediaRefConfig, base?: string): Me
     return key ? { library: "s3", path: key } : null;
   }
 
-  const project = base && !ref.startsWith("/") ? assetKey(ref, base) : ref;
-  const prefix = `${trimSlashes(media.repo.directory)}/`;
+  const project = base && !ref.startsWith("/") ? join(dirname(join("/", base)), ref) : ref;
+  const prefix = `${media.repo.directory}/`;
   const normalized = project.replace(/^\//, "");
 
   return normalized.startsWith(prefix)
     ? { library: "repo", path: normalized.slice(prefix.length) }
     : null;
+}
+
+/**
+ * The root-absolute project path of a library file whose bytes are in the
+ * project, which keys the asset maps of `astronaut-cms/assets`, or null for a
+ * store's. NFC, since macOS may report a name decomposed that content spells composed.
+ */
+export function libraryFile(
+  { library, path }: MediaLocation,
+  media: MediaRefConfig,
+): string | null {
+  const directory = library === "repo" ? media.repo.directory : media.s3?.directory;
+
+  return directory == null ? null : join("/", directory, path).normalize("NFC");
 }
 
 /** The key a URL under the public base serves. Inverse of {@link remoteMediaUrl}. */
@@ -322,7 +341,7 @@ export function s3BaseUrl(target: S3Target): URL {
 export function mediaOriginError(publicUrl: string, origin: string): string | undefined {
   if (new URL(publicUrl).origin !== origin) return undefined;
 
-  return `media: 'publicUrl' (${publicUrl}) must not share an origin with the admin (${origin}). Uploaded files would be same-origin content in the admin; serve the library from its own host, e.g. a separate CDN subdomain.`;
+  return `media: 'publicUrl' (${publicUrl}) must not share an origin with the admin (${origin}). Uploaded files would be same-origin content in the admin, so serve the library from its own host, e.g. a separate CDN subdomain.`;
 }
 
 /** The public URL a library path is served under by a remote backend. */

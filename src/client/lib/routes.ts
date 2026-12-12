@@ -8,7 +8,7 @@
  * addressed first.
  */
 import { ADMIN_ROOT_ID, ANSWER_HEADER, RETURN_PARAM, SIGNED_OUT } from "@/shared/auth";
-import { signedInAgain } from "@/client/lib/reauth";
+import { lapsedError, waitForSignIn } from "@/client/lib/reauth";
 import { conformTrailingSlash, joinUrl } from "@/shared/url";
 
 interface RootData {
@@ -42,18 +42,14 @@ export const fileUrl = (path: string): string =>
 export const apiUrl = (path: string): string =>
   conformTrailingSlash(fileUrl(path), adminRoot().trailingSlash);
 
-/** The CMS's sign-in at `login`, sending the editor back to `page` once done. */
+/** The CMS's sign-in at `login`, a path or a URL, sending the editor back to `page` once done. */
 export function returningTo(login: string, page: URL): string {
-  const url = new URL(login);
+  const url = new URL(login, page);
 
   url.searchParams.set(RETURN_PARAM, page.pathname + page.search);
 
   return url.href;
 }
-
-const LAPSED_MESSAGE =
-  "The session has expired, either the CMS's own or that of an access proxy in front " +
-  "of this site. Reload the page to sign in again.";
 
 /**
  * Whether a session lapsed: the CMS refused the request for want of one, which
@@ -71,38 +67,48 @@ function sessionLapsed(response: Response): boolean {
   return answer == null && (response.status === 401 || response.status === 403);
 }
 
-const send = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-  fetch(input, { ...init, credentials: "same-origin", redirect: "manual" });
+/** The CMS requests still on their way, any of which may be bringing a renewed session cookie. */
+const inFlight = new Set<Promise<Response>>();
 
-/** Rejects once `signal` aborts, so a request waiting on a sign-in can still be cancelled. */
-const aborted = (signal: AbortSignal): Promise<never> =>
-  new Promise((_, reject) => {
-    if (signal.aborted) reject(signal.reason);
+function send(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const request = fetch(input, { ...init, credentials: "same-origin", redirect: "manual" });
+  const forget = () => inFlight.delete(request);
 
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
+  inFlight.add(request);
+  void request.then(forget, forget);
+
+  return request;
+}
 
 /**
  * `fetch` for the CMS's own routes, which survives a lapsed session: the
  * request waits while the editor signs in again (see `reauth.ts`) and is then
  * sent once more, so nothing unsaved is lost to a reload. A body that cannot be
  * sent twice, a stream, fails instead, as does anything before the admin mounts.
+ *
+ * Sent once more before anyone is asked, after the requests sent before it:
+ * one of them may have renewed the session, on a serverless host in another
+ * instance, and its new cookie is what this one lacked.
  */
 export const apiFetch: typeof fetch = async (input, init) => {
+  const earlier = [...inFlight];
   const response = await send(input, init);
 
   if (!sessionLapsed(response)) return response;
 
-  const replayable = !(input instanceof Request) && !(init?.body instanceof ReadableStream);
-  const signedIn = replayable ? signedInAgain() : null;
+  if (input instanceof Request || init?.body instanceof ReadableStream) throw lapsedError();
 
-  if (!signedIn) throw new Error(LAPSED_MESSAGE);
+  await Promise.allSettled(earlier);
 
-  await (init?.signal ? Promise.race([signedIn, aborted(init.signal)]) : signedIn);
+  const again = await send(input, init);
+
+  if (!sessionLapsed(again)) return again;
+
+  await waitForSignIn(init?.signal);
 
   const retried = await send(input, init);
 
-  if (sessionLapsed(retried)) throw new Error(LAPSED_MESSAGE);
+  if (sessionLapsed(retried)) throw lapsedError();
 
   return retried;
 };

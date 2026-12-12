@@ -40,6 +40,6 @@ it("declares an id without #, keeping the site's own constraints", () => {
   expect(zodToFieldSchema(anchor().regex(/^[a-z]+$/))).toEqual({
     type: "string",
     format: "anchor",
-    pattern: "^[a-z]+$",
+    patterns: [{ source: "^[a-z]+$", flags: "" }],
   });
 });

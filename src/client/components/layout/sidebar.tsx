@@ -9,7 +9,6 @@ import { libraryLabel } from "@/client/lib/media";
 import { mediaLibraries, type MediaLibraryId } from "@/shared/media";
 import { useChanges } from "@/client/queries/use-entries";
 import { collectionIcon, collectionLabel } from "@/client/lib/collections";
-import { aiEnabled } from "@/client/lib/ai/config";
 import {
   Sidebar,
   SidebarContent,
@@ -112,7 +111,7 @@ export function AppSidebar() {
               label={t(($) => $.changes.title)}
               badge={pending > 0 && <SidebarMenuBadge>{pending}</SidebarMenuBadge>}
             />
-            {aiEnabled && <NavItem to="/assistant" icon={Bot} label={t(($) => $.ai.title)} />}
+            {config.ai && <NavItem to="/assistant" icon={Bot} label={t(($) => $.ai.title)} />}
           </SidebarMenu>
         </SidebarGroup>
         {sidebar.length > 0 && (

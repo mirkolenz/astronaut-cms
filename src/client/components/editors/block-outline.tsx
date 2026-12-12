@@ -2,7 +2,7 @@
  * The top-level blocks of the body, to reorder by dragging and to jump to. The
  * inspector shows it while no component is selected.
  */
-import { useMemo } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ListChecks, Puzzle, Square } from "lucide-react";
@@ -10,6 +10,8 @@ import {
   $getNodeByKey,
   $getRoot,
   $isElementNode,
+  HISTORIC_TAG,
+  type EditorState,
   type LexicalEditor,
   type LexicalNode,
 } from "lexical";
@@ -17,7 +19,7 @@ import { components } from "virtual:astronaut-cms/user-config";
 import type { ComponentIcon } from "@/config";
 import { findComponent } from "@/shared/component-lookup";
 import { labelOf, summaryOf } from "@/client/lib/component-tree";
-import { isJsxNode, useEditorValue } from "@/client/lib/block-editing";
+import { isJsxNode } from "@/client/lib/block-editing";
 import { $isEmptyLine } from "@/client/lib/empty-lines";
 import { historicUpdate } from "@/client/lib/page-history";
 import { select } from "@/client/stores/inspector-store";
@@ -32,6 +34,12 @@ interface OutlineItem {
   summary?: string;
   isComponent: boolean;
 }
+
+const $isImageParagraph = (node: LexicalNode) => {
+  const children = $isElementNode(node) ? node.getChildren() : [];
+
+  return children.length > 0 && children.every((child) => child.getType() === "image");
+};
 
 function $describe(node: LexicalNode, t: TFunction): OutlineItem {
   const key = node.getKey();
@@ -61,10 +69,16 @@ function $describe(node: LexicalNode, t: TFunction): OutlineItem {
 
   switch (json.type) {
     case "paragraph":
-      return block(
-        BLOCK_ICONS.paragraph,
-        t(($) => $.editors.blocks.paragraph),
-      );
+      // MDXEditor writes an image inside a paragraph, which holds nothing else.
+      return $isImageParagraph(node)
+        ? block(
+            BLOCK_ICONS.image,
+            t(($) => $.editors.blocks.image),
+          )
+        : block(
+            BLOCK_ICONS.paragraph,
+            t(($) => $.editors.blocks.paragraph),
+          );
     case "heading": {
       const level = Number(json.tag?.slice(1) ?? 1);
 
@@ -120,19 +134,57 @@ function moveBlock(editor: LexicalEditor, key: string, target: string, after: bo
   });
 }
 
+/**
+ * The outline of an editor's content. A block is described again only once it
+ * or what it holds changed, rather than every block on every keystroke.
+ */
+function useOutline(editor: LexicalEditor, t: TFunction): OutlineItem[] {
+  const [items, setItems] = useState<OutlineItem[]>([]);
+
+  useLayoutEffect(() => {
+    let described = new Map<string, OutlineItem>();
+
+    const outline = (state: EditorState, changed?: (key: string) => boolean) => {
+      const before = described;
+
+      described = new Map();
+      state.read(() => {
+        for (const node of $getRoot().getChildren()) {
+          if ($isEmptyLine(node)) continue;
+
+          const key = node.getKey();
+          const known = before.get(key);
+
+          described.set(key, known && !changed?.(key) ? known : $describe(node, t));
+        }
+      });
+
+      const next = [...described.values()];
+
+      setItems((current) =>
+        current.length === next.length && current.every((item, index) => item === next[index])
+          ? current
+          : next,
+      );
+    };
+
+    outline(editor.getEditorState());
+
+    return editor.registerUpdateListener(({ editorState, dirtyElements, dirtyLeaves, tags }) => {
+      // An undo restores a whole state, which marks no block. Else a change marks
+      // the blocks holding it, a component being a leaf of its own.
+      if (tags.has(HISTORIC_TAG)) outline(editorState);
+      else if (dirtyElements.size > 0 || dirtyLeaves.size > 0)
+        outline(editorState, (key) => dirtyElements.has(key) || dirtyLeaves.has(key));
+    });
+  }, [editor, t]);
+
+  return items;
+}
+
 export function BlockOutline({ editor }: { editor: LexicalEditor }) {
   const { t } = useTranslation();
-  const state = useEditorValue(editor, () => editor.getEditorState());
-  const items = useMemo(
-    () =>
-      state.read(() =>
-        $getRoot()
-          .getChildren()
-          .filter((node) => !$isEmptyLine(node))
-          .map((node) => $describe(node, t)),
-      ),
-    [state, t],
-  );
+  const items = useOutline(editor, t);
 
   const open = ({ key, isComponent }: OutlineItem) => {
     if (isComponent) {
@@ -160,7 +212,13 @@ export function BlockOutline({ editor }: { editor: LexicalEditor }) {
 
         if (item && target) moveBlock(editor, item.key, target.key, to > from);
       }}
-      row={(item) => ({ ...item, onOpen: () => open(item), inspects: item.isComponent })}
+      row={(item) => ({
+        icon: item.icon,
+        label: item.label,
+        summary: item.summary,
+        onOpen: () => open(item),
+        inspects: item.isComponent,
+      })}
       empty={t(($) => $.editors.outlineEmpty)}
     />
   );

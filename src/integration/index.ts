@@ -1,35 +1,31 @@
 import type { AstroIntegration } from "astro";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "pathe";
-import type { CmsConfig } from "@/integration/types";
+import { loadEnv } from "vite";
+import type { CmsConfig } from "@/integration/config-schema";
 import { ADMIN_PATTERN, API_CALLBACK, API_PATTERN, LICENSES_PATH } from "@/shared/auth";
 import { conformPath, trimSlashes } from "@/shared/url";
-import { megabytes } from "@/shared/media";
-import { validateConfig } from "@/integration/validate-config";
+import { parseConfig } from "@/integration/parse-config";
 import { cmsVitePlugin } from "@/integration/vite-plugin";
 import { cmsDevPlugin } from "@/integration/dev-middleware";
 import { licensesPlugin } from "@/integration/licenses";
 import { loadConfigs } from "@/integration/load-config";
 import { findConfig } from "@/integration/config-files";
 import { secretsSchema } from "@/integration/env-schema";
-import { checkContent, missingSingletons } from "@/integration/check-content";
+import { checkContent, missingSingletons, type ContentCheck } from "@/integration/check-content";
 import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
-import { mediaGraph, type MediaGraph } from "@/integration/media-graph";
 import { contentEntries } from "@/integration/content-files";
 import { componentModules, componentTypes, writeModules } from "@/integration/component-codegen";
 import { unexposable } from "@/shared/tools/exposable";
 import {
-  isByok,
   resolveClientConfig,
   resolveContentI18n,
   resolveMediaServer,
-  resolveMountPoint,
   resolvePlatform,
   resolveServerConfig,
-  s3DevDirectory,
-  storageType,
 } from "@/integration/resolve-config";
 import { fetchLfsObjects } from "@/integration/lfs-objects";
+import { LFS_TOKEN_ENV } from "@/server/lfs";
 
 export type {
   CmsConfig,
@@ -42,7 +38,7 @@ export type {
   S3EndpointMediaConfig,
   R2MediaConfig,
   SupportedLocale,
-} from "@/integration/types";
+} from "@/integration/config-schema";
 export type { ContentI18n } from "@/shared/i18n";
 export { defineCollection, defineComponent, file, libraryImage, localized } from "@/config";
 export type {
@@ -79,10 +75,9 @@ const typeUnion = (names: string[]) =>
 /**
  * Narrows `resolveImage` to the libraries the site configures, so the call
  * sites of a site without an object store never handle a URL they cannot receive,
- * and names the collections `cms.config` may point to and the pages
- * `cms.server` may answer for.
+ * and names the collections `cms.config` may point to.
  */
-function registryTypes(s3: boolean, collections: string[], pages: string[]): string {
+function registryTypes(s3: boolean, collections: string[]): string {
   return `declare module "astronaut-cms/assets" {
   interface MediaRegistry {
     s3: ${s3};
@@ -92,10 +87,6 @@ function registryTypes(s3: boolean, collections: string[], pages: string[]): str
 declare module "astronaut-cms/config" {
   interface CollectionRegistry {
     name: ${typeUnion(collections)};
-  }
-
-  interface PageRegistry {
-    key: ${typeUnion(pages)};
   }
 }
 
@@ -109,7 +100,8 @@ export interface CmsIntegration extends AstroIntegration {
 }
 
 export default function cms(config: CmsConfig = {}): CmsIntegration {
-  let graph: MediaGraph | null = null;
+  // What the dev server restarts on, set up with the config.
+  let watched: string[] = [];
   // Written once the config is set up, injected once astro allows it.
   let injectedTypes: { filename: string; content: string }[] = [];
 
@@ -127,43 +119,40 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         logger,
       }) => {
         const rootDir = fileURLToPath(astroConfig.root);
+        const srcDir = fileURLToPath(astroConfig.srcDir);
 
         // `astro dev` edits the working tree rather than the configured backends, so
         // running the admin needs neither OAuth credentials nor the production bucket.
-        const configuredStorage = storageType(config);
-        const s3 = config.media?.s3;
+        const configuredStorage = config.storage?.type ?? "local";
         const dev = command === "dev";
         const devStorage =
           dev && (config.localStorageInDev ?? true) && configuredStorage !== "local";
-
-        validateConfig(config, { rootDir, site: astroConfig.site, dev, devStorage });
-
-        const admin = config.admin ?? configuredStorage !== "local";
-
-        const effectiveConfig: CmsConfig = {
-          ...config,
-          ...(devStorage && { storage: { type: "local" as const } }),
-        };
+        const options = parseConfig(config, { rootDir, site: astroConfig.site, dev, devStorage });
+        const { s3 } = options.media;
+        const admin = options.admin ?? options.storage.type !== "local";
 
         if (devStorage) {
           logger.info(
-            `Using local storage for "astro dev" (configured "${config.storage?.type}" backend will be used in build)`,
+            `Using local storage for "astro dev" (configured "${configuredStorage}" backend will be used in build)`,
           );
         }
 
         if (dev && s3) {
           logger.info(
-            `Object-store library served from "${s3DevDirectory(s3)}" for "astro dev" (the bucket is used in build). Sync it with "astronaut-cms media pull" and "push".`,
+            `Object-store library served from "${s3.devDirectory}" for "astro dev" (the bucket is used in build). Sync it with "astronaut-cms media pull" and "push".`,
           );
         }
 
         // Nothing reaches the store in dev, so the route never holds its credential there.
-        const mediaServer = dev ? null : resolveMediaServer(effectiveConfig);
+        const mediaServer = dev ? null : resolveMediaServer(options.media);
 
         // Before anything below reads content or media, which a pointer would stand in for.
-        if (command !== "preview") {
+        // Only a build, since a checkout someone works in is theirs to `git lfs pull`.
+        if (command === "build") {
           const outDir = resolve(fileURLToPath(astroConfig.outDir));
-          const { fetched, skipped } = await fetchLfsObjects(rootDir, outDir, config);
+          // As the CLI reads it, so a token in `.env` counts.
+          const token = loadEnv("production", rootDir, LFS_TOKEN_ENV)[LFS_TOKEN_ENV];
+          const { fetched, skipped } = await fetchLfsObjects(rootDir, outDir, options, token);
 
           if (fetched > 0) logger.info(`Fetched ${fetched} Git LFS files the checkout lacked`);
 
@@ -175,15 +164,15 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         }
 
         // Dev holds uploads to the same limits, so what it accepts also deploys.
-        const platform = resolvePlatform(config, astroConfig.adapter?.name);
+        const platform = resolvePlatform(options, astroConfig.adapter?.name);
 
         // Resolve CMS config path
         let userConfigPath: string | null = null;
-        if (config.config) {
-          userConfigPath = join(rootDir, config.config);
+        if (options.config) {
+          userConfigPath = resolve(rootDir, options.config);
           logger.info(`Using CMS config at ${userConfigPath}`);
         } else {
-          userConfigPath = findConfig(rootDir, "src/cms.config");
+          userConfigPath = findConfig(srcDir, "cms.config");
           if (userConfigPath) {
             logger.info(`Found CMS config at ${userConfigPath}`);
           } else {
@@ -191,13 +180,8 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           }
         }
 
-        // Beside cms.config, the functions only the server runs, which no Node step loads.
-        const userServerPath = findConfig(rootDir, "src/cms.server");
-
-        if (userServerPath) logger.info(`Found CMS server module at ${userServerPath}`);
-
         // Auto-discover and load content.config.{ts,mts,js,mjs}
-        const contentConfigPath = findConfig(rootDir, "src/content.config");
+        const contentConfigPath = findConfig(srcDir, "content.config");
 
         if (contentConfigPath) {
           logger.info(`Found content config at ${contentConfigPath}`);
@@ -206,10 +190,10 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         }
 
         // Read once, for the check below and the components the server validates against.
-        const { collections, components, componentFiles, pages } = await loadConfigs(
+        const { collections, components, componentFiles, pages, dependencies } = await loadConfigs(
           rootDir,
           { content: contentConfigPath, cms: userConfigPath },
-          resolveContentI18n(config, astroConfig.i18n),
+          resolveContentI18n(options, astroConfig.i18n),
           (message) => logger.warn(message),
         );
 
@@ -228,39 +212,41 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           "endpoint.ts": 'export { GET, POST, PUT } from "astronaut-cms/endpoint";\n',
         });
 
-        // The integration reads both at startup, so an edit restarts the dev server.
-        // So does a rebuild of the integration itself, which only a linked checkout
-        // sees, since the dev server watches nothing below `node_modules`.
-        for (const path of [contentConfigPath, userConfigPath, INTEGRATION_PATH]) {
-          if (path) addWatchFile(path);
-        }
+        // The integration reads both configs and what they import at startup, so an
+        // edit restarts the dev server. So does a rebuild of the integration itself,
+        // which only a linked checkout sees, since the dev server watches nothing
+        // below `node_modules`.
+        watched = [...dependencies, INTEGRATION_PATH];
 
-        // Every default is applied once, here; `clientConfig` is what the admin
-        // and the rest of this hook both read.
-        const clientConfig = resolveClientConfig(
-          effectiveConfig,
-          astroConfig,
-          dev,
-          collections,
-          platform,
-        );
+        for (const path of watched) addWatchFile(path);
+
+        // What the admin and the rest of this hook both read.
+        const clientConfig = resolveClientConfig(options, astroConfig, dev, collections, platform);
         if (clientConfig.contentI18n) {
           const { locales, defaultLocale } = clientConfig.contentI18n;
           logger.info(
             `Multilingual content enabled for locales ${locales.join(", ")} (default: ${defaultLocale})`,
           );
         }
+        // The library files a build bundles, those content references. Dev globs
+        // every one, so a fresh upload resolves without a restart.
+        let referenced: ContentCheck["referenced"] | null = null;
+
         if (command === "build" || command === "dev") {
-          const entries = contentEntries(rootDir, collections, components);
+          const { entries, problems: unreadable } = contentEntries(
+            rootDir,
+            collections,
+            components,
+          );
           const missing = missingSingletons(collections, entries);
           const list = (lines: string[]) => lines.map((line) => `- ${line}`).join("\n");
+          const check = await checkContent(entries, rootDir, clientConfig.media);
+
+          if (command === "build") referenced = check.referenced;
 
           // Content the admin would refuse to save fails a build, where whoever
           // committed it sees it, rather than surfacing later at an editor's save.
-          const problems = [
-            ...(await checkContent(entries, rootDir, clientConfig.media)),
-            ...missing.required,
-          ];
+          const problems = [...unreadable, ...check.problems, ...missing.required];
 
           if (missing.translations.length > 0) {
             logger.warn(
@@ -282,7 +268,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         // `registerTool` refuse a name outside their alphabet, a gateway by
         // rejecting the whole request, so one bad collection would otherwise
         // take the assistant down with a message nobody can act on.
-        if (effectiveConfig.ai?.enabled || effectiveConfig.webmcp?.enabled) {
+        if (options.ai?.enabled || options.webmcp?.enabled) {
           for (const [name, col] of Object.entries(collections)) {
             const reason = unexposable(name, col);
 
@@ -295,7 +281,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         }
 
         const serverConfig = resolveServerConfig(
-          effectiveConfig,
+          options,
           rootDir,
           mediaServer,
           astroConfig.base,
@@ -303,7 +289,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           dev,
         );
         // Route patterns are relative to `base`, the CMS's own URLs start at its root, which includes it.
-        const mountPoint = resolveMountPoint(effectiveConfig);
+        const { mountPoint } = options;
         const adminPattern = join(mountPoint, ADMIN_PATTERN);
         const apiPattern = join(mountPoint, API_PATTERN);
         const { root } = serverConfig;
@@ -317,19 +303,13 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         injectedTypes = [
           {
             filename: "types.d.ts",
-            content: registryTypes(s3Library != null, Object.keys(collections), Object.keys(pages)),
+            content: registryTypes(s3Library != null, Object.keys(collections)),
           },
           {
             filename: "components.d.ts",
             content: componentTypes(codegenDir, userConfigPath, Object.keys(componentFiles)),
           },
         ];
-        graph = mediaGraph({
-          rootDir,
-          srcDir: fileURLToPath(astroConfig.srcDir),
-          media: clientConfig.media,
-          ignore: [adminPattern, apiPattern],
-        });
 
         // Dev renders the store's files from its dev directory, so only a build
         // reads `publicUrl`, and a markdown reference there is rewritten to them.
@@ -348,23 +328,22 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
             !dev && {
               image: { remotePatterns: [mediaRemotePattern(s3Library.publicUrl)] },
             }),
-          env: { schema: secretsSchema(config) },
+          env: { schema: secretsSchema(options) },
           vite: {
             plugins: [
               ...cmsVitePlugin({
                 clientConfig,
                 serverConfig,
                 userConfigPath,
-                userServerPath,
                 components,
                 componentsEntry: join(codegenDir, "components/index.ts"),
                 pages,
                 rootDir,
+                referenced,
               }),
-              ...graph.plugins,
               // A deployed admin distributes the packages it bundles, so their notices travel with it.
               licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
-              // The admin writes files the dev server watches; without this every
+              // The admin writes files the dev server watches, without this every
               // save reloads the page and wipes its state.
               ...(dev ? [cmsDevPlugin(root, devApi)] : []),
             ],
@@ -390,7 +369,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
         // Everything the admin does is a server request now, so the admin page
         // and the API are rendered on demand together. An adapter is what makes
-        // that possible; `astro dev` renders on demand regardless, which is why
+        // that possible, `astro dev` renders on demand regardless, which is why
         // this is a warning there and an error in a build.
         if (command === "build" && !astroConfig.adapter) {
           throw new Error(
@@ -410,7 +389,9 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           prerender: false,
         });
 
-        logger.info(`Admin panel will be available at ${root}`);
+        logger.info(
+          `Admin panel will be available at ${conformPath(root, astroConfig.trailingSlash)}`,
+        );
 
         // What the OAuth app has to name, spelled the way this site's routes
         // answer, since a provider matches the redirect URI exactly. Only the
@@ -421,48 +402,16 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           logger.info(`OAuth callback path: ${callback} on the host that serves the admin`);
         }
 
-        if (config.ai?.enabled) {
-          logger.info(
-            `AI assistant enabled${isByok(effectiveConfig) ? " (each editor brings their own key)" : ""}`,
-          );
-        }
+        if (options.ai?.enabled) logger.info("AI assistant enabled");
       },
 
       "astro:config:done": ({ injectTypes }) => {
         for (const types of injectedTypes) injectTypes(types);
       },
 
-      // Outside the site's root, so the dev server has to be told to watch it.
+      // Some may lie outside the site's root, so the dev server has to be told to watch them.
       "astro:server:setup": ({ server }) => {
-        server.watcher.add(INTEGRATION_PATH);
-      },
-
-      "astro:routes:resolved": ({ routes }) => graph?.setRoutes(routes),
-
-      "astro:build:done": ({ dir, logger }) => {
-        const clientDir = fileURLToPath(dir);
-
-        const prune = config.media?.repo?.prune;
-
-        if (!graph || prune === false) return;
-
-        const removed = graph.prune(clientDir, prune === true);
-
-        if (!removed) {
-          logger.info(
-            `Kept media library files because on-demand code (${graph.onDemand.join(", ") || "server islands"}) may render them. Set media.repo.prune to true if it never does.`,
-          );
-
-          return;
-        }
-
-        if (removed.size === 0) return;
-
-        const size = [...removed.values()].reduce((sum, bytes) => sum + bytes, 0);
-
-        logger.info(
-          `Removed ${removed.size} media library files no delivered file links (${megabytes(size)}).`,
-        );
+        server.watcher.add(watched);
       },
     },
   };

@@ -24,7 +24,6 @@ import {
   childKey,
   findAt,
   imageOf,
-  isJsxElement,
   jsxChildren,
   labelOf,
   missingProps,
@@ -32,6 +31,7 @@ import {
   updateAt,
   type ChildPath,
 } from "@/client/lib/component-tree";
+import { isJsxElement } from "@/shared/mdx-attributes";
 import { textEditorAt } from "@/client/lib/text-editors";
 import {
   getSelectedBlock,

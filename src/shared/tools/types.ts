@@ -49,7 +49,7 @@ export interface ToolAnnotations {
   untrustedOutput?: boolean;
 }
 
-export interface CmsTool<Schema extends z.ZodType = z.ZodType> {
+interface CmsTool<Schema extends z.ZodType = z.ZodType> {
   /** Short human label, for an agent that shows one rather than the name. */
   title: string;
   description: string;
@@ -76,7 +76,7 @@ export type CmsToolSet = Record<string, AnyCmsTool>;
 /** The two tools a collection gets, each named by its prefix and the collection. */
 export const ENTRY_TOOL_KINDS = ["write", "edit"] as const;
 
-export type EntryToolKind = (typeof ENTRY_TOOL_KINDS)[number];
+type EntryToolKind = (typeof ENTRY_TOOL_KINDS)[number];
 
 export const ENTRY_TOOL_PREFIXES: Record<EntryToolKind, string> = {
   write: "writeEntry_",
@@ -85,6 +85,10 @@ export const ENTRY_TOOL_PREFIXES: Record<EntryToolKind, string> = {
 
 export const entryToolName = (kind: EntryToolKind, collection: string): string =>
   `${ENTRY_TOOL_PREFIXES[kind]}${collection}`;
+
+/** The result of a call that was stopped before it answered, whichever binding stopped it. */
+export const INTERRUPTED =
+  "Interrupted before a result was recorded. The change may or may not have been applied. Call getChanges to check before repeating it.";
 
 /** A refusal the content caused, which is an answer rather than a failure. */
 export interface ToolRefusal {

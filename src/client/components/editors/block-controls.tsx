@@ -8,7 +8,6 @@ import {
   ClipboardPaste,
   Copy,
   CopyPlus,
-  Ellipsis,
   Plus,
   Scissors,
   Trash2,
@@ -22,6 +21,7 @@ import { select, type BlockSelection } from "@/client/stores/inspector-store";
 import { SortableList } from "@/client/components/sortable-list";
 import { ButtonBreadcrumbs, type ButtonCrumb } from "@/client/components/button-breadcrumbs";
 import { IconButton } from "@/client/components/icon-button";
+import { ActionsMenu } from "@/client/components/actions-menu";
 import { Button } from "@/client/components/ui/button";
 import {
   Item,
@@ -107,32 +107,25 @@ function BlockActionBar({ actions }: { actions: BlockActions }) {
           {offset < 0 ? <ArrowUp /> : <ArrowDown />}
         </IconButton>
       ))}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <IconButton label={t(($) => $.editors.actions)}>
-            <Ellipsis />
-          </IconButton>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={actions.duplicate}>
-            <CopyPlus />
-            {t(($) => $.editors.duplicate)}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={actions.copy}>
-            <Copy />
-            {t(($) => $.editors.copy)}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={actions.cut}>
-            <Scissors />
-            {t(($) => $.editors.cut)}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={actions.remove}>
-            <Trash2 />
-            {t(($) => $.common.delete)}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <ActionsMenu variant="ghost" size="icon-xs">
+        <DropdownMenuItem onSelect={actions.duplicate}>
+          <CopyPlus />
+          {t(($) => $.editors.duplicate)}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={actions.copy}>
+          <Copy />
+          {t(($) => $.editors.copy)}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={actions.cut}>
+          <Scissors />
+          {t(($) => $.editors.cut)}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onSelect={actions.remove}>
+          <Trash2 />
+          {t(($) => $.common.delete)}
+        </DropdownMenuItem>
+      </ActionsMenu>
     </>
   );
 }
@@ -340,7 +333,13 @@ export function BlockList<T>({
           {title}
         </h3>
       )}
-      <SortableList items={items} getKey={getKey} onMove={onMove} className="space-y-0.5">
+      <SortableList
+        items={items}
+        getKey={getKey}
+        label={(item) => row(item).label}
+        onMove={onMove}
+        className="space-y-0.5"
+      >
         {(item, _, handle) => (
           <div className="flex items-center gap-1">
             {handle}

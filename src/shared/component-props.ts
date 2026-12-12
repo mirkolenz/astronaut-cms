@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ComponentDefinition, SchemaHelpers } from "@/config";
 import { type ImageResolver, schemaHelpers } from "@/shared/cms-markers";
-import { componentEntries } from "@/shared/component-lookup";
+import { componentIndex } from "@/shared/component-lookup";
 
 // The admin and the build only lower a schema, which never runs its transforms.
 const loweringHelpers: SchemaHelpers = schemaHelpers(() => {
@@ -23,8 +23,8 @@ export function componentSchema(
 
 /**
  * Parses a component's attributes by its name, so every `.default()` and
- * transform applies, and keeps any attribute the schema does not declare, such
- * as `class`. Every `image()` prop is resolved with `resolveImage` on the way,
+ * transform applies. An attribute the schema does not declare is refused in
+ * the body, as every prop has to be. Every `image()` prop is resolved with `resolveImage` on the way,
  * so a component receives its images as a collection's `image()` field arrives:
  * as `ImageMetadata`, or an object-store URL. MDX hands a component its
  * attributes verbatim, which is why the generated wrappers run this before
@@ -36,10 +36,12 @@ export function propsResolver(
 ) {
   const helpers = schemaHelpers(resolveImage);
   const schemas = new Map(
-    componentEntries(components).map(([name, def]) => [name, componentSchema(def, helpers)]),
+    componentIndex(components)
+      .entries()
+      .map(([name, def]) => [name, componentSchema(def, helpers)]),
   );
 
-  return async (name: string, props: Record<string, unknown>): Promise<Record<string, unknown>> => {
+  return async (name: string, props: Record<string, unknown>): Promise<object> => {
     const schema = schemas.get(name);
 
     if (!schema) throw new Error(`No component "${name}" in cms.config.`);
@@ -49,7 +51,7 @@ export function propsResolver(
     if (!result.success)
       throw new Error(`Invalid props for ${name}:\n${z.prettifyError(result.error)}`);
 
-    return { ...props, ...result.data };
+    return result.data;
   };
 }
 

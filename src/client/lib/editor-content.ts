@@ -6,7 +6,7 @@
 import i18n from "i18next";
 import type { Root, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { toMarkdown } from "mdast-util-to-markdown";
+import { toMarkdown, type Unsafe } from "mdast-util-to-markdown";
 import {
   $insertNodes,
   $isDecoratorNode,
@@ -37,12 +37,8 @@ import { components } from "virtual:astronaut-cms/user-config";
 import type { ClientComponentDef } from "@/internal/user-config";
 import { findComponent } from "@/shared/component-lookup";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
-import {
-  asBlockContent,
-  isJsxElement,
-  misplacedComponents,
-  type JsxChild,
-} from "@/client/lib/component-tree";
+import { asBlockContent, misplacedComponents } from "@/client/lib/component-tree";
+import { isJsxElement, type JsxChild } from "@/shared/mdx-attributes";
 import { uniqueName } from "@/shared/paths";
 import {
   asRecord,
@@ -61,6 +57,15 @@ declare module "@mdxeditor/editor" {
   export const toMarkdownExtensions$: ReturnType<typeof Cell<ToMarkdownOptions[]>>;
   export const toMarkdownOptions$: ReturnType<typeof Cell<ToMarkdownOptions>>;
 }
+
+/**
+ * MDX reads a paragraph that starts with `import ` or `export ` as code, so
+ * its first letter is written as a character reference, which reads as text.
+ */
+export const ESM_ESCAPES: Unsafe[] = [
+  { character: "i", atBreak: true, after: "mport " },
+  { character: "e", atBreak: true, after: "xport " },
+];
 
 export function parseMdx(realm: Realm, text: string): Root {
   return fromMarkdown(text, {

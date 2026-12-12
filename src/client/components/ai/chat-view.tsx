@@ -1,8 +1,16 @@
 import { useTranslation } from "react-i18next";
-import { ArrowDown, Bot } from "lucide-react";
+import { ArrowDown, Bot, FileText } from "lucide-react";
 import { isStaticToolUIPart } from "ai";
 import { cn } from "cn";
-import type { CmsUIMessage } from "@/client/lib/ai/agent";
+import { resume, stopReason, type CmsUIMessage } from "@/client/lib/ai/messages";
+import { errorReport } from "@/client/lib/ai/errors";
+import { clearChat } from "@/client/lib/ai/chat";
+import {
+  Attachment,
+  AttachmentContent,
+  AttachmentMedia,
+  AttachmentTitle,
+} from "@/client/components/ui/attachment";
 import { Markdown } from "@/client/components/ai/markdown";
 import { ReasoningTrace } from "@/client/components/ai/reasoning-trace";
 import { ToolCall } from "@/client/components/ai/tool-call";
@@ -28,12 +36,17 @@ import {
 import { TraceLine, TraceTitle } from "@/client/components/ui/trace";
 import type { CmsChat } from "@/client/hooks/use-cms-chat";
 
-/**
- * One part of a message. The models speak the OpenAI-compatible protocol, which
- * never produces the part types left unrendered below (sources, custom provider
- * content), the CMS declares no data parts, and step boundaries carry no content
- * of their own. Hence the bare null.
- */
+function SavedMedia({ refs }: { refs: string[] }) {
+  const { t } = useTranslation();
+
+  return (
+    <p className="self-end text-xs text-muted-foreground">
+      {t(($) => $.ai.savedMedia, { refs: refs.join(", ") })}
+    </p>
+  );
+}
+
+/** One part of a message, null for those the OpenAI-compatible protocol never produces and step boundaries. */
 function MessagePart({
   part,
   role,
@@ -53,6 +66,22 @@ function MessagePart({
 
   if (part.type === "reasoning") return <ReasoningTrace part={part} />;
 
+  // The text goes to the model, the editor only needs to see what was attached.
+  if (part.type === "data-document") {
+    return (
+      <Attachment size="sm" className="self-end">
+        <AttachmentMedia variant="icon">
+          <FileText />
+        </AttachmentMedia>
+        <AttachmentContent>
+          <AttachmentTitle>{part.data.name}</AttachmentTitle>
+        </AttachmentContent>
+      </Attachment>
+    );
+  }
+
+  if (part.type === "data-savedMedia") return <SavedMedia refs={part.data.refs} />;
+
   if (part.type === "file" && part.mediaType.startsWith("image/")) {
     return <img src={part.url} alt={part.filename ?? ""} className="max-h-64 w-fit rounded-md" />;
   }
@@ -61,6 +90,27 @@ function MessagePart({
   if (isStaticToolUIPart(part)) return <ToolCall part={part} />;
 
   return null;
+}
+
+/** Why a turn stopped short, which the transcript would not show otherwise. */
+function StopNotice({ message, onContinue }: { message: CmsUIMessage; onContinue?: () => void }) {
+  const { t } = useTranslation();
+  const reason = stopReason(message);
+
+  if (!reason) return null;
+
+  return (
+    <div className="flex items-center gap-2">
+      <TraceLine>
+        <TraceTitle>{t(($) => $.ai.stopped[reason])}</TraceTitle>
+      </TraceLine>
+      {onContinue && (
+        <Button variant="outline" size="xs" onClick={onContinue}>
+          {t(($) => $.ai.continue)}
+        </Button>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -87,7 +137,7 @@ export function ChatMessages({ chat, className }: { chat: CmsChat; className?: s
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
       <MessageScroller className="min-h-0 flex-1">
-        <MessageScrollerViewport>
+        <MessageScrollerViewport aria-label={t(($) => $.ai.messages)}>
           <MessageScrollerContent className={cn("py-4", className)}>
             {messages.length === 0 && (
               <MessageScrollerItem className="flex flex-1">
@@ -110,6 +160,14 @@ export function ChatMessages({ chat, className }: { chat: CmsChat; className?: s
                     {m.parts.map((part, i) => (
                       <MessagePart key={i} part={part} role={m.role} />
                     ))}
+                    <StopNotice
+                      message={m}
+                      onContinue={
+                        index === messages.length - 1 && chat.status === "ready"
+                          ? () => void resume(chat)
+                          : undefined
+                      }
+                    />
                   </MessageContent>
                 </Message>
               </MessageScrollerItem>
@@ -135,21 +193,34 @@ export function ChatMessages({ chat, className }: { chat: CmsChat; className?: s
 
 export function ChatError({ chat, className }: { chat: CmsChat; className?: string }) {
   const { t } = useTranslation();
-  const { error, regenerate } = chat;
 
-  if (!error) return null;
+  if (!chat.error) return null;
+
+  const report = errorReport(chat.error);
 
   return (
     <ErrorBanner
-      title={t(($) => $.ai.errorTitle)}
+      title={t(($) => $.ai.errorKinds[report.kind])}
       className={className}
       action={
-        <Button variant="outline" size="sm" onClick={() => void regenerate()}>
-          {t(($) => $.ai.retry)}
-        </Button>
+        <div className="flex gap-2">
+          {/* A conversation the model cannot take any more is only fixed by starting over. */}
+          {report.kind === "tooLarge" && (
+            <Button variant="outline" size="sm" onClick={clearChat}>
+              {t(($) => $.ai.newChat)}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={() => void resume(chat)}>
+            {t(($) => $.ai.retry)}
+          </Button>
+        </div>
       }
     >
-      {error.message && <p className="break-words">{error.message}</p>}
+      {report.message && <p className="break-words">{report.message}</p>}
+      <details className="text-xs">
+        <summary className="cursor-pointer">{t(($) => $.ai.errorDetails)}</summary>
+        <pre className="whitespace-pre-wrap break-words">{report.details}</pre>
+      </details>
     </ErrorBanner>
   );
 }

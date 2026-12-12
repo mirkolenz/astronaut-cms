@@ -1,3 +1,4 @@
+import { slug } from "github-slugger";
 import { isLibraryFile } from "@/shared/media";
 
 // Any letter, as astro's slugged ids keep them, with its marks.
@@ -7,7 +8,8 @@ const ALLOWED_SEGMENT_CHARS = /^[\p{L}\p{M}\p{N}_-]+$/u;
 // English, the admin translates them.
 type IdIssue = "empty" | "characters" | "nestedCharacters";
 type MediaPathIssue = "empty" | "absolute" | "segments";
-export type PathIssue = IdIssue | MediaPathIssue;
+type LibraryPathIssue = MediaPathIssue | "type";
+export type PathIssue = IdIssue | LibraryPathIssue;
 
 /**
  * Why a value is not an entry id, or null when it is one. A nested id may
@@ -22,6 +24,17 @@ export function idIssue(value: string, nested = true): IdIssue | null {
   if (segments.every((segment) => ALLOWED_SEGMENT_CHARS.test(segment))) return null;
 
   return nested ? "nestedCharacters" : "characters";
+}
+
+/**
+ * The id astro's glob loader gives the file at `id` plus an extension, each
+ * segment slugged. An id that differs from it names an entry astro does not have.
+ */
+export function slugId(id: string): string {
+  return id
+    .split("/")
+    .map((segment) => slug(segment))
+    .join("/");
 }
 
 /** {@link idIssue} in the server's wording, null when the value is an entry id. */
@@ -72,14 +85,19 @@ export function mediaPathError(value: string, name = "media path"): string | nul
 }
 
 /** Why a path is not a file a media library admits, or null when it is one. */
+export function libraryPathIssue(
+  path: string,
+  extensions: readonly string[] | null,
+): LibraryPathIssue | null {
+  return mediaPathIssue(path) ?? (isLibraryFile(path, extensions) ? null : "type");
+}
+
+/** {@link libraryPathIssue} in the server's wording, null when the path is a library file. */
 export function libraryPathError(
   path: string,
   extensions: readonly string[] | null,
 ): string | null {
-  return (
-    mediaPathError(path) ??
-    (isLibraryFile(path, extensions)
-      ? null
-      : `"${path}" is hidden or not of an allowed media type.`)
-  );
+  return libraryPathIssue(path, extensions) === "type"
+    ? `"${path}" is hidden or not of an allowed media type.`
+    : mediaPathError(path);
 }

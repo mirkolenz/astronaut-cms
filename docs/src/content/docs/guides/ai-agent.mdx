@@ -10,7 +10,7 @@ Every tool the agent calls is one operation on the CMS server, so it reaches exa
 
 ## How it works
 
-The agent loop and the chat interface run in the browser; the tools it calls and the credential it spends do not.
+The agent loop and the chat interface run in the browser, the tools it calls and the credential it spends do not.
 
 A tool call is an ordinary CMS API request, authenticated by the same session cookie everything else uses.
 Model requests go to a relay the integration serves at `/cms/api/ai/chat/completions`, which adds your gateway credential and forwards the request.
@@ -27,7 +27,9 @@ The CMS needs an Astro server adapter regardless (`@astrojs/node`, `@astrojs/net
 
 This is the single biggest cost decision the assistant involves, and it is a hosting choice rather than a setting.
 
-The relay is a Fetch-API streaming proxy that does almost no work of its own: it attaches a credential, forwards a request, and pipes bytes back. But it is **held open for the whole model response**, because that is what proxying a stream means. The agent loop runs in the browser, so no single call spans a whole turn — but a turn of _n_ steps is _n_ calls, each held for one model response.
+The relay is a Fetch-API streaming proxy that does almost no work of its own: it attaches a credential, forwards a request, and pipes bytes back.
+But it is **held open for the whole model response**, because that is what proxying a stream means.
+The agent loop runs in the browser, so no single call spans a whole turn, but a turn of _n_ steps is _n_ calls, each held for one model response.
 
 What that costs depends entirely on how your host bills a function that is waiting rather than computing:
 
@@ -37,50 +39,13 @@ What that costs depends entirely on how your host bills a function that is waiti
 | **Vercel**     | Serverless function  | Wall-clock duration | The full length of every model response, on every step                                                 |
 | **Netlify**    | Serverless function  | Wall-clock duration | The same, and capped at 10s on the free plan, which one long single-shot generation can hit            |
 
-The Astro adapters run on-demand routes at the edge only for Cloudflare; Netlify and Vercel run them in serverless functions (edge is for middleware only), which is why the three differ.
+The Astro adapters run on-demand routes at the edge only for Cloudflare.
+Netlify and Vercel run them in serverless functions (edge is for middleware only), which is why the three differ.
 
 <Aside type="tip" title="The short version">
   An I/O-bound pass-through belongs on a runtime that bills CPU. If the assistant will see real use
   and you have a choice of host, `@astrojs/cloudflare` is the one that matches this workload. On a
-  wall-clock-billed host, expect to pay for the model's thinking time on every step of every turn —
-  or use [bring your own key](#bring-your-own-key), which takes the relay out of the path entirely.
-</Aside>
-
-## Bring your own key
-
-By default the deployment holds one gateway credential and every model call is proxied through the relay, which is what lets the deployment enforce the model list, the output ceiling and the per-editor rate.
-
-The alternative is to ask each editor for their own key:
-
-```ts title="astro.config.ts"
-cms({
-  ai: {
-    enabled: true,
-    credentials: "byok",
-    gateway: { type: "custom", baseUrl: "https://gateway.example/v1" },
-    models: ["anthropic/claude-opus-4.7"],
-  },
-});
-```
-
-The key is entered in the assistant panel, kept in `sessionStorage`, and sent straight to the gateway.
-It never reaches your server, and the relay route is not part of a `byok` build at all.
-
-**What you get.** No function invocations for inference, so none of the billing above applies. No shared budget for a compromised session or a runaway loop to drain. No gateway credential on your server to hold, rotate, or leak.
-
-**What you give up.** The deployment enforces nothing — not the model allowlist, not `limits`, not the per-editor rate — because none of it is protecting anything of yours any more. Each editor's key is spent against their own account, capped by their own provider, and theirs to rotate. Each editor also has to have one.
-
-The `models` list is still what the model picker offers, but the browser talks to the gateway directly, so an editor can reach any model their key allows.
-Under `byok`, choosing a model that meets your [transparency obligations](#ai-transparency) is the editor's responsibility, or that of whoever issues their keys, for example by restricting models in the gateway.
-
-`byok` needs a gateway a browser can call with the editor's key, so `cloudflare` or `custom`. The `netlify` gateway resolves its base URL from the server environment, the `vercel` gateway is not known to answer a browser, and the build fails with a message if you ask for `byok` with either. The gateway's origin is added to the admin's `connect-src`, and nothing else is.
-
-<Aside type="caution" title="Not the deployment's key">
-  `byok` means the *editor's* key. Never arrange for the browser to fetch your deployment's gateway
-  key after sign-in: it is a shared, non-expiring, unscoped credential, so any script on the admin
-  origin could read it once and spend it from anywhere until you rotate it — and a browser calling
-  the gateway directly is subject to none of the limits the relay applies. A presigned upload URL is
-  safe to hand out because it is scoped to one file and expires in minutes; an API key is neither.
+  wall-clock-billed host, expect to pay for the model's thinking time on every step of every turn.
 </Aside>
 
 ## Enable it
@@ -88,6 +53,8 @@ Under `byok`, choosing a model that meets your [transparency obligations](#ai-tr
 Everything is declared statically in the integration config: the gateway, the model list, and (via your adapter) the host.
 There is nothing to set at deploy or run time.
 The first model is the default, and the relay rejects any request that names no model or one not in the list.
+A model lists the reasoning efforts it takes in `reasoning`, a subset of `"low"`, `"medium"` and `"high"`.
+Only such a model shows the effort selector, and its `Default` option sends none, leaving the effort to the provider.
 
 <Tabs>
   <TabItem label="Netlify">
@@ -102,7 +69,10 @@ The first model is the default, and the relay rejects any request that names no 
           ai: {
             enabled: true,
             gateway: { type: "netlify" },
-            models: ["anthropic/claude-opus-4.7", "openai/gpt-5.2"],
+            models: [
+              { id: "anthropic/claude-opus-4.7", reasoning: ["low", "medium", "high"] },
+              { id: "openai/gpt-5.2" },
+            ],
           },
         }),
       ],
@@ -122,7 +92,7 @@ The first model is the default, and the relay rejects any request that names no 
           ai: {
             enabled: true,
             gateway: { type: "vercel" },
-            models: ["anthropic/claude-opus-4.7"],
+            models: [{ id: "anthropic/claude-opus-4.7" }],
           },
         }),
       ],
@@ -144,7 +114,7 @@ The first model is the default, and the relay rejects any request that names no 
             // A Cloudflare API token with AI Gateway permission comes from the
             // CLOUDFLARE_API_TOKEN environment variable.
             gateway: { type: "cloudflare", accountId: "..." },
-            models: ["anthropic/claude-opus-4.7"],
+            models: [{ id: "anthropic/claude-opus-4.7" }],
           },
         }),
       ],
@@ -161,7 +131,7 @@ The first model is the default, and the relay rejects any request that names no 
         // Any OpenAI-compatible gateway. The key comes from the
         // ASTRONAUT_CMS_AI_API_KEY environment variable.
         gateway: { type: "custom", baseUrl: "https://your-gateway.example.com/v1" },
-        models: ["anthropic/claude-opus-4.7"],
+        models: [{ id: "anthropic/claude-opus-4.7" }],
       },
     })
     ```
@@ -179,25 +149,24 @@ The first model is the default, and the relay rejects any request that names no 
 <Aside type="note">
   The gateway config holds no secrets, so an API key can never be committed. Credentials come only
   from the environment: `CLOUDFLARE_API_TOKEN` for Cloudflare, `ASTRONAUT_CMS_AI_API_KEY` for a
-  custom gateway, and automatic injection for Netlify and Vercel — or from each editor, with
-  [`credentials: "byok"`](#bring-your-own-key).
+  custom gateway, and automatic injection for Netlify and Vercel.
 </Aside>
 
-| Property      | Type                | Default   | Description                                                                   |
-| ------------- | ------------------- | --------- | ----------------------------------------------------------------------------- |
-| `enabled`     | `boolean`           | `false`   | Enable the assistant and inject the relay route                               |
-| `gateway`     | `AiGateway`         | required  | Which gateway to reach, and where its credential comes from                   |
-| `credentials` | `"relay" \| "byok"` | `"relay"` | Whose key is spent: the deployment's, or [each editor's](#bring-your-own-key) |
-| `models`      | `string[]`          | required  | Gateway-qualified model ids; the first is the default                         |
-| `maxSteps`    | `number`            | `24`      | Maximum model/tool round-trips per turn                                       |
-| `limits`      | `AiLimits`          | see below | Request and output ceilings the relay applies                                 |
+| Property       | Type        | Default   | Description                                                                 |
+| -------------- | ----------- | --------- | --------------------------------------------------------------------------- |
+| `enabled`      | `boolean`   | `false`   | Enable the assistant and inject the relay route                             |
+| `gateway`      | `AiGateway` | required  | Which gateway to reach, and where its credential comes from                 |
+| `models`       | `AiModel[]` | required  | Gateway-qualified models, the first is the default                          |
+| `maxSteps`     | `number`    | `24`      | Maximum model/tool round-trips per turn, a positive integer                 |
+| `limits`       | `AiLimits`  | see below | Request and output ceilings, positive integers                              |
+| `instructions` | `string`    | none      | Site-specific guidance appended to the system prompt, such as a style guide |
 
 ### Collection names
 
 Each collection gets its own `writeEntry_<collection>` and `editEntry_<collection>` tool, so its name has to be one a tool can be named after: letters, digits, `_` and `-`, with the whole tool name at most 64 characters.
 
 A collection named otherwise (`"blog posts"`, `"news.de"`) is left out of the agent's tools and reported when you build.
-It stays fully editable by hand, and the agent can still read it through `listEntries` and `getEntry` — it just cannot write to it.
+It stays fully editable by hand, and the agent can still read it through `listEntries` and `getEntry`, it just cannot write to it.
 Renaming the collection is the fix.
 
 ### Components
@@ -238,7 +207,10 @@ Writes are validated before they land, in the storage layer itself, so the check
 The entry has to satisfy its collection's schema, referenced entries have to exist, images and files have to be in the media library, and MDX components have to match their prop schemas.
 A blocked write returns the reason to the agent, which corrects it and retries.
 This matters most in development: Astro refuses to start when a content file does not match its schema, so an unchecked write could otherwise leave your dev server unable to boot.
-For the same reason a new entry is held in the editor until you first save it — it appears in its collection once it is valid, not before.
+For the same reason a new entry is held in the editor until you first save it, it appears in its collection once it is valid, not before.
+
+A write also carries the version of the entry the agent read, and is refused when the entry changed since, for example because you saved it in the meantime.
+The agent then reads it again, so it never overwrites an edit it has not seen, and an edit replaces a passage of the body only where it occurs exactly once.
 
 ### What the agent may reach
 
@@ -248,17 +220,14 @@ Any of that can try to instruct the model, so what matters is not whether a mode
 The answer is bounded by the server rather than by the tool list:
 
 - **Content writes** land in the changeset, so nothing a discard would not undo.
-- **`renameMedia` and `deleteMedia`** are refused while any entry still references the file. That is
-  a rule of the library, not caller discipline: only a human who has been shown those references in
-  the media view can acknowledge them and proceed.
-- **An object-store deletion** moves the file to the library's `.trash/` prefix rather than dropping
-  it, so even an acknowledged one is recoverable.
+- **Deleting an entry or a media file** is refused while content still references it.
+  That is a rule of the library, not caller discipline.
+  A rename updates every reference in the same commit, and an object-store file the live site uses is neither renamed nor deleted.
+- **An object-store deletion** moves the file to the library's `.trash/` prefix rather than dropping it, so even a mistaken one is recoverable.
 - **Publishing** is not offered at all. The agent says what it changed and leaves that decision to
   you.
 
 ### Cost controls
-
-These apply to the default relay mode. Under [bring your own key](#bring-your-own-key) there is nothing here to configure, because the editor's own provider account is the ceiling.
 
 The relay holds your gateway credential, so a session is otherwise a licence to bill your account without bound.
 `ai.limits` caps what one editor can spend:
@@ -268,9 +237,9 @@ cms({
   ai: {
     enabled: true,
     gateway: { type: "netlify" },
-    models: ["anthropic/claude-opus-4.7"],
+    models: [{ id: "anthropic/claude-opus-4.7" }],
     limits: {
-      maxRequestBytes: 1024 * 1024, // request body cap (default: 1 MiB)
+      maxRequestBytes: 4 * 1024 * 1024, // request body cap (default: 4 MiB)
       maxOutputTokens: 8192, // clamped onto max_tokens, set whether asked for or not
     },
   },
@@ -281,12 +250,17 @@ How _often_ an editor may call is not configured, it follows from `maxSteps`.
 A turn is up to `maxSteps` relay requests, so the per-minute ceiling is four turns' worth and a raised `maxSteps` cannot make a single turn throttle itself halfway through.
 Concurrency is capped at four in flight per editor, each slot held until its stream ends.
 
+The browser keeps a conversation within `maxRequestBytes` itself.
+Long tool results are shortened, and once the history outgrows the budget, old reasoning, then old tool calls, then earlier attachments are dropped from what the model is sent.
+An editor attaches at most ten files of up to 20 MiB each, images are scaled down to 2048 pixels, and a document is read up to 100,000 characters.
+When the model still refuses a conversation as too long, the error offers to start a new chat.
+
 <Aside type="caution">
   Any user with write access to the repository can use the assistant, and its usage counts against
   your unified bill. The limits above bind one warm instance rather than the whole deployment, since
-  the route holds no shared state — they stop a runaway loop, not a determined one. Keep the
-  `models` list small and set a spending cap in your gateway dashboard, which is the only ceiling
-  that counts across instances.
+  the route holds no shared state. They stop a runaway loop, not a determined one. Keep the `models`
+  list small and set a spending cap in your gateway dashboard, which is the only ceiling that counts
+  across instances.
 </Aside>
 
 ## AI transparency
@@ -295,12 +269,11 @@ The EU AI Act (Article 50) sets transparency duties for AI generated content.
 The CMS supports them as follows, but whether a deployment complies depends on the models you choose and on how you publish, so review it for your own site.
 
 - **Interaction notice.**
-  The chat is labelled as an AI assistant and says it is an AI system before the first message, in both credential modes.
+  The chat is labelled as an AI assistant and says it is an AI system before the first message.
 - **Machine readable marking.**
   The CMS does not mark or detect generated text itself, it relies on the model provider.
   List only models in `models` whose provider marks generated text and offers a detector.
-  In relay mode, the relay enforces that list.
-  Under [bring your own key](#bring-your-own-key), it does not.
+  The relay enforces that list.
 - **Editorial review.**
   Text published to inform the public on matters of public interest needs either a disclosure or human review under someone's editorial responsibility.
   The [review gate](#reviewing-what-the-agent-did) implements the second route as a workflow: every change is shown to a human, who confirms responsibility before publishing.
@@ -314,7 +287,8 @@ The CMS supports them as follows, but whether a deployment complies depends on t
 ## Local development
 
 During `astro dev` the CMS uses local storage, which has no sign-in at all, so you can try the assistant without a provider login.
-For `netlify` and `vercel` gateways, run the dev server through the platform CLI (`netlify dev` or `vercel dev`) so credentials are injected; `cloudflare` and `custom` gateways work directly from the config.
+For `netlify` and `vercel` gateways, run the dev server through the platform CLI (`netlify dev` or `vercel dev`) so credentials are injected.
+The `cloudflare` and `custom` gateways work directly from the config.
 
 ### Testing against a local model
 
@@ -329,7 +303,7 @@ llama-server -hf ggml-org/Qwen3-4B-GGUF --jinja --port 8080
 ai: {
   enabled: true,
   gateway: { type: "custom", baseUrl: "http://localhost:8080/v1" },
-  models: ["local"],
+  models: [{ id: "local" }],
 }
 ```
 

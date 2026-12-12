@@ -6,7 +6,7 @@ description: Expose the CMS to an AI agent running in the editor's own browser t
 import { Aside } from "@astrojs/starlight/components";
 
 [WebMCP](https://webmachinelearning.github.io/webmcp/) lets a page hand an AI agent callable tools instead of a page to scrape.
-With it enabled, the admin registers the CMS's own tools on `document.modelContext`, and an agent running in the editor's browser — the browser's built-in assistant, or an extension they installed — can list collections, read and write entries, manage media, and see what is pending in the changeset.
+With it enabled, the admin registers the CMS's own tools on `document.modelContext`, and an agent running in the editor's browser, the browser's built-in assistant or an extension they installed, can list collections, read and write entries, manage media, and see what is pending in the changeset.
 
 It is the same tool catalog the [built-in assistant](/astronaut-cms/guides/ai-agent/) uses, projected onto a second protocol.
 Adding a tool adds it to both.
@@ -14,13 +14,13 @@ Adding a tool adds it to both.
 ## How it differs from the assistant
 
 The agent is the editor's, not the deployment's.
-It runs in their browser, spends their own provider account, and never touches the relay — so none of the gateway, model list, or cost controls in `ai` apply, and the assistant does not need to be enabled at all.
+It runs in their browser, spends their own provider account, and never touches the relay, so none of the gateway, model list, or cost controls in `ai` apply, and the assistant does not need to be enabled at all.
 
 What it reaches is bounded exactly as the assistant is, because it goes through the same operations:
 
 - Every tool is one CMS API call, authenticated by the editor's existing session cookie.
 - Writes land in the draft branch and the pending changeset, for a human to review.
-- `renameMedia` and `deleteMedia` are refused while content still references the file.
+- Deleting an entry or a media file is refused while content still references it, and a rename updates the references along with it.
 - Publishing and discarding are not offered.
 
 See [what the agent may reach](/astronaut-cms/guides/ai-agent/#what-the-agent-may-reach) for the reasoning, which applies unchanged.
@@ -49,7 +49,7 @@ cms({
 | Property           | Type      | Default | Description                                                    |
 | ------------------ | --------- | ------- | -------------------------------------------------------------- |
 | `enabled`          | `boolean` | `false` | Register the CMS tools on `document.modelContext`              |
-| `originTrialToken` | `string`  | —       | Chrome origin trial token, served as the `Origin-Trial` header |
+| `originTrialToken` | `string`  | -       | Chrome origin trial token, served as the `Origin-Trial` header |
 
 ## Browser support
 

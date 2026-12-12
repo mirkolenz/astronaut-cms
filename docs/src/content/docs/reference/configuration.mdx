@@ -6,6 +6,7 @@ description: Complete API reference for the CMS integration configuration types.
 ## `CmsConfig`
 
 Options passed to the `cms()` integration function in `astro.config.ts`.
+A key the integration does not know fails the build with its name, so a misspelled or removed option never goes unnoticed.
 
 ```ts
 interface CmsConfig {
@@ -30,7 +31,7 @@ interface CmsConfig {
 
 | Property            | Type                   | Default                 | Description                                                                                                           |
 | ------------------- | ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `config`            | `string`               | auto-discovered         | Path to the CMS config file relative to the project root                                                              |
+| `config`            | `string`               | auto-discovered         | Path to the CMS config file, absolute or relative to the project root, default `cms.config.*` in `srcDir`             |
 | `mountPoint`        | `string`               | `"/cms"`                | URL path of the admin panel and its API                                                                               |
 | `admin`             | `boolean`              | `true` for Git storage  | Ship the admin and its API in `astro build`, `false` builds a purely static site. `astro dev` always serves the admin |
 | `storage`           | `StorageConfig`        | `{ type: "local" }`     | Storage backend configuration                                                                                         |
@@ -38,19 +39,20 @@ interface CmsConfig {
 | `media`             | `MediaConfig`          | `{}`                    | Media libraries configuration                                                                                         |
 | `locale`            | `"en" \| "de"`         | `"en"`                  | Default admin panel UI language                                                                                       |
 | `i18n`              | `ContentI18n \| false` | the site's `astro` i18n | Content languages                                                                                                     |
-| `deployments`       | `DeploymentsConfig`    | —                       | How your host deploys the site and each draft branch, see [`deployments`](#deployments)                               |
+| `deployments`       | `DeploymentsConfig`    | -                       | How your host deploys the site and each draft branch, see [`deployments`](#deployments)                               |
 | `ai`                | `AiConfig`             | disabled                | Built-in assistant, see [AI Assistant](/astronaut-cms/guides/ai-agent/)                                               |
 | `webmcp`            | `WebmcpConfig`         | disabled                | Expose the CMS tools to agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/)   |
-| `contact`           | `string`               | —                       | Who editors send what the CMS cannot take, such as a file larger than the host accepts: an email address or a URL     |
+| `contact`           | `string`               | -                       | Who editors send what the CMS cannot take, such as a file larger than the host accepts: an email address or a URL     |
 | `platform`          | `PlatformConfig`       | from the adapter        | The host's limits, see [`platform`](#platform)                                                                        |
-| `access`            | `AccessConfig`         | —                       | The access proxy in front of the site, see [`access`](#access)                                                        |
-| `session`           | `SessionConfig`        | —                       | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                     |
-| `lfs`               | `LfsConfig`            | —                       | Which Git LFS objects a build fetches, see [`lfs`](#lfs)                                                              |
+| `access`            | `AccessConfig`         | -                       | The access proxy in front of the site, see [`access`](#access)                                                        |
+| `session`           | `SessionConfig`        | -                       | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                     |
+| `lfs`               | `LfsConfig`            | -                       | Which Git LFS objects a build fetches, see [`lfs`](#lfs)                                                              |
 
 ### `i18n`
 
 Content languages, inherited from the site's own `i18n` in `astro.config.ts`.
 Set it to override them, or to `false` to disable multilingual editing.
+Which collections are localized is set per collection with [`localized`](/astronaut-cms/reference/config-helpers/#definecollection).
 
 ```ts
 {
@@ -77,7 +79,7 @@ After publishing, it follows the deployment of Astro's [`site`](https://docs.ast
 
 | Property  | Type                          | Default       | Description                                                                                              |
 | --------- | ----------------------------- | ------------- | -------------------------------------------------------------------------------------------------------- |
-| `preview` | `string`                      | —             | URL pattern of a draft branch's deployment, with `{branch}` (e.g. `cms/alice`) or `{slug}` (`cms-alice`) |
+| `preview` | `string`                      | -             | URL pattern of a draft branch's deployment, with `{branch}` (e.g. `cms/alice`) or `{slug}` (`cms-alice`) |
 | `status`  | `string`                      | all checks    | Start of the name of the commit status or check run that reports the preview and the site                |
 | `builds`  | `"on-demand" \| "every-save"` | `"on-demand"` | When the host builds the draft branch                                                                    |
 
@@ -177,7 +179,7 @@ Which Git LFS objects a build fetches where the host cloned without them, see [G
 | Property             | Default            | Description                                                                                           |
 | -------------------- | ------------------ | ----------------------------------------------------------------------------------------------------- |
 | `include`            | every tracked path | Only these paths are fetched, as gitignore patterns relative to the project root                      |
-| `exclude`            | —                  | These paths are never fetched, leaving their pointers in place                                        |
+| `exclude`            | -                  | These paths are never fetched, leaving their pointers in place                                        |
 | `skipDownloadErrors` | `false`            | Leave a pointer whose object fails to download in place, with a warning, instead of failing the build |
 
 `.lfsconfig` is not read, since a server a repository file names is one anybody who can push gets to point your deployment at.
@@ -216,7 +218,7 @@ Only available during development.
 | `clientId`    | `string`                     | required   | GitHub **App** client ID. A classic OAuth App is not supported |
 | `publishMode` | `"direct" \| "pull-request"` | `"direct"` | Commit strategy                                                |
 
-The client secret goes in `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET`; see [Storage Backends](/astronaut-cms/guides/storage-backends/#setting-up-the-github-app).
+The client secret goes in `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET`, see [Storage Backends](/astronaut-cms/guides/storage-backends/#setting-up-the-github-app).
 
 ### GitLab Storage
 
@@ -270,23 +272,15 @@ The bounds of the two libraries may overlap.
 
 The library in the repository. Its uploads are commits on the draft branch, published with content.
 
-| Property    | Type      | Default        | Description                                                       |
-| ----------- | --------- | -------------- | ----------------------------------------------------------------- |
-| `directory` | `string`  | `"src/assets"` | Media directory relative to the project root                      |
-| `prune`     | `boolean` | automatic      | Whether a build deletes the library files nothing delivered links |
+| Property    | Type     | Default        | Description                                  |
+| ----------- | -------- | -------------- | -------------------------------------------- |
+| `directory` | `string` | `"src/assets"` | Media directory relative to the project root |
 
 Its uploads stream through the CMS route, so its `maxFileSize` never exceeds the host's limits (see [`platform`](#platform)).
 Every library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys.
 A media file on a path `.gitattributes` routes through Git LFS is stored there, see [Large files with Git LFS](../../guides/media-library/#large-files-with-git-lfs).
 
-### `prune`
-
-A build emits the whole library and then deletes unlinked copies whose source can be identified.
-Astro image originals without source metadata remain in the output.
-By default it keeps the whole library when on-demand code can reach content or library media, since such a page may link any file at request time.
-On-demand routes with no path to either allow pruning by default.
-`true` prunes anyway, `false` always keeps every file.
-See [Asset Handling](../../guides/asset-handling/#what-a-build-bundles) for the details.
+A build bundles only the library files content references, see [Asset Handling](../../guides/asset-handling/#what-a-build-bundles).
 
 ## `S3MediaConfig`
 

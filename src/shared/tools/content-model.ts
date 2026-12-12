@@ -11,10 +11,11 @@ import { collectionLabel } from "@/shared/labels";
 import { componentOverview, type ComponentOverview } from "@/shared/tools/components";
 import type { ToolConfig } from "@/shared/tools/types";
 
-export interface ContentModel {
+interface ContentModel {
   /**
    * `reorderable` marks a collection sorted by file order, the only one
-   * reorderEntries changes. `singleton` names the entries of a collection that
+   * reorderEntries changes. `localized` marks one whose every entry id starts
+   * with a language of `i18n`. `singleton` names the entries of a collection that
    * can neither gain nor rename one: its only entry, or one per language for a
    * localized singleton, the default language's first, which cannot be deleted.
    * It is empty for any other collection.
@@ -27,6 +28,7 @@ export interface ContentModel {
       type: string;
       formats: EntryFormat[];
       reorderable: boolean;
+      localized: boolean;
       singleton: string[];
     }
   >;
@@ -49,6 +51,7 @@ export function contentModel(config: ToolConfig): ContentModel {
           type: col.type,
           formats: collectionFormats(col),
           reorderable: col.sort.by === "file",
+          localized: col.i18n !== null,
           singleton: singletonIds(col),
         },
       ]),

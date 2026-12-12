@@ -2,9 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import config from "@/client/lib/config";
 import { signOut } from "@/client/lib/api";
+import { errorMessage } from "@/shared/errors";
+import { toastError } from "@/client/components/toast";
 import { useBranchStatus, useChanges } from "@/client/queries/use-entries";
 import { ChangeActions } from "@/client/components/changes/change-actions";
-import { Button } from "@/client/components/ui/button";
 
 /**
  * Standing summary of the pending changeset, with the actions that resolve it.
@@ -28,19 +29,24 @@ export function PublishBar() {
   // afterwards is the point rather than a nicety: the admin holds fetched
   // repository content in memory and in the query cache, and on a shared machine
   // none of it may outlive the click. The reload re-renders the page anonymous,
-  // which is the sign-in screen.
+  // which is the sign-in screen. A sign-out that failed reloads nothing, since
+  // the session it did not end would sign the editor straight back in.
   const handleSignOut = () => {
-    void signOut().finally(() => window.location.reload());
+    signOut().then(
+      () => window.location.reload(),
+      (error: unknown) =>
+        toastError(t(($) => $.session.signOutFailed, { reason: errorMessage(error) })),
+    );
   };
 
   return (
     <div className="border-t border-border bg-muted px-4 py-2 print:hidden">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-3 text-sm">
           {count === 0 ? (
-            <span className="text-muted-foreground">{t(($) => $.changes.none)}</span>
+            <span className="truncate text-muted-foreground">{t(($) => $.changes.none)}</span>
           ) : (
-            <Link to="/changes" className="font-medium underline-offset-4 hover:underline">
+            <Link to="/changes" className="truncate font-medium underline-offset-4 hover:underline">
               {t(($) => $.changes.pending, { count })}
             </Link>
           )}
@@ -55,14 +61,13 @@ export function PublishBar() {
             </a>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <ChangeActions />
-          {config.storageType !== "local" && (
-            <Button variant="ghost" size="sm" onClick={handleSignOut}>
-              {t(($) => $.common.signOut)}
-            </Button>
-          )}
-        </div>
+        <ChangeActions
+          extra={
+            config.storageType === "local"
+              ? []
+              : [{ label: t(($) => $.common.signOut), onSelect: handleSignOut, variant: "ghost" }]
+          }
+        />
       </div>
     </div>
   );

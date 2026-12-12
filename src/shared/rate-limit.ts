@@ -16,18 +16,31 @@ interface Caller {
   until: number;
   count: number;
   inFlight: number;
+  /** Requests waiting for a slot, each handed the next one released. */
+  waiting: (() => void)[];
 }
 
-export interface RateLimitConfig {
+interface RateLimitConfig {
   /** Requests one caller may start per window. */
   requests: number;
   windowMs: number;
   /** Requests one caller may have running at once. */
   concurrency: number;
+  /** Requests one caller may have waiting for a slot rather than being refused, none by default. */
+  queue?: number;
 }
 
 /** Why a request was refused, as the text the caller is shown. */
-export type RateLimitDenial = "rate" | "concurrency";
+type RateLimitDenial = "rate" | "concurrency";
+
+type Slot = ({ ok: true; release: () => void } | { ok: false; reason: RateLimitDenial }) &
+  Disposable;
+
+const denial = (reason: RateLimitDenial): Slot => ({
+  ok: false,
+  reason,
+  [Symbol.dispose]: () => {},
+});
 
 export class RateLimiter {
   private readonly config: RateLimitConfig;
@@ -39,26 +52,11 @@ export class RateLimiter {
   }
 
   /**
-   * Claims a slot for `caller`, or names why it could not. A granted slot must
-   * be released with the returned callback once the request is done, whether it
-   * succeeded or not, which `using` does on leaving its scope.
-   *
-   * `cost` is what the request spends of the per-window budget, for a request
-   * that carries more than one thing to do: a batch of operations occupies one
-   * slot but must not count as one operation, or batching would be a way around
-   * the budget rather than a way to spend fewer invocations on it.
+   * Claims a slot for `caller`, or names why it could not, to be released once the request is done.
+   * `cost` is what it spends of the budget, so a batch counts every operation it carries.
    */
-  acquire(
-    caller: string,
-    cost = 1,
-  ): ({ ok: true; release: () => void } | { ok: false; reason: RateLimitDenial }) & Disposable {
-    const now = Date.now();
-    const state = this.caller(caller, now);
-    const denial = (reason: RateLimitDenial) => ({
-      ok: false as const,
-      reason,
-      [Symbol.dispose]: () => {},
-    });
+  acquire(caller: string, cost = 1): Slot {
+    const state = this.caller(caller, Date.now());
 
     if (state.inFlight >= this.config.concurrency) return denial("concurrency");
     if (state.count + cost > this.config.requests) return denial("rate");
@@ -66,16 +64,21 @@ export class RateLimiter {
     state.count += cost;
     state.inFlight++;
 
-    let released = false;
+    return granted(state);
+  }
 
-    const release = () => {
-      if (released) return;
+  /** {@link acquire}, but waiting in line while the queue has room, charged up front. */
+  async claim(caller: string, cost = 1): Promise<Slot> {
+    const state = this.caller(caller, Date.now());
 
-      released = true;
-      state.inFlight--;
-    };
+    if (state.inFlight < this.config.concurrency) return this.acquire(caller, cost);
+    if (state.waiting.length >= (this.config.queue ?? 0)) return denial("concurrency");
+    if (state.count + cost > this.config.requests) return denial("rate");
 
-    return { ok: true, release, [Symbol.dispose]: release };
+    state.count += cost;
+    await new Promise<void>((resolve) => state.waiting.push(resolve));
+
+    return granted(state);
   }
 
   private caller(caller: string, now: number): Caller {
@@ -94,7 +97,12 @@ export class RateLimiter {
       return existing;
     }
 
-    const fresh: Caller = { until: now + this.config.windowMs, count: 0, inFlight: 0 };
+    const fresh: Caller = {
+      until: now + this.config.windowMs,
+      count: 0,
+      inFlight: 0,
+      waiting: [],
+    };
 
     this.callers.set(caller, fresh);
 
@@ -103,20 +111,37 @@ export class RateLimiter {
 }
 
 /**
- * Runs `work` in a slot, releasing it however the work ends. For a streaming
- * response the slot has to outlive the handler, so the AI relay holds its own
- * (see `ai/handler.ts`); everything else is a request that finishes.
+ * A slot held in `state`. Releasing it hands it straight to the next request in
+ * line, if any, so nothing arriving later can take it first.
  */
+function granted(state: Caller): Slot {
+  let released = false;
+
+  const release = () => {
+    if (released) return;
+
+    released = true;
+
+    const next = state.waiting.shift();
+
+    if (next) next();
+    else state.inFlight--;
+  };
+
+  return { ok: true, release, [Symbol.dispose]: release };
+}
+
+/** Runs `work` in a slot, waiting for one where the limiter has a queue, and releasing it however it ends. */
 export async function limited<T>(
   limiter: RateLimiter,
   caller: string,
-  denied: () => Error,
+  denied: (reason: RateLimitDenial) => Error,
   work: () => Promise<T>,
   cost = 1,
 ): Promise<T> {
-  using slot = limiter.acquire(caller, cost);
+  using slot = await limiter.claim(caller, cost);
 
-  if (!slot.ok) throw denied();
+  if (!slot.ok) throw denied(slot.reason);
 
   return await work();
 }

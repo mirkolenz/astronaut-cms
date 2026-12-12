@@ -15,7 +15,7 @@
 import type { Root } from "mdast";
 import type { Program } from "estree";
 import GithubSlugger from "github-slugger";
-import { fromMarkdown } from "mdast-util-from-markdown";
+import { fromMarkdown, type Extension } from "mdast-util-from-markdown";
 import { mdxjs } from "micromark-extension-mdxjs";
 import {
   mdxFromMarkdown,
@@ -97,6 +97,23 @@ function markdownLeaf(ctx: WalkContext, node: BodyNode): ResolvableLeaf | null {
   }
 }
 
+// Whether raw HTML is one comment, such as `<!-- more -->`, with nothing in it
+// that ends it early ("-->", "--!>", or a "<!-->" that is closed right away).
+function isComment(html: string): boolean {
+  const text = html.trim();
+
+  if (!text.startsWith("<!--") || !text.endsWith("-->")) return false;
+
+  const inner = text.slice(4, -3);
+
+  return (
+    !inner.startsWith(">") &&
+    !inner.startsWith("->") &&
+    !inner.includes("-->") &&
+    !inner.includes("--!>")
+  );
+}
+
 // Why a node that is not a JSX element breaks the subset, or null when it does
 // not. A missing program counts as code, so a parser that stops attaching one
 // fails closed.
@@ -112,7 +129,9 @@ function nodeViolation(node: BodyNode): string | null {
         : "JavaScript expressions in braces are not allowed, only {/* comments */}.";
 
     case "html":
-      return "Raw HTML is not allowed, use a registered component instead.";
+      return isComment(node.value ?? "")
+        ? null
+        : "Raw HTML is not allowed, use a registered component instead.";
 
     case "link":
     case "image":
@@ -293,16 +312,26 @@ export interface BodyValidation {
   images: string[];
 }
 
-// Markdoc is read as the CommonMark it builds on, which is all its links,
-// images and raw HTML need. Its tags have no schema in `cms.config`.
-function parseBody(body: string, format: EntryFormat): Root | null {
+/**
+ * The tree of a body, null for a data format, which has none. Markdoc is read as
+ * the CommonMark it builds on, which is all its links, images and raw HTML need.
+ * Its tags have no schema in `cms.config`.
+ */
+export function parseBody(
+  body: string,
+  format: EntryFormat,
+  mdastExtensions: Extension[] = [],
+): Root | null {
   if (isDataFormat(format)) return null;
 
   if (format === "mdx") {
-    return fromMarkdown(body, { extensions: [mdxjs()], mdastExtensions: [mdxFromMarkdown()] });
+    return fromMarkdown(body, {
+      extensions: [mdxjs()],
+      mdastExtensions: [mdxFromMarkdown(), ...mdastExtensions],
+    });
   }
 
-  return fromMarkdown(body);
+  return fromMarkdown(body, { mdastExtensions });
 }
 
 /**

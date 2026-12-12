@@ -1,10 +1,12 @@
 import { getToolName } from "ai";
-import type { TFunction } from "i18next";
-import type { CmsToolUIPart } from "@/client/lib/ai/agent";
-import { ENTRY_TOOL_PREFIXES, isRefusal } from "@/shared/tools/types";
+import i18n, { type SelectorParam, type TFunction } from "i18next";
+import type { CmsToolUIPart } from "@/client/lib/ai/messages";
+import { ENTRY_TOOL_KINDS, ENTRY_TOOL_PREFIXES, isRefusal } from "@/shared/tools/types";
+import { isRecord } from "@/shared/field-schema";
+import { cmsToolCatalog } from "@/client/lib/tools";
 import type en from "@/client/i18n/locales/en";
 
-export interface ToolSummary {
+interface ToolSummary {
   /** One line naming the change, in the vocabulary of the content model. */
   description: string;
   /** Entry the change is about, when the admin can link to it. */
@@ -12,7 +14,7 @@ export interface ToolSummary {
   entryId?: string;
 }
 
-type Message = (messages: typeof en) => string;
+type Message = SelectorParam;
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
@@ -25,6 +27,23 @@ const ENTRY_WRITES: Array<[prefix: string, message: Message]> = [
   [ENTRY_TOOL_PREFIXES.edit, ($) => $.ai.tools.edited],
 ];
 
+type ToolTitle = keyof typeof en.ai.toolTitles;
+
+const isTitled = (name: string): name is ToolTitle => i18n.exists(`ai.toolTitles.${name}`);
+
+/** What a tool does, for a call that has no summary of its own, in the catalog's words where it has no translation. */
+export function toolTitle(name: string, t: TFunction): string {
+  for (const kind of ENTRY_TOOL_KINDS) {
+    const prefix = ENTRY_TOOL_PREFIXES[kind];
+
+    if (name.startsWith(prefix)) {
+      return t(($) => $.ai.entryToolTitles[kind], { collection: name.slice(prefix.length) });
+    }
+  }
+
+  return isTitled(name) ? t(($) => $.ai.toolTitles[name]) : (cmsToolCatalog[name]?.title ?? name);
+}
+
 /**
  * Turns a completed write tool call into the sentence a content editor would use
  * for it. Returns null for a read-only call, a call still streaming its input,
@@ -35,7 +54,7 @@ export function describeToolCall(part: CmsToolUIPart, t: TFunction): ToolSummary
   if (part.state !== "output-available" || isRefusal(part.output)) return null;
 
   const name = getToolName(part);
-  const input = (part.input ?? {}) as Record<string, unknown>;
+  const input = isRecord(part.input) ? part.input : {};
   const id = text(input.id);
   const collection = text(input.collection);
   const newId = text(input.newId);

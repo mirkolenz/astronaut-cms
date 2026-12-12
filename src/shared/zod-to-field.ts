@@ -4,10 +4,11 @@
  * resulting plain object is what crosses the boundary, so no Zod instance ever
  * does.
  *
- * Introspection goes entirely through Zod's public surface: `instanceof` against
- * the exported schema classes, their public accessors (`.unwrap()`, `.options`,
- * `.element`, `.shape`, `.valueType`, `.meta()`), the public typed `.def`, and
- * `z.toJSONSchema()` for declarative constraints (min/max, regex, multipleOf, ...).
+ * Introspection goes through Zod's public surface: `instanceof` against the
+ * exported schema classes, their public accessors (`.unwrap()`, `.options`,
+ * `.element`, `.shape`, `.valueType`, `.meta()`), the public typed `.def`,
+ * `z.toJSONSchema()` for declarative constraints (min/max, multipleOf, ...),
+ * and the typed `_zod.def` of a string's checks for its patterns, flags included.
  */
 import { z } from "zod";
 import type { ContentI18n } from "@/shared/i18n";
@@ -19,6 +20,7 @@ import {
   CMS_ANCHOR,
   CMS_LOCALIZED,
   CMS_MARKDOWN,
+  CMS_MARKERS,
   type FieldMeta,
   type FieldMods,
   type FieldSchema,
@@ -50,7 +52,8 @@ function lower(input: unknown, depth: number, i18n: ContentI18n | null): FieldSc
   // records itself only if it is not already set, so the outermost occurrence of
   // each is the one that wins. `.nonoptional()` is how a schema takes back an
   // `.optional()` further in, which is why it writes the same flag. Only
-  // `readonly` is fully transparent; `pipe` keeps its output side.
+  // `readonly` is fully transparent. A pipe keeps its output side, unless that
+  // is a bare transform, whose input is the field then.
   while (schema instanceof z.ZodType) {
     readMeta(schema, meta);
 
@@ -70,7 +73,8 @@ function lower(input: unknown, depth: number, i18n: ContentI18n | null): FieldSc
       mods.catch = true;
       schema = schema.unwrap();
     } else if (schema instanceof z.ZodPipe) {
-      schema = schema.out;
+      schema =
+        schema.out instanceof z.ZodTransform && !isMarked(schema.out) ? schema.in : schema.out;
     } else if (schema instanceof z.ZodReadonly) {
       schema = schema.unwrap();
     } else {
@@ -103,19 +107,19 @@ function readMeta(schema: z.ZodType, meta: FieldMeta): void {
 const isStringRecord = (value: unknown): value is Record<string, string> =>
   isRecord(value) && Object.values(value).every((label) => typeof label === "string");
 
-// Coerces a Zod literal value into the JSON-safe subset `FieldSchema` allows.
-function literalValue(value: unknown): string | number | boolean | null {
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return value;
-  }
+// A transform the CMS gave a meaning, such as resolving an `image()`.
+const isMarked = (schema: z.ZodType): boolean => {
+  const meta = schema.meta();
 
-  throw new Error("CMS schema literals must be strings, numbers, booleans, or null.");
-}
+  return CMS_MARKERS.some((key) => meta?.[key] !== undefined);
+};
+
+// The literals `FieldSchema` can hold, which leaves out `undefined` and bigints.
+const isFieldLiteral = (value: unknown): value is string | number | boolean | null =>
+  value === null ||
+  typeof value === "string" ||
+  typeof value === "number" ||
+  typeof value === "boolean";
 
 // Reads a schema's declarative constraints (min/max, regex, multipleOf, ...) via
 // Zod's public `toJSONSchema` projection rather than its internal check list, so
@@ -152,8 +156,8 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
   const next = depth + 1;
 
   // `z.email()` / `z.url()` are dedicated `ZodStringFormat` classes; plain strings
-  // are `ZodString`. The JSON Schema projection surfaces length, the email/uri
-  // format, and an explicit `.regex()` (or startsWith/endsWith) as `pattern`.
+  // are `ZodString`. The JSON Schema projection surfaces length and the email/uri
+  // format, and the checks every `.regex()` (or startsWith/endsWith) with its flags.
   if (schema instanceof z.ZodString || schema instanceof z.ZodStringFormat) {
     const js = constraintsOf(schema);
     const field: FieldSchema = { type: "string" };
@@ -162,7 +166,12 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
     if (typeof js.minLength === "number") field.minLength = js.minLength;
     if (typeof js.maxLength === "number") field.maxLength = js.maxLength;
     // A formatted string implies its own pattern; only keep an explicit regex.
-    if (!field.format && typeof js.pattern === "string") field.pattern = js.pattern;
+    const patterns = [schema.def, ...(schema.def.checks ?? []).map((check) => check._zod.def)]
+      .flatMap((def) => ("pattern" in def && def.pattern instanceof RegExp ? [def.pattern] : []))
+      .map(({ source, flags }) => ({ source, flags }));
+
+    if (!field.format && patterns.length > 0) field.patterns = patterns;
+
     // An anchor is plain text the CMS also reads as the target of a link.
     if (meta?.[CMS_ANCHOR]) field.format = "anchor";
     return field;
@@ -189,20 +198,22 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
 
   if (schema instanceof z.ZodDate) return { type: "date" };
 
-  if (schema instanceof z.ZodEnum)
-    return { type: "enum", options: schema.options.map(literalValue) };
+  if (schema instanceof z.ZodEnum) return { type: "enum", options: schema.options };
+
+  if (schema instanceof z.ZodNull) return { type: "literal", value: null };
 
   if (schema instanceof z.ZodLiteral) {
     // A multi-value literal is just a union of single literals; lower it that
     // way for a uniform shape.
     const values = schema.def.values;
+
+    if (!values.every(isFieldLiteral)) return { type: "unknown" };
+
     if (values.length > 1) {
-      return {
-        type: "union",
-        variants: values.map((value) => ({ type: "literal", value: literalValue(value) })),
-      };
+      return { type: "union", variants: values.map((value) => ({ type: "literal", value })) };
     }
-    return { type: "literal", value: literalValue(values[0]) };
+
+    return { type: "literal", value: values[0] ?? null };
   }
 
   if (schema instanceof z.ZodArray) {
@@ -213,8 +224,11 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
     return field;
   }
 
+  // The form edits a fixed number of items, so a rest has no faithful shape.
   if (schema instanceof z.ZodTuple) {
-    return { type: "tuple", items: schema.def.items.map((item) => lower(item, next, i18n)) };
+    return schema.def.rest
+      ? { type: "unknown" }
+      : { type: "tuple", items: schema.def.items.map((item) => lower(item, next, i18n)) };
   }
 
   if (schema instanceof z.ZodObject) {
@@ -255,11 +269,16 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
   if (schema instanceof z.ZodIntersection) {
     // Flatten an intersection of two object schemas into one merged object so
     // both the form and the agent see a single field map. Non-object operands
-    // have no faithful flat shape, so they degrade to "unknown".
+    // have no faithful flat shape, so they degrade to "unknown". The merged
+    // object refuses other keys only when both sides do.
     const left = lower(schema.def.left, next, i18n);
     const right = lower(schema.def.right, next, i18n);
     if (left.type === "object" && right.type === "object") {
-      return { type: "object", shape: { ...left.shape, ...right.shape } };
+      return {
+        type: "object",
+        shape: { ...left.shape, ...right.shape },
+        ...(left.strict && right.strict && { strict: true }),
+      };
     }
     return { type: "unknown" };
   }

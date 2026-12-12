@@ -17,6 +17,15 @@ const EMAIL = z.email();
 // A value of no known shape can still hold text a component renders as a link.
 const UNKNOWN = z.unknown().refine((value) => !containsLink(value), PLAIN_TEXT_MESSAGE);
 
+// A pattern this runtime cannot compile, such as one with a newer flag, goes unchecked.
+function regExp(source: string, flags: string): RegExp | undefined {
+  try {
+    return new RegExp(source, flags);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Rebuilds a live Zod validator from a serialized {@link FieldSchema}, the inverse
  * of `zodToFieldSchema`. The integration lowers each collection's schema in Node
@@ -35,7 +44,11 @@ function base(field: FieldSchema): z.ZodType {
       let s = field.format === "url" ? z.url() : z.string();
       if (typeof field.minLength === "number") s = s.min(field.minLength);
       if (typeof field.maxLength === "number") s = s.max(field.maxLength);
-      if (field.pattern) s = s.regex(new RegExp(field.pattern));
+      for (const { source, flags } of field.patterns ?? []) {
+        const pattern = regExp(source, flags);
+
+        if (pattern) s = s.regex(pattern);
+      }
 
       // Zod's own email check, wrapped so the schema stays a plain string: its
       // lowered form is a ~130-character regex that no model needs to read and
@@ -203,25 +216,51 @@ export function fieldSchemaToZod(field: FieldSchema): z.ZodType {
   return schema;
 }
 
+type UnionField = Extract<FieldSchema, { type: "union" }>;
+
+// The variants of a discriminated union by the literal values of their tag.
+const variantIndexes = new WeakMap<UnionField, Map<unknown, FieldSchema>>();
+
+function variantIndex(schema: UnionField, discriminator: string): Map<unknown, FieldSchema> {
+  const cached = variantIndexes.get(schema);
+
+  if (cached) return cached;
+
+  const index = new Map<unknown, FieldSchema>();
+
+  for (const variant of schema.variants) {
+    const tag = variant.type === "object" ? variant.shape[discriminator] : undefined;
+    const values = tag?.type === "literal" ? [tag.value] : tag?.type === "enum" ? tag.options : [];
+
+    for (const value of values) if (!index.has(value)) index.set(value, variant);
+  }
+
+  variantIndexes.set(schema, index);
+
+  return index;
+}
+
 /**
  * The variant of `schema` that `value` belongs to.
- * A discriminated union is resolved by its tag alone,
+ * A discriminated union is resolved by its tag alone, looked up by its value,
  * a plain union by the first variant that validates.
  */
-export function activeVariant(
-  schema: Extract<FieldSchema, { type: "union" }>,
-  value: unknown,
-): FieldSchema | undefined {
+export function activeVariant(schema: UnionField, value: unknown): FieldSchema | undefined {
   const { discriminator, variants } = schema;
 
   if (discriminator) {
     if (!isRecord(value)) return undefined;
 
-    return variants.find((variant) => {
-      const tag = variant.type === "object" ? variant.shape[discriminator] : undefined;
+    const tag = value[discriminator];
 
-      return tag !== undefined && fieldSchemaToZod(tag).safeParse(value[discriminator]).success;
-    });
+    return (
+      variantIndex(schema, discriminator).get(tag) ??
+      variants.find((variant) => {
+        const field = variant.type === "object" ? variant.shape[discriminator] : undefined;
+
+        return field !== undefined && fieldSchemaToZod(field).safeParse(tag).success;
+      })
+    );
   }
 
   return variants.find((variant) => fieldSchemaToZod(variant).safeParse(value).success);

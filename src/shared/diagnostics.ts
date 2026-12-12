@@ -4,11 +4,18 @@
 
 export interface Diagnostic {
   message: string;
-  /** Dotted path to the offending value, e.g. "author" or "seo.image". */
+  /** Path to the offending value, see {@link diagnosticPath}. */
   path?: string;
 }
 
 export const diagnostic = (message: string, path?: string): Diagnostic => ({ message, path });
+
+/** The path to a key of the value at `path`, such as "items[0].title". */
+export const childPath = (path: string, key: PropertyKey): string =>
+  typeof key === "number" ? `${path}[${key}]` : path ? `${path}.${String(key)}` : String(key);
+
+/** The path of keys to a value, as every diagnostic names one. */
+export const diagnosticPath = (keys: readonly PropertyKey[]): string => keys.reduce(childPath, "");
 
 /** A diagnostic as one line, led by the path to the offending value. */
 export const formatDiagnostic = (d: Diagnostic): string =>

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { INVALIDATIONS } from "@/client/lib/query-keys";
-import { operations } from "@/server/operations";
+import {
+  operations,
+  type OperationInput,
+  type OperationName,
+  type OperationOutput,
+} from "@/server/operations";
 import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
 import { READ_ONLY_OPERATIONS, isWriteOperation } from "@/shared/operations";
 import { client } from "virtual:astronaut-cms/server";
@@ -9,6 +14,7 @@ import { components } from "virtual:astronaut-cms/user-config";
 import { createCmsTools } from "@/shared/tools/catalog";
 import { TOOL_NAME_PATTERN, unexposable } from "@/shared/tools/exposable";
 import type { CmsCall, CmsToolSet, ToolConfig } from "@/shared/tools/types";
+import { s3Media } from "@tests/fixtures/media";
 
 const config: ToolConfig = {
   media: client.media,
@@ -87,6 +93,142 @@ describe("the tool catalog", () => {
         expect.stringContaining("Title is required."),
       );
     }
+  });
+});
+
+type Answers = {
+  [K in OperationName]?: (input: OperationInput<K>) => Promise<OperationOutput<K>>;
+};
+
+/** A server answering what `answers` names, recording every call it receives. */
+function fakeServer(answers: Answers) {
+  const calls: OperationName[] = [];
+  const saved: OperationInput<"saveEntry">[] = [];
+  const call: CmsCall = (op, input) => {
+    calls.push(op);
+
+    const answer = answers[op];
+
+    return answer ? answer(input) : Promise.reject(new Error(`unexpected ${op}`));
+  };
+
+  return { call, calls, saved };
+}
+
+// A write lands only on what the agent read, since anything else would apply its
+// edit to text it never saw.
+describe("entry writes", () => {
+  const stored = {
+    id: "hello",
+    collection: "posts",
+    path: "src/content/blog/hello.mdx",
+    data: { title: "Hi" },
+    body: "one two two",
+    format: "mdx" as const,
+    version: "v1",
+  };
+
+  const reading = () => {
+    const server = fakeServer({
+      getEntry: async () => stored,
+      saveEntry: async (input) => {
+        server.saved.push(input);
+
+        return { ok: true, version: "v2" };
+      },
+    });
+
+    return server;
+  };
+
+  it("refuses a stale version and a passage that does not occur exactly once", async () => {
+    for (const input of [
+      { version: "v0" },
+      { version: "v1", body: { find: "two", replace: "2" } },
+      { version: "v1", body: { find: "three", replace: "3" } },
+    ]) {
+      const { call, calls } = reading();
+
+      await expect(
+        catalog(call).editEntry_posts!.execute({ id: "hello", ...input }),
+      ).resolves.toHaveProperty("error");
+      expect(calls).toEqual(["getEntry"]);
+    }
+  });
+
+  it("saves an edit at the version it read", async () => {
+    const { call, saved } = reading();
+
+    await catalog(call).editEntry_posts!.execute({
+      id: "hello",
+      version: "v1",
+      body: { find: "one", replace: "1" },
+    });
+    expect(saved).toEqual([
+      {
+        collection: "posts",
+        id: "hello",
+        entry: { data: stored.data, body: "1 two two", format: "mdx", expectedVersion: "v1" },
+      },
+    ]);
+  });
+
+  it("says so when a new entry's id is taken", async () => {
+    const { call } = fakeServer({
+      saveEntry: () =>
+        Promise.reject(
+          Object.assign(new Error("An entry posts/hello already exists."), { code: "occupied" }),
+        ),
+    });
+
+    await expect(
+      catalog(call).writeEntry_posts!.execute({
+        id: "hello",
+        data: stored.data,
+        body: "",
+        format: "md",
+      }),
+    ).resolves.toHaveProperty("error", expect.stringContaining("already exists"));
+  });
+
+  // The server holds the write to the version, so the tool reads nothing first.
+  it("answers a stale overwrite as one to read again", async () => {
+    const { call, calls } = fakeServer({
+      saveEntry: () =>
+        Promise.reject(Object.assign(new Error("Changed."), { code: "staleVersion" })),
+    });
+
+    await expect(
+      catalog(call).writeEntry_posts!.execute({
+        id: "hello",
+        version: "v1",
+        data: stored.data,
+        body: "",
+        format: "md",
+      }),
+    ).resolves.toHaveProperty("error", expect.stringContaining("getEntry"));
+    expect(calls).toEqual(["saveEntry"]);
+  });
+});
+
+it("lists media a page at a time, naming a library that could not be listed", async () => {
+  const { call } = fakeServer({
+    listMedia: async ({ library }) => {
+      if (library === "s3") throw new Error("store down");
+
+      return [
+        { path: "a.png", size: 1 },
+        { path: "b.png", size: 1 },
+      ];
+    },
+  });
+  const tools = createCmsTools({ call, config: { ...config, media: s3Media() } });
+
+  await expect(tools.listMedia!.execute({ offset: 0, limit: 1 })).resolves.toEqual({
+    items: [{ library: "repo", path: "a.png", size: 1, ref: expect.any(String) }],
+    total: 2,
+    nextOffset: 1,
+    errors: [{ library: "s3", error: "store down" }],
   });
 });
 

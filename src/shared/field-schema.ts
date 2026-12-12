@@ -58,7 +58,8 @@ export type FieldSchema = FieldMods &
         format?: "email" | "url" | "link" | "anchor" | "markdown";
         minLength?: number;
         maxLength?: number;
-        pattern?: string;
+        /** Every regex the string has to match, as `RegExp` source and flags. */
+        patterns?: { source: string; flags: string }[];
       }
     | {
         type: "number";
@@ -159,3 +160,13 @@ export const CMS_ANCHOR = "x-cms-anchor";
 export const CMS_MARKDOWN = "x-cms-markdown";
 /** Tags a record as one value per content language, see `localized()`. */
 export const CMS_LOCALIZED = "x-cms-localized";
+
+export const CMS_MARKERS = [
+  CMS_IMAGE,
+  CMS_FILE,
+  CMS_REFERENCE,
+  CMS_LINK,
+  CMS_ANCHOR,
+  CMS_MARKDOWN,
+  CMS_LOCALIZED,
+] as const;

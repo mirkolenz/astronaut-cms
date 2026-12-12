@@ -6,16 +6,17 @@
  */
 import i18n from "i18next";
 import type { RootContent } from "mdast";
-import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx";
 import type { ClientComponentDef } from "@/internal/user-config";
-import type {
-  MdxJsxAttribute,
-  MdxJsxElement,
-  MdxJsxExpressionAttribute,
-} from "@/shared/jsx-editor";
+import type { MdxJsxElement } from "@/shared/jsx-editor";
 import { childComponents } from "@/shared/component-lookup";
 import { objectShape } from "@/shared/field-schema";
-import { attributeValue, valueToAttribute } from "@/shared/mdx-attributes";
+import {
+  attributeValue,
+  isAttribute,
+  isJsxElement,
+  valueToAttribute,
+  type JsxChild,
+} from "@/shared/mdx-attributes";
 import { arrayMove } from "@/client/lib/arrays";
 import { getDefaultValue, missingFields, textSummary } from "@/client/lib/field-values";
 
@@ -26,15 +27,8 @@ declare module "mdast" {
   }
 }
 
-/** A component written inside another one. */
-export type JsxChild = MdxJsxFlowElement | MdxJsxTextElement;
-
 /** The keys of the structured children leading from a component to one below it. */
 export type ChildPath = readonly string[];
-
-export function isJsxElement(node: RootContent): node is JsxChild {
-  return node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement";
-}
 
 /**
  * A child's key, assigned on first sight. It lives in the mdast `data`, which
@@ -105,12 +99,6 @@ export function defAt(
 }
 
 // ── Props ───────────────────────────────────────────────────────────
-
-const isAttribute = (
-  attr: MdxJsxAttribute | MdxJsxExpressionAttribute,
-  key?: string,
-): attr is MdxJsxAttribute =>
-  attr.type === "mdxJsxAttribute" && (key === undefined || attr.name === key);
 
 /**
  * The statically-known props of an element. An expression only a runtime can

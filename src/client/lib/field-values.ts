@@ -21,27 +21,117 @@ const SHOWS_EMPTY_TEXT = new Set(TEXT_TYPES);
 // The fields whose control shows that they have no value: the text inputs and a few more.
 const SHOWS_EMPTY = new Set<FieldSchema["type"]>([...TEXT_TYPES, "number", "enum", "unknown"]);
 
-/** Whether a field's control shows that it has no value, so none needs setting first. */
-export const showsEmpty = (field: FieldSchema): boolean => SHOWS_EMPTY.has(field.type);
+/** Whether a field's control shows that it has no value, so none needs setting first, as the raw editor of a plain union does. */
+export const showsEmpty = (field: FieldSchema): boolean =>
+  SHOWS_EMPTY.has(field.type) || (field.type === "union" && field.discriminator === undefined);
 
 /** Whether a field may do without a value, being left out or null. */
 export const isUnsettable = (field: FieldSchema): boolean =>
   field.optional === true || field.nullable === true;
 
 /**
- * What a field holds once emptied or cleared: `null` where it may be null,
- * nothing where it may be left out, falls back to a default, or has no empty text,
- * else an empty text.
+ * What a field holds once emptied or cleared: `null` where it may be null, an
+ * empty text where a default would take its place or where it is an `item` of a
+ * list or record, which holds a value in every case, else nothing. Nothing
+ * leaves the key out, which a required field is then flagged for.
  */
-export function emptyValue(field: FieldSchema): unknown {
+export function emptyValue(field: FieldSchema, item = false): unknown {
   if (field.nullable) return null;
 
-  return !isRequired(field) || !SHOWS_EMPTY_TEXT.has(field.type) ? undefined : "";
+  return item || (field.default !== undefined && SHOWS_EMPTY_TEXT.has(field.type)) ? "" : undefined;
+}
+
+/** Whether a value has the type a field takes, so that its control can show it. */
+export function fitsType(field: FieldSchema, value: unknown): boolean {
+  switch (field.type) {
+    case "string":
+    case "date":
+    case "image":
+    case "file":
+    case "reference":
+      return typeof value === "string";
+    case "number":
+      return typeof value === "number";
+    case "boolean":
+      return typeof value === "boolean";
+    case "enum":
+      return field.options.some((option) => Object.is(option, value));
+    case "literal":
+      return Object.is(field.value, value);
+    case "array":
+    case "tuple":
+      return Array.isArray(value);
+    case "object":
+    case "record":
+      return isRecord(value);
+    case "union":
+      return field.discriminator === undefined || isRecord(value);
+    default:
+      return true;
+  }
+}
+
+// The items of a list by index, or of a record by key.
+const itemsOf = (value: unknown): Map<string | number, unknown> | undefined =>
+  Array.isArray(value)
+    ? new Map(value.entries())
+    : isRecord(value)
+      ? new Map(Object.entries(value))
+      : undefined;
+
+/**
+ * Where the one text or number a change edits is, as typing into a field does,
+ * or `undefined` for any other change, such as an item added, removed or moved.
+ */
+export function editedText(before: unknown, after: unknown): ValuePath | undefined {
+  if (typeof after === "string" || typeof after === "number") {
+    return before === undefined || (typeof before === typeof after && before !== after)
+      ? []
+      : undefined;
+  }
+
+  const [from, to] = [itemsOf(before), itemsOf(after)];
+
+  if (!from || !to || from.size !== to.size) return undefined;
+
+  // An edit keeps what it leaves unchanged, so the one item changed is the one not identical.
+  const [only, ...rest] = [...to].filter(([key, item]) => from.get(key) !== item);
+  const inner =
+    only && rest.length === 0 && from.has(only[0])
+      ? editedText(from.get(only[0]), only[1])
+      : undefined;
+
+  return only && inner && [only[0], ...inner];
 }
 
 /** The value a field that may do without one gets once it is set, as if it had to have one. */
 export const seedValue = (field: FieldSchema): unknown =>
   getDefaultValue({ ...field, optional: false, nullable: false });
+
+/** A date alone, which a date input takes. */
+export const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The date and time of an ISO timestamp up to its minutes, as written in the zone it was written in. */
+export const WALL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+/** A date in local time to its minutes, as a datetime input shows and returns it, empty for none. */
+export function localDateTime(value: string): string {
+  const date = new Date(value);
+
+  if (!value || Number.isNaN(date.getTime())) return "";
+
+  return date
+    .toTemporalInstant()
+    .toZonedDateTimeISO(Temporal.Now.timeZoneId())
+    .toPlainDateTime()
+    .toString({ smallestUnit: "minute" });
+}
+
+/** A date and time typed in local time, with the offset that pins it down. */
+export const withLocalOffset = (wallTime: string): string =>
+  Temporal.PlainDateTime.from(wallTime)
+    .toZonedDateTime(Temporal.Now.timeZoneId())
+    .toString({ timeZoneName: "never", smallestUnit: "minute" });
 
 /** The value a new field starts with: its default, null when it may be left out, else an empty value. */
 export function getDefaultValue(schema?: FieldSchema): unknown {
@@ -61,7 +151,8 @@ export function getDefaultValue(schema?: FieldSchema): unknown {
     case "boolean":
       return false;
     case "date":
-      return new Date().toISOString();
+      // Today, as a date alone.
+      return Temporal.Now.plainDateISO().toString();
     case "enum":
       return schema.options.length > 0 ? schema.options[0] : "";
     case "literal":

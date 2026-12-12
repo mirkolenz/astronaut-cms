@@ -41,7 +41,7 @@ interface FormSelection {
 }
 
 /** What the inspector shows. */
-export type Selection = BlockSelection | FormSelection;
+type Selection = BlockSelection | FormSelection;
 
 const NO_FIELD: ValuePath = [];
 

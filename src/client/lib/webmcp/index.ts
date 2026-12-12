@@ -22,9 +22,10 @@
 import { useEffect } from "react";
 import { z } from "zod";
 import config from "@/client/lib/config";
+import { abortable } from "@/client/lib/abort";
 import { cmsToolCatalog } from "@/client/lib/tools";
 import { TOOL_NAME_PATTERN } from "@/shared/tools/exposable";
-import type { AnyCmsTool, ToolAnnotations } from "@/shared/tools/types";
+import { INTERRUPTED, type AnyCmsTool, type ToolAnnotations } from "@/shared/tools/types";
 import type {
   WebmcpModelContext,
   WebmcpToolAnnotations,
@@ -43,17 +44,25 @@ const asResult = (value: unknown): WebmcpToolResult => ({
  * thing between an outside agent and the CMS, and a rejection is reported as a
  * result the agent can correct rather than as a failure.
  */
-async function run(tool: AnyCmsTool, input: unknown): Promise<WebmcpToolResult> {
+async function run(
+  tool: AnyCmsTool,
+  input: unknown,
+  signal: AbortSignal,
+): Promise<WebmcpToolResult> {
   const parsed = tool.inputSchema.safeParse(input ?? {});
 
   if (!parsed.success) {
     return asResult({ error: `Invalid arguments: ${z.prettifyError(parsed.error)}` });
   }
 
-  return asResult(await tool.execute(parsed.data));
+  if (signal.aborted) throw new Error(INTERRUPTED);
+
+  // A started operation cannot be called back, so a stop only ends the wait,
+  // and says so as the assistant does for a call its turn left behind.
+  return asResult(await abortable(tool.execute(parsed.data), signal, new Error(INTERRUPTED)));
 }
 
-// The catalog states what a tool does in the CMS's terms; these are WebMCP's
+// The catalog states what a tool does in the CMS's terms, these are WebMCP's
 // words for the same three facts.
 const toHints = ({
   readOnly,
@@ -86,7 +95,7 @@ async function register(
           io: "input",
         }),
         annotations: toHints(tool.annotations ?? {}),
-        execute: (input) => run(tool, input),
+        execute: (input, { signal }) => run(tool, input, signal),
       },
       // Same-origin only: `exposedTo` is deliberately unset, so nothing off this
       // origin can see the CMS's tools, let alone call one.

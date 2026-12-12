@@ -2,35 +2,35 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { basename, dirname, join } from "pathe";
-import { ImageOff, Pencil, Replace, Trash2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ImageOff, Trash2 } from "lucide-react";
 import {
   mediaQuery,
+  referencesQuery,
   trashQuery,
   useMedia,
-  useReferenceIndex,
   useTrash,
 } from "@/client/queries/use-media";
 import config from "@/client/lib/config";
 import { preload } from "@/client/lib/query-client";
 import { listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
-import { formatSize, libraryLabel } from "@/client/lib/media";
+import { formatSize, libraryLabel, mediaPathTaken, uploadAccept } from "@/client/lib/media";
 import { useOperation } from "@/client/hooks/use-operation";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
-import {
-  describeReference,
-  referencesFor,
-  staleReferences,
-  type AssetReference,
-} from "@/shared/references";
+import { describeReference, isMedia, staleReferences } from "@/shared/references";
 import {
   isTransactionalMedia,
   mediaKind,
+  mediaLibrary,
   parseMediaLibrary,
   type MediaLibraryId,
+  type MediaLocation,
 } from "@/shared/media";
 import type { MediaFile } from "@/shared/types";
 import { ErrorBanner } from "@/client/components/error-banner";
+import { useReferenceCheck } from "@/client/hooks/use-reference-check";
+import { ReferenceConfirmDialog, ReferenceSummary } from "@/client/components/reference-summary";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { DisclosureChevron } from "@/client/components/disclosure-chevron";
 import { IconButton } from "@/client/components/icon-button";
@@ -43,13 +43,11 @@ import {
   MediaBreadcrumbs,
   MediaTile,
   MediaTileSkeleton,
-  mediaPathTaken,
   NewFolderButton,
   OverwriteDialog,
   UploadButton,
-  uploadAccept,
-  useMediaUpload,
 } from "@/client/components/media-browser";
+import { useMediaUpload } from "@/client/hooks/use-media-upload";
 import { Button } from "@/client/components/ui/button";
 import { Card } from "@/client/components/ui/card";
 import {
@@ -67,6 +65,7 @@ import {
 } from "@/client/components/ui/item";
 import { Toggle } from "@/client/components/ui/toggle";
 import { Badge } from "@/client/components/ui/badge";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/client/components/ui/dropdown-menu";
 
 export const Route = createFileRoute("/media/$library")({
   params: {
@@ -116,8 +115,8 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const renameMutation = useOperation("renameMedia");
   const upload = useMediaUpload(library, files);
 
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
-  const [renameTarget, setRenameTarget] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MediaLocation | null>(null);
+  const [renameTarget, setRenameTarget] = useState<MediaLocation | null>(null);
   const [lightboxFile, setLightboxFile] = useState<MediaFile | null>(null);
   const [unusedOnly, setUnusedOnly] = useState(false);
 
@@ -125,17 +124,10 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     void navigate({ search: next ? { dir: next } : {} });
   };
 
-  const { index, scanning, pending: scanPending, error: scanError, scan } = useReferenceIndex();
-  const scanReady = !scanPending && !scanError && !!index;
-  const referencesOf = (path: string | null): AssetReference[] =>
-    path && index ? referencesFor(index, { library, path }) : [];
-
-  // Every destructive action needs to know what it would break, so opening one
-  // asks for the index just as the usage view does.
-  const askFor = (setTarget: (path: string) => void, path: string): void => {
-    scan();
-    setTarget(path);
-  };
+  // Scans are memoized by content, so the usage of every file is loaded up front.
+  const { data: index, error: scanError } = useQuery(referencesQuery);
+  const deleteCheck = useReferenceCheck(deleteTarget, "delete");
+  const renameCheck = useReferenceCheck(renameTarget, "rename");
 
   // Library-wide, so it survives folder navigation and filter toggles. `used`
   // counts the references of each file that has any.
@@ -144,8 +136,10 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     const used =
       index &&
       new Map(
-        index.flatMap((file) =>
-          file.library === library ? [[file.path, file.references.length] as const] : [],
+        Object.values(index).flatMap((target) =>
+          isMedia(target) && target.library === library
+            ? [[target.path, target.references.length] as const]
+            : [],
         ),
       );
 
@@ -170,40 +164,38 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const usageLabel = (count = 0): string =>
     count === 0 ? t(($) => $.media.unused) : t(($) => $.media.uses, { count });
 
-  const handleDelete = () => {
-    if (!deleteTarget || !scanReady) return;
-
-    run(
-      deleteMutation,
-      { library, path: deleteTarget, acknowledgedReferences: referencesOf(deleteTarget) },
-      { success: t(($) => $.media.deleted), onSuccess: () => setDeleteTarget(null) },
-    );
+  const handleDelete = (target: MediaLocation) => {
+    run(deleteMutation, target, {
+      success: t(($) => $.media.deleted),
+      onSuccess: () => setDeleteTarget(null),
+    });
   };
 
   const handleRename = (name: string) => {
-    if (!renameTarget || !scanReady) return;
+    if (!renameTarget || !renameCheck.ready) return;
 
     run(
       renameMutation,
-      {
-        library,
-        from: renameTarget,
-        to: join(dirname(renameTarget), name),
-        acknowledgedReferences: referencesOf(renameTarget),
-      },
+      { library, from: renameTarget.path, to: join(dirname(renameTarget.path), name) },
       { success: t(($) => $.media.renamed), onSuccess: () => setRenameTarget(null) },
     );
   };
 
   const validateRename = (name: string): string | null =>
-    refusal.media(
+    refusal.file(
       name,
-      (value) => !!renameTarget && mediaPathTaken(files, join(dirname(renameTarget), value)),
+      mediaLibrary(config.media, library).extensions,
+      (value) => !!renameTarget && mediaPathTaken(files, join(dirname(renameTarget.path), value)),
     );
 
-  if (error) {
-    return <ErrorBanner>{t(($) => $.media.failedLoad, { message: error.message })}</ErrorBanner>;
-  }
+  const failure = error && (
+    <ErrorBanner className="mb-3">
+      {t(($) => $.media.failedLoad, { message: error.message })}
+    </ErrorBanner>
+  );
+
+  // Only files that never loaded are replaced by the failure, a failed refetch keeps them.
+  if (!files) return failure || <MediaSkeleton />;
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
@@ -214,7 +206,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
         description={!isTransactionalMedia(config.media, library) && t(($) => $.media.immediate)}
         actions={
           <>
-            {used && files && scanReady ? (
+            {used && (
               <>
                 <span className="text-xs text-muted-foreground">
                   {t(($) => $.media.unusedCount, { count: unusedCount, total: files.length })}
@@ -228,20 +220,19 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
                   {t(($) => $.media.unusedOnly)}
                 </Toggle>
               </>
-            ) : (
-              <Button type="button" variant="outline" size="sm" disabled={scanning} onClick={scan}>
-                {scanning ? t(($) => $.media.scanningReferences) : t(($) => $.media.checkUsage)}
-              </Button>
             )}
             <NewFolderButton dir={dir} files={files} onCreate={setDir} />
             <UploadButton
               accept={uploadAccept(library)}
+              multiple
               status={upload.status}
-              onPick={(file) => void upload.add(file, dir)}
+              onPick={(picked) => void upload.add(picked, dir)}
             />
           </>
         }
       />
+
+      {failure}
 
       <div className="mb-3">
         <MediaBreadcrumbs library={library} dir={dir} onNavigate={setDir} />
@@ -267,7 +258,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
         </ErrorBanner>
       )}
 
-      {folders.length === 0 && currentFiles.length === 0 && !scanning && (
+      {folders.length === 0 && currentFiles.length === 0 && (
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -300,33 +291,26 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
             }
             actions={
               <>
-                <IconButton
-                  variant="secondary"
-                  label={t(($) => $.common.rename)}
-                  onClick={() => askFor(setRenameTarget, file.path)}
-                >
-                  <Pencil />
-                </IconButton>
-                <IconButton
-                  variant="secondary"
-                  label={t(($) => $.common.replace)}
+                <DropdownMenuItem onSelect={() => setRenameTarget({ library, path: file.path })}>
+                  {t(($) => $.common.rename)}
+                </DropdownMenuItem>
+                <DropdownMenuItem
                   disabled={upload.status !== "idle"}
-                  onClick={() => void upload.replace(file.path)}
+                  onSelect={() => void upload.replace(file.path)}
                 >
-                  <Replace />
-                </IconButton>
-                <IconButton
-                  variant="secondary"
-                  className="text-destructive"
-                  label={t(($) => $.common.delete)}
-                  onClick={() => askFor(setDeleteTarget, file.path)}
+                  {t(($) => $.common.replace)}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => setDeleteTarget({ library, path: file.path })}
                 >
-                  <Trash2 />
-                </IconButton>
+                  {t(($) => $.common.delete)}
+                </DropdownMenuItem>
               </>
             }
           >
-            <p className="text-muted-foreground">
+            <span className="block text-muted-foreground">
               {formatSize(file.size)}
               {used && (
                 <>
@@ -334,7 +318,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
                   {usageLabel(used.get(file.path))}
                 </>
               )}
-            </p>
+            </span>
           </MediaTile>
         ))}
       </div>
@@ -343,25 +327,11 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
 
       <OverwriteDialog {...upload.overwrite} />
 
-      <ConfirmDialog
-        open={deleteTarget !== null}
+      <ReferenceConfirmDialog
+        check={deleteCheck}
         title={t(($) => $.media.deleteFile)}
-        description={
-          <div className="grid gap-2">
-            <p>{t(($) => $.media.deleteFileMessage, { name: basename(deleteTarget ?? "") })}</p>
-            <ReferenceWarning
-              references={referencesOf(deleteTarget)}
-              pending={scanPending}
-              error={scanError}
-              consequence={t(($) => $.media.deleteReferenced)}
-            />
-          </div>
-        }
-        confirmLabel={t(($) => $.common.delete)}
-        pendingLabel={t(($) => $.common.deleting)}
+        message={t(($) => $.media.deleteFileMessage, { name: basename(deleteTarget?.path ?? "") })}
         isPending={deleteMutation.isPending}
-        variant="destructive"
-        disabled={!scanReady}
         onConfirm={handleDelete}
         onCancel={() => setDeleteTarget(null)}
       />
@@ -369,23 +339,18 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
       <PathDialog
         open={renameTarget !== null}
         title={t(($) => $.media.renameFile)}
-        description={t(($) => $.media.current, { name: basename(renameTarget ?? "") })}
-        initialValue={basename(renameTarget ?? "")}
+        description={t(($) => $.media.current, { name: basename(renameTarget?.path ?? "") })}
+        initialValue={basename(renameTarget?.path ?? "")}
         confirmLabel={t(($) => $.common.rename)}
         pendingLabel={t(($) => $.common.renaming)}
         isPending={renameMutation.isPending}
-        disabled={!scanReady}
+        disabled={!renameCheck.ready}
         requireChange
         validate={validateRename}
         onSubmit={handleRename}
         onCancel={() => setRenameTarget(null)}
       >
-        <ReferenceWarning
-          references={referencesOf(renameTarget)}
-          pending={scanPending}
-          error={scanError}
-          consequence={t(($) => $.media.renameReferenced)}
-        />
+        <ReferenceSummary check={renameCheck} />
       </PathDialog>
 
       <MediaLightbox library={library} file={lightboxFile} onCancel={() => setLightboxFile(null)} />
@@ -401,7 +366,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
  * this never appears. No branch on the backend is needed here.
  */
 function TrashPanel({ library }: { library: MediaLibraryId }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const run = useRunMutation();
   const { data: trashed } = useTrash(library);
   const restore = useOperation("restoreMedia");
@@ -438,7 +403,7 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
                     {formatSize(file.size)}
                     <MiddleDot />
                     {t(($) => $.media.deletedAt, {
-                      when: new Date(file.deletedAt).toLocaleString(config.locale),
+                      when: new Date(file.deletedAt).toLocaleString(i18n.language),
                     })}
                   </ItemDescription>
                 </ItemContent>
@@ -494,44 +459,5 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
         onCancel={() => setPurgeTarget(null)}
       />
     </Card>
-  );
-}
-
-/**
- * What content would break, or nothing when no content references the file. A
- * textual match is reported like any other: it is weaker evidence, but the
- * point here is to stop a destructive operation, not to decide what to bundle.
- */
-function ReferenceWarning({
-  references,
-  pending,
-  error,
-  consequence,
-}: {
-  references: AssetReference[];
-  pending: boolean;
-  /** A scan that never produced an answer, which must not read as "nothing references it". */
-  error?: Error | null;
-  consequence: string;
-}) {
-  const { t } = useTranslation();
-
-  if (error) return <p>{t(($) => $.media.referencesUnavailable, { message: error.message })}</p>;
-
-  if (pending) return <p>{t(($) => $.media.scanningReferences)}</p>;
-
-  if (references.length === 0) return null;
-
-  return (
-    <div>
-      <p>
-        {t(($) => $.media.usedBy)} {consequence}
-      </p>
-      <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5 text-xs">
-        {references.map((reference, i) => (
-          <li key={i}>{describeReference(reference)}</li>
-        ))}
-      </ul>
-    </div>
   );
 }

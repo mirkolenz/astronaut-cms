@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readJson } from "@/server/errors";
-import { BodyTooLargeError, readBody, readStream } from "@/shared/http";
+import { BodyTooLargeError, IncompleteBodyError, readBody, readStream } from "@/shared/http";
 import { RateLimiter, limited } from "@/shared/rate-limit";
 
 // The injected routes spend something the caller does not own, a gateway
@@ -44,12 +44,19 @@ describe("readBody", () => {
       BodyTooLargeError,
     );
   });
+
+  // A body that ends early would otherwise commit a truncated file.
+  it("refuses an upload that ends short of its size", async () => {
+    await expect(new Response(readStream(post("short"), 10)).bytes()).rejects.toBeInstanceOf(
+      IncompleteBodyError,
+    );
+  });
 });
 
 describe("readJson", () => {
   it("parses a body and calls a malformed one the caller's mistake", async () => {
     await expect(readJson(post('{"a":1}'), 1024)).resolves.toEqual({ a: 1 });
-    await expect(readJson(post("{"), 1024)).rejects.toMatchObject({ status: 400 });
+    await expect(readJson(post("{"), 1024)).rejects.toMatchObject({ code: "invalid" });
     await expect(readJson(post("[1, 2, 3]"), 4)).rejects.toBeInstanceOf(BodyTooLargeError);
   });
 });
@@ -120,8 +127,8 @@ describe("limited", () => {
     await expect(limited(limiter, "bob", denied, () => Promise.resolve("x"))).resolves.toBe("x");
   });
 
-  // The expensive operations are capped by concurrency rather than by rate: one
-  // reference scan at a time per editor, whatever the interface asks for.
+  // An expensive operation can be capped by concurrency rather than by rate:
+  // one at a time per editor, whatever the interface asks for.
   it("serializes work when concurrency is one", async () => {
     const limiter = budget();
     let release = () => {};
@@ -133,5 +140,21 @@ describe("limited", () => {
 
     release();
     await first;
+  });
+
+  // A thumbnail grid asks for every file at once, which a queue serves in turn.
+  it("queues work beyond the concurrency while the queue has room", async () => {
+    const limiter = new RateLimiter({ requests: 10, windowMs: 60_000, concurrency: 1, queue: 1 });
+    let release = () => {};
+    const first = limited(limiter, "alice", denied, () => new Promise<void>((r) => (release = r)));
+    const queued = limited(limiter, "alice", denied, () => Promise.resolve("queued"));
+
+    await expect(limited(limiter, "alice", denied, () => Promise.resolve("x"))).rejects.toThrow(
+      "too many",
+    );
+
+    release();
+    await first;
+    await expect(queued).resolves.toBe("queued");
   });
 });

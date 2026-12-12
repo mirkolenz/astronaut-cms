@@ -24,14 +24,20 @@ import { API_MEDIA, API_UPLOAD } from "@/shared/auth";
 import {
   encodeKeyPath,
   libraryIssue,
+  mediaContentType,
+  mediaKind,
   mediaLibraries,
   mediaLibrary,
   remoteMediaUrl,
+  type MediaKind,
   type MediaLibraryId,
   type MediaLocation,
 } from "@/shared/media";
 import type { MediaFile } from "@/shared/types";
+import { libraryPathError } from "@/shared/validation";
+import { hooks } from "virtual:astronaut-cms/user-config";
 import { call, unwrap } from "@/client/lib/api";
+import { CmsError } from "@/client/lib/errors";
 import { invalidateMedia } from "@/client/lib/query-keys";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
 
@@ -62,7 +68,45 @@ export function mediaUrl(
   return version ? `${url}?v=${encodeURIComponent(version)}` : url;
 }
 
-/** A file size in the site's locale, with the unit that suits it. */
+/** Whether a library path is already a file or a folder holding files. */
+export function mediaPathTaken(files: MediaFile[] | undefined, path: string): boolean {
+  return !!files?.some((file) => file.path === path || file.path.startsWith(`${path}/`));
+}
+
+/**
+ * What an upload control offers to pick: the library's own extensions where it
+ * restricts them, narrowed to `kind` when one is asked for.
+ */
+export function uploadAccept(
+  library: MediaLibraryId,
+  kind?: Exclude<MediaKind, "file">,
+): string | undefined {
+  const extensions = mediaLibrary(config.media, library).extensions;
+
+  if (!extensions) return kind && `${kind}/*`;
+
+  const offered = kind ? extensions.filter((ext) => mediaKind(ext) === kind) : extensions;
+
+  return offered.join(",") || undefined;
+}
+
+/** Asks the browser for files, without a file input in the page. */
+export function pickFiles(accept: string | undefined, multiple: boolean): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+
+    input.type = "file";
+    input.multiple = multiple;
+
+    if (accept) input.accept = accept;
+
+    input.addEventListener("change", () => resolve([...(input.files ?? [])]));
+    input.addEventListener("cancel", () => resolve([]));
+    input.click();
+  });
+}
+
+/** A file size in the admin's language, with the unit that suits it. */
 export function formatSize(bytes: number): string {
   if (bytes === 0) return "--";
 
@@ -73,7 +117,7 @@ export function formatSize(bytes: number): string {
         ? [bytes / 1024, "kilobyte"]
         : [bytes / 1024 ** 2, "megabyte"];
 
-  return new Intl.NumberFormat(config.locale, {
+  return new Intl.NumberFormat(i18n.language, {
     style: "unit",
     unit,
     maximumFractionDigits: 1,
@@ -124,9 +168,23 @@ function contactRefusal(file: File): string {
   });
 }
 
-/** Where a new upload goes, as the site names it, asked before it is checked against the files there. */
+/**
+ * Where a new upload goes, as the site's `uploadPath` hook names it, else where the editor put it.
+ * A hook only renames, within the library and keeping the file's type.
+ */
 export async function uploadPath(location: MediaLocation): Promise<string> {
-  return (await call("uploadPath", location)).path;
+  if (!hooks.uploadPath) return location.path;
+
+  const named = await hooks.uploadPath(location);
+  const error =
+    libraryPathError(named, mediaLibrary(config.media, location.library).extensions) ??
+    (mediaContentType(named) === mediaContentType(location.path)
+      ? null
+      : `"${named}" is not of the type of "${location.path}".`);
+
+  if (error) throw new Error(`The uploadPath hook named an upload wrongly: ${error}`);
+
+  return named;
 }
 
 /**
@@ -174,7 +232,7 @@ async function putDirect(
   // is the only report of an occupied destination on the direct path: nothing
   // checked beforehand, because the write itself is the check.
   if (stored.status === 412) {
-    throw new Error(i18n.t(($) => $.media.uploadExists, { path }));
+    throw new CmsError({ code: "occupied", message: `A file already exists at "${path}".` });
   }
 
   if (!stored.ok) throw new Error(i18n.t(($) => $.media.uploadFailed, { status: stored.status }));

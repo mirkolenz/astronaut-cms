@@ -25,25 +25,33 @@ import {
 import { OptionSelect } from "@/client/components/option-select";
 import { Spinner } from "@/client/components/ui/spinner";
 import { IconButton, LabelTooltip } from "@/client/components/icon-button";
-import { useAiSettingsStore } from "@/client/stores/ai-settings-store";
-import { aiConfig } from "@/client/lib/ai/config";
+import {
+  effortFor,
+  modelConfig,
+  useAiSettingsStore,
+  type Effort,
+} from "@/client/stores/ai-settings-store";
+import config from "@/client/lib/config";
 import {
   ATTACHMENT_ACCEPT,
+  MAX_ATTACHMENTS,
+  attachmentRefusal,
   isImageAttachment,
   prepareMessage,
   type ComposerAttachment,
 } from "@/client/lib/ai/attachments";
-import { REASONING_EFFORTS, type ReasoningEffort } from "@/client/lib/ai/reasoning";
 import { clearChat } from "@/client/lib/ai/chat";
-import { toast } from "@/client/components/toast";
+import { toast, toastError } from "@/client/components/toast";
 import type { CmsChat } from "@/client/hooks/use-cms-chat";
 import type { TFunction } from "i18next";
 import { errorMessage } from "@/shared/errors";
 
 const SELECT_CLASS = "w-auto min-w-0 gap-1 border-none text-xs shadow-none";
 
-function effortLabel(t: TFunction, effort: ReasoningEffort): string {
+function effortLabel(t: TFunction, effort: Effort): string {
   switch (effort) {
+    case "provider-default":
+      return t(($) => $.ai.reasoningDefault);
     case "low":
       return t(($) => $.ai.reasoningLow);
     case "medium":
@@ -144,8 +152,27 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
   const submitting = useRef(false);
   const busy = status === "submitted" || status === "streaming";
 
+  const chosen = modelConfig(model);
+  const efforts = chosen?.reasoning ?? [];
+
+  // Refused here rather than when sending, so nothing is attached that could not be sent.
   const addFiles = (list: FileList | File[]) => {
-    const incoming = [...list].map((file) => ({ id: nanoid(), file, save: false }));
+    const files = [...list];
+    const refusals = files.map(attachmentRefusal);
+    const refusal = refusals.find((reason) => reason !== null);
+    const room = Math.max(MAX_ATTACHMENTS - attachments.length, 0);
+    const accepted = files.filter((_, index) => refusals[index] === null);
+
+    if (refusal) toastError(refusal);
+
+    if (accepted.length > room) {
+      toast(
+        t(($) => $.ai.attachTooMany, { count: MAX_ATTACHMENTS }),
+        "error",
+      );
+    }
+
+    const incoming = accepted.slice(0, room).map((file) => ({ id: nanoid(), file, save: false }));
 
     if (incoming.length > 0) setAttachments((prev) => [...prev, ...incoming]);
   };
@@ -213,7 +240,7 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
 
     setText("");
     setAttachments([]);
-    void sendMessage({ text: prepared.text, files: prepared.files });
+    void sendMessage({ parts: prepared });
   };
 
   // Nothing in the group is ever disabled, since the group mutes its entire
@@ -282,24 +309,27 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
             </ComposerButton>
           )}
 
-          <OptionSelect
-            size="sm"
-            className={SELECT_CLASS}
-            aria-label={t(($) => $.ai.reasoning)}
-            icon={<Brain className="size-3.5 shrink-0 text-muted-foreground" />}
-            value={effort}
-            options={REASONING_EFFORTS}
-            render={(level) => effortLabel(t, level)}
-            onChange={setEffort}
-          />
+          {/* Only a model that lists reasoning efforts takes one. */}
+          {efforts.length > 0 && (
+            <OptionSelect<Effort>
+              size="sm"
+              className={SELECT_CLASS}
+              aria-label={t(($) => $.ai.reasoning)}
+              icon={<Brain className="size-3.5 shrink-0 text-muted-foreground" />}
+              value={effortFor(chosen, effort)}
+              options={["provider-default", ...efforts]}
+              render={(level) => effortLabel(t, level)}
+              onChange={setEffort}
+            />
+          )}
 
-          {aiConfig && aiConfig.models.length > 1 && (
+          {config.ai && config.ai.models.length > 1 && (
             <OptionSelect
               size="sm"
               className={SELECT_CLASS}
               aria-label={t(($) => $.ai.model)}
-              value={model}
-              options={aiConfig.models}
+              value={chosen?.id ?? model}
+              options={config.ai.models.map(({ id }) => id)}
               onChange={setModel}
             />
           )}

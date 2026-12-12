@@ -7,6 +7,8 @@ import { IconButton } from "@/client/components/icon-button";
 interface SortableListProps<T> {
   items: readonly T[];
   getKey: (item: T, index: number) => string;
+  /** What an item is called, which its handle is named after. */
+  label?: (item: T, index: number) => string;
   /** Left out for a list in a fixed order, whose items have no handle. */
   onMove?: (from: number, to: number) => void;
   /** Keeps the handles in place but inactive, such as while a move is saved. */
@@ -16,10 +18,14 @@ interface SortableListProps<T> {
   className?: string;
 }
 
-/** A list reordered by dragging an item's handle, or with the arrow keys while it has focus. */
+/**
+ * A list reordered by dragging an item's handle, with a mouse, a pen or a finger
+ * alike, or with the arrow keys while it has focus.
+ */
 export function SortableList<T>({
   items,
   getKey,
+  label,
   onMove,
   disabled = false,
   children,
@@ -29,6 +35,13 @@ export function SortableList<T>({
   const listRef = useRef<HTMLUListElement>(null);
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
   const moved = useRef<{ key: string; to: number } | null>(null);
+
+  // The index of the row of this list under a point, a row of a list nested in it included.
+  const rowAt = (x: number, y: number): number => {
+    const target = document.elementFromPoint(x, y);
+
+    return [...(listRef.current?.children ?? [])].findIndex((row) => row.contains(target));
+  };
 
   // A moved item's handle can lose focus when its element is reinserted,
   // so it is focused again once the move shows, which a saved move delays.
@@ -48,28 +61,41 @@ export function SortableList<T>({
     <ul ref={listRef} className={className}>
       {items.map((item, index) => {
         const key = getKey(item, index);
+        const name = label?.(item, index);
         const handle = onMove && (
           <IconButton
-            label={t(($) => $.editors.reorder)}
-            draggable={!disabled}
+            label={
+              name ? t(($) => $.editors.reorderNamed, { label: name }) : t(($) => $.editors.reorder)
+            }
             aria-disabled={disabled}
             data-sortable-key={key}
             className={cn(
-              "shrink-0 text-muted-foreground",
+              "shrink-0 touch-none text-muted-foreground",
               disabled ? "opacity-50" : "cursor-grab active:cursor-grabbing",
             )}
-            onDragStart={(event) => {
-              const row = event.currentTarget.closest("li");
+            // Captured, so the drag follows the pointer anywhere until it is let go.
+            onPointerDown={(event) => {
+              if (disabled || !event.isPrimary || event.button !== 0) return;
 
-              event.dataTransfer.effectAllowed = "move";
-              // Firefox starts a drag only with some data set.
-              event.dataTransfer.setData("application/x-sortable", key);
-
-              if (row) event.dataTransfer.setDragImage(row, 0, 0);
-
+              event.currentTarget.setPointerCapture(event.pointerId);
               setDrag({ from: index, over: index });
             }}
-            onDragEnd={() => setDrag(null)}
+            onPointerMove={(event) => {
+              if (!drag) return;
+
+              const over = rowAt(event.clientX, event.clientY);
+
+              if (over >= 0 && over !== drag.over) setDrag({ ...drag, over });
+            }}
+            onPointerUp={() => {
+              if (drag && drag.over !== drag.from) {
+                onMove(drag.from, drag.over);
+                moved.current = { key, to: drag.over };
+              }
+
+              setDrag(null);
+            }}
+            onPointerCancel={() => setDrag(null)}
             onKeyDown={(event) => {
               const to =
                 event.key === "ArrowUp"
@@ -97,22 +123,6 @@ export function SortableList<T>({
               drag?.from === index && "opacity-50",
               drag && drag.over === index && drag.from !== index && "ring-2 ring-ring",
             )}
-            onDragOver={(event) => {
-              if (!drag) return;
-
-              event.preventDefault();
-
-              if (drag.over !== index) setDrag({ ...drag, over: index });
-            }}
-            onDrop={(event) => {
-              if (!drag) return;
-
-              event.preventDefault();
-
-              if (drag.from !== index) onMove?.(drag.from, index);
-
-              setDrag(null);
-            }}
           >
             {children(item, index, handle)}
           </li>

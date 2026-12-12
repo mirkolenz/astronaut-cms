@@ -10,7 +10,7 @@ export function collectionLabel(name: string): string {
   return labelOf(config.collections[name] ?? { name });
 }
 
-export type CollectionKind = "file" | "content" | "data";
+type CollectionKind = "file" | "content" | "data";
 
 /** What kind of collection it is: all entries in one file, or content or data in a file each. */
 export function collectionKind(name: string): CollectionKind {

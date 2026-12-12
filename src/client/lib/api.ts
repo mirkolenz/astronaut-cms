@@ -20,53 +20,36 @@ import type {
   OperationResult,
 } from "@/server/operations";
 import { API_LOGOUT, API_RPC, MAX_BATCH_OPS } from "@/shared/auth";
-import { ContentValidationError, type Diagnostic } from "@/shared/diagnostics";
+import { ContentValidationError } from "@/shared/diagnostics";
+import { readFailure, type Failure } from "@/shared/errors";
 import { WRITE_HEADER } from "@/shared/http";
 import { isWriteOperation } from "@/shared/operations";
+import { CmsError } from "@/client/lib/errors";
 import { invalidate, keysFor, type QueryKey } from "@/client/lib/query-keys";
+import { waitForSignIn } from "@/client/lib/reauth";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
-
-/** A refusal from the CMS server, keeping the status the UI reacts to. */
-class CmsError extends Error {
-  readonly status: number;
-
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = "CmsError";
-    this.status = status;
-  }
-}
-
-/** A publish or update the provider could not merge. */
-export const isMergeConflict = (error: unknown): boolean =>
-  error instanceof CmsError && error.status === 409;
-
-/** A save refused because the entry moved since it was opened. Reloading resolves it. */
-export const isStaleWrite = (error: unknown): boolean =>
-  error instanceof CmsError && error.status === 412;
-
-interface ErrorBody {
-  error?: { message?: string; validation?: Diagnostic[] };
-}
 
 /**
  * A refusal as the thing the caller catches. One place, so a refusal that ended
  * the whole request and one that ended a single operation inside a batch reach
  * the UI as the same error.
  */
-function toError(status: number, message?: string, validation?: Diagnostic[]): Error {
+function toError(failure: Failure): Error {
   // A refusal the content itself caused keeps its findings, so the editor and
   // the assistant both learn what to fix rather than that something failed.
-  if (validation?.length) return new ContentValidationError(validation);
+  if (failure.validation?.length) return new ContentValidationError(failure.validation);
 
-  return new CmsError(message ?? `Request failed (${status})`, status);
+  return new CmsError(failure);
 }
 
-/** The refusal a response that is not ok carries. */
+/** The refusal a response that is not ok carries, an answer the CMS did not send reading as an upstream failure. */
 async function refusal(response: Response): Promise<Error> {
-  const { error } = (await response.json().catch(() => ({}))) as ErrorBody;
-
-  return toError(response.status, error?.message, error?.validation);
+  return toError(
+    (await readFailure(response)) ?? {
+      code: "upstream",
+      message: `Request failed (${response.status})`,
+    },
+  );
 }
 
 /**
@@ -135,24 +118,42 @@ async function send(batch: Queued[]): Promise<void> {
     // so a write ages what it changed whoever made it: a mutation hook, the
     // assistant, or an agent reaching the same tools over WebMCP.
     const aged: (readonly unknown[])[] = [];
+    // Calls the provider refused for want of a session, which did not run and
+    // can be sent again once the editor signed in.
+    const lapsed: Queued[] = [];
 
     batch.forEach((call, index) => {
       const result = results[index];
 
       if (!result) {
-        call.reject(new CmsError("The server answered with fewer results than operations.", 500));
+        call.reject(
+          new CmsError({
+            code: "internal",
+            message: "The server answered with fewer results than operations.",
+          }),
+        );
       } else if (result.ok) {
         call.resolve(result.data);
         aged.push(...call.keys);
+      } else if (result.error.code === "signedOut") {
+        lapsed.push(call);
       } else {
-        call.reject(toError(result.error.status, result.error.message, result.error.validation));
+        call.reject(toError(result.error));
       }
     });
 
     invalidate(aged);
+
+    if (lapsed.length) await resend(lapsed);
   } catch (err) {
     for (const call of batch) call.reject(err);
   }
+}
+
+/** Sends calls again once the editor signed in, or fails them where nobody can be asked. */
+async function resend(calls: Queued[]): Promise<void> {
+  await waitForSignIn();
+  await send(calls);
 }
 
 /** Runs one operation on the server, in the next batch to leave. */
@@ -174,6 +175,17 @@ export function call<K extends OperationName>(
   return promise;
 }
 
+/**
+ * Ends the session. Sent past `apiFetch`, since a lapsed session is no reason
+ * to sign in again only to sign out, and a refusal has to reach the caller.
+ */
 export async function signOut(): Promise<void> {
-  await apiFetch(apiUrl(API_LOGOUT), { method: "POST" });
+  const response = await fetch(apiUrl(API_LOGOUT), {
+    method: "POST",
+    credentials: "same-origin",
+    redirect: "manual",
+  });
+
+  // An access proxy in front of the site answers with a redirect to its own sign-out.
+  if (!response.ok && response.type !== "opaqueredirect") throw await refusal(response);
 }

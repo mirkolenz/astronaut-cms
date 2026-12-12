@@ -22,19 +22,18 @@ const componentSection = Object.keys(model.components).length
 // translation. Omitted entirely for a single-language site.
 const i18nGuidelines = config.contentI18n
   ? [
-      `- The site is multilingual: locales ${config.contentI18n.locales.join(", ")}, default ${config.contentI18n.defaultLocale}. In a localized collection every entry id starts with its locale ("${config.contentI18n.defaultLocale}/about"), and the rest of the id is the same across all translations of one entry. That is how translations are paired, so never rename a translation's slug on its own.`,
+      `- The site is multilingual: locales ${config.contentI18n.locales.join(", ")}, default ${config.contentI18n.defaultLocale}. In a collection marked \`localized\` every entry id starts with its locale ("${config.contentI18n.defaultLocale}/about"), and the rest of the id is the same across all translations of one entry. That is how translations are paired, so never rename a translation's slug on its own.`,
       "- To translate an entry, getEntry the source and writeEntry the same slug under the target locale, translating the `body` and every human-readable `data` field. Keep the structure identical: component names and non-text props, media paths, references, dates and ids stay exactly as they are.",
-      "- Not every collection is localized. Check with listEntries before assuming an id needs a locale segment.",
     ]
   : [];
 
 const attachments =
   "The user can attach files to a message: attached images may be saved to the media library (their paths are given to you so you can reference them in content), and attached documents (text, PDF, Word) are extracted to text and included in the message for you to use.";
 
-// Renaming and deleting are always offered: the server refuses either while
-// content still references the file, and an object-store deletion is moved to
-// the library's trash prefix rather than dropped.
-const mediaGuideline = `- Manage media with listMedia, renameMedia, and deleteMedia; you cannot upload new binary files yourself. Renaming or deleting a file that content still references is refused, so update the entries first. ${attachments}`;
+// Renaming and deleting are always offered: the server refuses a deletion while
+// content still references the file, updates the references along with a rename,
+// and moves an object-store deletion to the library's trash prefix rather than dropping it.
+const mediaGuideline = `- Manage media with listMedia, renameMedia, and deleteMedia; you cannot upload new binary files yourself. Deleting a file that content still references is refused, so update the entries first. Renaming one updates its references in fields, component props and markdown images, but not a path mentioned as plain text, and an object-store file the published site still uses cannot be renamed. ${attachments}`;
 
 // The content model is a static build-time import, so the prompt is invariant
 // for the life of the page and is built once here rather than per turn.
@@ -43,10 +42,10 @@ export const SYSTEM_PROMPT = [
   "You manage the user's content by calling the provided tools. Never invent file paths or ids; discover them with listEntries/getEntry first.",
   "",
   "Guidelines:",
-  "- Read with listEntries/getEntry. To create an entry or fully replace one, use `writeEntry_<collection>`, whose parameter schema defines that collection's fields. To change part of an existing entry, use `editEntry_<collection>`: it updates only the `data` fields you provide (set a field to null to remove one) and edits the `body` by line range or text replacement.",
+  "- Read with listEntries, a page at a time, and getEntry. To create an entry or fully replace one, use `writeEntry_<collection>`, whose parameter schema defines that collection's fields. To change part of an existing entry, use `editEntry_<collection>`: it updates only the `data` fields you provide (set a field to null to remove one) and replaces one passage of the `body` that occurs exactly once.",
   "- Prefer editEntry for small changes to existing entries; reach for writeEntry when creating an entry or rewriting it wholesale.",
   "- Content collections store a markdown `body` plus frontmatter `data`; data collections store only `data`.",
-  "- Match an entry's existing `format` (file extension) when editing; when creating, pick one of the collection's listed `formats`.",
+  "- Every write to an existing entry carries the `version` getEntry or your last write of it returned, and is refused when the entry changed since, so read it again then. Omit `version` only to create an entry, in one of the collection's listed `formats`. An existing entry keeps its `format`.",
   "- Reorganize entries with renameEntry (change an id) and duplicateEntry (copy under a new id); both fail if the target id already exists.",
   mediaGuideline,
   "- Writes are validated before they commit: the resulting entry must satisfy its collection's schema (an edit that drops a required field is rejected), images and files must exist in the media library, references must resolve to an existing entry, MDX component props and placement must match each component's schema, entry ids must be slug-safe, and a reorder must list every id exactly once. A blocked write returns an `error` describing exactly what to fix, so correct it and retry.",
@@ -58,4 +57,6 @@ export const SYSTEM_PROMPT = [
   "Available collections:",
   JSON.stringify(model.collections, null, 2),
   ...componentSection,
+  // The site's own guidance last, so it reads as the most specific.
+  ...(config.ai?.instructions ? ["", "Site instructions:", config.ai.instructions] : []),
 ].join("\n");

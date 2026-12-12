@@ -1,9 +1,12 @@
 import { expect, it } from "vitest";
 import { resolveClientConfig, resolvePlatform } from "@/integration/resolve-config";
-import type { CmsConfig } from "@/integration/types";
+import { cmsConfigSchema, type CmsConfig } from "@/integration/config-schema";
 
-const repoLibrary = (config: CmsConfig, adapter: string) =>
-  resolveClientConfig(config, {}, false, {}, resolvePlatform(config, adapter)).media.repo;
+const repoLibrary = (input: CmsConfig, adapter: string) => {
+  const config = cmsConfigSchema.parse(input);
+
+  return resolveClientConfig(config, {}, false, {}, resolvePlatform(config, adapter)).media.repo;
+};
 
 // The host's limits are not the library's to configure away: an upload passes
 // through the host and the file deploys with the site.

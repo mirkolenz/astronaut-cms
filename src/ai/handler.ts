@@ -1,156 +1,165 @@
 /**
- * A stateless streaming proxy between the browser-side agent loop and the
- * configured AI gateway. It holds no secret of its own and answers only to a
- * request the CMS server has already authenticated.
- *
- * The agent loop stays in the browser deliberately. Every request through here
- * is one model call, so nothing depends on how long a whole turn takes and no
- * serverless duration limit can cut a conversation in half; the tools the model
- * calls go through the same operation registry as the UI, so they are bounded by
- * the same rules rather than by where they run.
+ * A stateless streaming proxy between the browser-side agent loop and the configured AI gateway.
+ * Each request is one model call, so no serverless duration limit can cut a turn in half.
  */
 import type { AiServerConfig } from "@/integration/types";
-import { gatewayAddress, NETLIFY_GATEWAY_ENV, type AiGateway } from "@/shared/ai";
-import { HttpError, readJson } from "@/server/errors";
+import { gatewayEndpoint } from "@/ai/gateway";
+import { codeOfStatus, HttpError, readJson } from "@/server/errors";
+import { upstreamFetch } from "@/server/upstream";
 import { RateLimiter } from "@/shared/rate-limit";
 import { getSecret } from "astro:env/server";
-import { joinUrl } from "@/shared/url";
 import { errorMessage } from "@/shared/errors";
 import { z } from "zod";
 
-const passthrough = z.unknown().optional();
-
 /**
- * The caller's own body, cut down to the fields the admin's model client sends
- * to a chat completion. Anything else is dropped rather than forwarded, so a
- * passthrough that multiplies what a request costs, `n` say, cannot get past the
- * limits below by being one the relay was never told about.
+ * The chat completion fields the admin's model client sends. Anything else is dropped, so a field
+ * that multiplies what a request costs, `n` say, cannot get past the limits below.
  */
+const FORWARDED = [
+  "messages",
+  "tools",
+  "tool_choice",
+  "stream",
+  "stream_options",
+  "max_tokens",
+  "max_completion_tokens",
+  "temperature",
+  "top_p",
+  "frequency_penalty",
+  "presence_penalty",
+  "response_format",
+  "stop",
+  "seed",
+  "reasoning_effort",
+  "verbosity",
+] as const;
+
 const requestBodySchema = z.object({
+  ...Object.fromEntries(FORWARDED.map((field) => [field, z.unknown().optional()])),
   model: z.string(),
-  messages: passthrough,
-  tools: passthrough,
-  tool_choice: passthrough,
-  stream: passthrough,
-  stream_options: passthrough,
-  max_tokens: passthrough,
-  max_completion_tokens: passthrough,
-  temperature: passthrough,
-  top_p: passthrough,
-  frequency_penalty: passthrough,
-  presence_penalty: passthrough,
-  response_format: passthrough,
-  stop: passthrough,
-  seed: passthrough,
-  reasoning_effort: passthrough,
-  verbosity: passthrough,
 });
 
-/** The `Authorization` header for a gateway credential, or none when it has none. */
-const bearer = (token: string | undefined): Record<string, string> =>
-  token ? { authorization: `Bearer ${token}` } : {};
-
 /**
- * Assistant turns one editor may start per minute, which is how the request
- * ceiling is expressed. A turn is up to `maxSteps` relay requests, so a rate
- * configured beside `maxSteps` could contradict it: raise `maxSteps` past the
- * per-minute budget and a single turn throttles itself halfway through. Deriving
- * the one from the other removes both the knob and the contradiction.
+ * Assistant turns one editor may start per minute.
+ * The request ceiling derives from `maxSteps`, so the two cannot contradict.
  */
 const TURNS_PER_MINUTE = 4;
 
 /** Requests one editor may have in flight at once. Streaming, so each is held for a while. */
 const CONCURRENCY = 4;
 
-/** The ceilings on one editor's use of the relay, which the caller builds once per instance. */
-export const relayLimiter = ({ maxSteps }: AiServerConfig): RateLimiter =>
-  new RateLimiter({
-    requests: maxSteps * TURNS_PER_MINUTE,
+const OUTPUT_FIELDS = ["max_tokens", "max_completion_tokens"] as const;
+
+/**
+ * The request as it is forwarded: the caller's own body with an output ceiling
+ * imposed on every field that sets one, or on `max_tokens` when none does. A
+ * completion the caller sizes is a bill the caller sizes, so the limit is
+ * applied whether or not one was asked for.
+ */
+export function bounded(
+  body: Record<string, unknown>,
+  maxOutputTokens: number,
+): Record<string, unknown> {
+  const present = OUTPUT_FIELDS.filter((field) => field in body);
+  const clamped = Object.fromEntries(
+    (present.length > 0 ? present : (["max_tokens"] as const)).map((field) => {
+      const asked = body[field];
+
+      return [
+        field,
+        typeof asked === "number" ? Math.min(asked, maxOutputTokens) : maxOutputTokens,
+      ];
+    }),
+  );
+
+  return { ...body, ...clamped };
+}
+
+/** The part of an OpenAI-style error body that names its kind, which is no secret. */
+const gatewayErrorSchema = z.object({ error: z.object({ code: z.string() }) });
+
+function gatewayErrorCode(detail: string): string | undefined {
+  try {
+    return gatewayErrorSchema.safeParse(JSON.parse(detail)).data?.error.code;
+  } catch {
+    // An HTML error page, say.
+    return undefined;
+  }
+}
+
+/**
+ * A gateway refusal as the browser sees it. The credential is the server's, so
+ * a refused one is the deployment's to fix and must not read as a lapsed
+ * session. Only rate limits and server errors keep a status the AI SDK
+ * retries, since asking again cannot fix anything else.
+ */
+function gatewayFailure(status: number, detail: string): HttpError {
+  if (status === 413 || gatewayErrorCode(detail) === "context_length_exceeded") {
+    return new HttpError(
+      "The conversation is too long for the model. Start a new chat.",
+      "tooLarge",
+    );
+  }
+
+  if (status === 401 || status === 403) {
+    return new HttpError(
+      "The AI gateway refused the server's credential. Check its configuration.",
+      "invalid",
+    );
+  }
+
+  const code = codeOfStatus(status);
+
+  if (code === "rateLimited") {
+    return new HttpError(
+      "The AI gateway is rate limiting requests. Wait a moment and try again.",
+      code,
+    );
+  }
+
+  return new HttpError(
+    `The AI gateway ${code === "upstream" ? "failed with" : "rejected the request with"} HTTP ${status}.`,
+    code,
+  );
+}
+
+/**
+ * The relay of a deployment's assistant, answering the request of a signed-in
+ * editor, the `caller` its per-editor ceilings bind to.
+ */
+export function createRelay(
+  ai: AiServerConfig,
+): (request: Request, caller: string) => Promise<Response> {
+  const limiter = new RateLimiter({
+    requests: ai.maxSteps * TURNS_PER_MINUTE,
     windowMs: 60_000,
     concurrency: CONCURRENCY,
   });
 
-/**
- * The request as it is forwarded: the caller's own body with an output ceiling
- * imposed on it. A completion the caller sizes is a bill the caller sizes, so
- * the limit is applied whether or not one was asked for.
- */
-function bounded(body: Record<string, unknown>, maxOutputTokens: number): Record<string, unknown> {
-  const field = "max_completion_tokens" in body ? "max_completion_tokens" : "max_tokens";
-  const asked = body[field];
-
-  return {
-    ...body,
-    [field]: typeof asked === "number" ? Math.min(asked, maxOutputTokens) : maxOutputTokens,
-  };
+  return (request, caller) => relay(request, ai, limiter.acquire(caller));
 }
 
-interface Gateway {
-  url: string;
-  headers: Record<string, string>;
-}
-
-// The gateway comes from static config and its credential from the server's
-// environment alone, most of it injected by the platform, so nothing reaches
-// the browser.
-function resolveGateway(gateway: AiGateway, request: Request): Gateway {
-  const address = gatewayAddress(gateway);
-
-  if (!address) {
-    // Requiring the pair means a key is only ever sent to the endpoint it was
-    // issued with: Netlify injects both or, once a site sets either, neither.
-    const [base, key] = NETLIFY_GATEWAY_ENV.map((name) => getSecret(name));
-
-    if (!base || !key) {
-      throw new Error(
-        `Netlify AI Gateway needs ${NETLIFY_GATEWAY_ENV.join(" and ")} together. Unset both to use the injected pair, or set both.`,
-      );
-    }
-
-    return { url: joinUrl(base, "v1/chat/completions"), headers: bearer(key) };
-  }
-
-  const key = address.keys
-    .map((source) =>
-      "env" in source ? getSecret(source.env) : (request.headers.get(source.header) ?? undefined),
-    )
-    .find(Boolean);
-
-  return {
-    url: joinUrl(address.baseUrl, "chat/completions"),
-    headers: { ...bearer(key), ...address.headers },
-  };
-}
-
-export interface RelayRequest {
-  request: Request;
-  ai: AiServerConfig;
-  /** Model ids this deployment allows, from the client config. */
-  models: string[];
-  limiter: RateLimiter;
-  /** The signed-in editor, which is what a per-editor limit binds to. */
-  caller: string;
-}
-
-export async function relay(options: RelayRequest): Promise<Response> {
-  const slot = options.limiter.acquire(options.caller);
-
+async function relay(
+  request: Request,
+  ai: AiServerConfig,
+  slot: ReturnType<RateLimiter["acquire"]>,
+): Promise<Response> {
   if (!slot.ok) {
     throw new HttpError(
       slot.reason === "concurrency"
         ? "Too many assistant requests at once. Wait for the current one to finish."
         : "Too many assistant requests. Wait a moment and try again.",
-      429,
+      "rateLimited",
     );
   }
 
   // A cancelled request never reaches the stream's end, so the slot is freed
-  // from here too; `release` is idempotent, so both paths may run.
-  options.request.signal.addEventListener("abort", slot.release, { once: true });
+  // from here too. `release` is idempotent, so both paths may run.
+  request.signal.addEventListener("abort", slot.release, { once: true });
 
   let response: Response;
   try {
-    response = await forward(options);
+    response = await forward(request, ai);
   } catch (err) {
     slot.release();
 
@@ -194,58 +203,65 @@ export async function relay(options: RelayRequest): Promise<Response> {
   return new Response(body, response);
 }
 
-async function forward({ request, ai, models }: RelayRequest): Promise<Response> {
-  const { limits } = ai;
+async function forward(request: Request, ai: AiServerConfig): Promise<Response> {
+  const { limits, models } = ai;
   const result = requestBodySchema.safeParse(await readJson(request, limits.maxRequestBytes));
 
-  if (!result.success) throw new HttpError("A request object with a model is required.", 400);
+  if (!result.success) throw new HttpError("A request object with a model is required.", "invalid");
 
   const body = result.data;
 
   // Without an explicit model, the gateway would pick one outside the list.
-  if (!models.includes(body.model)) throw new HttpError(`Model not allowed: ${body.model}`, 400);
+  if (!models.some(({ id }) => id === body.model)) {
+    throw new HttpError(`Model not allowed: ${body.model}`, "invalid");
+  }
 
-  let gateway: Gateway;
+  let gateway: ReturnType<typeof gatewayEndpoint>;
   try {
-    gateway = resolveGateway(ai.gateway, request);
+    // From static config and the server's environment, so nothing reaches the browser.
+    gateway = gatewayEndpoint(ai.gateway, (source) =>
+      "env" in source ? getSecret(source.env) : (request.headers.get(source.header) ?? undefined),
+    );
   } catch (err) {
     console.error("[astronaut-cms] Failed to resolve AI gateway:", err);
 
-    throw new HttpError(errorMessage(err, "Gateway not configured"), 500);
+    // Not a status the SDK retries, since only the deployment can fix it.
+    throw new HttpError(errorMessage(err, "Gateway not configured"), "invalid");
   }
 
   let upstream: Response;
   try {
-    upstream = await fetch(gateway.url, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...gateway.headers },
-      body: JSON.stringify(bounded(body, limits.maxOutputTokens)),
-      // Tie the upstream call to the browser's request: when the user stops a
-      // run or navigates away, the gateway request is cancelled with it instead
-      // of streaming on into a response nobody is reading.
-      signal: request.signal,
-    });
+    upstream = await upstreamFetch(
+      gateway.url,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...gateway.headers },
+        body: JSON.stringify(bounded(body, limits.maxOutputTokens)),
+        // Tie the upstream call to the browser's request: when the user stops a
+        // run or navigates away, the gateway request is cancelled with it instead
+        // of streaming on into a response nobody is reading.
+        signal: request.signal,
+      },
+      { slow: true },
+    );
   } catch (err) {
-    if (request.signal.aborted) throw new HttpError("The request was cancelled.", 499);
+    if (request.signal.aborted) throw new HttpError("The request was cancelled.", "invalid");
 
     // A connection-level failure (gateway down, DNS, TLS) never reaches the
     // browser as a useful status, so log the full error and return a clear one.
     console.error(`[astronaut-cms] Failed to reach AI gateway at ${gateway.url}:`, err);
 
-    throw new HttpError(`Could not reach the AI gateway at ${gateway.url}.`, 502);
+    throw new HttpError("Could not reach the AI gateway.", "upstream");
   }
 
   if (!upstream.ok) {
-    // Forward the gateway's error body verbatim (the client provider parses
-    // `{ error: { message } }`) and log the complete response server-side.
+    // The body may quote the credential or be an HTML page, so it stays in the
+    // server log and the browser learns only what kind of failure it was.
     const detail = await upstream.text();
 
     console.error(`[astronaut-cms] AI gateway returned HTTP ${upstream.status}: ${detail}`);
 
-    return new Response(detail, {
-      status: upstream.status,
-      headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
-    });
+    throw gatewayFailure(upstream.status, detail);
   }
 
   return new Response(upstream.body, {

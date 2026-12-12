@@ -6,6 +6,20 @@ import { components } from "@tests/fixtures/user-config";
 // satisfy the tool's JSON Schema while pointing at an image that does not exist.
 // The parser has to surface them for the caller to resolve against storage.
 describe("validateBody", () => {
+  it("reads reference-style images and allows HTML comments in Markdown", () => {
+    const { diagnostics, images } = validateBody(
+      "![x][a]\n\n<!-- more -->\n\n[a]: ./x.png\n",
+      "md",
+      components,
+    );
+
+    expect(diagnostics).toEqual([]);
+    expect(images).toEqual(["./x.png"]);
+    expect(
+      validateBody("<!-- a --><script>x</script>\n", "md", components).diagnostics,
+    ).toHaveLength(1);
+  });
+
   it("reports asset props so their targets can be checked", () => {
     const { diagnostics, leaves } = validateBody(
       '<Figure src="/src/assets/hero.png" alt="Hero" />',

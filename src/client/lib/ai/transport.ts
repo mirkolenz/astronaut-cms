@@ -1,35 +1,35 @@
-import { APICallError, DirectChatTransport } from "ai";
+import { createAgentUIStream, type ChatTransport, type ToolSet } from "ai";
 import { cmsAgent } from "@/client/lib/ai/agent";
+import { encodeError } from "@/client/lib/ai/errors";
+import { dataPartText, type CmsMessageMetadata, type CmsUIMessage } from "@/client/lib/ai/messages";
 
-// Maps a streaming failure to a concise line for the UI. The complete error is
-// logged separately, so this only needs to be readable, not exhaustive.
-function toUserErrorMessage(error: unknown): string {
-  if (APICallError.isInstance(error)) {
-    // The relay returns `{ error: { message } }`, which the provider surfaces
-    // here; fall back to the status when the body carried no message.
-    return error.message || `The AI service responded with status ${error.statusCode ?? "error"}.`;
-  }
-
-  // A failed fetch to the relay itself: server down, offline, or CORS.
-  if (error instanceof TypeError) {
-    return "Could not reach the assistant. Check that the server is running and try again.";
-  }
-
-  if (Error.isError(error) && error.message) return error.message;
-
-  return "The assistant ran into an unexpected error.";
-}
-
-// Drives the browser-side agent in-process instead of posting to an API route,
-// so no HTTP hop sits between the chat UI and the agent loop.
-export const cmsTransport = new DirectChatTransport({
-  agent: cmsAgent,
-  // The complete error goes to the console for inspection; the UI only ever
-  // receives the concise message returned here (the SDK otherwise masks all
-  // failures to a generic "An error occurred.").
-  onError: (error) => {
-    console.error("[astronaut-cms] AI assistant request failed:", error);
-
-    return toUserErrorMessage(error);
-  },
-});
+/**
+ * Drives the browser-side agent in-process instead of posting to an API route,
+ * so no HTTP hop sits between the chat UI and the agent loop. Written out
+ * rather than `DirectChatTransport`, which cannot convert data parts.
+ */
+export const cmsTransport: ChatTransport<CmsUIMessage> = {
+  sendMessages: ({ messages, abortSignal }) =>
+    createAgentUIStream<
+      never,
+      ToolSet,
+      Record<string, unknown>,
+      never,
+      CmsMessageMetadata,
+      CmsUIMessage
+    >({
+      agent: cmsAgent,
+      uiMessages: messages,
+      abortSignal,
+      convertDataPart: dataPartText,
+      // Kept on the message, so the transcript can say why a turn ended early.
+      messageMetadata: ({ part }) =>
+        part.type === "finish"
+          ? { finishReason: part.finishReason, stoppedBy: part.stoppedBy }
+          : undefined,
+      onError: encodeError,
+      // A tool's own error says what to fix, so the model reads it unchanged.
+      redactToolErrors: false,
+    }),
+  reconnectToStream: () => Promise.resolve(null),
+};

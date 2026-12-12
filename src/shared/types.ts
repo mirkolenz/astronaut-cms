@@ -1,10 +1,10 @@
 import { extname, join, relative } from "pathe";
 // The `.js` extension, since picomatch has no exports map for node to resolve the subpath with.
 import picomatch from "picomatch/posix.js";
-import { slug } from "github-slugger";
 import type { FieldSchema } from "@/shared/field-schema";
 import { joinLocale, type ContentI18n } from "@/shared/i18n";
-import { getFileExtension, projectPath } from "@/shared/paths";
+import { getFileExtension, isWithinDir, projectPath } from "@/shared/paths";
+import { slugId } from "@/shared/validation";
 
 export const CONTENT_FORMATS = ["md", "mdx", "mdoc"] as const;
 export const DATA_FORMATS = ["json", "yaml", "yml", "toml"] as const;
@@ -12,7 +12,6 @@ export const ALL_FORMATS = [...CONTENT_FORMATS, ...DATA_FORMATS] as const;
 /** Compiles only when `T` is `never`: the drift checks against astro and the editor. */
 export type AssertNever<_T extends never> = void;
 
-export type ContentFormat = (typeof CONTENT_FORMATS)[number];
 export type DataFormat = (typeof DATA_FORMATS)[number];
 export type EntryFormat = (typeof ALL_FORMATS)[number];
 
@@ -31,9 +30,9 @@ export function dataFormatOf(path: string): DataFormat | null {
   return isDataFormat(extension) ? extension : null;
 }
 
-export type CollectionType = "content" | "data";
+type CollectionType = "content" | "data";
 export type FileEntryLayout = "array" | "object";
-export type LoaderType = "glob" | "file";
+type LoaderType = "glob" | "file";
 
 /**
  * How a collection's entries are ordered, for the site (see
@@ -120,6 +119,8 @@ export interface CollectionManifestEntry {
   loaderBase: string | null;
   loaderFileName: string | null;
   sort: CollectionSort;
+  /** The content languages of a localized collection, see `CollectionOptions.localized`, null for any other. */
+  i18n: ContentI18n | null;
   /** The files of a singleton, see {@link findSingleton}, null for any other collection. */
   singleton: Singleton | null;
   label?: string;
@@ -139,7 +140,7 @@ export interface GlobEntry {
 }
 
 /** The files of a singleton collection, see {@link findSingleton}. */
-export interface Singleton {
+interface Singleton {
   /** Its one file, or the default language's, which the site cannot do without. */
   main: GlobEntry;
   /** The other languages' files of a localized singleton, which fall back to `main`. */
@@ -147,15 +148,15 @@ export interface Singleton {
 }
 
 /** Where a walk for a glob collection's files has to look, see {@link globRoots}. */
-export interface GlobRoot {
+interface GlobRoot {
   /** Project-relative, `""` for the project root. */
   path: string;
   /** Whether this is the one file a literal pattern names rather than a directory. */
   file: boolean;
 }
 
-/** `derive` cached per manifest entry, which never changes once loaded. */
-function perCollection<C extends object, R extends object>(derive: (col: C) => R): (col: C) => R {
+/** `derive` cached per object, such as a manifest entry, which never changes once loaded. */
+export function weakMemo<C extends object, R extends object>(derive: (col: C) => R): (col: C) => R {
   const cache = new WeakMap<C, R>();
 
   return (col) => {
@@ -175,14 +176,13 @@ function perCollection<C extends object, R extends object>(derive: (col: C) => R
  * The files of a singleton, whose loader can only ever load the files it names,
  * so the admin edits them directly and nothing may add, rename or remove one,
  * which would only write a file the site never reads. That is the one file a
- * literal pattern names, or, with content languages, one file per language for
+ * literal pattern names, or, for a localized collection, one file per language for
  * a pattern that is a language folder followed by a literal file, such as
  * `*\/site.yaml`. Null for any other collection. Resolved once into the
  * manifest, as {@link CollectionManifestEntry.singleton}.
  */
 export function findSingleton(
-  col: Pick<CollectionManifestEntry, "loaderType" | "loaderPattern" | "loaderBase">,
-  i18n: ContentI18n | null,
+  col: Pick<CollectionManifestEntry, "loaderType" | "loaderPattern" | "loaderBase" | "i18n">,
 ): Singleton | null {
   const patterns = loaderPatterns(col);
   const [pattern] = patterns;
@@ -199,6 +199,7 @@ export function findSingleton(
 
   const slash = pattern.indexOf("/");
   const file = pattern.slice(slash + 1);
+  const { i18n } = col;
 
   if (!i18n || slash < 0 || picomatch.scan(file, { unescape: true }).isGlob) return null;
 
@@ -239,11 +240,12 @@ function negativePatterns(col: Pick<CollectionManifestEntry, "loaderPattern">): 
  * decided as astro decides it: `!` patterns ignore what the others match, and
  * dotfiles and paths outside the base never match.
  */
-export const globMatcher = perCollection(
+export const globMatcher = weakMemo(
   (
     col: Pick<CollectionManifestEntry, "loaderPattern" | "loaderBase">,
   ): ((path: string) => boolean) => {
-    const ignore = negativePatterns(col);
+    // Astro's walk skips an ignored directory whole, so a pattern ignores what lies below it too.
+    const ignore = negativePatterns(col).flatMap((pattern) => [pattern, `${pattern}/**`]);
     const isMatch = picomatch(positivePatterns(col), ignore.length > 0 ? { ignore } : undefined);
     const base = collectionBase(col);
 
@@ -272,13 +274,8 @@ export function globRoots(
   return roots.filter(
     (root, index) =>
       roots.findIndex((other) => other.path === root.path) === index &&
-      !roots.some((dir) => dir.path !== root.path && inGlobRoot(root.path, dir)),
+      !roots.some((dir) => !dir.file && dir.path !== root.path && isWithinDir(root.path, dir.path)),
   );
-}
-
-/** Whether a walk from `root` reaches the project-relative `path`. */
-export function inGlobRoot(path: string, root: GlobRoot): boolean {
-  return root.file ? path === root.path : root.path === "" || path.startsWith(`${root.path}/`);
 }
 
 /**
@@ -291,12 +288,7 @@ function astroEntryId(entry: string, data?: Record<string, unknown>): string {
   // oxlint-disable-next-line no-base-to-string
   if (data?.slug) return String(data.slug);
 
-  return entry
-    .slice(0, entry.length - extname(entry).length)
-    .split("/")
-    .map((segment) => slug(segment))
-    .join("/")
-    .replace(/\/index$/, "");
+  return slugId(entry.slice(0, entry.length - extname(entry).length)).replace(/\/index$/, "");
 }
 
 /** The id astro gives the entry in a glob collection's project-relative `path`, holding `data`. */
@@ -483,7 +475,7 @@ export interface Deployment {
  * include patterns name (`*.{md,mdx}` names two), else all of its type's, less
  * those a `!` pattern excludes from the base directory.
  */
-export const collectionFormats = perCollection(
+export const collectionFormats = weakMemo(
   (
     col: Pick<CollectionManifestEntry, "type" | "loaderPattern" | "loaderFileName">,
   ): EntryFormat[] => {

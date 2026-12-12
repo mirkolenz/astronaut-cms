@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { join } from "pathe";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
+import { collectionKind } from "@/client/lib/collections";
 import { localeLabel } from "@/shared/i18n";
 import { CONTENT_FORMATS, DATA_FORMATS, type EntryFormat } from "@/shared/types";
 import { FormDialog } from "@/client/components/form-dialog";
@@ -18,7 +19,7 @@ interface NewEntryDialogProps {
   existingIds: readonly string[];
   /** Folder the entry is created in, below any locale; the typed id is appended to it. */
   basePath?: string;
-  /** Content languages, when the collection is organized by locale. */
+  /** Content languages, when the collection is localized. */
   locales?: string[];
   /** Language preselected in that case, i.e. the one being browsed. */
   locale?: string | null;
@@ -74,7 +75,11 @@ function NewEntryForm({
       }
       prefix={prefix}
       confirmLabel={t(($) => $.common.create)}
-      validate={(id) => refusal.id(id, nested, (value) => taken.has(fullId(value)))}
+      validate={(id) =>
+        refusal.id(id, { nested, slugged: collectionKind(collection) !== "file" }, (value) =>
+          taken.has(fullId(value)),
+        )
+      }
       onSubmit={(id) => onSubmit(fullId(id), format)}
       onCancel={onCancel}
     >
