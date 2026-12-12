@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { BodyTooLargeError, readBody, readBytes } from "@/shared/http";
+import { BodyTooLargeError, readBody, readStream } from "@/shared/http";
 import { RateLimiter, limited } from "@/shared/rate-limit";
 
 // The injected routes spend something the caller does not own, a gateway
@@ -39,7 +39,9 @@ describe("readBody", () => {
       duplex: "half",
     });
 
-    await expect(readBytes(undeclared, 10)).rejects.toBeInstanceOf(BodyTooLargeError);
+    await expect(new Response(readStream(undeclared, 10)).bytes()).rejects.toBeInstanceOf(
+      BodyTooLargeError,
+    );
   });
 });
 

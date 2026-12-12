@@ -18,6 +18,8 @@
 import config from "@/client/lib/config";
 // The shared instance `@/client/i18n` initializes, without the browser storage that module reads on import.
 import i18n from "i18next";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { API_MEDIA, API_UPLOAD } from "@/shared/auth";
 import {
   encodeKeyPath,
@@ -124,7 +126,7 @@ export async function uploadMedia(
   const ticket = await call("beginUpload", { ...location, size: file.size, overwrite });
 
   if (ticket.direct) await putDirect(ticket, location.path, file);
-  else await putThroughServer(location, file, overwrite);
+  else await putThroughServer(location, file, overwrite, ticket.lfs);
 
   // One exit, so no route can be added that forgets to age the library. The
   // ticket alone does not: the bytes only land here.
@@ -155,14 +157,34 @@ async function putDirect(
 /**
  * Through `unwrap` like every other CMS call: the route answers in the same
  * envelope, so a lapsed session and a refused destination read the same way here
- * as they do everywhere else.
+ * as they do everywhere else. A file Git LFS stores carries its SHA-256, which
+ * names the object before the server has seen a byte of it.
  */
 async function putThroughServer(
   { library, path }: MediaLocation,
   file: File,
   overwrite: boolean,
+  lfs: boolean,
 ): Promise<void> {
-  const query = new URLSearchParams({ library, path, ...(overwrite && { overwrite: "true" }) });
+  const query = new URLSearchParams({
+    library,
+    path,
+    size: String(file.size),
+    ...(overwrite && { overwrite: "true" }),
+    ...(lfs && { sha256: await sha256Of(file) }),
+  });
 
   await unwrap(await apiFetch(apiUrl(`${API_UPLOAD}?${query}`), { method: "PUT", body: file }));
+}
+
+/** Read in chunks, so a large file is never held whole. */
+async function sha256Of(file: File): Promise<string> {
+  const hash = sha256.create();
+  const reader = file.stream().getReader();
+
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+    hash.update(chunk.value);
+  }
+
+  return bytesToHex(hash.digest());
 }

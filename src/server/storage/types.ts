@@ -97,12 +97,15 @@ export function isNotFound(err: unknown): boolean {
  * and letting a later write try to recreate a branch that already exists.
  */
 export async function exists(lookup: Promise<unknown>): Promise<boolean> {
-  try {
-    await lookup;
+  return (await found(lookup.then(() => true))) ?? false;
+}
 
-    return true;
+/** What a lookup found, or undefined for a provider 404, as {@link exists} reads it. */
+export async function found<T>(lookup: Promise<T>): Promise<T | undefined> {
+  try {
+    return await lookup;
   } catch (err) {
-    if (isNotFound(err)) return false;
+    if (isNotFound(err)) return undefined;
 
     throw err;
   }
@@ -199,8 +202,21 @@ export interface StorageBackend {
   getChanges(): Promise<FileChange[]>;
 }
 
-/** Where an upload's bytes go: straight to an object store, or through the route into a repository. */
-export type UploadTicket = ({ direct: true } & PresignedUpload) | { direct: false };
+/**
+ * Where an upload's bytes go: straight to an object store, or through the route
+ * into a repository. A repository path Git LFS tracks takes its SHA-256 along,
+ * since the object is named by it before the first byte is sent.
+ */
+export type UploadTicket = ({ direct: true } & PresignedUpload) | { direct: false; lfs: boolean };
+
+/** Bytes on their way through the route, as they arrive rather than gathered first. */
+export interface MediaUpload {
+  body: ReadableStream<Uint8Array>;
+  /** What the request declared, which the body is held to. */
+  size: number;
+  /** Hex SHA-256 of the body, which a ticket with `lfs` asked for. */
+  sha256?: string;
+}
 
 /**
  * The media library, whether it is the repository itself or an object store.
@@ -217,7 +233,7 @@ export interface MediaBackend {
    */
   beginUpload(path: string, size: number, overwrite: boolean): Promise<UploadTicket>;
   /** Takes the bytes through this server, present only for a repository library, which hands out no URL. */
-  uploadMedia?(path: string, bytes: Uint8Array<ArrayBuffer>, overwrite: boolean): Promise<void>;
+  uploadMedia?(path: string, upload: MediaUpload, overwrite: boolean): Promise<void>;
   renameMedia(from: string, to: string): Promise<void>;
   deleteMedia(path: string): Promise<void>;
   /**

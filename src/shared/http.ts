@@ -68,12 +68,46 @@ async function* chunks(
   }
 }
 
-/** The body as bytes, for an upload. */
-export async function readBytes(
-  request: Request,
-  maxBytes: number,
-): Promise<Uint8Array<ArrayBuffer>> {
-  return new Blob(await Array.fromAsync(chunks(request, maxBytes))).bytes();
+/** The body as a stream, for an upload relayed as it arrives rather than held. */
+export function readStream(request: Request, maxBytes: number): ReadableStream<Uint8Array> {
+  const source = chunks(request, maxBytes);
+
+  return new ReadableStream({
+    async pull(controller) {
+      const { done, value } = await source.next();
+
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    async cancel() {
+      await source.return(undefined);
+    },
+  });
+}
+
+type FixedLengthStreamConstructor = new (length: number) => TransformStream<Uint8Array, Uint8Array>;
+
+declare global {
+  /** Workers only: the one stream a request is sent with a `content-length` for. */
+  var FixedLengthStream: FixedLengthStreamConstructor | undefined;
+}
+
+/**
+ * A request body of a known length, which storage behind a presigned URL
+ * commonly insists on rather than a chunked one. Node takes the length from the
+ * `content-length` header, Workers ignore that header and take it from their own
+ * fixed-length stream.
+ */
+export function withLength(
+  stream: ReadableStream<Uint8Array>,
+  length: number,
+): { body: ReadableStream<Uint8Array>; headers: { "content-length": string } } {
+  return {
+    body: globalThis.FixedLengthStream
+      ? stream.pipeThrough(new globalThis.FixedLengthStream(length))
+      : stream,
+    headers: { "content-length": String(length) },
+  };
 }
 
 /** HTTP Basic credentials, as an `authorization` header value. */

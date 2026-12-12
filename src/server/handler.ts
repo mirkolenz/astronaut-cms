@@ -28,10 +28,10 @@ import {
   HARDENING_HEADERS,
   parseByteRange,
   readBody,
-  readBytes,
+  readStream,
 } from "@/shared/http";
 import { fetchRange } from "@/server/ranges";
-import { mediaLibrary, mediaOriginError, parseMediaLibrary, servedContentType } from "@/shared/media";
+import { mediaOriginError, parseMediaLibrary, servedContentType } from "@/shared/media";
 import { conformTrailingSlash, joinUrl, withoutTrailingSlash } from "@/shared/url";
 import { getSecret } from "astro:env/server";
 import { RateLimiter, limited } from "@/shared/rate-limit";
@@ -632,19 +632,26 @@ async function upload(
   if (!libraryId) return fail("Unknown media library.", 404);
 
   const library = ctx.media(libraryId);
-  const { maxFileSize } = mediaLibrary(clientConfig.media, libraryId);
+  const size = Number(params.get("size") ?? Number.NaN);
 
-  // An object store takes every upload straight from the browser, and only it
-  // resolves without a limit (see `resolveLibrary`).
-  if (!library.uploadMedia || maxFileSize == null) {
+  // An object store takes every upload straight from the browser.
+  if (!library.uploadMedia) {
     return fail("This library takes uploads directly.", 400);
   }
 
-  // The body is held in memory until it is committed, so the library's own
-  // limit is also how much of it is read before refusing.
-  const bytes = await readBytes(request, maxFileSize);
+  if (!Number.isSafeInteger(size) || size < 0) return fail("An upload needs its size.", 400);
 
-  await library.uploadMedia(uploadPath, bytes, params.get("overwrite") === "true");
+  // The library checks the declared size against its limits before reading
+  // any of the body, which is then held to that size as it streams through.
+  await library.uploadMedia(
+    uploadPath,
+    {
+      body: readStream(request, size),
+      size,
+      sha256: params.get("sha256") ?? undefined,
+    },
+    params.get("overwrite") === "true",
+  );
 
   return json({ ok: true }, 200, extra);
 }

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "pathe";
 import { describe, expect, it } from "vitest";
 import { LocalStorage } from "@/server/storage/local";
-import { StaleWriteError } from "@/server/storage/types";
+import { StaleWriteError, type MediaUpload } from "@/server/storage/types";
 import { storageOptions } from "@tests/fixtures/storage";
 
 class TestLocalStorage extends LocalStorage {
@@ -27,6 +27,13 @@ async function inProject(run: (parent: string) => Promise<void>): Promise<void> 
 
 // The fixture's library is rooted at MEDIA_DIRECTORY already.
 const localOptions = storageOptions({});
+
+/** A text as the upload route hands it on, a stream with its declared size. */
+function upload(text: string): MediaUpload {
+  const bytes = new TextEncoder().encode(text);
+
+  return { body: new Blob([bytes]).stream(), size: bytes.byteLength };
+}
 
 describe("LocalStorage paths", () => {
   it("does not report an escaped managed directory as an empty listing", async () => {
@@ -52,9 +59,9 @@ describe("LocalStorage paths", () => {
 
       const storage = new LocalStorage({ rootDir: parent }, localOptions);
 
-      await expect(
-        storage.uploadMedia("target.png", new TextEncoder().encode("new"), false),
-      ).rejects.toThrow(/already exists/);
+      await expect(storage.uploadMedia("target.png", upload("new"), false)).rejects.toThrow(
+        /already exists/,
+      );
       await expect(readFile(target, "utf8")).resolves.toBe("existing");
     });
   });
@@ -89,9 +96,9 @@ describe("LocalStorage paths", () => {
       const storage = new LocalStorage({ rootDir }, localOptions);
 
       await expect(storage.readMedia("secret.png")).rejects.toThrow(/managed directory/);
-      await expect(
-        storage.uploadMedia("secret.png", new TextEncoder().encode("overwrite"), true),
-      ).rejects.toThrow(/managed directory/);
+      await expect(storage.uploadMedia("secret.png", upload("overwrite"), true)).rejects.toThrow(
+        /managed directory/,
+      );
       await expect(readFile(join(parent, "secret"), "utf8")).resolves.toBe("private");
     });
   });

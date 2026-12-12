@@ -29,6 +29,7 @@ import {
   s3DevDirectory,
   storageType,
 } from "@/integration/resolve-config";
+import { fetchLfsObjects } from "@/integration/lfs-objects";
 
 export type {
   CmsConfig,
@@ -258,6 +259,19 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
         // Nothing reaches the store in dev, so the route never holds its credential there.
         const mediaServer = dev ? null : resolveMediaServer(effectiveConfig);
+
+        // Before anything below reads content or media, which a pointer would stand in for.
+        if (command !== "preview") {
+          const { fetched, skipped } = await fetchLfsObjects(rootDir, config);
+
+          if (fetched > 0) logger.info(`Fetched ${fetched} Git LFS files the checkout lacked`);
+
+          if (skipped > 0) {
+            logger.warn(
+              `Left ${skipped} Git LFS pointers whose objects failed to download, as lfs.skipdownloaderrors allows`,
+            );
+          }
+        }
 
         // Resolve CMS config path
         let userConfigPath: string | null = null;

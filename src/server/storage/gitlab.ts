@@ -15,9 +15,17 @@ import type {
   PublishMode,
   VersionedContent,
 } from "@/server/storage/types";
-import { MergeConflictError, exists, getErrorStatus, staleWrite } from "@/server/storage/types";
+import {
+  MergeConflictError,
+  exists,
+  getErrorStatus,
+  isNotFound,
+  staleWrite,
+} from "@/server/storage/types";
 import { ApiClient } from "@/server/storage/api";
+import { ApiError } from "@/server/errors";
 import { chunked } from "@/server/parallel";
+import { gitlabLfs, type LfsRemote } from "@/server/lfs";
 import { fetchRange } from "@/server/ranges";
 import type { ByteRange } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
@@ -117,6 +125,7 @@ export class GitLabStorage extends BranchedStorage {
   private readonly config: GitLabConfig;
   private readonly api: ApiClient;
   private readonly graphql: ApiClient;
+  protected readonly lfsRemote: LfsRemote;
 
   /**
    * Listings already made this request, keyed by ref and path. Every collection
@@ -132,6 +141,7 @@ export class GitLabStorage extends BranchedStorage {
     this.config = config;
     this.api = gitlabClient(config.instanceUrl, token);
     this.graphql = gitlabClient(config.instanceUrl, token, "api/graphql");
+    this.lfsRemote = gitlabLfs(config.instanceUrl, config.project, token);
   }
 
   /** The `projects/<id>` prefix every call repeats; the id is a path, so it is encoded whole. */
@@ -279,7 +289,7 @@ export class GitLabStorage extends BranchedStorage {
     );
   }
 
-  protected async writeMedia(
+  protected async commitMedia(
     repoPath: string,
     bytes: Uint8Array<ArrayBuffer>,
     overwrite: boolean,
@@ -298,28 +308,54 @@ export class GitLabStorage extends BranchedStorage {
   /**
    * GitLab has no pre-signed download URL, so the bytes travel through this
    * server, streamed and relayed through {@link fetchRange} exactly as GitHub's
-   * are when the route proxies its download URL.
+   * are when the route proxies its download URL. `lfs` has an LFS file answered
+   * with its object rather than its pointer, and is ignored for any other.
    */
   async readMedia(path: string, range?: ByteRange): Promise<MediaContent> {
     const ref = await this.readRef();
-    const { headers, ...bytes } = await fetchRange(
-      (forwarded) =>
-        this.api.send({
-          path: `${this.filePath(this.mediaRepoPath(path))}/raw`,
-          query: { ref },
-          headers: forwarded,
-          allow: [416],
-        }),
-      range,
-    );
+    const repoPath = this.mediaRepoPath(path);
 
-    return {
-      ...bytes,
-      // Read off the response rather than asked for: GitLab documents this
-      // header on the file endpoints, and where it is absent the route simply
-      // falls back to the short cache.
-      version: headers.get("x-gitlab-blob-id") ?? undefined,
-    };
+    try {
+      const { headers, ...bytes } = await fetchRange(
+        (forwarded) =>
+          this.api.send({
+            path: `${this.filePath(repoPath)}/raw`,
+            query: { ref, lfs: true },
+            headers: forwarded,
+            allow: [416],
+          }),
+        range,
+      );
+
+      return {
+        ...bytes,
+        // Read off the response rather than asked for: GitLab documents this
+        // header on the file endpoints, and where it is absent, as it is for an
+        // LFS object, the route simply falls back to the short cache.
+        version: headers.get("x-gitlab-blob-id") ?? undefined,
+      };
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+
+      return this.readPointedMedia(repoPath, ref);
+    }
+  }
+
+  /**
+   * GitLab answers `lfs` from its own LFS server alone, and with a 404 for an
+   * object it does not hold, such as one `.lfsconfig` keeps elsewhere. The
+   * pointer is then read and its object served from where `.lfsconfig` says.
+   */
+  private async readPointedMedia(repoPath: string, ref: string): Promise<MediaContent> {
+    const file = await this.api.json<{ content: string; blob_id: string }>({
+      path: this.filePath(repoPath),
+      query: { ref },
+    });
+    const object = await this.servePointer(fromBase64(file.content), file.blob_id);
+
+    if (!object) throw new ApiError(404, `"${repoPath}" could not be read.`);
+
+    return object;
   }
 
   protected async moveMedia(from: string, to: string): Promise<void> {

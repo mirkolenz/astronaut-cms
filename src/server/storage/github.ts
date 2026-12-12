@@ -23,6 +23,7 @@ import {
   versioned,
 } from "@/server/storage/types";
 import { ApiClient } from "@/server/storage/api";
+import { githubLfs, MAX_POINTER_SIZE, type LfsRemote } from "@/server/lfs";
 import { encodeKeyPath } from "@/shared/media";
 
 export const GITHUB_API = "https://api.github.com";
@@ -90,12 +91,14 @@ interface PullRequest {
 export class GitHubStorage extends BranchedStorage {
   private readonly config: GitHubConfig;
   private readonly api: ApiClient;
+  protected readonly lfsRemote: LfsRemote;
   private treeCache: { ref: string; entries: Promise<TreeFile[]> } | null = null;
 
   constructor(config: GitHubConfig, options: StorageOptions, token: string) {
     super(options, config.publishMode);
     this.config = config;
     this.api = githubClient(token);
+    this.lfsRemote = githubLfs(config.owner, config.repo, token);
   }
 
   /** The `repos/owner/repo` prefix every call repeats. */
@@ -237,7 +240,7 @@ export class GitHubStorage extends BranchedStorage {
     );
   }
 
-  protected async writeMedia(
+  protected async commitMedia(
     repoPath: string,
     bytes: Uint8Array<ArrayBuffer>,
     overwrite: boolean,
@@ -258,9 +261,19 @@ export class GitHubStorage extends BranchedStorage {
    * except when the caller addressed a version, which a redirect cannot promise
    * to keep and which the route therefore serves itself. The blob hash comes
    * back from the same call, so naming it costs nothing.
+   *
+   * An LFS file comes back as its pointer, which this call carries inline, and
+   * is served from the LFS server instead.
    */
   async readMedia(path: string): Promise<MediaContent> {
-    const { download_url, sha } = await this.getRepoFile(this.mediaRepoPath(path), true);
+    const { download_url, sha, content } = await this.getRepoFile(this.mediaRepoPath(path), true);
+    // Only content small enough to be a pointer is decoded, never an inline image.
+    const object =
+      content && content.length <= 2 * MAX_POINTER_SIZE
+        ? await this.servePointer(fromBase64(content), sha)
+        : null;
+
+    if (object) return object;
 
     if (!download_url) throw new Error(`No download URL for ${path}`);
 

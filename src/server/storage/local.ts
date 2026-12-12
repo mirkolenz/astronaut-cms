@@ -20,7 +20,12 @@ import {
   type MediaFile,
 } from "@/shared/types";
 import { StorageBase, type StorageOptions } from "@/server/storage/base";
-import type { BranchStatus, MediaContent, VersionedContent } from "@/server/storage/types";
+import type {
+  BranchStatus,
+  MediaContent,
+  MediaUpload,
+  VersionedContent,
+} from "@/server/storage/types";
 import { getErrorCode, isNotFound, staleWrite, type Precondition } from "@/server/storage/types";
 import { discardChanges, managedPaths, readChanges } from "@/server/storage/git-changes";
 import { assertWithinBase, isWithin } from "@/server/storage/paths";
@@ -123,7 +128,7 @@ export class LocalStorage extends StorageBase {
 
   private async writeFileAt(
     path: string,
-    content: string | Uint8Array,
+    content: string | ReadableStream<Uint8Array>,
     createOnly = false,
   ): Promise<void> {
     const fullPath = await this.resolve(path);
@@ -199,10 +204,10 @@ export class LocalStorage extends StorageBase {
 
   protected async writeMedia(
     repoPath: string,
-    bytes: Uint8Array<ArrayBuffer>,
+    { body }: MediaUpload,
     overwrite: boolean,
   ): Promise<void> {
-    await this.writeFileAt(repoPath, bytes, !overwrite);
+    await this.writeFileAt(repoPath, body, !overwrite);
   }
 
   protected async moveMedia(from: string, to: string): Promise<void> {

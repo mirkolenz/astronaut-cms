@@ -7,6 +7,8 @@ import { getErrorStatus, StaleWriteError } from "@/server/storage/types";
 import type { StorageOptions } from "@/server/storage/base";
 import { client } from "virtual:astronaut-cms/server";
 import { storageOptions } from "@tests/fixtures/storage";
+import { formatPointer } from "@/server/lfs";
+import { lfsObject } from "@tests/fixtures/lfs";
 
 // The provider SDKs were 1.1 MB of runtime JavaScript for twenty-nine endpoints,
 // so the CMS calls them over `fetch` instead. These pin what that hand-written
@@ -200,6 +202,80 @@ describe("GitHub requests", () => {
   });
 });
 
+describe("GitHub with Git LFS", () => {
+  const storage = () =>
+    new GitHubStorage(
+      { owner: "acme", repo: "site", branch: "main", publishMode: "direct" },
+      options,
+      "ghu_token",
+    );
+  const bytes = new TextEncoder().encode("png bytes");
+  const object = lfsObject(bytes);
+  const pointer = formatPointer(object);
+  const batch = (actions: Record<string, { href: string }>) => ({
+    body: { objects: [{ oid: object.oid, size: object.size, actions }] },
+  });
+
+  // What `git lfs` would push: the object to the LFS server, the pointer to the tree.
+  it("uploads a tracked file to LFS and commits its pointer", async () => {
+    stubFetch([
+      { status: 404, body: {} },
+      {
+        body: { type: "file", sha: "g", content: btoa("*.png filter=lfs\n"), encoding: "base64" },
+      },
+      { status: 404, body: {} },
+      batch({ upload: { href: "https://storage.example/put" } }),
+      { body: {} },
+      { body: { sha: "blob" } },
+      { body: { object: { sha: "parent" } } },
+      { status: 404, body: {} },
+      { body: { tree: { sha: "tree" } } },
+      { body: { sha: "tree2" } },
+      { body: { sha: "commit" } },
+      { body: {} },
+    ]);
+
+    await storage().uploadMedia(
+      "a.png",
+      { body: new Blob([bytes]).stream(), size: object.size, sha256: object.oid },
+      false,
+    );
+
+    expect(calls[3]).toMatchObject({
+      url: "https://github.com/acme/site.git/info/lfs/objects/batch",
+      method: "POST",
+    });
+    expect(calls[4]).toMatchObject({ url: "https://storage.example/put", method: "PUT" });
+    expect(calls[5]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs");
+    expect(JSON.parse(calls[5]?.body ?? "")).toEqual({
+      content: btoa(pointer),
+      encoding: "base64",
+    });
+  });
+
+  it("redirects a tracked file to its object rather than its pointer", async () => {
+    stubFetch([
+      { status: 404, body: {} },
+      {
+        body: {
+          type: "file",
+          sha: "p",
+          content: btoa(pointer),
+          encoding: "base64",
+          download_url: "https://raw.example/a.png",
+        },
+      },
+      { status: 404, body: {} },
+      batch({ download: { href: "https://storage.example/get" } }),
+    ]);
+
+    await expect(storage().readMedia("a.png")).resolves.toEqual({
+      redirect: "https://storage.example/get",
+      version: "p",
+    });
+  });
+});
+
 describe("GitLab requests", () => {
   const storage = () =>
     new GitLabStorage(
@@ -286,6 +362,35 @@ describe("GitLab requests", () => {
     const content = await storage().readMedia("films/teaser.png", { start: 0, end: 1 });
 
     expect(calls[1]?.headers.range).toBe("bytes=0-1");
+    // Answered with the object where the file is an LFS pointer.
+    expect(calls[1]?.url).toContain("lfs=true");
     expect(content).toMatchObject({ partial: { status: 206, contentRange: "bytes 0-1/10" } });
+  });
+
+  // GitLab resolves `lfs` from its own LFS server alone and answers 404 for an object kept elsewhere.
+  it("serves an LFS file from the server .lfsconfig names", async () => {
+    const object = lfsObject(new TextEncoder().encode("png bytes"));
+
+    stubFetch([
+      { status: 404, body: {} },
+      { status: 404, body: { message: "404 Not Found" } },
+      { body: { content: btoa(formatPointer(object)), blob_id: "b" } },
+      { body: { content: btoa("[lfs]\n\turl = https://lfs.example/site\n"), last_commit_id: "c" } },
+      {
+        body: {
+          objects: [
+            { ...object, actions: { download: { href: "https://storage.example/get" } } },
+          ],
+        },
+      },
+    ]);
+
+    await expect(storage().readMedia("a.png")).resolves.toEqual({
+      redirect: "https://storage.example/get",
+      version: "b",
+    });
+    expect(calls[4]?.url).toBe("https://lfs.example/site/objects/batch");
+    // The GitLab token stays with GitLab.
+    expect(calls[4]?.headers.authorization).toBeUndefined();
   });
 });

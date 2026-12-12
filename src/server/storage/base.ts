@@ -5,11 +5,13 @@ import type {
   ChangeRequestSummary,
   MediaBackend,
   MediaContent,
+  MediaUpload,
   PublishMode,
   StorageBackend,
   UploadTicket,
 } from "@/server/storage/types";
 import {
+  found,
   isNotFound,
   mapMergeError,
   staleWrite,
@@ -58,6 +60,15 @@ import { getFileExtension, stripMediaPrefix } from "@/shared/paths";
 import { HttpError, checked } from "@/server/errors";
 import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
 import { assertLibraryPath } from "@/server/library-path";
+import {
+  configuredRemote,
+  formatPointer,
+  LfsClient,
+  lfsMatcher,
+  parseLfsConfig,
+  parsePointer,
+  type LfsRemote,
+} from "@/server/lfs";
 
 const untrashable =
   "This library keeps its deletions in the changeset rather than a trash. Discard the pending changes to bring a deleted file back.";
@@ -248,7 +259,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
    */
   protected abstract writeMedia(
     repoPath: string,
-    bytes: Uint8Array<ArrayBuffer>,
+    upload: MediaUpload,
     overwrite: boolean,
   ): Promise<void>;
   protected abstract moveMedia(from: string, to: string): Promise<void>;
@@ -520,7 +531,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
    * they have to arrive here. The checks still run now rather than on arrival,
    * so an oversized or occupied upload is refused before it is sent.
    */
-  async beginUpload(path: string, size: number, overwrite: boolean): Promise<UploadTicket> {
+  async beginUpload(
+    path: string,
+    size: number,
+    overwrite: boolean,
+  ): Promise<Extract<UploadTicket, { direct: false }>> {
     this.assertUploadable(path, size);
 
     // Replacing a file is a different act from adding one: an upload that did
@@ -528,7 +543,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     if (!overwrite && (await this.existingMedia([path])).has(path))
       throw occupied(path);
 
-    return { direct: false };
+    return { direct: false, lfs: false };
   }
 
   private assertUploadable(path: string, size: number): string {
@@ -541,13 +556,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
    * Where a repository library's own writes are checked before bytes reach a backend.
    * Every backend claims a new path atomically, so no listing is needed here.
    */
-  async uploadMedia(
-    path: string,
-    bytes: Uint8Array<ArrayBuffer>,
-    overwrite: boolean,
-  ): Promise<void> {
+  async uploadMedia(path: string, upload: MediaUpload, overwrite: boolean): Promise<void> {
     try {
-      await this.writeMedia(this.assertUploadable(path, bytes.byteLength), bytes, overwrite);
+      await this.writeMedia(this.assertUploadable(path, upload.size), upload, overwrite);
     } catch (error) {
       if (!overwrite && error instanceof StaleWriteError) throw occupied(path);
 
@@ -783,6 +794,91 @@ export abstract class BranchedStorage extends StorageBase {
   protected abstract computeBehind(branch: string): Promise<number>;
   /** Files the draft branch changes relative to the default branch. */
   protected abstract diffAgainstDefault(branch: string): Promise<FileChange[]>;
+
+  // --- Git LFS ---
+  //
+  // The provider stores what it is given, so a media path `.gitattributes`
+  // routes through LFS is encoded here: its bytes go to the LFS server and the
+  // commit carries the pointer, exactly what `git lfs` does on a push.
+
+  /** The git host's LFS server, reached with the editor's own token. */
+  protected abstract readonly lfsRemote: LfsRemote;
+  protected abstract commitMedia(
+    repoPath: string,
+    bytes: Uint8Array<ArrayBuffer>,
+    overwrite: boolean,
+  ): Promise<void>;
+
+  /** The draft branch's `.gitattributes`, read at most once per request. */
+  private readonly attributes = new Map<string, Promise<((path: string) => boolean) | null>>();
+  /** The LFS client of the draft branch's `.lfsconfig`, read at most once per request. */
+  private readonly lfsClients = new Map<string, Promise<LfsClient>>();
+
+  /** A file at the root of the draft branch, empty where there is none. */
+  private async readRootFile(path: string): Promise<string> {
+    return (await found(this.fetchFileContent(path)))?.content ?? "";
+  }
+
+  private async isLfsTracked(path: string): Promise<boolean> {
+    const tracked = await memoized(this.attributes, ".gitattributes", async () =>
+      lfsMatcher(await this.readRootFile(".gitattributes")),
+    );
+
+    return tracked?.(path) ?? false;
+  }
+
+  /** The LFS servers `.lfsconfig` names, the git host's own where it names none. */
+  private lfs(): Promise<LfsClient> {
+    return memoized(this.lfsClients, ".lfsconfig", async () => {
+      const config = parseLfsConfig(await this.readRootFile(".lfsconfig"));
+
+      return new LfsClient(configuredRemote(this.lfsRemote, config));
+    });
+  }
+
+  /** The object `content` points to, from the LFS server `.lfsconfig` names, or null where it is no pointer. */
+  protected async servePointer(content: string, version: string): Promise<MediaContent | null> {
+    const pointer = parsePointer(content);
+
+    return pointer && { ...(await (await this.lfs()).serve(pointer)), version };
+  }
+
+  /** The ticket tells the admin whether to name the file by its SHA-256, which LFS needs up front. */
+  override async beginUpload(
+    path: string,
+    size: number,
+    overwrite: boolean,
+  ): Promise<Extract<UploadTicket, { direct: false }>> {
+    const [ticket, lfs] = await Promise.all([
+      super.beginUpload(path, size, overwrite),
+      this.isLfsTracked(this.mediaRepoPath(path)),
+    ]);
+
+    return { ...ticket, lfs };
+  }
+
+  protected async writeMedia(
+    repoPath: string,
+    { body, size, sha256 }: MediaUpload,
+    overwrite: boolean,
+  ): Promise<void> {
+    if (!(await this.isLfsTracked(repoPath))) {
+      await this.commitMedia(repoPath, await new Response(body).bytes(), overwrite);
+
+      return;
+    }
+
+    if (!sha256) {
+      await body.cancel();
+
+      throw new HttpError(`"${repoPath}" is stored with Git LFS, which needs its SHA-256.`, 400);
+    }
+
+    const object = { oid: sha256, size };
+
+    await (await this.lfs()).upload(object, body);
+    await this.commitMedia(repoPath, new TextEncoder().encode(formatPointer(object)), overwrite);
+  }
 
   protected changeRequestTitle(branch: string): string {
     return `CMS draft (${branch})`;

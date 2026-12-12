@@ -87,6 +87,7 @@
     "@fontsource-variable/geist": "^5",
     "@lexical/history": "^0.53",
     "@mdxeditor/editor": "^4",
+    "@noble/hashes": "^2",
     "@shadcn/react": "^0.3",
     "@tailwindcss/typography": "^0.5",
     "@tailwindcss/vite": "^4",
