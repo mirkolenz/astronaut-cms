@@ -3,7 +3,7 @@
  * expects rather than trusted.
  */
 import { XMLParser } from "fast-xml-parser";
-import { z } from "zod";
+import { z } from "astro/zod";
 
 const parser = new XMLParser({
   // Text stays text, so a key such as `007` or ` a` arrives as written.

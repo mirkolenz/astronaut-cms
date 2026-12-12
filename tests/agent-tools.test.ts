@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { INVALIDATIONS } from "@/client/lib/query-keys";
 import {
   operations,

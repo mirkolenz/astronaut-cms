@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "pathe";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { cmsConfigSchema, type CmsConfig, type ParsedCmsConfig } from "@/integration/config-schema";
 import { mediaOriginError } from "@/shared/media";
 

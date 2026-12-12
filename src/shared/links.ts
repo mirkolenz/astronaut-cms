@@ -9,7 +9,7 @@
  * tabs and newlines, trims control characters and ignores case, so no spelling
  * of a scheme gets past a plain string comparison.
  */
-import type { z } from "zod";
+import type { z } from "astro/zod";
 
 const LINK_PROTOCOLS = ["http:", "https:", "mailto:", "tel:"];
 

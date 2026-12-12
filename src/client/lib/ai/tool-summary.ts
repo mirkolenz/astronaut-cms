@@ -1,7 +1,7 @@
 import { getToolName } from "ai";
 import i18n, { type SelectorParam, type TFunction } from "i18next";
 import type { CmsToolUIPart } from "@/client/lib/ai/messages";
-import { ENTRY_TOOL_KINDS, ENTRY_TOOL_PREFIXES, isRefusal } from "@/shared/tools/types";
+import { isRefusal, type EntryToolKind } from "@/shared/tools/types";
 import { isRecord } from "@/shared/field-schema";
 import { cmsToolCatalog } from "@/client/lib/tools";
 import type en from "@/client/i18n/locales/en";
@@ -20,12 +20,10 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-// The per-collection tools are named `writeEntry_<collection>` /
-// `editEntry_<collection>`, so the collection comes from the tool name.
-const ENTRY_WRITES: Array<[prefix: string, message: Message]> = [
-  [ENTRY_TOOL_PREFIXES.write, ($) => $.ai.tools.wrote],
-  [ENTRY_TOOL_PREFIXES.edit, ($) => $.ai.tools.edited],
-];
+const ENTRY_WRITES: Record<EntryToolKind, Message> = {
+  write: ($) => $.ai.tools.wrote,
+  edit: ($) => $.ai.tools.edited,
+};
 
 type ToolTitle = keyof typeof en.ai.toolTitles;
 
@@ -33,15 +31,15 @@ const isTitled = (name: string): name is ToolTitle => i18n.exists(`ai.toolTitles
 
 /** What a tool does, for a call that has no summary of its own, in the catalog's words where it has no translation. */
 export function toolTitle(name: string, t: TFunction): string {
-  for (const kind of ENTRY_TOOL_KINDS) {
-    const prefix = ENTRY_TOOL_PREFIXES[kind];
+  const tool = cmsToolCatalog[name];
 
-    if (name.startsWith(prefix)) {
-      return t(($) => $.ai.entryToolTitles[kind], { collection: name.slice(prefix.length) });
-    }
+  if (tool?.entry) {
+    const { kind, collection } = tool.entry;
+
+    return t(($) => $.ai.entryToolTitles[kind], { collection });
   }
 
-  return isTitled(name) ? t(($) => $.ai.toolTitles[name]) : (cmsToolCatalog[name]?.title ?? name);
+  return isTitled(name) ? t(($) => $.ai.toolTitles[name]) : (tool?.title ?? name);
 }
 
 /**
@@ -62,16 +60,14 @@ export function describeToolCall(part: CmsToolUIPart, t: TFunction): ToolSummary
   const newPath = text(input.newPath);
   const path = text(input.path);
 
-  for (const [prefix, message] of ENTRY_WRITES) {
-    if (name.startsWith(prefix) && id) {
-      const written = name.slice(prefix.length);
+  const entry = cmsToolCatalog[name]?.entry;
 
-      return {
-        description: t(message, { collection: written, id }),
-        collection: written,
-        entryId: id,
-      };
-    }
+  if (entry && id) {
+    return {
+      description: t(ENTRY_WRITES[entry.kind], { collection: entry.collection, id }),
+      collection: entry.collection,
+      entryId: id,
+    };
   }
 
   // Both id-to-id tools read the same way and land the user on the new entry.

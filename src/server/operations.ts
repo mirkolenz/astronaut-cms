@@ -2,7 +2,7 @@
  * Everything the CMS can do, and the security boundary: no operation takes a repository path, ref or
  * provider parameter. The typed client and the assistant's tools are projections of this registry.
  */
-import { z } from "zod";
+import { z } from "astro/zod";
 import { client, components } from "virtual:astronaut-cms/server";
 import { componentEntries } from "@/shared/component-lookup";
 import { referencedCollections, referenceSchema } from "@/shared/entry-references";
@@ -69,9 +69,7 @@ function op<S extends z.ZodType, O>(
       // these back to correct itself, and the editor reads them in a dialog.
       if (!parsed.success) {
         throw new ContentValidationError(
-          parsed.error.issues.map((issue) =>
-            diagnostic(issue.message, diagnosticPath(issue.path) || undefined),
-          ),
+          parsed.error.issues.map((issue) => diagnostic(issue.message, diagnosticPath(issue.path))),
         );
       }
 

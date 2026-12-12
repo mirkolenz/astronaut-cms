@@ -77,11 +77,11 @@ After publishing, it follows the deployment of Astro's [`site`](https://docs.ast
 }
 ```
 
-| Property  | Type                          | Default       | Description                                                                                              |
-| --------- | ----------------------------- | ------------- | -------------------------------------------------------------------------------------------------------- |
-| `preview` | `string`                      | -             | URL pattern of a draft branch's deployment, with `{branch}` (e.g. `cms/alice`) or `{slug}` (`cms-alice`) |
-| `status`  | `string`                      | all checks    | Start of the name of the commit status or check run that reports the preview and the site                |
-| `builds`  | `"on-demand" \| "every-save"` | `"on-demand"` | When the host builds the draft branch                                                                    |
+| Property  | Type                          | Default       | Description                                                                                                                     |
+| --------- | ----------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `preview` | `string`                      | -             | URL pattern of a draft branch's deployment, with `{branch}` (e.g. `cms/alice`) or `{slug}` (`cms-alice`)                        |
+| `status`  | `string`                      | all checks    | Name of the commit status or check run that reports the preview and the site, or its start up to a separator such as `/` or `:` |
+| `builds`  | `"on-demand" \| "every-save"` | `"on-demand"` | When the host builds the draft branch                                                                                           |
 
 See the [Branch Previews](../../guides/branch-previews/) guide.
 

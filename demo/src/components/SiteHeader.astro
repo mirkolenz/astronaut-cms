@@ -2,8 +2,7 @@
 import { DEFAULT_MOUNT_POINT } from "astronaut-cms/config";
 
 const path = Astro.url.pathname;
-const isActive = (href: string) =>
-  href === "/" ? path === "/" : path.startsWith(href);
+const isActive = (href: string) => path === href || path.startsWith(`${href}/`);
 
 const links = [
   { href: "/", label: "Home" },

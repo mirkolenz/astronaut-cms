@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   cmsCookie,
+  isLoopback,
   isSameOrigin,
   needsRefresh,
-  readCookie,
   issue,
   verify,
   loginSchema,
   sessionSchema,
   type Session,
 } from "@/server/session";
+import { readCookie } from "@/shared/http";
 
 // The session cookie is now the only thing standing between a visitor and the
 // repository, so these pin the three properties it has to have: it cannot be
@@ -84,6 +85,18 @@ describe("sealed session", () => {
   });
 });
 
+describe("loopback", () => {
+  it("covers localhost and its subdomains, never a lookalike", () => {
+    const loopback = (url: string) => isLoopback(new URL(url));
+
+    expect(loopback("http://localhost:4321/")).toBe(true);
+    expect(loopback("http://[::1]:4321/")).toBe(true);
+    expect(loopback("http://admin.localhost:4321/")).toBe(true);
+    expect(loopback("http://localhost.example.com/")).toBe(false);
+    expect(loopback("http://evillocalhost/")).toBe(false);
+  });
+});
+
 describe("cookie scope", () => {
   it("is HttpOnly and Lax, and Secure everywhere but loopback", () => {
     // Plain http, as a TLS-terminating proxy may forward it.
@@ -127,8 +140,10 @@ describe("cookie scope", () => {
       headers: { cookie: "other=1; astronaut_cms_session=abc.def; another=2" },
     });
 
-    expect(readCookie(request, "astronaut_cms_session")).toBe("abc.def");
-    expect(readCookie(request, "absent")).toBeUndefined();
+    const cookies = request.headers.get("cookie");
+
+    expect(readCookie(cookies, "astronaut_cms_session")).toBe("abc.def");
+    expect(readCookie(cookies, "absent")).toBeUndefined();
   });
 });
 

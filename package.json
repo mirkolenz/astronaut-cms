@@ -32,7 +32,10 @@
   "type": "module",
   "exports": {
     ".": "./dist/server/integration.js",
-    "./config": "./dist/server/config.js",
+    "./config": {
+      "astronaut-cms-admin": "./dist/admin/config.js",
+      "default": "./dist/server/config.js"
+    },
     "./assets": "./dist/server/assets.js",
     "./content": "./dist/server/content.js",
     "./editor": "./dist/admin/editor.js",
@@ -42,7 +45,10 @@
     "./styles.css": "./dist/styles/styles.css",
     "./theme.css": "./src/astro/theme.css",
     "./bootstrap": "./dist/admin/bootstrap.js",
-    "./internal": "./dist/server/internal.js",
+    "./internal": {
+      "astronaut-cms-admin": "./dist/admin/internal.js",
+      "default": "./dist/server/internal.js"
+    },
     "./endpoint": "./dist/server/endpoint.js",
     "./server-local": "./dist/server/server-local.js"
   },
@@ -130,10 +136,10 @@
     "unpdf": "^2",
     "vite": "^8",
     "vitest": "^5",
-    "zod": "^4",
     "zustand": "^5"
   },
   "peerDependencies": {
+    "@astrojs/mdx": "^8",
     "@astrojs/react": "^7",
     "@shadcn/react": "^0.3",
     "astro": "^7",
@@ -143,10 +149,12 @@
     "react": "^19",
     "react-dom": "^19",
     "sonner": "^2",
-    "vite": "^8",
-    "zod": "^4"
+    "vite": "^8"
   },
   "peerDependenciesMeta": {
+    "@astrojs/mdx": {
+      "optional": true
+    },
     "@shadcn/react": {
       "optional": true
     },

@@ -29,7 +29,7 @@ describe("validateBody", () => {
 
     expect(diagnostics).toEqual([]);
     expect(leaves).toEqual([
-      { kind: "image", value: "/src/assets/hero.png", path: '<Figure> prop "src"' },
+      { kind: "image", value: "/src/assets/hero.png", path: ['<Figure> prop "src"'] },
     ]);
   });
 
@@ -44,7 +44,7 @@ describe("validateBody", () => {
 
     expect(diagnostics).toEqual([]);
     expect(leaves).toEqual([
-      { kind: "image", value: "/src/assets/tile.png", path: '<Tile> prop "src"' },
+      { kind: "image", value: "/src/assets/tile.png", path: ['<Tile> prop "src"'] },
     ]);
   });
 
@@ -59,7 +59,7 @@ describe("validateBody", () => {
 
     expect(diagnostics).toEqual([]);
     expect(leaves).toEqual([
-      { kind: "image", value: "/src/assets/hero.png", path: '<Figure> prop "src"' },
+      { kind: "image", value: "/src/assets/hero.png", path: ['<Figure> prop "src"'] },
     ]);
   });
 

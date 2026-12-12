@@ -21,6 +21,8 @@ export const HARDENING_HEADERS: Record<string, string> = {
   "referrer-policy": "no-referrer",
   "cross-origin-resource-policy": "same-origin",
   "cross-origin-opener-policy": "same-origin",
+  // Search engines index none of it, the admin, its API or the media it serves.
+  "x-robots-tag": "noindex, nofollow",
 };
 
 /**
@@ -149,6 +151,19 @@ export async function readBody(request: Request, maxBytes: number): Promise<stri
   }
 
   return text + decoder.decode();
+}
+
+/** The value of the cookie `name` in a `Cookie` header, or in `document.cookie`, which spells them alike. */
+export function readCookie(cookies: string | null, name: string): string | undefined {
+  for (const pair of cookies?.split(";") ?? []) {
+    const separator = pair.indexOf("=");
+
+    if (separator !== -1 && pair.slice(0, separator).trim() === name) {
+      return pair.slice(separator + 1).trim();
+    }
+  }
+
+  return undefined;
 }
 
 /** An entity tag without the `W/` that marks a weak one. */

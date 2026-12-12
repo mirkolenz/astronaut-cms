@@ -31,11 +31,11 @@ it("rejects asset references that the generated loader cannot resolve", async ()
       diagnostics: [],
       images: [],
       leaves: [
-        { kind: "image", value: "/src/assets/photo.pdf", path: "Figure.src" },
-        { kind: "file", value: "/src/assets", path: "Download.src" },
-        { kind: "image", value: "/src/assets/logo.svg", path: "Logo.src" },
-        { kind: "file", value: "/src/assets/.secret.txt", path: "Secret.src" },
-        { kind: "image", value: "/src/assets/../outside.png", path: "Outside.src" },
+        { kind: "image", value: "/src/assets/photo.pdf", path: ["Figure.src"] },
+        { kind: "file", value: "/src/assets", path: ["Download.src"] },
+        { kind: "image", value: "/src/assets/logo.svg", path: ["Logo.src"] },
+        { kind: "file", value: "/src/assets/.secret.txt", path: ["Secret.src"] },
+        { kind: "image", value: "/src/assets/../outside.png", path: ["Outside.src"] },
       ],
     },
   };
@@ -68,7 +68,7 @@ it("treats only a 404 from the bucket as a missing file", async () => {
     file: "src/content/pages/home.md",
     scope: "frontmatter",
     data: {},
-    body: { diagnostics: [], images: [], leaves: [{ kind: "file", value, path: "Doc.src" }] },
+    body: { diagnostics: [], images: [], leaves: [{ kind: "file", value, path: ["Doc.src"] }] },
   });
   const url = "https://cdn.example.com/a.pdf";
   const fetch = vi.spyOn(globalThis, "fetch");

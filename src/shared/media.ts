@@ -1,6 +1,6 @@
 import mime from "mime/lite";
 import { dirname, extname, join, relative } from "pathe";
-import { uniqueName } from "@/shared/paths";
+import { stripMediaPrefix, uniqueName } from "@/shared/paths";
 import { isAbsoluteUrl, joinUrl, trimSlashes } from "@/shared/url";
 import type { ResolvedImageOptimization } from "@/integration/types";
 
@@ -234,13 +234,11 @@ export function mediaPath(ref: string, media: MediaRefConfig, base?: string): Me
     return key ? { library: "s3", path: key } : null;
   }
 
-  const project = base && !ref.startsWith("/") ? join(dirname(join("/", base)), ref) : ref;
-  const prefix = `${media.repo.directory}/`;
-  const normalized = project.replace(/^\//, "");
+  // Normalized as astro resolves the file, so `/src/assets/./a.png` is `a.png` and `/src/assets/../a.png` none.
+  const project = join(base && !ref.startsWith("/") ? dirname(join("/", base)) : "/", ref);
+  const path = stripMediaPrefix(project.slice(1), media.repo.directory);
 
-  return normalized.startsWith(prefix)
-    ? { library: "repo", path: normalized.slice(prefix.length) }
-    : null;
+  return path ? { library: "repo", path } : null;
 }
 
 /**

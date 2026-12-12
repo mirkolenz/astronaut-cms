@@ -108,6 +108,7 @@ describe("glob collections", () => {
     expect(collectionFormats(posts(["**/*", "!**/*.mdx"]))).toEqual(["md", "mdoc"]);
     expect(collectionFormats(posts("{a,b}/*.md"))).toEqual(["md"]);
     expect(collectionFormats(posts("**/*.{md,mdx}"))).toEqual(["md", "mdx"]);
+    expect(collectionFormats(posts("**/*.md?(x)"))).toEqual(["md", "mdx"]);
     expect(collectionFormats(posts("firma.yml", ""))).toEqual(["yml"]);
   });
 

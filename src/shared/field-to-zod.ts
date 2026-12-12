@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "astro/zod";
 import { isRecord, type FieldSchema } from "@/shared/field-schema";
 import {
   allowedLinks,

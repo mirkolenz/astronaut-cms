@@ -21,7 +21,7 @@
  */
 import { EncryptJWT } from "jose/jwt/encrypt";
 import { jwtDecrypt } from "jose/jwt/decrypt";
-import { z } from "zod";
+import { z } from "astro/zod";
 
 export const SESSION_COOKIE = "astronaut_cms_session";
 
@@ -33,9 +33,11 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
  * Whether a request was addressed to this machine by a name no DNS answer can
- * redirect, which is what lets the dev server trust whoever reaches it.
+ * redirect, which is what lets the dev server trust whoever reaches it. That
+ * includes every subdomain of `localhost`, such as an admin host, see RFC 6761.
  */
-export const isLoopback = (url: URL): boolean => LOOPBACK_HOSTS.has(url.hostname);
+export const isLoopback = ({ hostname }: URL): boolean =>
+  LOOPBACK_HOSTS.has(hostname) || hostname.endsWith(".localhost");
 
 /** Who issued the token, so one verifier can refuse a well-formed foreign one. */
 const ISSUER = "astronaut-cms";
@@ -162,16 +164,6 @@ export async function verify<T>(
   } catch {
     return null;
   }
-}
-
-export function readCookie(request: Request, name: string): string | undefined {
-  for (const part of request.headers.get("cookie")?.split(";") ?? []) {
-    const [key, ...rest] = part.trim().split("=");
-
-    if (key === name) return rest.join("=");
-  }
-
-  return undefined;
 }
 
 interface CookieOptions {

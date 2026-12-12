@@ -9,7 +9,8 @@
  *   user's `cms.config.ts` loads outside the admin, where its editors never run.
  * - `user-config`: the `cms.config.ts` normalizer, run in Node by the
  *   integration and in the admin by the generated
- *   `virtual:astronaut-cms/user-config` module.
+ *   `virtual:astronaut-cms/user-config` module, which resolves this entry
+ *   under the `astronaut-cms-admin` condition to the admin's build of it alone.
  * - `propsResolver` and `InferComponentProps`: what the generated component
  *   wrappers and their declarations read.
  * - `http` and `auth`: the response hardening and the root element id the

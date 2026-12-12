@@ -9,7 +9,7 @@ import type { PhrasingContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toHast } from "mdast-util-to-hast";
 import { toHtml } from "hast-util-to-html";
-import type { z } from "zod";
+import type { z } from "astro/zod";
 import { isAllowedLink, LINK_MESSAGE } from "@/shared/links";
 
 export const INLINE_MARKDOWN_DESCRIPTION =

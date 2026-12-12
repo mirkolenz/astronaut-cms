@@ -13,12 +13,12 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, relative } from "pathe";
-import picomatch from "picomatch/posix.js";
 import { globFiles } from "@/integration/glob-files";
 import { resolveServerStorage } from "@/integration/resolve-config";
 import type { ParsedCmsConfig } from "@/integration/config-schema";
 import type { ServerStorageConfig } from "@/integration/types";
 import {
+  gitPattern,
   githubLfs,
   gitlabLfs,
   LFS_TOKEN_ENV,
@@ -26,7 +26,6 @@ import {
   lfsMatcher,
   MAX_POINTER_SIZE,
   parsePointer,
-  WILDMATCH,
   type LfsObject,
   type LfsRemote,
 } from "@/server/lfs";
@@ -50,22 +49,13 @@ function lfsRemote(storage: ServerStorageConfig, token?: string): LfsRemote | nu
   }
 }
 
-/** A gitignore(5) pattern, which also matches every path below a directory it matches. */
-function gitignorePattern(pattern: string): (path: string) => boolean {
-  const trimmed = pattern.endsWith("/") ? pattern.slice(0, -1) : pattern;
-  const anchored = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
-  const glob = trimmed.includes("/") ? anchored : `**/${trimmed}`;
-
-  return picomatch([glob, `${glob}/**`], WILDMATCH);
-}
-
 /** Whether a build fetches the object of a path, as `include` and `exclude` decide. */
 function fetchFilter({
   include = [],
   exclude = [],
 }: ParsedCmsConfig["lfs"]): (path: string) => boolean {
-  const included = include.map(gitignorePattern);
-  const excluded = exclude.map(gitignorePattern);
+  const included = include.map((pattern) => gitPattern(pattern, true));
+  const excluded = exclude.map((pattern) => gitPattern(pattern, true));
 
   return (path) =>
     (included.length === 0 || included.some((isMatch) => isMatch(path))) &&

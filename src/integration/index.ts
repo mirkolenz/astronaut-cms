@@ -1,7 +1,7 @@
 import type { AstroIntegration } from "astro";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "pathe";
-import { loadEnv } from "vite";
+import { defaultClientConditions, loadEnv } from "vite";
 import type { CmsConfig } from "@/integration/config-schema";
 import { ADMIN_PATTERN, API_CALLBACK, API_PATTERN, LICENSES_PATH } from "@/shared/auth";
 import { conformPath, trimSlashes } from "@/shared/url";
@@ -356,6 +356,13 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
             optimizeDeps: {
               exclude: ["astronaut-cms"],
               ...(userConfigPath && { entries: [userConfigPath] }),
+            },
+            // `cms.config` loads `astronaut-cms/config` and `astronaut-cms/internal`
+            // in the browser as builds of the admin's, sharing its chunks.
+            environments: {
+              client: {
+                resolve: { conditions: [...defaultClientConditions, "astronaut-cms-admin"] },
+              },
             },
           },
         });

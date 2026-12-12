@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "astro/zod";
 import type { ComponentDefinition, SchemaHelpers } from "@/config";
 import { type ImageResolver, schemaHelpers } from "@/shared/cms-markers";
 import { componentIndex } from "@/shared/component-lookup";

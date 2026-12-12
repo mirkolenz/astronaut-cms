@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { defineComponent } from "@/config";
 import { processUserConfig } from "@/internal/user-config";
 

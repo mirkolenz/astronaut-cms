@@ -19,7 +19,7 @@
  * mean something.
  */
 import { encode as base64url } from "jose/base64url";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { GITHUB_CLIENT_SECRET_ENV, GITLAB_CLIENT_SECRET_ENV } from "@/shared/auth";
 import { GITLAB_CLOUD, parseRepo } from "@/shared/repo";
 import { basicAuthorization } from "@/shared/http";

@@ -8,7 +8,7 @@
  * `/services/#heating`, is not checked: which entry a URL renders is up to the
  * routes of the site, which the CMS does not know.
  */
-import type { z } from "zod";
+import type { z } from "astro/zod";
 import { diagnostic, type Diagnostic } from "@/shared/diagnostics";
 import type { ResolvableLeaf } from "@/shared/resolvable-leaves";
 

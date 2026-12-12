@@ -3,7 +3,7 @@
  * text, so the report travels as JSON and is decoded where it is shown.
  */
 import { APICallError, RetryError } from "ai";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { errorMessage } from "@/shared/errors";
 
 const ERROR_KINDS = [

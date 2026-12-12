@@ -219,12 +219,6 @@ export function markSaved(id: string, values: FormValues): void {
   });
 }
 
-// The field of `shape` a diagnostic path leads into, such as "items" for "items[0].title".
-const fieldAt = (shape: Record<string, FieldSchema>, path: string): string | undefined =>
-  Object.keys(shape).find(
-    (key) => path === key || path.startsWith(`${key}.`) || path.startsWith(`${key}[`),
-  );
-
 /** Shows the findings of a refused save at the fields of a form they are about. */
 export function showErrors(id: string, diagnostics: readonly Diagnostic[]): void {
   useFormStore.setState(({ forms }) => {
@@ -235,10 +229,12 @@ export function showErrors(id: string, diagnostics: readonly Diagnostic[]): void
     const errors: Record<string, string> = {};
 
     for (const diagnostic of diagnostics) {
-      const { path, message } = diagnostic;
-      const key = path === undefined ? undefined : fieldAt(form.shape, path);
+      const { path = [], message } = diagnostic;
+      const [key] = path;
 
-      if (key !== undefined) errors[key] ??= path === key ? message : formatDiagnostic(diagnostic);
+      if (typeof key === "string" && Object.hasOwn(form.shape, key)) {
+        errors[key] ??= path.length === 1 ? message : formatDiagnostic(diagnostic);
+      }
     }
 
     return { forms: { ...forms, [id]: { ...form, errors } } };

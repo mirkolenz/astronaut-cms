@@ -1,6 +1,6 @@
 import { isRecord, type FieldSchema } from "@/shared/field-schema";
 import { activeVariant } from "@/shared/field-to-zod";
-import { childPath as child } from "@/shared/diagnostics";
+import type { DiagnosticPath } from "@/shared/diagnostics";
 
 // Walks a (FieldSchema, value) pair in tandem and collects every leaf that holds
 // a path to another resource, a cross-collection `reference`, an `image`/`file`
@@ -15,7 +15,7 @@ export interface ResolvableLeaf {
   /** An image field astro types as imported, which only a repository file satisfies. */
   repoOnly?: true;
   value: string;
-  path: string;
+  path: DiagnosticPath;
 }
 
 /** Whether a leaf names a file of a media library. */
@@ -28,7 +28,7 @@ export type LeafVisitor = (leaf: ResolvableLeaf) => string | undefined;
 export function collectResolvableLeaves(
   schema: FieldSchema,
   value: unknown,
-  path = "",
+  path: DiagnosticPath = [],
 ): ResolvableLeaf[] {
   const leaves: ResolvableLeaf[] = [];
 
@@ -54,7 +54,7 @@ export function mapResolvableLeaves(
   schema: FieldSchema,
   value: unknown,
   visit: LeafVisitor,
-  path = "",
+  path: DiagnosticPath = [],
 ): unknown {
   if (value === null || value === undefined) return value;
 
@@ -63,7 +63,7 @@ export function mapResolvableLeaves(
       ? (visit({ kind, value, path, ...extra }) ?? value)
       : value;
   const map = (field: FieldSchema | undefined, item: unknown, key: string | number): unknown =>
-    field ? mapResolvableLeaves(field, item, visit, child(path, key)) : item;
+    field ? mapResolvableLeaves(field, item, visit, [...path, key]) : item;
 
   switch (schema.type) {
     case "reference":

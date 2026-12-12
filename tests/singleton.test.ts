@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { ContentValidationError } from "@/shared/diagnostics";
 import {
   findSingleton,

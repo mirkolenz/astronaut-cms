@@ -39,6 +39,8 @@ const hello: EntryContent = {
     "Prose with ![alt](../../assets/inline.png) and a note on /src/assets/%C3%BCber.pdf.",
     "",
     '<Figure src="/src/assets/cover.png" alt="Cover" />',
+    "",
+    '<Quote cite="/src/assets/my talk (1).pdf" />',
   ].join("\n"),
 };
 
@@ -59,6 +61,9 @@ describe("references", () => {
       expect.objectContaining({ where: "markdown image", declared: true }),
     ]);
     expect(referencesTo(index, { library: "repo", path: "über.pdf" })).toEqual([
+      expect.objectContaining({ where: "body", declared: false }),
+    ]);
+    expect(referencesTo(index, { library: "repo", path: "my talk (1).pdf" })).toEqual([
       expect.objectContaining({ where: "body", declared: false }),
     ]);
     expect(referencesTo(index, { collection: "team", id: "priya" })).toEqual([

@@ -2,7 +2,7 @@
  * The whole CMS server, as one handler over Web `Request` and `Response` that runs on every adapter.
  * Content, media and the changeset all go through the single `rpc` path into {@link dispatch}.
  */
-import { z } from "zod";
+import { z } from "astro/zod";
 import {
   client as clientConfig,
   handlers,
@@ -29,6 +29,7 @@ import {
   IncompleteBodyError,
   matchesEtag,
   parseByteRange,
+  readCookie,
   readStream,
 } from "@/shared/http";
 import { fetchRange } from "@/server/ranges";
@@ -65,7 +66,6 @@ import {
   issue,
   loginSchema,
   needsRefresh,
-  readCookie,
   sessionSchema,
   verify,
   type Login,
@@ -279,7 +279,7 @@ async function unseal(
   provider: ProviderConfig,
   subject: string | null,
 ): Promise<{ kind: "sealed"; session: Session; secret: string } | Unauthenticated> {
-  const raw = readCookie(request, SESSION_COOKIE);
+  const raw = readCookie(request.headers.get("cookie"), SESSION_COOKIE);
 
   // No cookie, no work: an anonymous request costs a header lookup and nothing
   // else, no environment read, no key derivation, and no way to learn from the
@@ -423,6 +423,8 @@ function checkAccess(provider: ProviderConfig, token: string): Promise<AccessChe
 
 /** Whether there is a session and, if so, what this deployment is. The only route that answers without one. */
 function sessionState(request: Request, authenticated: Authenticated): SessionState {
+  const cookies = request.headers.get("cookie");
+
   return {
     loginUrl: cmsPath(API_LOGIN),
     // A provider sends an editor who already granted the app straight back, so
@@ -430,7 +432,7 @@ function sessionState(request: Request, authenticated: Authenticated): SessionSt
     // browser that drops the session cookie lands on the page rather than in a
     // redirect loop, and after a sign-out. The shell suppresses it too after an error.
     autoLogin:
-      readCookie(request, LOGIN_COOKIE) == null && readCookie(request, SIGNED_OUT_COOKIE) == null,
+      readCookie(cookies, LOGIN_COOKIE) == null && readCookie(cookies, SIGNED_OUT_COOKIE) == null,
     // A deployment that cannot reach its own secret, or an editor who has lost
     // access, is the one thing worth reporting: both leave someone staring at a
     // sign-in button that will not work.
@@ -576,9 +578,11 @@ async function route(
 
   // Before the context, which the site's handlers have no use for, and which a
   // runtime without the working tree could not build for local storage.
-  if (path.startsWith("/pages/")) {
+  const page = PAGE_ROUTE.exec({ pathname: path })?.pathname.groups;
+
+  if (page) {
     return limited(rpc, session.login, tooManyRequests, () =>
-      servePage(path.slice("/pages/".length), request, session),
+      servePage(page.key ?? "", page[0] ?? "", request, session),
     );
   }
 
@@ -598,9 +602,11 @@ async function route(
     );
   }
 
-  if (path.startsWith("/media/") && request.method === "GET") {
+  const media = request.method === "GET" && MEDIA_ROUTE.exec({ pathname: path })?.pathname.groups;
+
+  if (media) {
     return limited(mediaReads, session.login, tooManyRequests, () =>
-      serveMedia(ctx, path.slice("/media/".length), request, url),
+      serveMedia(ctx, media.library ?? "", media[0] ?? "", request, url),
     );
   }
 
@@ -615,13 +621,23 @@ async function route(
   return fail("Not found.", "notFound");
 }
 
+/** A site's page: its key, then the path its handler is asked for. */
+const PAGE_ROUTE = new URLPattern({ pathname: "/pages/:key{/*}?" });
+
+/** A media file: its library, then its path within it. */
+const MEDIA_ROUTE = new URLPattern({ pathname: "/media/:library/*" });
+
 /** A decoded path segment that names more, or other, than one segment. */
 const isUnsafeSegment = (segment: string): boolean =>
   segment === "." || segment === ".." || ["/", "\\", "\0"].some((char) => segment.includes(char));
 
-/** A request of a site's page to its handler, `path` being the page's key followed by the handler's path. */
-async function servePage(path: string, request: Request, session: Session): Promise<Response> {
-  const [key = "", ...rest] = path.split("/");
+/** A request of the site's page `key` to its handler, for the still encoded `path` below it. */
+async function servePage(
+  key: string,
+  path: string,
+  request: Request,
+  session: Session,
+): Promise<Response> {
   const load = Object.hasOwn(handlers, key) ? handlers[key] : undefined;
 
   if (!load) return fail("Unknown page.", "notFound");
@@ -629,7 +645,7 @@ async function servePage(path: string, request: Request, session: Session): Prom
   let segments: string[];
 
   try {
-    segments = rest.map(decodeURIComponent);
+    segments = path ? path.split("/").map(decodeURIComponent) : [];
   } catch {
     return fail("Invalid page path.", "invalid");
   }
@@ -654,14 +670,14 @@ async function servePage(path: string, request: Request, session: Session): Prom
   return response;
 }
 
-/** One media file, `path` being the library id followed by the file's path within it. */
+/** One media file of the library `id`, at the still encoded `path` within it. */
 async function serveMedia(
   ctx: RequestContext,
+  id: string,
   path: string,
   request: Request,
   url: URL,
 ): Promise<Response> {
-  const [id = "", ...segments] = path.split("/");
   const libraryId = parseMediaLibrary(clientConfig.media, id);
 
   if (!libraryId) return fail("Unknown media library.", "notFound");
@@ -669,7 +685,7 @@ async function serveMedia(
   let filePath: string;
 
   try {
-    filePath = decodeURIComponent(segments.join("/"));
+    filePath = decodeURIComponent(path);
   } catch {
     return fail("Invalid media path.", "invalid");
   }
@@ -820,7 +836,7 @@ async function completeLogin(
   if (!provider) return fail("This deployment does not sign in.", "invalid");
 
   const secret = sessionSecret(provider, subject);
-  const cookie = readCookie(request, LOGIN_COOKIE);
+  const cookie = readCookie(request.headers.get("cookie"), LOGIN_COOKIE);
   const login = cookie ? await verify("oauth-login", cookie, secret, loginSchema) : null;
   const params = url.searchParams;
 

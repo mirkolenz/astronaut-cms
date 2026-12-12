@@ -4,13 +4,14 @@ import { deploymentOf } from "@/server/storage/base";
 describe("deploymentOf", () => {
   const head = { onRequest: false, date: 0 };
   const checks = [
-    { name: "netlify/site", state: "pending" as const },
+    { name: "netlify/site/deploy-preview", state: "pending" as const },
     { name: "tests", state: "failure" as const, url: "https://log" },
+    { name: "netlify/site-staging", state: "failure" as const },
   ];
 
   it("reduces the checks named by the status option, any failure first", () => {
     expect(deploymentOf(head, checks)).toEqual({ state: "failure", url: "https://log" });
-    expect(deploymentOf(head, checks, "netlify")).toEqual({ state: "pending" });
+    expect(deploymentOf(head, checks, "netlify/site")).toEqual({ state: "pending" });
   });
 
   // Without a report, a head built on request waits for an editor, and any other is queued for a while.

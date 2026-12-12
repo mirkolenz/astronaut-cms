@@ -472,7 +472,7 @@ export interface Deployment {
 
 /**
  * The formats a collection's entries can have: the extensions its file name or
- * include patterns name (`*.{md,mdx}` names two), else all of its type's, less
+ * include patterns match (`*.{md,mdx}` and `*.md?(x)` match two), else all of its type's, less
  * those a `!` pattern excludes from the base directory.
  */
 export const collectionFormats = weakMemo(
@@ -483,8 +483,11 @@ export const collectionFormats = weakMemo(
     const named = new Set(
       names.flatMap((name) => {
         const ext = getFileExtension(name.trim());
+        const isMatch = ext ? picomatch(ext) : () => false;
+        const formats = ALL_FORMATS.filter((format) => isMatch(format));
 
-        return ext.startsWith("{") && ext.endsWith("}") ? ext.slice(1, -1).split(",") : [ext];
+        // An extension any format matches, such as `*`, names none of them.
+        return formats.length < ALL_FORMATS.length ? formats : [];
       }),
     );
     const candidates: readonly EntryFormat[] = ALL_FORMATS.some((format) => named.has(format))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { dispatch, operations } from "@/server/operations";
 import type { RequestContext } from "@/server/context";
 import { HttpError } from "@/server/errors";
@@ -62,7 +62,7 @@ describe("dispatch", () => {
   // what both of them act on.
   it("reports a schema failure as findings", async () => {
     await expect(dispatch(context(), "listEntries", {})).rejects.toMatchObject({
-      diagnostics: [expect.objectContaining({ path: "collection" })],
+      diagnostics: [expect.objectContaining({ path: ["collection"] })],
     });
   });
 

@@ -14,7 +14,7 @@ The file is bundled into the admin and loaded on the server to render components
 
 ```ts title="src/cms.config.ts"
 import { defineComponent } from "astronaut-cms/config";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { TriangleAlert } from "lucide-react";
 
 export const components = {
@@ -310,7 +310,7 @@ This is useful for container patterns like tabs:
 
 ```ts title="src/cms.config.ts"
 import { defineComponent } from "astronaut-cms/config";
-import { z } from "zod";
+import { z } from "astro/zod";
 
 export const components = {
   Tabs: defineComponent({
@@ -355,7 +355,7 @@ a function only when you need them, otherwise declare the object directly.
 
 ```ts title="src/cms.config.ts"
 import { defineComponent } from "astronaut-cms/config";
-import { z } from "zod";
+import { z } from "astro/zod";
 
 export const components = {
   Hero: defineComponent({

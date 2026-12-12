@@ -25,7 +25,7 @@ export function declaredAssets(
   return [
     ...leaves.filter(isAsset).map(locate),
     ...images
-      .map((value) => locate({ kind: "image", value, path: "markdown image" }))
+      .map((value) => locate({ kind: "image", value, path: ["markdown image"] }))
       .filter(({ location }) => location),
   ];
 }

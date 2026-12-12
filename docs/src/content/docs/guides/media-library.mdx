@@ -353,7 +353,7 @@ Write `props` as a function to receive the `image()` and `file()` helpers:
 
 ```ts title="src/cms.config.ts"
 import { defineComponent } from "astronaut-cms/config";
-import { z } from "zod";
+import { z } from "astro/zod";
 
 defineComponent({
   props: ({ image, file }) =>

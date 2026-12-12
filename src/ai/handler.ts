@@ -9,7 +9,7 @@ import { upstreamFetch } from "@/server/upstream";
 import { RateLimiter } from "@/shared/rate-limit";
 import { getSecret } from "astro:env/server";
 import { errorMessage } from "@/shared/errors";
-import { z } from "zod";
+import { z } from "astro/zod";
 
 /**
  * The chat completion fields the admin's model client sends. Anything else is dropped, so a field

@@ -15,6 +15,7 @@ import {
   type LexicalExportVisitor,
   type MdastImportVisitor,
 } from "@mdxeditor/editor";
+import { isComment } from "@/shared/html-comments";
 
 type SerializedHtmlComment = Spread<{ value: string; inline: boolean }, SerializedLexicalNode>;
 
@@ -69,9 +70,9 @@ class HtmlCommentNode extends DecoratorNode<ReactNode> {
   }
 }
 
-// CommonMark reads raw HTML that starts with `<!--` as a comment, which the body validation then checks.
+// Raw HTML that is one comment and nothing else, as the body validation admits it.
 const importVisitor: MdastImportVisitor<Html> = {
-  testNode: (node) => node.type === "html" && node.value.startsWith("<!--"),
+  testNode: (node) => node.type === "html" && isComment(node.value),
   visitNode: ({ mdastNode, lexicalParent, actions }) =>
     actions.addAndStepInto(
       new HtmlCommentNode(mdastNode.value, !$isRootOrShadowRoot(lexicalParent)),

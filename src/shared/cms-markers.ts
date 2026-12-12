@@ -12,7 +12,7 @@
  * takes a repository image. In a `cms.config.ts` the markers are the real thing,
  * since astro has no say over an MDX component's props.
  */
-import { z } from "zod";
+import { z } from "astro/zod";
 import type { ResolvedImage } from "@/assets";
 import {
   CMS_IMAGE,

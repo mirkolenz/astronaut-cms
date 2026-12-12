@@ -52,13 +52,13 @@ describe("validateAgainstSchema", () => {
     const diagnostics = validateAgainstSchema(posts, { publishDate: "2026-01-01" });
 
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]).toMatchObject({ path: "title" });
+    expect(diagnostics[0]).toMatchObject({ path: ["title"] });
   });
 
   it("rejects a date the site cannot parse", () => {
     const diagnostics = validateAgainstSchema(posts, { title: "Hello", publishDate: "next week" });
 
-    expect(diagnostics[0]).toMatchObject({ path: "publishDate" });
+    expect(diagnostics[0]).toMatchObject({ path: ["publishDate"] });
   });
 
   it("accepts a real date read back as a Date (TOML) and an ISO timestamp", () => {

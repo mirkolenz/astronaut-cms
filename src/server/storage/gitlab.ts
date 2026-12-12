@@ -1,5 +1,5 @@
 import { join } from "pathe";
-import { z } from "zod";
+import { z } from "astro/zod";
 import type { CommitCheck, FileChange, MediaFile } from "@/shared/types";
 import { libraryPathError } from "@/shared/validation";
 import {

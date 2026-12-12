@@ -2,24 +2,36 @@
 // the site cannot build must not land, so there is no severity to distinguish
 // and nothing that merely rides along with a successful write.
 
+/**
+ * The keys that lead to an offending value. A value in the body is led by a
+ * label for its place there instead of a key, such as `<Hero> prop "src"`.
+ */
+export type DiagnosticPath = readonly (string | number)[];
+
 export interface Diagnostic {
   message: string;
-  /** Path to the offending value, see {@link diagnosticPath}. */
-  path?: string;
+  path?: DiagnosticPath;
 }
 
-export const diagnostic = (message: string, path?: string): Diagnostic => ({ message, path });
+export const diagnostic = (message: string, path?: DiagnosticPath): Diagnostic => ({
+  message,
+  path,
+});
 
-/** The path to a key of the value at `path`, such as "items[0].title". */
-export const childPath = (path: string, key: PropertyKey): string =>
-  typeof key === "number" ? `${path}[${key}]` : path ? `${path}.${String(key)}` : String(key);
+/** A path of keys as Zod reports it, with its symbols, which no content holds, spelled out. */
+export const diagnosticPath = (keys: readonly PropertyKey[]): DiagnosticPath =>
+  keys.map((key) => (typeof key === "symbol" ? String(key) : key));
 
-/** The path of keys to a value, as every diagnostic names one. */
-export const diagnosticPath = (keys: readonly PropertyKey[]): string => keys.reduce(childPath, "");
+/** A path as it reads, such as "items[0].title". */
+export const formatPath = (path: DiagnosticPath): string =>
+  path.reduce<string>(
+    (text, key) => (typeof key === "number" ? `${text}[${key}]` : text ? `${text}.${key}` : key),
+    "",
+  );
 
 /** A diagnostic as one line, led by the path to the offending value. */
 export const formatDiagnostic = (d: Diagnostic): string =>
-  d.path ? `${d.path}: ${d.message}` : d.message;
+  d.path?.length ? `${formatPath(d.path)}: ${d.message}` : d.message;
 
 function report(diagnostics: Diagnostic[]): string {
   return `Validation failed:\n${diagnostics.map((d) => `- ${formatDiagnostic(d)}`).join("\n")}`;

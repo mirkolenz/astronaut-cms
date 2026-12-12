@@ -223,7 +223,7 @@ base-uri 'none'; form-action 'self'
 An object-store library adds its store origin to `connect-src`, because presigned uploads go browser-to-store, and its public base to `img-src` and `media-src`.
 
 The CMS needs an SSR adapter, so the admin always renders on demand and the policy always reaches the browser as a header, which is what lets it carry `frame-ancestors`, something a `<meta>` policy cannot.
-Every CMS response also carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` and `Cross-Origin-Opener-Policy: same-origin`.
+Every CMS response also carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin` and `X-Robots-Tag: noindex, nofollow`.
 Media served through the CMS adds `Content-Security-Policy: sandbox` and keeps its own type only for images, videos and audio, everything else is `application/octet-stream`, so no library file can run as a page or load as a script on the admin's origin.
 
 `worker-src blob:` admits only workers started from a blob, because a blob worker inherits this policy.

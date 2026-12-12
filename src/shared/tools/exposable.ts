@@ -12,7 +12,7 @@
  * things at once: what the catalog offers, and what the integration tells the
  * person who can actually fix it.
  */
-import { z } from "zod";
+import { z } from "astro/zod";
 import { collectionDataSchema, collectionPatchSchema } from "@/shared/collection-schema";
 import type { CollectionManifestEntry } from "@/shared/types";
 import { errorMessage } from "@/shared/errors";

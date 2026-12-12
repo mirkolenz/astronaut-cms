@@ -14,7 +14,7 @@
  * and the assertions at the bottom fail the build if astro's side of that mirror
  * moves. All astro imports are types, so nothing is pulled into the bundle.
  */
-import { z } from "zod";
+import { z } from "astro/zod";
 import type * as AstroContentConfig from "astro/content/config";
 import type * as AstroLoaders from "astro/loaders";
 import type { AssertNever } from "@/shared/types";

@@ -4,7 +4,7 @@
  * Nothing publishes, and the server refuses to remove or move anything still referenced,
  * which is what makes the catalog safe for an agent we did not write.
  */
-import { z } from "zod";
+import { z } from "astro/zod";
 import {
   collectionDataSchema,
   collectionEnum,
@@ -19,7 +19,13 @@ import { singletonIds, type CollectionManifestEntry, type SaveEntryRequest } fro
 import { errorCode, errorMessage, type ErrorCode } from "@/shared/errors";
 import { componentDetails } from "@/shared/tools/components";
 import { contentModel } from "@/shared/tools/content-model";
-import { defineTool, entryToolName, type CmsToolSet, type ToolContext } from "@/shared/tools/types";
+import {
+  defineTool,
+  entryToolName,
+  type CmsToolSet,
+  type EntryTool,
+  type ToolContext,
+} from "@/shared/tools/types";
 
 const entryId = z.string().describe('Id of an entry, as listEntries reports it (e.g. "about").');
 
@@ -197,6 +203,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     const fields = content ? "frontmatter" : "fields";
     const common = {
       title: `Write ${name} entry`,
+      entry: { kind: "write", collection: name } satisfies EntryTool,
       description: `Create or fully overwrite an entry in the "${name}" ${col.type} collection. \`data\` is the entry's ${fields}, described by this tool's schema${content ? ", and `body` its markdown content" : ""}. Overwriting needs the entry's \`version\` and keeps its \`format\`. Omit \`version\` only to create a new entry. Use ${entryToolName("edit", name)} to change only part of an existing entry.`,
     };
     const data = collectionDataSchema(col).describe(`Complete ${fields} of the "${name}" entry.`);
@@ -253,6 +260,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     const fields = content ? "frontmatter fields" : "fields";
     const common = {
       title: `Edit ${name} entry`,
+      entry: { kind: "edit", collection: name } satisfies EntryTool,
       description: `Partially update an existing entry in the "${name}" ${col.type} collection, at the \`version\` it was read at. \`data\` changes only the ${fields} you provide, set a field to null to remove it.${content ? " `body` replaces one passage of the markdown that occurs exactly once, and both are optional." : ""}`,
     };
     const data = collectionPatchSchema(col).describe(

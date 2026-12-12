@@ -31,7 +31,8 @@ cms({
 | Vercel     | `https://my-site-git-{slug}-team.vercel.app`      | `"Vercel"`          |
 | Cloudflare | `https://{slug}-my-worker.my-account.workers.dev` | `"Workers Builds"`  |
 
-The `status` is the start of the name of the commit status or check run your host reports the deployment as.
+The `status` is the name of the commit status or check run your host reports the deployment as, or its start up to a separator such as `/` or `:`.
+So `"netlify/my-site"` names `netlify/my-site/deploy-preview` but not `netlify/my-site-staging`.
 Without it, every check on the branch counts, so a running CI job also shows as building.
 Look the name up in the checks your Git provider lists for a commit.
 

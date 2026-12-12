@@ -20,7 +20,7 @@
  * projecting the same catalog.
  */
 import { useEffect } from "react";
-import { z } from "zod";
+import { z } from "astro/zod";
 import config from "@/client/lib/config";
 import { abortable } from "@/client/lib/abort";
 import { cmsToolCatalog } from "@/client/lib/tools";

@@ -8,6 +8,7 @@ import { Aside, Tabs, TabItem } from "@astrojs/starlight/components";
 Astronaut CMS requires Node.js 26, Astro 7 and React 19.
 Install the CMS package along with its peer dependencies.
 `vite` is a peer too, but Astro already depends on it, so it needs no install of its own.
+Schemas import Zod from `astro/zod`, the copy Astro ships, so there is no `zod` to install and your schemas and the CMS always share one copy.
 
 <Aside type="caution">
   npm only warns about the Node.js version, so an older one installs cleanly, and `astro dev` or
@@ -17,12 +18,8 @@ Install the CMS package along with its peer dependencies.
 </Aside>
 
 <Tabs>
-  <TabItem label="npm">
-    ```sh npm install astronaut-cms @astrojs/react react react-dom zod ```
-  </TabItem>
-  <TabItem label="pnpm">
-    ```sh pnpm add astronaut-cms @astrojs/react react react-dom zod ```
-  </TabItem>
+  <TabItem label="npm">```sh npm install astronaut-cms @astrojs/react react react-dom ```</TabItem>
+  <TabItem label="pnpm">```sh pnpm add astronaut-cms @astrojs/react react react-dom ```</TabItem>
 </Tabs>
 
 <Aside type="tip">
@@ -43,26 +40,25 @@ npm install @astrojs/mdx
 | `react`          | `^19`   | React runtime                         |
 | `react-dom`      | `^19`   | React DOM renderer                    |
 | `vite`           | `^8`    | Shared with Astro, loads your configs |
-| `zod`            | `^4`    | Collection and component schemas      |
 
 ## Optional Dependencies
 
-| Package        | Version      | Purpose                          |
-| -------------- | ------------ | -------------------------------- |
-| `@astrojs/mdx` | `^7 \|\| ^8` | MDX support for block components |
+| Package        | Version | Purpose                          |
+| -------------- | ------- | -------------------------------- |
+| `@astrojs/mdx` | `^8`    | MDX support for block components |
 
 The admin ships compiled with its dependencies, stylesheet included, so the CMS adds no Tailwind plugin to your build and nothing but the peers above to your lockfile.
 
 ## Testing a local build
 
 Try an unreleased build as a tarball rather than a `file:` dependency.
-A `file:` link resolves `astro`, `react`, `zod` and `vite` from the CMS checkout's own `node_modules`, and two copies of `zod` make every `defineComponent` a type error.
+A `file:` link resolves `astro`, `react` and `vite` from the CMS checkout's own `node_modules`, and a second copy of `astro`, with its Zod, makes every `defineComponent` a type error.
 
 ```sh
 # in the astronaut-cms checkout
 npm pack
 # in your site
-npm install ../astronaut-cms/astronaut-cms-0.0.0.tgz
+npm install ../astronaut-cms/astronaut-cms-<version>.tgz
 ```
 
 Run that install again, with the path, after every `npm pack`.

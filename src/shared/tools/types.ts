@@ -8,7 +8,7 @@
  * that into its own shape. Adding a protocol is a new binding and no change to
  * the tools.
  */
-import type { z } from "zod";
+import type { z } from "astro/zod";
 import type { CmsCall } from "@/server/operations";
 import type { DescribedComponent } from "@/shared/field-schema";
 import type { ContentI18n } from "@/shared/i18n";
@@ -56,6 +56,8 @@ interface CmsTool<Schema extends z.ZodType = z.ZodType> {
   inputSchema: Schema;
   /** Absent where a tool is an ordinary write: nothing to hint at. */
   annotations?: ToolAnnotations;
+  /** The collection a per-collection entry tool writes to, and how. */
+  entry?: EntryTool;
   /**
    * Declared as a method rather than a property so a tool with a narrow input
    * stays assignable to the erased {@link AnyCmsTool} the bindings iterate over.
@@ -76,9 +78,14 @@ export type CmsToolSet = Record<string, AnyCmsTool>;
 /** The two tools a collection gets, each named by its prefix and the collection. */
 export const ENTRY_TOOL_KINDS = ["write", "edit"] as const;
 
-type EntryToolKind = (typeof ENTRY_TOOL_KINDS)[number];
+export type EntryToolKind = (typeof ENTRY_TOOL_KINDS)[number];
 
-export const ENTRY_TOOL_PREFIXES: Record<EntryToolKind, string> = {
+export interface EntryTool {
+  kind: EntryToolKind;
+  collection: string;
+}
+
+const ENTRY_TOOL_PREFIXES: Record<EntryToolKind, string> = {
   write: "writeEntry_",
   edit: "editEntry_",
 };

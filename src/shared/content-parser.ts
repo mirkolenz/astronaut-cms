@@ -16,7 +16,7 @@ import {
 } from "yaml";
 import { parseExpressionAt, type Expression, type SpreadElement } from "acorn";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import { z } from "zod";
+import { z } from "astro/zod";
 import {
   isDataFormat,
   type DataFormat,
@@ -327,7 +327,7 @@ function arrayEntries(items: unknown[]): { entries: FileEntries; invalid: Diagno
 
   for (const [index, item] of items.entries()) {
     const id = entryId(item);
-    const path = diagnosticPath([index]);
+    const path = [index];
 
     if (!isRecord(item) || !id) {
       invalid.push(diagnostic("The item has no id or slug.", path));
@@ -408,7 +408,7 @@ export function parseMultiEntryFile(rawContent: string, format: DataFormat): Mul
     if (jsonSchema !== undefined && key === "$schema") continue;
 
     if (isRecord(value)) entries.set(key, value);
-    else invalid.push(diagnostic("The entry is not an object.", diagnosticPath([key])));
+    else invalid.push(diagnostic("The entry is not an object.", [key]));
   }
 
   return {

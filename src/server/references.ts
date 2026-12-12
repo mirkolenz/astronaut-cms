@@ -4,10 +4,15 @@
  */
 import { client as config, components } from "virtual:astronaut-cms/server";
 import { libraryAdmits, mediaPath } from "@/shared/media";
-import { validateBody } from "@/shared/body-validation";
+import type { Nodes, Root } from "mdast";
+import { parseBody, validateBody } from "@/shared/body-validation";
+import { descendants } from "@/shared/markdown-images";
+import { isAttribute, isJsxElement } from "@/shared/mdx-attributes";
 import { dataLeaves } from "@/shared/resolvable-leaves";
 import { declaredAssets } from "@/shared/entry-assets";
 import { BoundedCache, Queued } from "@/shared/coalesce";
+import { formatPath } from "@/shared/diagnostics";
+import { isAbsoluteUrl } from "@/shared/url";
 import type { CollectionManifestEntry, EntryContent, EntryMeta } from "@/shared/types";
 import { targetKey, type Reference, type ReferenceIndex, type Target } from "@/shared/references";
 import type { EntryReader, StoredEntryMeta } from "@/server/storage/types";
@@ -27,18 +32,55 @@ export interface ScannedEntry {
 }
 
 /**
- * Paths and object-store URLs a body mentions with no schema to declare them,
- * percent-decoded as a URL spells them. Only a match under a library counts,
- * with an extension that library admits, so ordinary prose cannot produce one.
- * Bounded as well to a path-sized run: the leading class contains `.` too, so an
- * unbounded one backtracks quadratically over a long stretch of dots.
+ * A path-shaped run of prose. Bounded to a path-sized run: the leading class
+ * contains `.` too, so an unbounded one backtracks quadratically over dots.
  */
-function* textualPaths(body: string): Generator<string> {
-  for (const [match] of body.matchAll(/(?:https?:)?[\p{L}\p{N}_@.%/-]{1,200}\.[\p{L}\p{N}]+/gu)) {
-    try {
-      yield decodeURI(match);
-    } catch {
-      yield match;
+const PATH_RUN = /(?:https?:)?[\p{L}\p{N}_@.%/+~-]{1,200}\.[\p{L}\p{N}]+/gu;
+
+/** The literal text of a node: its prose or code, a link's URL, or a prop's string. */
+function literals(node: Nodes): string[] {
+  if (isJsxElement(node)) {
+    return node.attributes.flatMap((attr) =>
+      isAttribute(attr) && typeof attr.value === "string" ? [attr.value] : [],
+    );
+  }
+
+  if ("url" in node) return [node.url];
+
+  return "value" in node ? [node.value] : [];
+}
+
+/**
+ * Paths and object-store URLs a body mentions with no schema to declare them,
+ * percent-decoded as a URL spells them: every literal of its tree whole, which
+ * keeps a name with a space or a bracket intact, and each path-shaped run in
+ * it, which is all prose spells a path as. A body that does not parse is read
+ * as prose. Only a match under a library counts, with an extension that library
+ * admits, so ordinary prose cannot produce one, and a run no file has is no
+ * file's mention.
+ */
+function* textualPaths({ body, format }: EntryContent): Generator<string> {
+  let root: Root | null;
+
+  try {
+    root = parseBody(body, format);
+  } catch {
+    root = null;
+  }
+
+  for (const text of root ? descendants(root).flatMap(literals) : [body]) {
+    for (const candidate of [text.trim(), ...text.matchAll(PATH_RUN).map(([run]) => run)]) {
+      // A URL is decoded where it is read as a key, and decoding it twice misreads a literal `%`.
+      if (isAbsoluteUrl(candidate)) {
+        yield candidate;
+        continue;
+      }
+
+      try {
+        yield decodeURI(candidate);
+      } catch {
+        yield candidate;
+      }
     }
   }
 }
@@ -52,7 +94,7 @@ export function entryMentions(col: CollectionManifestEntry, entry: EntryContent)
       ? [
           {
             target: { collection: leaf.collection, id: leaf.value },
-            where: leaf.path,
+            where: formatPath(leaf.path),
             declared: true,
           },
         ]
@@ -66,10 +108,10 @@ export function entryMentions(col: CollectionManifestEntry, entry: EntryContent)
     if (!location) continue;
 
     seen.add(targetKey(location));
-    mentions.push({ target: location, where: leaf.path, declared: true });
+    mentions.push({ target: location, where: formatPath(leaf.path), declared: true });
   }
 
-  for (const value of textualPaths(entry.body)) {
+  for (const value of textualPaths(entry)) {
     const location = mediaPath(value, config.media, entry.path);
 
     if (!location || seen.has(targetKey(location)) || !libraryAdmits(config.media, location)) {

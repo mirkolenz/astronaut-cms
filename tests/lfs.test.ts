@@ -87,6 +87,11 @@ describe("lfsMatcher", () => {
     expect(lfsMatcher("*.{png,jpg} filter=lfs\n")?.("a.png")).toBe(false);
   });
 
+  // How `git lfs track` writes a name with a space.
+  it("reads a POSIX character class", () => {
+    expect(lfsMatcher("my[[:space:]]file.psd filter=lfs\n")?.("art/my file.psd")).toBe(true);
+  });
+
   it("has nothing to match where no line routes a path through LFS", () => {
     expect(lfsMatcher("* text=auto\n*.png binary\n")).toBeNull();
   });

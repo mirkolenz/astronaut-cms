@@ -10,7 +10,7 @@
  * `z.toJSONSchema()` for declarative constraints (min/max, multipleOf, ...),
  * and the typed `_zod.def` of a string's checks for its patterns, flags included.
  */
-import { z } from "zod";
+import { z } from "astro/zod";
 import type { ContentI18n } from "@/shared/i18n";
 import {
   CMS_IMAGE,

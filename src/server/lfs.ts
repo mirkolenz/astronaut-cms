@@ -8,7 +8,7 @@
  * Workers request, a Node request and the build.
  */
 import picomatch from "picomatch/posix.js";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { ApiError, ensureOk } from "@/server/errors";
 import { chunked } from "@/server/parallel";
 import { fetchRange, type RelayedBytes } from "@/server/ranges";
@@ -110,14 +110,19 @@ export function lfsMatcher(gitattributes: string): ((path: string) => boolean) |
 }
 
 /** Picomatch reduced to git's wildmatch, which knows no braces, extglobs or leading `!`. */
-export const WILDMATCH = { dot: true, nobrace: true, noextglob: true, nonegate: true };
+const WILDMATCH = { dot: true, nobrace: true, noextglob: true, nonegate: true };
 
-/** A git wildmatch pattern: one with a slash anywhere is anchored at the root, a bare name matches at any depth. */
-function gitPattern(pattern: string): (path: string) => boolean {
-  return picomatch(pattern.startsWith("/") ? pattern.slice(1) : pattern, {
-    ...WILDMATCH,
-    basename: !pattern.includes("/"),
-  });
+/**
+ * A git wildmatch pattern: one with a slash before its end is anchored at the
+ * root, any other matches a name at any depth. With `subtree`, as gitignore(5)
+ * reads it, it also matches every path below a directory it matches.
+ */
+export function gitPattern(pattern: string, subtree = false): (path: string) => boolean {
+  const name = pattern.endsWith("/") ? pattern.slice(0, -1) : pattern;
+  const anchored = name.startsWith("/") ? name.slice(1) : name;
+  const glob = name.includes("/") ? anchored : `**/${name}`;
+
+  return picomatch(subtree ? [glob, `${glob}/**`] : glob, WILDMATCH);
 }
 
 /** Where a repository's objects live, and the credential that reaches them. */

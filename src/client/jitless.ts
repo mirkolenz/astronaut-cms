@@ -1,4 +1,4 @@
-import { config } from "zod";
+import { config } from "astro/zod";
 
 // Zod probes for `eval` as its first object schema is built, to compile faster
 // parsers, which the admin's CSP refuses with a violation report.

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "astro/zod";
 import { readBody } from "@/shared/http";
 import type { ErrorCode } from "@/shared/errors";
 

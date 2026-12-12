@@ -28,11 +28,11 @@ describe("collectResolvableLeaves", () => {
     });
 
     expect(leaves).toEqual([
-      { kind: "image", value: "/img/a.png", path: "cover" },
-      { kind: "reference", collection: "authors", value: "jane", path: "author" },
-      { kind: "reference", collection: "posts", value: "p1", path: "related[0]" },
-      { kind: "reference", collection: "posts", value: "p2", path: "related[1]" },
-      { kind: "file", value: "/files/x.pdf", path: "seo.ogImage" },
+      { kind: "image", value: "/img/a.png", path: ["cover"] },
+      { kind: "reference", collection: "authors", value: "jane", path: ["author"] },
+      { kind: "reference", collection: "posts", value: "p1", path: ["related", 0] },
+      { kind: "reference", collection: "posts", value: "p2", path: ["related", 1] },
+      { kind: "file", value: "/files/x.pdf", path: ["seo", "ogImage"] },
     ]);
   });
 
@@ -50,7 +50,7 @@ describe("collectResolvableLeaves", () => {
     };
 
     expect(collectResolvableLeaves(variant, { document: "/files/guide.pdf" })).toEqual([
-      { kind: "file", value: "/files/guide.pdf", path: "document" },
+      { kind: "file", value: "/files/guide.pdf", path: ["document"] },
     ]);
   });
 
@@ -74,7 +74,7 @@ describe("collectResolvableLeaves", () => {
     };
 
     expect(collectResolvableLeaves(variant, { kind: "drawing", asset: "/img/sketch.png" })).toEqual(
-      [{ kind: "image", value: "/img/sketch.png", path: "asset" }],
+      [{ kind: "image", value: "/img/sketch.png", path: ["asset"] }],
     );
   });
 });

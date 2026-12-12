@@ -64,9 +64,9 @@ it("shows a refused save's findings at their fields until each is edited", () =>
     label: "a",
   });
   showErrors("posts/a", [
-    { path: "author", message: "Not found." },
-    { path: "items[0].title", message: "Required." },
-    { path: "Markdown link", message: "Bad link." },
+    { path: ["author"], message: "Not found." },
+    { path: ["items", 0, "title"], message: "Required." },
+    { path: ["Markdown link"], message: "Bad link." },
   ]);
   expect(getForm("posts/a")?.errors).toEqual({
     author: "Not found.",

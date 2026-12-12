@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { zodToFieldSchema } from "@/shared/zod-to-field";
 import { CMS_IMAGE, CMS_REFERENCE } from "@/shared/field-schema";
 import {

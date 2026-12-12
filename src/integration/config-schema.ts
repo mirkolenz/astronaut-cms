@@ -2,7 +2,7 @@
  * The integration's options, as a schema and the types derived from it. Only
  * integration-time code imports the schema, everything else the types alone.
  */
-import { z } from "zod";
+import { z } from "astro/zod";
 import { DEFAULT_AI_MAX_STEPS, REASONING_EFFORTS } from "@/shared/ai";
 import { DEFAULT_MOUNT_POINT } from "@/shared/auth";
 import { GITLAB_CLOUD } from "@/shared/repo";
@@ -115,9 +115,9 @@ const deploymentsSchema = z.strictObject({
    */
   preview: z.string().optional(),
   /**
-   * Start of the name of the commit status or check run that reports a
-   * deployment, e.g. `"netlify/my-site"` or `"Workers Builds"`, for the preview
-   * and the site alike. Without it, every check on the branch's head counts,
+   * Name of the commit status or check run that reports a deployment, or its
+   * start up to a separator such as `/` or `:`, e.g. `"netlify/my-site"` or
+   * `"Workers Builds"`, for the preview and the site alike. Without it, every check on the branch's head counts,
    * CI jobs included.
    */
   status: z.string().optional(),

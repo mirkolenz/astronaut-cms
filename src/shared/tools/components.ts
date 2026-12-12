@@ -6,7 +6,7 @@
  * and `getContentModel` alike. Prop schemas are not, so `getComponents` hands
  * them out on demand, reconstructed exactly as a collection's write tool is.
  */
-import { z } from "zod";
+import { z } from "astro/zod";
 import { componentEntries } from "@/shared/component-lookup";
 import type { DescribedComponent } from "@/shared/field-schema";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";

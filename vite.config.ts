@@ -159,6 +159,11 @@ export default defineConfig({
             bootstrap: src("client/bootstrap.ts"),
             editor: src("client/editor.ts"),
             admin: src("client/admin.ts"),
+            // What the admin loads of `cms.config`, as `astronaut-cms/config` and
+            // `astronaut-cms/internal` resolve under the admin's export condition,
+            // so it shares the admin's chunks instead of the server's unbundled ones.
+            config: src("config.ts"),
+            internal: src("internal/user-config.ts"),
             // Every UI component, each its own entry, as `astronaut-cms/ui/*` exports them.
             ...Object.fromEntries(
               globSync("*.tsx", { cwd: src(UI_DIR) }).map((file) => [
@@ -174,13 +179,14 @@ export default defineConfig({
           checks: { moduleLevelDirective: false },
           // Worker builds take these too.
           plugins: [
-            // React is the site's, and the editor's declarations use the mdast types
+            // React and astro's zod are the site's, one instance for the admin and its
+            // `cms.config`. The editor's declarations use the mdast types
             // the server's already depend on, those of the MDX elements from a
             // dependency of this package. The declarations of the UI components
             // name the packages they wrap, optional peers a site installs for their types.
             dependencyPolicy({
               self: pkg.name,
-              external: ["react", "react-dom", "@types/mdast"],
+              external: ["astro", "react", "react-dom", "@types/mdast"],
               types: ["mdast-util-mdx", ...Object.keys(pkg.peerDependencies)],
             }),
           ],

@@ -65,7 +65,7 @@ import { isWithinDir, projectPath, stripMediaPrefix } from "@/shared/paths";
 import { changesetDigest } from "@/shared/digest";
 import { HttpError } from "@/server/errors";
 import type { ByteRange } from "@/shared/http";
-import { childPath, ContentValidationError, diagnostic } from "@/shared/diagnostics";
+import { ContentValidationError, diagnostic, type DiagnosticPath } from "@/shared/diagnostics";
 import { assertLibraryPath, assertSize, occupied } from "@/server/library-path";
 import { formatPointer, LfsClient, lfsMatcher, parsePointer, type LfsRemote } from "@/server/lfs";
 
@@ -128,11 +128,11 @@ function restoreDates<T>(
   value: T,
   previous: unknown,
   schema: FieldSchema | null | undefined,
-  path = "",
+  path: DiagnosticPath = [],
 ): T {
   const field = schema?.type === "union" ? activeVariant(schema, value) : (schema ?? undefined);
   const restore = (item: unknown, old: unknown, key: string | number): unknown =>
-    restoreDates(item, old, childSchema(field, key), childPath(path, key));
+    restoreDates(item, old, childSchema(field, key), [...path, key]);
 
   if (typeof value === "string" && (previous instanceof Date || field?.type === "date")) {
     const date = new TomlDate(value);
@@ -305,6 +305,14 @@ const isMarked = (head: Pick<BranchHead, "message">): boolean =>
   head.message.startsWith(SKIP_BUILD);
 
 /**
+ * Whether the `status` option names a check: it is the check's name or leads
+ * it up to a separator, so "netlify/site" names "netlify/site/deploy-preview"
+ * but not "netlify/site-staging".
+ */
+const isNamedBy = (name: string, status: string): boolean =>
+  name.startsWith(status) && !/^[\p{L}\p{N}_.-]/u.test(name.slice(status.length));
+
+/**
  * The checks reporting a head's deployment reduced to one state: failed when
  * any failed, building while any runs. Without a report, a head that is only
  * built on request waits for an editor, and any other is queued until the
@@ -316,7 +324,7 @@ export function deploymentOf(
   status?: string,
   now = Date.now(),
 ): Deployment {
-  const relevant = status ? checks.filter((check) => check.name.startsWith(status)) : checks;
+  const relevant = status ? checks.filter((check) => isNamedBy(check.name, status)) : checks;
   const failed = relevant.find((check) => check.state === "failure");
 
   if (failed) return { state: "failure", url: failed.url };

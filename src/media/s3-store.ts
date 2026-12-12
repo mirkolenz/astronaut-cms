@@ -4,7 +4,7 @@
  * with the route itself.
  */
 import { AwsClient } from "aws4fetch";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { ensureOk } from "@/server/errors";
 import { strongTag } from "@/shared/http";
 import { upstreamFetch } from "@/server/upstream";

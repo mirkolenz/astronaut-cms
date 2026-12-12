@@ -66,6 +66,20 @@ describe("media paths", () => {
     ).toBe("../../assets/photos/hero.png");
   });
 
+  // As astro resolves the file, whatever dot segments lead to it.
+  it("normalizes a path before reading its library", () => {
+    expect(mediaPath("/src/assets/./photos//hero.png", both)).toEqual({
+      library: "repo",
+      path: "photos/hero.png",
+    });
+    expect(mediaPath("/src/assets/..hero.png", both)).toEqual({
+      library: "repo",
+      path: "..hero.png",
+    });
+    expect(mediaPath("/src/assets/../secret.png", both)).toBeNull();
+    expect(mediaPath("/src/assets", both)).toBeNull();
+  });
+
   it("rejects a value that does not address a library", () => {
     expect(mediaPath("/public/hero.png", both)).toBeNull();
     expect(mediaPath("photos/hero.png", both)).toBeNull();

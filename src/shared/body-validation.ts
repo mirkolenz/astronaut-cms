@@ -33,6 +33,7 @@ import {
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
 import { collectResolvableLeaves, type ResolvableLeaf } from "@/shared/resolvable-leaves";
 import { diagnostic, type Diagnostic } from "@/shared/diagnostics";
+import { isComment } from "@/shared/html-comments";
 import { imageUrls } from "@/shared/markdown-images";
 import { isAllowedLink, LINK_MESSAGE } from "@/shared/links";
 import { errorMessage } from "@/shared/errors";
@@ -85,33 +86,16 @@ function markdownLeaf(ctx: WalkContext, node: BodyNode): ResolvableLeaf | null {
     case "heading": {
       const text = textOf(node);
 
-      return { kind: "anchor", value: ctx.slugger.slug(text), path: `heading "${text}"` };
+      return { kind: "anchor", value: ctx.slugger.slug(text), path: [`heading "${text}"`] };
     }
 
     case "link":
     case "definition":
-      return node.url ? { kind: "link", value: node.url, path: "Markdown link" } : null;
+      return node.url ? { kind: "link", value: node.url, path: ["Markdown link"] } : null;
 
     default:
       return null;
   }
-}
-
-// Whether raw HTML is one comment, such as `<!-- more -->`, with nothing in it
-// that ends it early ("-->", "--!>", or a "<!-->" that is closed right away).
-function isComment(html: string): boolean {
-  const text = html.trim();
-
-  if (!text.startsWith("<!--") || !text.endsWith("-->")) return false;
-
-  const inner = text.slice(4, -3);
-
-  return (
-    !inner.startsWith(">") &&
-    !inner.startsWith("->") &&
-    !inner.includes("-->") &&
-    !inner.includes("--!>")
-  );
 }
 
 // Why a node that is not a JSX element breaks the subset, or null when it does
@@ -226,7 +210,7 @@ function validateProps(
     // directory (the build). Collected before the type check, so an unrelated
     // prop diagnostic can never quietly narrow what a build bundles. A value of
     // the wrong shape simply walks to no leaves.
-    ctx.leaves.push(...collectResolvableLeaves(field, attr.value, `<${name}> prop "${prop}"`));
+    ctx.leaves.push(...collectResolvableLeaves(field, attr.value, [`<${name}> prop "${prop}"`]));
 
     const result = fieldSchemaToZod(field).safeParse(attr.value);
 

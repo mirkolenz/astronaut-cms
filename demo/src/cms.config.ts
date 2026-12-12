@@ -1,5 +1,5 @@
 import { defineCollection, defineComponent, defineLink, definePage } from "astronaut-cms/config";
-import { z } from "zod";
+import { z } from "astro/zod";
 import {
   Sparkles,
   LayoutGrid,

@@ -5,6 +5,7 @@ import { Header } from "@/client/components/layout/header";
 import { PublishBar } from "@/client/components/publish-bar";
 import { Toaster } from "@/client/components/toast";
 import { SidebarInset, SidebarProvider } from "@/client/components/ui/sidebar";
+import { readCookie } from "@/shared/http";
 
 // Every route renders inside its own error boundary (the router's default
 // error component), so a page that fails leaves the sidebar, the header and the
@@ -17,7 +18,7 @@ function RootLayout() {
   const { t } = useTranslation();
   // The sidebar writes its state to this cookie on every toggle, but only server rendering reads it back,
   // and the admin renders in the browser alone.
-  const sidebarOpen = !document.cookie.split("; ").includes("sidebar_state=false");
+  const sidebarOpen = readCookie(document.cookie, "sidebar_state") !== "false";
 
   return (
     <>

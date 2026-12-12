@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "astro/zod";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import config from "@/client/lib/config";

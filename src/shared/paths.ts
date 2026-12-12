@@ -18,11 +18,11 @@ export function projectPath(...parts: string[]): string {
 export const isWithinDir = (path: string, dir: string): boolean =>
   dir === "" || path === dir || path.startsWith(`${dir}/`);
 
-/** The library-relative form of a repository path, or null when it is outside the library. */
+/** The library-relative form of a repository path, or null when it is not below the library. */
 export function stripMediaPrefix(path: string, mediaDirectory: string): string | null {
   const rel = relative(mediaDirectory, path);
 
-  return rel.startsWith("..") ? null : rel;
+  return rel === "" || rel === ".." || rel.startsWith("../") ? null : rel;
 }
 
 /** `name`, or the first of `name-2`, `name-3` and so on that is not taken. */

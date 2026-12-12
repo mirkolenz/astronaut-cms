@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "astro/zod";
 import {
   collectionFormats,
   type CollectionManifest,
@@ -150,7 +150,5 @@ export function validateAgainstSchema(
 
   if (result.success) return [];
 
-  return result.error.issues.map((issue) =>
-    diagnostic(issue.message, diagnosticPath(issue.path) || undefined),
-  );
+  return result.error.issues.map((issue) => diagnostic(issue.message, diagnosticPath(issue.path)));
 }

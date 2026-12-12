@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { z } from "zod";
+import { z } from "astro/zod";
 import { checkAnchors } from "@/shared/anchors";
 import { validateBody } from "@/shared/body-validation";
 import { schemaHelpers } from "@/shared/cms-markers";
@@ -31,7 +31,11 @@ it("checks links to #id against the anchors of the entry, each defined once", ()
   ]);
 
   expect(parsed.diagnostics).toEqual([]);
-  expect(diagnostics.map((d) => d.path)).toEqual(['<Section> prop "id"', "cta", "Markdown link"]);
+  expect(diagnostics.map((d) => d.path)).toEqual([
+    ['<Section> prop "id"'],
+    ["cta"],
+    ["Markdown link"],
+  ]);
   expect(diagnostics[2]?.message).toContain("#contact, #opening-hours");
 });
 
