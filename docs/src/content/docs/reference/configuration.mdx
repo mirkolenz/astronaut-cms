@@ -20,6 +20,8 @@ interface CmsConfig {
   previewUrl?: string;
   ai?: AiConfig;
   webmcp?: WebmcpConfig;
+  contact?: string;
+  platform?: PlatformConfig;
 }
 ```
 
@@ -36,6 +38,8 @@ interface CmsConfig {
 | `previewUrl`        | `string`               | —                       | URL pattern for branch previews from your host                                                                        |
 | `ai`                | `AiConfig`             | disabled                | Built-in assistant, see [AI Assistant](/astronaut-cms/guides/ai-agent/)                                               |
 | `webmcp`            | `WebmcpConfig`         | disabled                | Expose the CMS tools to agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/)   |
+| `contact`           | `string`               | —                       | Who editors send what the CMS cannot take, such as a file larger than the host accepts: an email address or a URL     |
+| `platform`          | `PlatformConfig`       | from the adapter        | The host's limits, see [`platform`](#platform)                                                                        |
 
 ### `i18n`
 
@@ -50,6 +54,28 @@ Set it to override them, or to `false` to disable multilingual editing.
 ```
 
 See the [Multilingual Content](../../guides/multilingual-content/) guide.
+
+### `platform`
+
+The host's limits, which cap the repository library's `maxFileSize`: its uploads pass through the host, and its files deploy with the site.
+Detected from the adapter, each one can be overridden, and `null` lifts it.
+
+```ts
+{
+  maxRequestSize?: number | null;
+  maxAssetSize?: number | null;
+}
+```
+
+| Adapter               | `maxRequestSize` | `maxAssetSize` |
+| --------------------- | ---------------- | -------------- |
+| `@astrojs/vercel`     | 4.5 MB           | none           |
+| `@astrojs/netlify`    | 4.5 MB           | none           |
+| `@astrojs/cloudflare` | 100 MB           | 25 MiB         |
+| any other             | none             | none           |
+
+Netlify's 6 MB request limit applies to a base64-encoded body, which leaves 4.5 MB of file.
+Cloudflare's request limit is that of the Free and Pro plans, set `maxRequestSize` for a larger one.
 
 ## `StorageConfig`
 
@@ -144,8 +170,9 @@ The library in the repository. Its uploads are commits on the draft branch, publ
 | `directory` | `string`  | `"src/assets"` | Media directory relative to the project root                      |
 | `prune`     | `boolean` | automatic      | Whether a build deletes the library files nothing delivered links |
 
-Its uploads pass through the CMS route, which holds each one in memory, so `maxFileSize` is also that route's body limit.
-It defaults to 100 MiB, the largest file GitHub accepts, while the object store has none, except for its `devDirectory` in `astro dev`, whose uploads also pass through the CMS route.
+Its uploads stream through the CMS route, so its `maxFileSize` never exceeds the host's limits (see [`platform`](#platform)).
+Every library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys.
+A media file on a path `.gitattributes` routes through Git LFS is stored there, see [Large files with Git LFS](../../guides/media-library/#large-files-with-git-lfs).
 
 ### `prune`
 

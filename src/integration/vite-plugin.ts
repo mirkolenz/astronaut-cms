@@ -101,20 +101,29 @@ export const components = ${JSON.stringify(options.components)};`,
     },
   };
 
-  // The top-level `optimizeDeps` reaches only the client. In a server environment,
-  // such as one in workerd, the scanner never sees the API route, the editor stub,
-  // or the generated components and asset helpers that resolve media,
-  // so finding them while rendering would reload the server mid-request.
+  // A server environment that discovers dependencies, such as one in workerd,
+  // never scans the API route, the editor stub, or the generated components and
+  // asset helpers that resolve media, so finding them while rendering would
+  // reload the server mid-request. Only there, since an `include` alone turns the
+  // optimizer on, and Node's SSR would then load a second copy of astro.
+  // Last, so that the adapter has opted its environment into discovery.
   const optimizeDepsPlugin: Plugin = {
     name: "astronaut-cms:optimize-deps",
-    configEnvironment: (name) =>
-      name === "client"
-        ? undefined
-        : {
-            optimizeDeps: {
-              include: ["astronaut-cms/assets", "astronaut-cms/endpoint", "astronaut-cms/internal"],
-            },
-          },
+    configEnvironment: {
+      order: "post",
+      handler: (name, config) =>
+        name !== "client" && config.optimizeDeps?.noDiscovery === false
+          ? {
+              optimizeDeps: {
+                include: [
+                  "astronaut-cms/assets",
+                  "astronaut-cms/endpoint",
+                  "astronaut-cms/internal",
+                ],
+              },
+            }
+          : undefined,
+    },
   };
 
   return [editorStubPlugin(), virtualModulesPlugin, optimizeDepsPlugin];

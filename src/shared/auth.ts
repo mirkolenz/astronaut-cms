@@ -92,14 +92,5 @@ export const SESSION_SECRET_ENV = "ASTRONAUT_CMS_SESSION_SECRET";
 export const GITHUB_CLIENT_SECRET_ENV = "ASTRONAUT_CMS_GITHUB_CLIENT_SECRET";
 export const GITLAB_CLIENT_SECRET_ENV = "ASTRONAUT_CMS_GITLAB_CLIENT_SECRET";
 
-/**
- * Set by Cloudflare Access on every request it lets through. Its presence means
- * the editor has already signed in to the identity provider in front of this
- * site, which is why the admin starts the provider redirect itself instead of
- * showing a sign-in button.
- *
- * Deliberately not verified: it is read as a hint about what to render, never as
- * a permission. Forging it buys nothing, because the redirect it triggers still
- * has to complete a real OAuth exchange.
- */
-export const CF_ACCESS_HEADER = "cf-access-jwt-assertion";
+/** The admin page a sign-in returns to, as a parameter of {@link API_LOGIN}. */
+export const RETURN_PARAM = "return";

@@ -77,6 +77,9 @@ const de: TranslationShape<typeof en> = {
     tooSmall: "Die Datei unterschreitet das Minimum von {{size}} für diese Medienbibliothek.",
     libraries: { repo: "Medien", s3: "Cloud-Medien" },
     tryLibrary: "Lade sie stattdessen in „{{library}}“ hoch.",
+    tooLargeForSite:
+      "„{{name}}“ ist größer als die {{size}}, die diese Website annehmen kann. Senden Sie die Datei an {{contact}}, damit sie ins Repository aufgenommen wird.",
+    siteAdmin: "die Person, die diese Website betreut",
     noFiles: "Keine Mediendateien",
     preview: "Vorschau von {{name}}",
     deleteFile: "Datei löschen",

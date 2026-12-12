@@ -73,6 +73,9 @@ const en = {
     tooSmall: "File is smaller than the {{size}} minimum for this media library.",
     libraries: { repo: "Media", s3: "Cloud Media" },
     tryLibrary: 'Upload it to "{{library}}" instead.',
+    tooLargeForSite:
+      '"{{name}}" is larger than the {{size}} this site can take. Send it to {{contact}} so they can add it to the repository.',
+    siteAdmin: "whoever runs this site",
     noFiles: "No media files",
     preview: "Preview {{name}}",
     deleteFile: "Delete file",

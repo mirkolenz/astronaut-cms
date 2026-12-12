@@ -51,17 +51,19 @@ Every library takes these:
 | `optimizeImages`    | `ImageOptimizationConfig \| false` | enabled    | How an image is reshaped in the browser before it is uploaded to this library |
 
 The repository library (`media.repo`) adds `directory` (default `"src/assets"`) and `prune`.
-Its `maxFileSize` defaults to 100 MiB, the largest file GitHub accepts outside Git LFS, while the object store has none, except for its `devDirectory` in `astro dev`, whose uploads also pass through the CMS route.
+Every library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys.
 The object store (`media.s3`) is described in [Where files are stored](#where-files-are-stored).
 
 The size is checked against the file as it is uploaded, so after image optimization where that is enabled.
 Replacing a file is checked the same way, so a replacement outside the library's bounds is refused.
 
-<Aside type="caution">
-  Repository uploads pass through the CMS route, which holds each one in memory before committing
-  it. The repository's `maxFileSize` is therefore also that route's body limit. Keep it within your
-  host's own request limit, e.g. 4.5 MB on Vercel and 6 MB on Netlify.
-</Aside>
+### Host limits
+
+Repository uploads stream through the CMS route, so the host's request limit applies to them, and the files deploy with the site, so does its limit on a single file.
+The CMS reads both off the adapter: 4.5 MB on Vercel and Netlify, and on Cloudflare 100 MB per request and 25 MiB per deployed file.
+The repository's `maxFileSize` never exceeds them, and [`platform`](/astronaut-cms/reference/configuration/#platform) overrides them for a plan the adapter does not tell apart.
+
+A file above the repository's `maxFileSize` is refused with a message to send it to [`contact`](/astronaut-cms/reference/configuration/#cmsconfig), who can commit it themselves.
 
 ### File types
 
@@ -193,7 +195,7 @@ Content stores each of its files as its public URL under `publicUrl`, which astr
   A `PUT` from your admin's origin, with `content-type`, `cache-control`, `if-none-match` and
   `content-disposition` among the allowed request headers: the server signs those terms into the
   upload URL, so the browser has to send them. Uploads go straight from the browser to the store,
-  which is what keeps them clear of the 4.5 MB (Vercel) and 6 MB (Netlify) function body limits.
+  which is what keeps them clear of the 4.5 MB function body limit of Vercel and Netlify.
 </StepItem>
 
   <StepItem title="Set a lifecycle rule on the .trash/ prefix">
@@ -303,6 +305,7 @@ git lfs track "*.mp4" "*.psd"
 - Uploads use the editor's own token, which needs write access as for every other change.
 - A build replaces pointer files with their objects before it reads the project, so a host that clones without LFS builds the same site. A public repository needs nothing for it. A private one needs `ASTRONAUT_CMS_LFS_TOKEN` set to a token that reads it (GitHub: a fine-grained token with Contents read, GitLab: a project access token with `read_repository`), unless the host fetches LFS itself (Vercel: Settings › Git › Git Large File Storage, Netlify: the `GIT_LFS_ENABLED` environment variable, GitHub Actions: `lfs: true` on `actions/checkout`).
 - Uploads and the build's downloads count against the provider's LFS quota, which is 10 GiB of storage and 10 GiB of bandwidth per month on GitHub's free plans.
+- Uploads still pass through the host, so its [limits](#host-limits) apply.
 
 ### Configuring with .lfsconfig
 

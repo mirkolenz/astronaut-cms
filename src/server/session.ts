@@ -71,11 +71,12 @@ export const sessionSchema = z.object({
 export type Session = z.infer<typeof sessionSchema>;
 
 /**
- * What the sign-in cookie carries. The verifier alone: the challenge derived
- * from it is what the provider echoes back as `state`, so there is no second
- * secret to mint, to carry, or to keep in step with it.
+ * What the sign-in cookie carries. The verifier is its only secret: the challenge
+ * derived from it is what the provider echoes back as `state`, so there is no
+ * second one to mint, to carry, or to keep in step with it. `returnTo` is the
+ * admin page the sign-in started from, checked before it was sealed in.
  */
-export const loginSchema = z.object({ verifier: z.string() });
+export const loginSchema = z.object({ verifier: z.string(), returnTo: z.string().optional() });
 
 export type Login = z.infer<typeof loginSchema>;
 

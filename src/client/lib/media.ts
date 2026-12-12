@@ -84,7 +84,7 @@ export function refusalOf(library: MediaLibraryId, file: File): string | null {
     case "type":
       return i18n.t(($) => $.media.wrongType, { name: file.name });
     case "tooLarge":
-      return i18n.t(($) => $.media.tooLarge, { size: formatSize(limits.maxFileSize ?? 0) });
+      return i18n.t(($) => $.media.tooLarge, { size: formatSize(limits.maxFileSize) });
     case "tooSmall":
       return i18n.t(($) => $.media.tooSmall, { size: formatSize(limits.minFileSize ?? 0) });
     case null:
@@ -92,15 +92,32 @@ export function refusalOf(library: MediaLibraryId, file: File): string | null {
   }
 }
 
-/** Why a library refuses a file, naming the other library where that one would take it. */
+/**
+ * Why a library refuses a file, naming the other library where that one would
+ * take it, or whoever runs the site where only the host's limit is in the way.
+ */
 function uploadRefusal(library: MediaLibraryId, file: File): string | null {
   const error = refusalOf(library, file);
-  const other =
-    error && mediaLibraries(config.media).find((id) => id !== library && !refusalOf(id, file));
 
-  if (!error || !other) return error;
+  if (!error) return null;
 
-  return `${error} ${i18n.t(($) => $.media.tryLibrary, { library: libraryLabel(other) })}`;
+  const other = mediaLibraries(config.media).find((id) => id !== library && !refusalOf(id, file));
+
+  if (other)
+    return `${error} ${i18n.t(($) => $.media.tryLibrary, { library: libraryLabel(other) })}`;
+
+  return library === "repo" && file.size > config.media.repo.maxFileSize
+    ? contactRefusal(file)
+    : error;
+}
+
+/** A file larger than the repository library takes, which only whoever runs the site can add. */
+function contactRefusal(file: File): string {
+  return i18n.t(($) => $.media.tooLargeForSite, {
+    name: file.name,
+    size: formatSize(config.media.repo.maxFileSize),
+    contact: config.contact ?? i18n.t(($) => $.media.siteAdmin),
+  });
 }
 
 /**
@@ -159,6 +176,9 @@ async function putDirect(
  * envelope, so a lapsed session and a refused destination read the same way here
  * as they do everywhere else. A file Git LFS stores carries its SHA-256, which
  * names the object before the server has seen a byte of it.
+ *
+ * A 413 is the host refusing the body before the CMS saw it, which only whoever
+ * runs the site can get past.
  */
 async function putThroughServer(
   { library, path }: MediaLocation,
@@ -173,8 +193,11 @@ async function putThroughServer(
     ...(overwrite && { overwrite: "true" }),
     ...(lfs && { sha256: await sha256Of(file) }),
   });
+  const response = await apiFetch(apiUrl(`${API_UPLOAD}?${query}`), { method: "PUT", body: file });
 
-  await unwrap(await apiFetch(apiUrl(`${API_UPLOAD}?${query}`), { method: "PUT", body: file }));
+  if (response.status === 413) throw new Error(contactRefusal(file));
+
+  await unwrap(response);
 }
 
 /** Read in chunks, so a large file is never held whole. */

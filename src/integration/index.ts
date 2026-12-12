@@ -25,6 +25,7 @@ import {
   resolveContentI18n,
   resolveMediaServer,
   resolveMountPoint,
+  resolvePlatform,
   resolveServerConfig,
   s3DevDirectory,
   storageType,
@@ -33,6 +34,7 @@ import { fetchLfsObjects } from "@/integration/lfs-objects";
 
 export type {
   CmsConfig,
+  PlatformConfig,
   StorageConfig,
   MediaConfig,
   RepoMediaConfig,
@@ -273,6 +275,9 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           }
         }
 
+        // Dev holds uploads to the same limits, so what it accepts also deploys.
+        const platform = resolvePlatform(config, astroConfig.adapter?.name);
+
         // Resolve CMS config path
         let userConfigPath: string | null = null;
         if (config.config) {
@@ -317,6 +322,12 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           join(codegenDir, "components"),
           componentModules(userConfigPath, componentFiles),
         );
+        // Astro imports a route by its file, which skips the dependencies Vite
+        // prebundled, so a runtime without CommonJS, such as workerd, could not
+        // run the API. This route imports it by name, and so prebundled.
+        writeModules(join(codegenDir, "routes"), {
+          "endpoint.ts": 'export { GET, POST, PUT } from "astronaut-cms/endpoint";\n',
+        });
 
         // The integration reads both at startup, so an edit restarts the dev server.
         // So does a rebuild of the integration itself, which only a linked checkout
@@ -332,6 +343,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           astroConfig.i18n,
           dev,
           collections,
+          platform,
         );
         if (clientConfig.contentI18n) {
           const { locales, defaultLocale } = clientConfig.contentI18n;
@@ -492,7 +504,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         });
         injectRoute({
           pattern: apiPattern,
-          entrypoint: "astronaut-cms/endpoint",
+          entrypoint: join(codegenDir, "routes/endpoint.ts"),
           prerender: false,
         });
 

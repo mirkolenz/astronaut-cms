@@ -4,7 +4,7 @@ const library = (extensions: string[] | null = null): ClientLibrary => ({
   label: null,
   extensions,
   minFileSize: null,
-  maxFileSize: null,
+  maxFileSize: 100 * 1024 * 1024,
   imageOptimization: null,
 });
 

@@ -1,13 +1,17 @@
 import { join } from "pathe";
-import { build } from "vite";
+import { build, resolveConfig } from "vite";
 import { expect, it } from "vitest";
-import { resolveClientConfig, resolveServerConfig } from "@/integration/resolve-config";
+import {
+  resolveClientConfig,
+  resolvePlatform,
+  resolveServerConfig,
+} from "@/integration/resolve-config";
 import { cmsVitePlugin } from "@/integration/vite-plugin";
 import { project } from "@tests/fixtures/project";
 
 const plugin = (root: string, userConfigPath: string | null = null) =>
   cmsVitePlugin({
-    clientConfig: resolveClientConfig({}, undefined, false, {}),
+    clientConfig: resolveClientConfig({}, undefined, false, {}, resolvePlatform({})),
     serverConfig: resolveServerConfig({}, root, null, "/", "ignore"),
     userConfigPath,
     components: {},
@@ -53,4 +57,20 @@ it("stands in for the admin's editor primitives on the server", async () => {
   });
 
   expect(JSON.stringify(result)).toContain("only runs in the admin");
+});
+
+it("pre-bundles the package only where a server environment discovers dependencies", async () => {
+  const root = project({});
+  const { environments } = await resolveConfig(
+    {
+      root,
+      logLevel: "silent",
+      plugins: [plugin(root)],
+      environments: { ssr: {}, worker: { optimizeDeps: { noDiscovery: false } } },
+    },
+    "serve",
+  );
+
+  expect(environments.ssr?.optimizeDeps.include).not.toContain("astronaut-cms/endpoint");
+  expect(environments.worker?.optimizeDeps.include).toContain("astronaut-cms/endpoint");
 });

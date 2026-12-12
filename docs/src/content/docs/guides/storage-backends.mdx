@@ -136,11 +136,14 @@ To build a purely static site without the admin, for example for a deployment no
 ## How signing in works
 
 1. The editor opens the admin panel. The browser asks the server whether it has a session.
-2. If not, they click sign in and the browser navigates to `/cms/api/login`, which redirects to the provider.
-3. The provider sends them back to `/cms/api/callback` with a code. The server redeems it, checks that they may write to the configured repository, and sets an encrypted `HttpOnly` cookie.
+2. If not, the browser navigates to `/cms/api/login` right away, which redirects to the provider. An editor who already granted the app is sent straight back without a prompt.
+3. The provider sends them back to `/cms/api/callback` with a code. The server redeems it, checks that they may write to the configured repository, sets an encrypted `HttpOnly` cookie, and returns them to the admin page they opened.
 4. Every later call carries that cookie. The token inside it never reaches the browser.
 
 The `state` parameter travels in its own short-lived encrypted cookie rather than in `sessionStorage`, so script in the admin can neither read it nor plant one.
+So does the page to return to, which the server only accepts below the admin's root.
+
+The admin shows a sign-in button instead of redirecting after a sign-out, and when a sign-in failed, where redirecting again would only loop.
 
 ## Publish Modes
 
@@ -164,16 +167,8 @@ The two prove different things:
 - The proxy establishes **identity**. It runs its own OAuth exchange, consumes the resulting token itself, and issues a session cookie for your hostname. The provider's token never reaches the application: Cloudflare passes through custom OIDC claims, Vercel Passport a signed JWT of claims, neither the upstream access token.
 - The CMS needs a **capability**: a repository-scoped token it uses against the Git provider's API. Only a grant the editor makes to the CMS's own app produces one.
 
-Behind Cloudflare Access the CMS makes the second one invisible.
-Access sets a `Cf-Access-Jwt-Assertion` header on every request it lets through, and when the CMS sees it with no session of its own it starts the provider redirect immediately instead of showing a sign-in button.
-The editor has a live provider session from moments earlier, so the provider approves without prompting and returns them to the admin panel.
-This needs no configuration at all.
-
-<Aside type="note">
-  The header is read as a hint about what to render, never as a permission, so it is deliberately
-  not verified. Forging it buys nothing: the redirect it triggers still has to complete a real OAuth
-  exchange against your app.
-</Aside>
+The CMS makes the second one invisible, with or without a proxy.
+It starts the provider redirect as soon as the admin opens without a session, and an editor with a live provider session is approved without a prompt and returned to the admin panel.
 
 ### Expired proxy sessions
 

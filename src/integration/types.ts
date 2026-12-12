@@ -47,7 +47,30 @@ export interface CmsConfig {
   ai?: AiConfig;
   /** Expose the CMS to agents running in the editor's browser. See {@link WebmcpConfig}. */
   webmcp?: WebmcpConfig;
+  /**
+   * Who editors turn to for what the CMS cannot do itself, such as adding a
+   * file larger than the host accepts: an email address or a URL.
+   */
+  contact?: string;
+  /** The host's limits, detected from the adapter. See {@link PlatformConfig}. */
+  platform?: PlatformConfig;
 }
+
+/**
+ * Limits of the host the site deploys to, which bound what the repository
+ * library takes. Detected from the adapter: Vercel and Netlify pass request
+ * bodies of up to 4.5 MB to a function, Cloudflare up to 100 MB on its Free and
+ * Pro plans and deploys no file over 25 MiB. Set one for a host the adapter
+ * does not tell apart (e.g. a Cloudflare Business plan), `null` lifts it.
+ */
+export interface PlatformConfig {
+  /** Largest request body the host passes to the server, in bytes. */
+  maxRequestSize?: number | null;
+  /** Largest single file the host deploys, in bytes. */
+  maxAssetSize?: number | null;
+}
+
+export type ResolvedPlatform = Required<PlatformConfig>;
 
 /**
  * WebMCP: the admin hands an agent running in the editor's own browser the same
@@ -224,9 +247,9 @@ interface MediaLibraryConfig {
  * The repository library. Uploads join the pending changeset and publish with
  * it, and astro's asset pipeline optimizes and bundles what content references.
  *
- * Its uploads pass through the CMS route, which holds each one in memory before
- * committing it, so `maxFileSize` is also that route's body limit. Keep it
- * within the host's own request limit (e.g. 4.5 MB on Vercel).
+ * Its uploads stream through the CMS route, so `maxFileSize` never exceeds the
+ * host's request limit, nor the size of a file it deploys (see {@link PlatformConfig}).
+ * A media file on a path `.gitattributes` routes through Git LFS is stored there, as `git lfs` would.
  */
 export interface RepoMediaConfig extends MediaLibraryConfig {
   /** Repository directory holding the library (default: "src/assets"). */
@@ -418,6 +441,8 @@ export interface CmsClientConfig {
   storageType: "local" | "github" | "gitlab";
   /** The media libraries, minus everything only the server may know. */
   media: ClientMediaConfig;
+  /** Who editors turn to for what the CMS cannot do, null when nobody is named. */
+  contact: string | null;
   /** Default admin panel UI language. Distinct from `contentI18n`, which is about the site's content. */
   locale: SupportedLocale;
   /** The site's content languages, or null when it is single-language. */

@@ -7,6 +7,7 @@ import { repoMedia } from "@tests/fixtures/media";
 export const client: CmsClientConfig = {
   storageType: "local",
   media: repoMedia([".png", ".jpg", ".svg", ".pdf"]),
+  contact: null,
   locale: "en",
   contentI18n: { locales: ["en", "de"], defaultLocale: "en" },
   capabilities: { publish: false, update: false },

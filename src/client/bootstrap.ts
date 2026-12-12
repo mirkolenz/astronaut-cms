@@ -10,7 +10,12 @@
  * Keep this module small and keep its static imports trivial. Anything imported
  * at the top lands in the shell's chunk and is served to anyone who asks.
  */
-import { ADMIN_ROOT_ID, API_SESSION, type SessionState } from "@/shared/auth";
+import {
+  ADMIN_ROOT_ID,
+  API_SESSION,
+  RETURN_PARAM,
+  type SessionState,
+} from "@/shared/auth";
 import { setConfig } from "@/client/lib/config";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
 import { errorMessage } from "@/shared/errors";
@@ -33,6 +38,17 @@ function signIn(loginUrl: string, error?: string): void {
   if (panel) panel.hidden = false;
 }
 
+/** The sign-in link, returning to this page without the error of the last attempt. */
+function loginUrl(base: string): string {
+  const url = new URL(base);
+  const page = new URL(window.location.href);
+
+  page.searchParams.delete("error");
+  url.searchParams.set(RETURN_PARAM, page.pathname + page.search);
+
+  return url.href;
+}
+
 async function start(): Promise<void> {
   if (!root) return;
 
@@ -46,15 +62,17 @@ async function start(): Promise<void> {
   const error = state.error ?? new URLSearchParams(window.location.search).get("error");
 
   if (!state.config) {
-    // An edge-authenticated editor never sees the button, unless something has
-    // already gone wrong and showing it again would only loop.
+    const login = loginUrl(state.loginUrl);
+
+    // Nobody sees the button unless something has already gone wrong, where
+    // redirecting again would only loop, or the editor has signed out.
     if (state.autoLogin && !error) {
-      window.location.replace(state.loginUrl);
+      window.location.replace(login);
 
       return;
     }
 
-    signIn(state.loginUrl, error ?? undefined);
+    signIn(login, error ?? undefined);
 
     return;
   }

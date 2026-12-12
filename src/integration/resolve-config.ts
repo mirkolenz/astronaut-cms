@@ -17,11 +17,11 @@ import type {
   MediaServerConfig,
   RepoMediaConfig,
   ResolvedImageOptimization,
+  ResolvedPlatform,
   S3MediaConfig,
   ServerStorageConfig,
 } from "@/integration/types";
 import {
-  MAX_SERVER_UPLOAD_BYTES,
   s3BaseUrl,
   type ClientLibrary,
   type ClientMediaConfig,
@@ -44,6 +44,36 @@ export const resolveMountPoint = (config: CmsConfig): string =>
 const DEFAULT_MEDIA_DIRECTORY = "src/assets";
 const DEFAULT_S3_DEV_DIRECTORY = ".astronaut-cms/s3";
 const DEFAULT_S3_CACHE_CONTROL = "public, max-age=3600";
+
+/**
+ * Largest file a library takes unless it sets its own limit, the largest static
+ * asset Cloudflare deploys. Every library shares it, so a dev run, whose object
+ * store uploads pass through the CMS route too, refuses exactly what the build
+ * does.
+ */
+const DEFAULT_MAX_FILE_SIZE = 25 * 1024 * 1024;
+
+const UNLIMITED: ResolvedPlatform = { maxRequestSize: null, maxAssetSize: null };
+
+/** What each host accepts, by the adapter that deploys to it. */
+const PLATFORM_LIMITS: Record<string, ResolvedPlatform> = {
+  "@astrojs/vercel": { maxRequestSize: 4_500_000, maxAssetSize: null },
+  // 6 MB, of which a binary body is base64-encoded and so gets three quarters.
+  "@astrojs/netlify": { maxRequestSize: 4_500_000, maxAssetSize: null },
+  // The request limit of the Free and Pro plans, and the size of a Workers static asset.
+  "@astrojs/cloudflare": { maxRequestSize: 100_000_000, maxAssetSize: 25 * 1024 * 1024 },
+};
+
+/** The host's limits: what the adapter implies, each one overridable, `null` included. */
+export function resolvePlatform(config: CmsConfig, adapter?: string): ResolvedPlatform {
+  const detected = (adapter && PLATFORM_LIMITS[adapter]) || UNLIMITED;
+  const { maxRequestSize, maxAssetSize } = config.platform ?? {};
+
+  return {
+    maxRequestSize: maxRequestSize === undefined ? detected.maxRequestSize : maxRequestSize,
+    maxAssetSize: maxAssetSize === undefined ? detected.maxAssetSize : maxAssetSize,
+  };
+}
 
 /**
  * Content languages, taken from the site's own `astro.config` `i18n` block so a
@@ -107,12 +137,14 @@ export function resolveClientConfig(
   astroI18n: AstroI18n | undefined,
   dev: boolean,
   collections: CollectionManifest,
+  platform: ResolvedPlatform,
 ): CmsClientConfig {
   const type = storageType(config);
 
   return {
     storageType: type,
-    media: resolveClientMedia(config, dev),
+    media: withHostLimits(resolveClientMedia(config, dev), platform),
+    contact: config.contact ?? null,
     locale: config.locale ?? "en",
     contentI18n: resolveContentI18n(config, astroI18n),
     previewUrl: config.previewUrl,
@@ -150,14 +182,8 @@ const DEFAULT_IMAGE_OPTIMIZATION: ResolvedImageOptimization = {
   minQuality: 0.5,
 };
 
-/**
- * What every library resolves alike. A library whose uploads the server holds
- * in memory gets a default size limit.
- */
-function resolveLibrary(
-  library: RepoMediaConfig | S3MediaConfig | undefined,
-  throughServer: boolean,
-): ClientLibrary {
+/** What every library resolves alike. */
+function resolveLibrary(library: RepoMediaConfig | S3MediaConfig | undefined): ClientLibrary {
   const optimize = library?.optimizeImages;
 
   return {
@@ -165,8 +191,22 @@ function resolveLibrary(
     // Lower-cased once, so `isLibraryFile` never re-normalizes the list.
     extensions: library?.allowedExtensions?.map((ext) => ext.toLowerCase()) ?? null,
     minFileSize: library?.minFileSize ?? null,
-    maxFileSize: library?.maxFileSize ?? (throughServer ? MAX_SERVER_UPLOAD_BYTES : null),
+    maxFileSize: library?.maxFileSize ?? DEFAULT_MAX_FILE_SIZE,
     imageOptimization: optimize === false ? null : { ...DEFAULT_IMAGE_OPTIMIZATION, ...optimize },
+  };
+}
+
+/**
+ * The repository library held to the host's limits: its uploads pass through
+ * the host and its files deploy with the site, so neither can be configured
+ * away. An object store is subject to neither.
+ */
+function withHostLimits(media: ClientMediaConfig, platform: ResolvedPlatform): ClientMediaConfig {
+  const hostLimit = Math.min(...Object.values(platform).filter((limit) => limit !== null));
+
+  return {
+    ...media,
+    repo: { ...media.repo, maxFileSize: Math.min(media.repo.maxFileSize, hostLimit) },
   };
 }
 
@@ -185,12 +225,12 @@ export function resolveClientMedia(config: CmsConfig, dev: boolean): ClientMedia
 
   return {
     repo: {
-      ...resolveLibrary(repo, true),
+      ...resolveLibrary(repo),
       directory: repo?.directory ?? DEFAULT_MEDIA_DIRECTORY,
     },
     s3: s3
       ? {
-          ...resolveLibrary(s3, s3DevDirectory != null),
+          ...resolveLibrary(s3),
           publicUrl: trimSlashes(s3.publicUrl),
           // Where every presigned upload goes, which the admin's CSP has to allow.
           storeOrigin: s3BaseUrl(storeS3(s3)).origin,

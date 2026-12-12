@@ -16,8 +16,8 @@ import {
   API_BASE,
   API_CALLBACK,
   API_LOGIN,
-  CF_ACCESS_HEADER,
   MAX_BATCH_OPS,
+  RETURN_PARAM,
   SESSION_SECRET_ENV,
   type SessionState,
 } from "@/shared/auth";
@@ -68,6 +68,7 @@ import {
   type Session,
 } from "@/server/session";
 import { errorMessage } from "@/shared/errors";
+import { isWithin } from "@/server/storage/paths";
 
 /** An RPC body is entry data, which is text. A media upload takes its own route. */
 const MAX_RPC_BYTES = 4 * 1024 * 1024;
@@ -75,6 +76,12 @@ const MAX_RPC_BYTES = 4 * 1024 * 1024;
 /** Carries the PKCE verifier between the redirect out and the redirect back. */
 const LOGIN_COOKIE = "astronaut_cms_login";
 const LOGIN_MAX_AGE = 600;
+
+/**
+ * Set by signing out and cleared by the next sign-in, so the admin shows the
+ * sign-in button instead of signing the editor straight back in.
+ */
+const SIGNED_OUT_COOKIE = "astronaut_cms_signed_out";
 
 /**
  * Sign-in, the only work an unauthenticated caller can cause, per client
@@ -130,6 +137,11 @@ const apiPath = joinUrl(serverConfig.root, API_BASE);
 /** The session cookie, or the expired form of it that signing out sets. */
 function sessionCookie(url: URL, value?: string): string {
   return cmsCookie({ name: SESSION_COOKIE, url, path: apiPath, value });
+}
+
+/** The signed-out marker, or the expired form of it that signing in sets. */
+function signedOutCookie(url: URL, value?: string): string {
+  return cmsCookie({ name: SIGNED_OUT_COOKIE, url, path: apiPath, value });
 }
 
 /**
@@ -365,12 +377,12 @@ function checkAccess(provider: ProviderConfig, token: string): Promise<AccessChe
 function sessionState(request: Request, url: URL, authenticated: Authenticated): SessionState {
   return {
     loginUrl: cmsUrl(url, API_LOGIN),
-    // Already signed in at the edge, so the provider round trip can be made
-    // invisible. Suppressed once a sign-in is in flight, so a browser that drops
-    // the session cookie lands on the page rather than in a redirect loop; the
-    // shell suppresses it again once anything has gone wrong.
+    // A provider sends an editor who already granted the app straight back, so
+    // the redirect costs no click. Suppressed once a sign-in is in flight, so a
+    // browser that drops the session cookie lands on the page rather than in a
+    // redirect loop, and after a sign-out. The shell suppresses it too after an error.
     autoLogin:
-      request.headers.get(CF_ACCESS_HEADER) != null && readCookie(request, LOGIN_COOKIE) == null,
+      readCookie(request, LOGIN_COOKIE) == null && readCookie(request, SIGNED_OUT_COOKIE) == null,
     // A deployment that cannot reach its own secret, or an editor who has lost
     // access, is the one thing worth reporting: both leave someone staring at a
     // sign-in button that will not work.
@@ -445,7 +457,11 @@ async function route(
       await revokeSession(provider, authenticated.session);
     }
 
-    return json({ ok: true }, 200, { "set-cookie": sessionCookie(url) });
+    const response = json({ ok: true }, 200, { "set-cookie": sessionCookie(url) });
+
+    response.headers.append("set-cookie", signedOutCookie(url, "1"));
+
+    return response;
   }
 
   if (authenticated.kind === "revoked") return fail(authenticated.error, 403);
@@ -663,24 +679,29 @@ async function startLogin(url: URL): Promise<Response> {
 
   const verifier = createVerifier();
   const redirectUri = cmsUrl(url, API_CALLBACK);
+  const returnTo = adminPage(url.searchParams.get(RETURN_PARAM), url);
 
   return new Response(null, {
     status: 302,
-    headers: {
-      location: authorizationUrl(provider, redirectUri, await challengeFor(verifier)),
+    headers: [
+      ["location", authorizationUrl(provider, redirectUri, await challengeFor(verifier))],
       // The verifier lives in its own short-lived sealed cookie rather than in
       // `sessionStorage`, so script in the admin can neither read it nor plant one.
-      "set-cookie": loginCookie(
-        url,
-        await issue(
-          "oauth-login",
-          { verifier } satisfies Login,
-          sessionSecret(provider),
-          LOGIN_MAX_AGE,
+      [
+        "set-cookie",
+        loginCookie(
+          url,
+          await issue(
+            "oauth-login",
+            { verifier, returnTo } satisfies Login,
+            sessionSecret(provider),
+            LOGIN_MAX_AGE,
+          ),
         ),
-      ),
-      "cache-control": "no-store",
-    },
+      ],
+      ["set-cookie", signedOutCookie(url)],
+      ["cache-control", "no-store"],
+    ],
   });
 }
 
@@ -726,7 +747,24 @@ async function completeLogin(request: Request, url: URL): Promise<Response> {
     exchangeCode(provider, code, cmsUrl(url, API_CALLBACK), login.verifier),
   );
 
-  return redirect(admin, sessionCookie(url, await issueSession(session, secret)));
+  return redirect(
+    login.returnTo ? new URL(login.returnTo, url.origin).href : admin,
+    sessionCookie(url, await issueSession(session, secret)),
+  );
+}
+
+/**
+ * A page of the admin as a path and query, or undefined for anything else, so
+ * that a sign-in link can never make the callback redirect off the admin.
+ */
+function adminPage(value: string | null, url: URL): string | undefined {
+  if (!value?.startsWith("/")) return undefined;
+
+  // A path like `//host` or `/\host` parses to another origin.
+  const target = new URL(value, url.origin);
+  const inAdmin = isWithin(target.pathname, serverConfig.root) && !isWithin(target.pathname, apiPath);
+
+  return target.origin === url.origin && inAdmin ? target.pathname + target.search : undefined;
 }
 
 /** Operations of a batch, before anything has been checked about each one. */

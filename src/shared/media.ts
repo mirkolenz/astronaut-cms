@@ -28,16 +28,11 @@ export interface MediaLocation {
   path: string;
 }
 
-/**
- * Largest upload the server holds in memory when a library sets no limit of its
- * own. GitHub refuses a file above this size anyway.
- */
-export const MAX_SERVER_UPLOAD_BYTES = 100 * 1024 * 1024;
-
-/** Bounds on a file's size in bytes, null where there is none. */
+/** Bounds on a file's size in bytes. */
 export interface SizeLimits {
+  /** Null where there is no minimum. */
   minFileSize: number | null;
-  maxFileSize: number | null;
+  maxFileSize: number;
 }
 
 /** What decides which files a library takes, and how an image is reshaped on the way in. */
@@ -143,7 +138,7 @@ type FileIssue = "type" | "tooLarge" | "tooSmall";
 
 /** Why a file of `size` bytes is refused by a library, or null when it fits. */
 function sizeIssue(size: number, limits: SizeLimits): Exclude<FileIssue, "type"> | null {
-  if (limits.maxFileSize != null && size > limits.maxFileSize) return "tooLarge";
+  if (size > limits.maxFileSize) return "tooLarge";
   if (limits.minFileSize != null && size < limits.minFileSize) return "tooSmall";
 
   return null;
@@ -153,7 +148,7 @@ function sizeIssue(size: number, limits: SizeLimits): Exclude<FileIssue, "type">
 export function sizeLimitError(size: number, limits: SizeLimits): string | null {
   switch (sizeIssue(size, limits)) {
     case "tooLarge":
-      return `File is larger than the ${megabytes(limits.maxFileSize ?? 0)} limit for this media library.`;
+      return `File is larger than the ${megabytes(limits.maxFileSize)} limit for this media library.`;
     case "tooSmall":
       return `File is smaller than the ${megabytes(limits.minFileSize ?? 0)} minimum for this media library.`;
     default:
