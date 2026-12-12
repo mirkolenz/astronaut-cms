@@ -63,7 +63,7 @@ describe("validateAgainstSchema", () => {
 // Storage refuses the write itself, so no caller can skip the check.
 const source: ContentSource = {
   listEntries: () => Promise.resolve([{ id: "a" }]),
-  listMedia: () => Promise.resolve([{ path: "hero.svg" }]),
+  existingMedia: async (_library, paths) => new Set(paths.filter((path) => path === "hero.svg")),
   media: repoMedia(),
   components: {},
 };

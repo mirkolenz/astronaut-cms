@@ -177,8 +177,9 @@ export function assertWithinSizeLimit(size: number, limits: SizeLimits): void {
   if (error) throw new Error(error);
 }
 
-// A segment starting with a dot, other than a `.` or `..` a relative path walks.
-const HIDDEN_SEGMENT = /(?:^|\/)\.[^./]/;
+/** A segment starting with a dot, other than a `.` or `..` a relative path walks. */
+const isHidden = (segment: string): boolean =>
+  segment.startsWith(".") && segment !== "." && segment !== "..";
 
 /**
  * Whether a path is a library file: never a hidden one (`.DS_Store`, `.gitkeep`,
@@ -186,7 +187,7 @@ const HIDDEN_SEGMENT = /(?:^|\/)\.[^./]/;
  * restricted to some. `null` admits any file.
  */
 export function isLibraryFile(path: string, extensions: readonly string[] | null): boolean {
-  if (HIDDEN_SEGMENT.test(path)) return false;
+  if (path.split("/").some(isHidden)) return false;
 
   return extensions == null || hasAllowedExtension(path, extensions);
 }

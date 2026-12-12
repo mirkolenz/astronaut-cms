@@ -325,6 +325,12 @@ interface ObjectStoreConfig extends MediaLibraryConfig {
    * are reached through the dev server's own file API.
    */
   devDirectory?: string | false;
+  /**
+   * The `Cache-Control` every upload is stored with (default: "public,
+   * max-age=3600"). Replacing a file keeps its URL, so this bounds how long a
+   * CDN or browser may keep serving the old bytes.
+   */
+  cacheControl?: string;
 }
 
 /** Any S3-compatible object store (AWS S3, MinIO, Backblaze B2, Hetzner, ...). */
@@ -361,6 +367,8 @@ export interface MediaServerConfig {
   publicUrl: string;
   /** Normalized to "" or "prefix/". */
   prefix: string;
+  /** Stored with every upload. */
+  cacheControl: string;
   /** The store's S3 API. */
   s3: S3Target;
 }

@@ -187,9 +187,9 @@ Content stores each of its files as its public URL under `publicUrl`, which astr
   </StepItem>
 
 <StepItem title="Allow browser uploads in the bucket's CORS policy">
-  A `PUT` from your admin's origin, with `content-type`, `if-none-match` and `content-disposition`
-  among the allowed request headers: the server signs those terms into the upload URL, so the
-  browser has to send them. Uploads go straight from the browser to the store, which is what keeps
+  A `PUT` from your admin's origin, with `content-type`, `cache-control`, `if-none-match` and
+  `content-disposition` among the allowed request headers: the server signs those terms into the
+  upload URL, so the browser has to send them. Uploads go straight from the browser to the store, which is what keeps
   them clear of the 4.5 MB (Vercel) and 6 MB (Netlify) function body limits.
 </StepItem>
 
@@ -264,6 +264,7 @@ The integration already registers `publicUrl` in astro's `image.remotePatterns`,
 - **Content stores public URLs** (`https://cdn.example.com/photos/hero.png`) rather than project paths (`/src/assets/photos/hero.png`). Astro resolves them itself, in a `libraryImage(image)` collection field and a markdown image alike. Changing `publicUrl` later means rewriting the URLs your entries hold.
 - **Nothing is bundled.** Astro fetches and optimizes the images as remote images instead, so a prerendered page serves the optimized variants and never the originals.
 - **Files never move between the libraries.** Their references are spelled differently, so a file stays in the library it was uploaded to.
+- **Replacing a file keeps its URL.** Every upload is stored with `media.s3.cacheControl` (default `public, max-age=3600`), which bounds how long a CDN or browser serves the old bytes.
 
 <Aside type="note">
   `astro dev` keeps the object store in the working tree rather than the bucket, under

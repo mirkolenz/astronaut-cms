@@ -10,6 +10,7 @@ import { megabytes } from "@/shared/media";
 import { cmsVitePlugin } from "@/integration/vite-plugin";
 import { cmsDevPlugin } from "@/integration/dev-middleware";
 import { loadConfigs } from "@/integration/load-config";
+import { findConfig } from "@/integration/config-files";
 import { secretsSchema } from "@/integration/env-schema";
 import { sitemapListsAdmin } from "@/integration/sitemap-check";
 import { checkContent, missingSingletons } from "@/integration/check-content";
@@ -47,18 +48,8 @@ export type {
   SchemaHelpers,
 } from "@/config";
 
-const CONFIG_EXTENSIONS = ["ts", "tsx", "mts", "js", "jsx", "mjs"];
-
 // This module, which the package's watch build rewrites on every server rebuild.
 const INTEGRATION_PATH = fileURLToPath(import.meta.url);
-
-function findConfig(rootDir: string, base: string): string | null {
-  for (const ext of CONFIG_EXTENSIONS) {
-    const candidate = join(rootDir, `${base}.${ext}`);
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
-}
 
 /**
  * Astro only optimizes a remote image whose host it was told to trust, and the

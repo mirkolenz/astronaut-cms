@@ -20,12 +20,12 @@ import { errorMessage } from "@/shared/errors";
  * its own writes without depending on the module that constructs it.
  */
 export interface MediaSource {
-  /** The library's paths, which is all a check needs, so a backend may skip what the listing adds. */
-  listPaths(): Promise<{ path: string }[]>;
+  /** Which of `paths` the library holds, which is all a check needs. */
+  existingMedia(paths: readonly string[]): Promise<Set<string>>;
 }
 
 export interface ContentSource {
-  listMedia(library: MediaLibraryId): Promise<{ path: string }[]>;
+  existingMedia(library: MediaLibraryId, paths: readonly string[]): Promise<Set<string>>;
   listEntries(collection: string): Promise<{ id: string }[]>;
   /** How an asset value addresses the libraries. */
   media: ClientMediaConfig;
@@ -115,16 +115,21 @@ async function checkAssets(
     asset,
     location: mediaPath(asset.value, source.media, base),
   }));
-  // Each library a value names is listed once, and one no value names not at all.
-  const libraries = new Set(
-    located.map(({ location }) => location?.library).filter((id) => id != null),
+  // Each library a value names is asked once, about the values that name it.
+  const requested = Map.groupBy(
+    located.flatMap(({ location }) => location ?? []),
+    (location) => location.library,
   );
   const paths = new Map(
     await Promise.all(
-      [...libraries].map(
-        async (library) =>
-          [library, new Set((await source.listMedia(library)).map((m) => m.path))] as const,
-      ),
+      requested.entries().map(async ([library, locations]) => {
+        const found = await source.existingMedia(
+          library,
+          locations.map(({ path }) => path),
+        );
+
+        return [library, found] as const;
+      }),
     ),
   );
 

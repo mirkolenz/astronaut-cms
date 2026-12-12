@@ -172,6 +172,7 @@ type S3MediaConfig =
       prefix?: string;
       forcePathStyle?: boolean;
       devDirectory?: string | false;
+      cacheControl?: string;
     }
   | {
       provider: "r2";
@@ -180,6 +181,7 @@ type S3MediaConfig =
       accountId: string;
       prefix?: string;
       devDirectory?: string | false;
+      cacheControl?: string;
     };
 ```
 
@@ -194,6 +196,7 @@ type S3MediaConfig =
 | `forcePathStyle` | `s3`     | Address objects as `<endpoint>/<bucket>/<key>`                                                                     |
 | `accountId`      | `r2`     | Cloudflare account id, for the S3 API endpoint                                                                     |
 | `devDirectory`   | both     | Where `astro dev` keeps the library instead of the bucket (default: `".astronaut-cms/s3"`), `false` for the bucket |
+| `cacheControl`   | both     | `Cache-Control` stored with every upload (default: `"public, max-age=3600"`)                                       |
 
 See the [Media Library](../../guides/media-library/#where-files-are-stored) guide for the setup an object store needs.
 

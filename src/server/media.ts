@@ -14,7 +14,9 @@ import type { MediaBackend, MediaContent, UploadTicket } from "@/server/storage/
 import type { MediaFile, TrashedFile } from "@/shared/types";
 import type { MediaServerConfig } from "@/integration/types";
 import { HttpError, checked } from "@/server/errors";
-import { mediaPathError } from "@/shared/validation";
+import { getErrorStatus } from "@/server/storage/types";
+import { libraryPathError, mediaPathError } from "@/shared/validation";
+import { inParallel } from "@/server/parallel";
 import {
   assertWithinSizeLimit,
   isLibraryFile,
@@ -53,8 +55,6 @@ const TRASH_SEGMENT = ".trash";
  */
 const trashId = (path: string, at: number): string => `${TRASH_SEGMENT}/${at}-${path}`;
 
-const TRASH_ID = /^\.trash\/(\d+)-(.+)$/;
-
 /**
  * The deletion an id names, or null for anything `trashId` could not have
  * issued. The path has to be one a library file could have had, so a stored key
@@ -62,14 +62,16 @@ const TRASH_ID = /^\.trash\/(\d+)-(.+)$/;
  * id has to be the exact spelling `trashId` produces for it.
  */
 function parseTrashId(id: string): { path: string; deletedAt: number } | null {
-  const match = TRASH_ID.exec(id);
-
-  if (!match) return null;
-
-  const [, stamp = "", path = ""] = match;
-  const deletedAt = Number(stamp);
+  // Read as `trashId` writes it, the spelling then checked by writing it again.
+  const entry = id.slice(TRASH_SEGMENT.length + 1);
+  const dash = entry.indexOf("-");
+  const deletedAt = Number(entry.slice(0, dash));
+  const path = entry.slice(dash + 1);
   const issued =
-    mediaPathError(path) === null && isLibraryFile(path, null) && trashId(path, deletedAt) === id;
+    Number.isSafeInteger(deletedAt) &&
+    mediaPathError(path) === null &&
+    isLibraryFile(path, null) &&
+    trashId(path, deletedAt) === id;
 
   return issued ? { deletedAt, path } : null;
 }
@@ -106,44 +108,50 @@ export class ObjectStoreLibrary implements MediaBackend {
       length,
       contentType,
       attachment: isActiveContentType(contentType),
+      cacheControl: this.config.cacheControl,
       ifAbsent: !overwrite,
     };
   }
 
   /**
-   * A destination the caller is entitled to write. Only ever the second half of
-   * a claim: the write that follows carries the same condition, so this exists
-   * to name the conflict rather than to prevent it.
-   */
-  private async assertWritable(key: string, path: string, overwrite: boolean): Promise<void> {
-    if (overwrite || !(await this.store.head(key))) return;
-
-    throw new HttpError(
-      `A file already exists at "${path}". Use a different name, or replace it deliberately.`,
-      409,
-    );
-  }
-
-  /**
-   * Moves an object onto a library key. Conditional in the store, so a
-   * destination taken in between refuses rather than being quietly replaced,
-   * and the refusal is then named.
+   * Moves an object onto a library key without replacing what is there. Checked
+   * first, because not every store honours a precondition on a copy, and
+   * conditional too, so where the store does, a destination taken in between
+   * refuses rather than being quietly replaced.
    */
   private async moveInto(from: string, key: string, path: string): Promise<void> {
+    const occupied = () =>
+      new HttpError(
+        `A file already exists at "${path}". Use a different name, or replace it deliberately.`,
+        409,
+      );
+
+    if (await this.store.head(key)) throw occupied();
+
     try {
       await this.store.copy(from, key, true);
     } catch (err) {
-      await this.assertWritable(key, path, false);
-
-      throw err;
+      throw getErrorStatus(err) === 412 ? occupied() : err;
     }
 
     await this.store.remove(from);
   }
 
-  /** A store's listing carries sizes anyway. */
-  listPaths(): Promise<MediaFile[]> {
-    return this.listMedia();
+  /** Whether `path` is one this library could hold, without asking the store. */
+  admits(path: string): boolean {
+    return libraryPathError(path, this.library.extensions) === null;
+  }
+
+  /** One HEAD per path, so a check never lists a library that may hold thousands of files. */
+  async existingMedia(paths: readonly string[]): Promise<Set<string>> {
+    const found = new Set<string>();
+    const candidates = [...new Set(paths)].filter((path) => this.admits(path));
+
+    await inParallel(candidates, async (path) => {
+      if (await this.store.head(`${this.config.prefix}${path}`)) found.add(path);
+    });
+
+    return found;
   }
 
   async listMedia(): Promise<MediaFile[]> {

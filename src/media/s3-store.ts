@@ -23,7 +23,8 @@ import { parseXml, xmlList } from "@/shared/xml";
  * Every one of these is signed into the upload URL, so the store enforces it
  * rather than a check around it: the length because the URL is signed for it,
  * the type because the store serves back what it was given, the disposition
- * because it is what stops an uploaded SVG from becoming a page of its own, and
+ * because it is what stops an uploaded SVG from becoming a page of its own, the
+ * cache policy because it bounds how long a replaced file is served stale, and
  * the precondition because a destination checked beforehand can be taken in
  * between.
  */
@@ -34,6 +35,8 @@ export interface UploadTerms {
   contentType: string;
   /** Set for a type a browser would otherwise run as a document. */
   attachment: boolean;
+  /** The `Cache-Control` the store serves the object with. */
+  cacheControl: string;
   /** Refuses the write if anything is already at the key. Cleared to replace deliberately. */
   ifAbsent: boolean;
 }
@@ -87,9 +90,13 @@ const MAX_KEYS = 1000;
 /** A key ending in a slash is a directory placeholder some tools write, never a library file. */
 const isFileKey = (key: string): boolean => !key.endsWith("/");
 
-/** An entity tag as a version: unquoted, and absent rather than empty. */
-const versionOf = (etag: string | undefined): string | undefined =>
-  etag?.replace(/^(W\/)?"|"$/g, "") || undefined;
+/** An entity tag's opaque value (RFC 9110 `W/"..."` or `"..."`), absent rather than empty. */
+function versionOf(etag: string | undefined): string | undefined {
+  const tag = etag?.startsWith("W/") ? etag.slice(2) : etag;
+  const quoted = tag !== undefined && tag.length >= 2 && tag.startsWith('"') && tag.endsWith('"');
+
+  return (quoted ? tag.slice(1, -1) : tag) || undefined;
+}
 
 export interface S3Credentials {
   accessKeyId: string;
@@ -221,6 +228,7 @@ export class S3Store implements MediaStore {
     // since a signed header the request omits invalidates the signature.
     const headers = {
       "content-type": terms.contentType,
+      "cache-control": terms.cacheControl,
       ...(terms.attachment && { "content-disposition": "attachment" }),
       ...(terms.ifAbsent && { "if-none-match": "*" }),
     };
@@ -241,17 +249,24 @@ export class S3Store implements MediaStore {
     return { url: signed.url, headers };
   }
 
+  /**
+   * Signed and sent once rather than through the client's retries: a retry of a
+   * copy that succeeded but whose answer was lost would fail its own
+   * precondition and report a conflict that never happened.
+   */
   async copy(from: string, to: string, ifAbsent = false): Promise<void> {
-    const response = await this.client.fetch(this.url(to), {
+    const request = await this.client.sign(this.url(to), {
       method: "PUT",
       headers: {
         // Parsed, not decoded, so the key has to arrive encoded.
         "x-amz-copy-source": `${this.bucket}/${encodeKeyPath(from)}`,
-        // Conditional in the store, so two renames onto one destination cannot
-        // both pass a prior existence check and the second silently win.
+        // Conditional in a store that supports it, so two renames onto one
+        // destination cannot both pass a prior existence check and the second
+        // silently win.
         ...(ifAbsent && { "if-none-match": "*" }),
       },
     });
+    const response = await fetch(request);
     const body = await (await ensureOk(response, `copy of ${from} to ${to}`)).text();
 
     // A copy can fail after the store has already answered 200.

@@ -34,6 +34,7 @@ describe("S3Store", () => {
     const upload = await store.presignUpload("photo.png", {
       length: 7,
       contentType: "image/png",
+      cacheControl: "public, max-age=60",
       attachment: false,
       ifAbsent: true,
     });
@@ -54,17 +55,21 @@ describe("S3Store", () => {
   });
 
   // An active type is served as a download, so the disposition is a term the
-  // upload cannot drop without breaking the signature.
-  it("signs the disposition of an active type into the upload", async () => {
+  // upload cannot drop without breaking the signature, and so is the cache policy.
+  it("signs the disposition and cache policy into the upload", async () => {
     const { url, headers } = await new S3Store(target, credentials).presignUpload("icon.svg", {
       length: 3,
       contentType: "image/svg+xml",
+      cacheControl: "public, max-age=60",
       attachment: true,
       ifAbsent: true,
     });
 
     expect(headers).toMatchObject({ "content-disposition": "attachment", "if-none-match": "*" });
-    expect(new URL(url).searchParams.get("X-Amz-SignedHeaders")).toContain("content-disposition");
+    const signed = new URL(url).searchParams.get("X-Amz-SignedHeaders");
+
+    expect(signed).toContain("content-disposition");
+    expect(signed).toContain("cache-control");
   });
 
   it("infers the signing region from the endpoint when none is set", async () => {
@@ -76,6 +81,7 @@ describe("S3Store", () => {
     const { url } = await store.presignUpload("photo.png", {
       length: 7,
       contentType: "image/png",
+      cacheControl: "public, max-age=60",
       attachment: false,
       ifAbsent: false,
     });

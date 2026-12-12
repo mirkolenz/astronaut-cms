@@ -165,6 +165,7 @@ const libraryOf = (store: MediaStore) =>
     {
       publicUrl: "https://cdn.example.com",
       prefix: "lib/",
+      cacheControl: "public, max-age=60",
       s3: { endpoint: "https://s3.example.com", region: "auto", pathStyle: true, bucket: "b" },
     },
     repoMedia(["png"]).repo,

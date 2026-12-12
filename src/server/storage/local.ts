@@ -11,7 +11,7 @@
  * a dev run, so `node:fs` never enters a Workers or edge bundle.
  */
 import { openAsBlob, type Stats } from "node:fs";
-import { link, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "pathe";
 import {
   globRoots,
@@ -24,6 +24,7 @@ import type { BranchStatus, MediaContent, VersionedContent } from "@/server/stor
 import { getErrorCode, isNotFound, staleWrite, type Precondition } from "@/server/storage/types";
 import { discardChanges, managedPaths, readChanges } from "@/server/storage/git-changes";
 import { assertWithinBase, isWithin } from "@/server/storage/paths";
+import { listFiles } from "@/server/storage/files";
 import { partialContent, type ByteRange } from "@/shared/http";
 import { sha256 } from "@/shared/digest";
 import { libraryDirectories } from "@/shared/media";
@@ -102,16 +103,11 @@ export class LocalStorage extends StorageBase {
   /** Every file below a managed directory, or the managed file itself, project-relative. */
   private async filesAt(path: string, file = false): Promise<string[]> {
     try {
-      if (file) return (await stat(await this.resolve(path))).isFile() ? [path] : [];
+      const resolved = await this.resolve(path);
 
-      const entries = await readdir(await this.resolve(path), {
-        withFileTypes: true,
-        recursive: true,
-      });
+      if (file) return (await stat(resolved)).isFile() ? [path] : [];
 
-      return entries
-        .filter((entry) => !entry.isDirectory())
-        .map((entry) => relative(this.rootDir, join(entry.parentPath, entry.name)));
+      return (await listFiles(resolved)).map((entry) => relative(this.rootDir, join(resolved, entry)));
     } catch (error) {
       if (isNotFound(error)) return [];
 

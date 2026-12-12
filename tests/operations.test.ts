@@ -162,7 +162,7 @@ describe("media reference acknowledgements", () => {
         }),
       } as unknown as RequestContext["storage"];
       const media = {
-        listPaths: async () => [{ path: "cover.png" }],
+        existingMedia: async () => new Set(["cover.png"]),
         deleteMedia: async () => void actions.push("delete"),
         renameMedia: async () => void actions.push("rename"),
       } as unknown as ReturnType<RequestContext["media"]>;

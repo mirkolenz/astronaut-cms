@@ -213,7 +213,7 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   /** The tree alone, which names every file but none of their sizes. */
-  override async listPaths(): Promise<MediaFile[]> {
+  protected override async listPaths(): Promise<MediaFile[]> {
     return this.mediaFiles(await this.listTree(this.mediaDirectory));
   }
 

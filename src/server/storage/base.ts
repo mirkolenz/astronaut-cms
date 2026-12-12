@@ -529,7 +529,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   protected get contentSource(): ContentSource {
     return {
       listEntries: (collection) => this.listEntries(collection),
-      listMedia: (library) => this.libraryOf(library).listPaths(),
+      existingMedia: (library, paths) => this.libraryOf(library).existingMedia(paths),
       media: this.options.media,
       components: this.options.components,
     };
@@ -554,7 +554,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     // Replacing a file is a different act from adding one: an upload that did
     // not ask to replace does not get to.
-    if (!overwrite && (await this.listPaths()).some((entry) => entry.path === path))
+    if (!overwrite && (await this.existingMedia([path])).has(path))
       throw occupied(path);
 
     return { direct: false };
@@ -599,8 +599,17 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
   abstract readMedia(path: string): Promise<MediaContent>;
 
-  listPaths(): Promise<{ path: string }[]> {
+  /** The paths alone, which a backend may list without the sizes `listMedia` adds. */
+  protected listPaths(): Promise<{ path: string }[]> {
     return this.listMedia();
+  }
+
+  async existingMedia(paths: readonly string[]): Promise<Set<string>> {
+    const wanted = new Set(paths);
+
+    return new Set(
+      (await this.listPaths()).map(({ path }) => path).filter((path) => wanted.has(path)),
+    );
   }
 
   /**

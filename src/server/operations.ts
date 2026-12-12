@@ -148,9 +148,7 @@ async function assertInLibrary(
   ctx: RequestContext,
   { library, path }: MediaLocation,
 ): Promise<void> {
-  const files = await ctx.media(library).listPaths();
-
-  if (files.some((file) => file.path === path)) return;
+  if ((await ctx.media(library).existingMedia([path])).has(path)) return;
 
   refuse(`"${path}" is not in the ${library} media library. Use a path listMedia reports.`);
 }

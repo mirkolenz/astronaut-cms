@@ -39,6 +39,7 @@ import type { CollectionManifest } from "@/shared/types";
 const DEFAULT_MOUNT_POINT = "/admin";
 const DEFAULT_MEDIA_DIRECTORY = "src/assets";
 export const DEFAULT_S3_DEV_DIRECTORY = ".astronaut-cms/s3";
+const DEFAULT_S3_CACHE_CONTROL = "public, max-age=3600";
 
 /**
  * Content languages, taken from the site's own `astro.config` `i18n` block so a
@@ -203,6 +204,7 @@ export function resolveMediaServer(config: CmsConfig): MediaServerConfig | null 
   return {
     publicUrl: trimSlashes(s3.publicUrl),
     prefix: s3.prefix ? `${trimSlashes(s3.prefix)}/` : "",
+    cacheControl: s3.cacheControl ?? DEFAULT_S3_CACHE_CONTROL,
     s3: storeS3(s3),
   };
 }
