@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.2.0](https://github.com/mirkolenz/astronaut-cms/compare/v1.1.0...v1.2.0) (2026-12-12)
+
+### Features
+
+* **admin:** add site pages, print pages, and ui component exports ([152e83c](https://github.com/mirkolenz/astronaut-cms/commit/152e83c512f2912a87453f65216088c7c090f2d8))
+* **auth:** verify access proxy tokens and configure session lifetime ([066df95](https://github.com/mirkolenz/astronaut-cms/commit/066df95a5556c5db511425dc510ae173fac1f980))
+* **collections:** edit file collections as plain text ([32a6a41](https://github.com/mirkolenz/astronaut-cms/commit/32a6a417bcbb2ce65790c0bd4762a8ca1341d17f))
+* **config:** add inline markdown, localized collections, page handlers ([27ed6dc](https://github.com/mirkolenz/astronaut-cms/commit/27ed6dc1d832913c67d6f499e79e1f7795934a7f))
+* **deployments:** build draft previews on demand with content cache keys ([64c2fb4](https://github.com/mirkolenz/astronaut-cms/commit/64c2fb4a3d03bff058c29f3b740a6905b147433f))
+* **media:** add media pull and push commands ([420fa2d](https://github.com/mirkolenz/astronaut-cms/commit/420fa2d959d5117c0a7bc6cd189434983326c831))
+* **media:** pin lfs objects to the git host with lfs option ([c0e1818](https://github.com/mirkolenz/astronaut-cms/commit/c0e1818ba10b81edaedaf5e33158bde58bbfdaae))
+* **media:** support git lfs in repository library and stream uploads ([f9271fa](https://github.com/mirkolenz/astronaut-cms/commit/f9271fa22b84ba8f62fb8931bca7ed44c00d967e))
+* **references:** rewrite references on rename and block deleting used content ([835cd58](https://github.com/mirkolenz/astronaut-cms/commit/835cd5896e3fd6697db3494adc58502778bf1b8e))
+
+### Bug Fixes
+
+* cap upload limits, sign in automatically, prebundle api entries ([0467363](https://github.com/mirkolenz/astronaut-cms/commit/046736310bd7d0fb5c910f86232a5e27d934c60a))
+* harden sessions, ai requests, and editors, and translate error pages ([90134be](https://github.com/mirkolenz/astronaut-cms/commit/90134bede758ff03d24a1bde7e839ecfb1643b40))
+* **licenses:** fill license texts and holders and credit bundled notices ([428d20b](https://github.com/mirkolenz/astronaut-cms/commit/428d20b7cc1030e68e5f191c5133b27cd056443e))
+* match extglob formats, normalize references, mark responses noindex ([ccb9a5d](https://github.com/mirkolenz/astronaut-cms/commit/ccb9a5da8fb5bec8ff522027287681e4a4270d40))
+* **media:** check object-store files per key and honor cache-control ([4c27d87](https://github.com/mirkolenz/astronaut-cms/commit/4c27d87b588c8a189378153474801a62beb578ce))
+* serve under cms mount point, credit bundled licenses, keep formatting ([5574763](https://github.com/mirkolenz/astronaut-cms/commit/557476335c1f6417fe32d99a3cd81d673f0acdcf))
+* **storage:** commit renames atomically and bundle only referenced media ([2d31aa8](https://github.com/mirkolenz/astronaut-cms/commit/2d31aa8162a2fa0856a5c91c218587b33b498a1d))
+* validate config and content, restrict ai to gateways, harden admin ([e2cf350](https://github.com/mirkolenz/astronaut-cms/commit/e2cf350780487dbd657bb17bd1fb09188a9a80e0))
+
 ## [1.1.0](https://github.com/mirkolenz/astronaut-cms/compare/v1.0.0...v1.1.0) (2026-11-17)
 
 ### Features
