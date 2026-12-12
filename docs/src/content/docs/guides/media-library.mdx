@@ -307,28 +307,16 @@ git lfs track "*.mp4" "*.psd"
 - Uploads and the build's downloads count against the provider's LFS quota, which is 10 GiB of storage and 10 GiB of bandwidth per month on GitHub's free plans.
 - Uploads still pass through the host, so its [limits](#host-limits) apply.
 
-### Configuring with .lfsconfig
+### Choosing what a build fetches
 
-The repository's [`.lfsconfig`](https://github.com/git-lfs/git-lfs/blob/main/docs/man/git-lfs-config.adoc#lfsconfig) is honored as `git lfs` honors it, read from the root of the draft branch by the CMS and from the project root by a build.
+Objects always move through the provider's own LFS server, with the editor's token in the admin and `ASTRONAUT_CMS_LFS_TOKEN` in a build.
+A build fetches every tracked file by default. Leave out what the site never uses, such as masters, with [`lfs`](../../reference/configuration/#lfs):
 
-```ini title=".lfsconfig"
-[lfs]
-  url = https://lfs.example.com/site
-  fetchexclude = masters
+```ts title="astro.config.ts"
+cms({
+  lfs: { exclude: ["masters"] },
+});
 ```
-
-| Key                      | Effect                                                                                                                                                                      |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lfs.url`                | The LFS server objects download from and upload to, in place of the provider's                                                                                              |
-| `remote.origin.lfsurl`   | The same, where `lfs.url` is unset                                                                                                                                          |
-| `lfs.pushurl`            | The LFS server objects upload to, in place of `lfs.url`                                                                                                                     |
-| `lfs.fetchinclude`       | A build only fetches the objects of these comma-separated paths, matched as in gitignore                                                                                    |
-| `lfs.fetchexclude`       | A build never fetches the objects of these paths, leaving their pointers in place                                                                                           |
-| `lfs.skipdownloaderrors` | A build leaves a pointer whose object fails to download in place, with a warning, instead of failing. The `GIT_LFS_SKIP_DOWNLOAD_ERRORS` environment variable does the same |
-
-The servers must be HTTP URLs.
-The editor's token and `ASTRONAUT_CMS_LFS_TOKEN` are only sent to the provider's own host, so a server on another host is reached without credentials and has to authorize requests itself, as one handing out presigned URLs does.
-The other keys `.lfsconfig` allows only concern a local `git push` and are ignored.
 
 ## Using Media in Content
 

@@ -338,7 +338,6 @@ describe("GitHub with Git LFS", () => {
       {
         body: { type: "file", sha: "g", content: btoa("*.png filter=lfs\n"), encoding: "base64" },
       },
-      { status: 404, body: {} },
       batch({ upload: { href: "https://storage.example/put" } }),
       { body: {} },
       { body: { sha: "blob" } },
@@ -356,17 +355,17 @@ describe("GitHub with Git LFS", () => {
       false,
     );
 
-    expect(calls[3]).toMatchObject({
+    expect(calls[2]).toMatchObject({
       url: "https://github.com/acme/site.git/info/lfs/objects/batch",
       method: "POST",
     });
-    expect(calls[4]).toMatchObject({ url: "https://storage.example/put", method: "PUT" });
-    expect(calls[5]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs");
-    expect(JSON.parse(calls[5]?.body ?? "")).toEqual({
+    expect(calls[3]).toMatchObject({ url: "https://storage.example/put", method: "PUT" });
+    expect(calls[4]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs");
+    expect(JSON.parse(calls[4]?.body ?? "")).toEqual({
       content: btoa(pointer),
       encoding: "base64",
     });
-    expect(JSON.parse(calls[10]?.body ?? "")).toMatchObject({
+    expect(JSON.parse(calls[9]?.body ?? "")).toMatchObject({
       message: expect.stringMatching(/^\[skip ci\] /),
     });
   });
@@ -383,7 +382,6 @@ describe("GitHub with Git LFS", () => {
           download_url: "https://raw.example/a.png",
         },
       },
-      { status: 404, body: {} },
       batch({ download: { href: "https://storage.example/get" } }),
     ]);
 
@@ -513,30 +511,6 @@ describe("GitLab requests", () => {
   });
 
   // GitLab resolves `lfs` from its own LFS server alone and answers 404 for an object kept elsewhere.
-  it("serves an LFS file from the server .lfsconfig names", async () => {
-    const object = lfsObject(new TextEncoder().encode("png bytes"));
-
-    stubFetch([
-      { status: 404, body: {} },
-      { status: 404, body: { message: "404 Not Found" } },
-      { body: { content: btoa(formatPointer(object)), blob_id: "b" } },
-      { body: { content: btoa("[lfs]\n\turl = https://lfs.example/site\n"), last_commit_id: "c" } },
-      {
-        body: {
-          objects: [{ ...object, actions: { download: { href: "https://storage.example/get" } } }],
-        },
-      },
-    ]);
-
-    await expect(storage().readMedia("a.png")).resolves.toEqual({
-      redirect: "https://storage.example/get",
-      version: "b",
-    });
-    expect(calls[4]?.url).toBe("https://lfs.example/site/objects/batch");
-    // The GitLab token stays with GitLab.
-    expect(calls[4]?.headers.authorization).toBeUndefined();
-  });
-
   it("reads the statuses of the branch head's commit, none without a branch", async () => {
     stubFetch([
       { body: { commit: { id: "abc", message: "Publish", committed_date: "" } } },

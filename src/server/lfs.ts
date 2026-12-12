@@ -1,7 +1,7 @@
 /**
  * Git LFS, as the CMS needs it: reading and writing pointer files, deciding from
- * `.gitattributes` which paths are tracked, reading `.lfsconfig`, and moving
- * objects through the batch API with the basic transfer
+ * `.gitattributes` which paths are tracked, and moving objects through the
+ * batch API with the basic transfer
  * (https://github.com/git-lfs/git-lfs/tree/main/docs/api).
  *
  * Runtime-neutral, over `fetch` and web streams, so the same client serves a
@@ -10,7 +10,6 @@
 import picomatch from "picomatch/posix.js";
 import { z } from "zod";
 import { ApiError, ensureOk } from "@/server/errors";
-import { parseGitConfig } from "@/server/git-config";
 import { chunked } from "@/server/parallel";
 import { basicAuthorization, withLength } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
@@ -37,6 +36,9 @@ export interface LfsObject {
   size: number;
 }
 
+/** An object id: the SHA-256 of its bytes, in lowercase hex. */
+export const OID = /^[0-9a-f]{64}$/;
+
 /** The object a pointer file names, or null when the text is no pointer. */
 export function parsePointer(text: string): LfsObject | null {
   if (text.length >= MAX_POINTER_SIZE || !text.startsWith(`version ${POINTER_VERSION}\n`)) {
@@ -60,7 +62,7 @@ export function parsePointer(text: string): LfsObject | null {
 
   const hash = oid.slice("sha256:".length);
 
-  return /^[0-9a-f]{64}$/.test(hash) ? { oid: hash, size: Number(size) } : null;
+  return OID.test(hash) ? { oid: hash, size: Number(size) } : null;
 }
 
 /** The pointer file committed in place of an object, byte for byte as `git lfs` writes it. */
@@ -113,81 +115,10 @@ function gitPattern(pattern: string): (path: string) => boolean {
   });
 }
 
-/** A gitignore(5) pattern, which also matches every path below a directory it matches. */
-function gitignorePattern(pattern: string): (path: string) => boolean {
-  const anchored = pattern.startsWith("/") ? pattern.slice(1) : pattern;
-  const glob = pattern.includes("/") ? anchored : `**/${pattern}`;
-
-  return picomatch([glob, `${glob}/**`], { dot: true });
-}
-
-/**
- * The settings of `.lfsconfig` that bear on the CMS. Of the few keys git-lfs
- * reads from that file at all, the others only concern a local `git push`.
- */
-export interface LfsConfig {
-  /** `lfs.url`, else `remote.origin.lfsurl`: the server objects download from. */
-  url?: string;
-  /** `lfs.pushurl`: the server objects upload to, `url` where unset. */
-  pushUrl?: string;
-  /** `lfs.fetchinclude` and `lfs.fetchexclude`: whether a checkout fetches the object of a path. */
-  fetches: (path: string) => boolean;
-  /** `lfs.skipdownloaderrors`: whether a checkout keeps a pointer whose object fails to download. */
-  skipDownloadErrors: boolean;
-}
-
-/** A boolean as git-lfs reads it, which takes a bare key as unset. */
-const isTruthy = (value?: string): boolean =>
-  ["true", "1", "on", "yes", "t"].includes(value?.toLowerCase() ?? "");
-
-/** A comma-separated list of paths, each stripped of one trailing slash as git-lfs does. */
-const pathList = (value = ""): ((path: string) => boolean)[] =>
-  value
-    .split(",")
-    .map((part) => part.trim().replace(/[/\\]$/, ""))
-    .filter(Boolean)
-    .map(gitignorePattern);
-
-/**
- * The settings of a `.lfsconfig`, with `env` overriding them as it overrides
- * git-lfs. The servers must be HTTP URLs, since the CMS reaches no other.
- */
-export function parseLfsConfig(
-  text: string,
-  env: Record<string, string | undefined> = {},
-): LfsConfig {
-  const values = parseGitConfig(text);
-  const get = (key: string): string | undefined => values.get(key) ?? undefined;
-  const server = (key: string): string | undefined => {
-    const url = get(key);
-    const protocol = url && URL.parse(url)?.protocol;
-
-    if (url && protocol !== "https:" && protocol !== "http:") {
-      throw new Error(`.lfsconfig sets ${key} to "${url}", which is not an HTTP URL.`);
-    }
-
-    return url;
-  };
-  const include = pathList(get("lfs.fetchinclude"));
-  const exclude = pathList(get("lfs.fetchexclude"));
-
-  return {
-    url: server("lfs.url") ?? server("remote.origin.lfsurl"),
-    pushUrl: server("lfs.pushurl"),
-    fetches: (path) =>
-      (include.length === 0 || include.some((isMatch) => isMatch(path))) &&
-      !exclude.some((isMatch) => isMatch(path)),
-    skipDownloadErrors:
-      isTruthy(env.GIT_LFS_SKIP_DOWNLOAD_ERRORS) || isTruthy(get("lfs.skipdownloaderrors")),
-  };
-}
-
 /** Where a repository's objects live, and the credential that reaches them. */
 export interface LfsRemote {
-  /** The LFS server objects download from, and upload to where `pushUrl` is unset. */
+  /** The LFS server objects download from and upload to. */
   url: string;
-  /** The LFS server objects upload to. */
-  pushUrl?: string;
   /** The git host's credential, sent to its own origin alone. Absent for an anonymous read. */
   credential?: { origin: string; authorization: string };
 }
@@ -210,17 +141,6 @@ export const gitlabLfs = (instanceUrl: string, project: string, token?: string):
     joinUrl(instanceUrl, `${project}.git/info/lfs`),
     token && basicAuthorization("oauth2", token),
   );
-
-/**
- * `remote` with the servers `.lfsconfig` names in its place, chosen as git-lfs
- * chooses: an upload goes to `lfs.pushurl`, then to `lfs.url`. The credential
- * stays with the git host, so a server elsewhere is reached anonymously.
- */
-export const configuredRemote = (remote: LfsRemote, { url, pushUrl }: LfsConfig): LfsRemote => ({
-  ...remote,
-  url: url ?? remote.url,
-  pushUrl,
-});
 
 const actionSchema = z.object({
   href: z.string(),
@@ -344,10 +264,10 @@ export class LfsClient {
     operation: "upload" | "download",
     objects: readonly LfsObject[],
   ): Promise<BatchObject[]> {
-    const server = (operation === "upload" && this.remote.pushUrl) || this.remote.url;
-    const response = await fetch(joinUrl(server, "objects/batch"), {
+    const { url } = this.remote;
+    const response = await fetch(joinUrl(url, "objects/batch"), {
       method: "POST",
-      headers: { ...LFS_JSON, ...this.authorizationFor(server) },
+      headers: { ...LFS_JSON, ...this.authorizationFor(url) },
       body: JSON.stringify({
         operation,
         transfers: ["basic"],

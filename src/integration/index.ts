@@ -1,6 +1,6 @@
 import type { AstroIntegration } from "astro";
 import { fileURLToPath } from "node:url";
-import { join } from "pathe";
+import { join, resolve } from "pathe";
 import type { CmsConfig } from "@/integration/types";
 import { ADMIN_PATTERN, API_CALLBACK, API_PATTERN, LICENSES_PATH } from "@/shared/auth";
 import { conformPath, trimSlashes } from "@/shared/url";
@@ -153,13 +153,14 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
         // Before anything below reads content or media, which a pointer would stand in for.
         if (command !== "preview") {
-          const { fetched, skipped } = await fetchLfsObjects(rootDir, config);
+          const outDir = resolve(fileURLToPath(astroConfig.outDir));
+          const { fetched, skipped } = await fetchLfsObjects(rootDir, outDir, config);
 
           if (fetched > 0) logger.info(`Fetched ${fetched} Git LFS files the checkout lacked`);
 
           if (skipped > 0) {
             logger.warn(
-              `Left ${skipped} Git LFS pointers whose objects failed to download, as lfs.skipdownloaderrors allows`,
+              `Left ${skipped} Git LFS pointers whose objects failed to download, as lfs.skipDownloadErrors allows`,
             );
           }
         }

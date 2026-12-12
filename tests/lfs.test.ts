@@ -2,15 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "pathe";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  configuredRemote,
-  formatPointer,
-  githubLfs,
-  LfsClient,
-  lfsMatcher,
-  parseLfsConfig,
-  parsePointer,
-} from "@/server/lfs";
+import { formatPointer, githubLfs, LfsClient, lfsMatcher, parsePointer } from "@/server/lfs";
 import { fetchLfsObjects } from "@/integration/lfs-objects";
 import { lfsObject } from "@tests/fixtures/lfs";
 
@@ -94,35 +86,6 @@ describe("lfsMatcher", () => {
   });
 });
 
-describe("parseLfsConfig", () => {
-  it("reads git's config syntax, preferring lfs.url to the origin remote's", () => {
-    const config = parseLfsConfig(
-      [
-        "# shared LFS settings",
-        '[remote "origin"]',
-        "\tlfsurl = https://ignored.example",
-        "[LFS]",
-        '  URL = "https://lfs.example/site" ; trailing comment',
-        "  fetchexclude = masters/, *.psd,\\",
-        "    docs/raw",
-        "  skipdownloaderrors = yes",
-      ].join("\n"),
-    );
-
-    expect(config).toMatchObject({ url: "https://lfs.example/site", skipDownloadErrors: true });
-    expect(config.fetches("src/assets/a.png")).toBe(true);
-    expect(config.fetches("masters/2024/a.png")).toBe(false);
-    expect(config.fetches("src/assets/masters/a.png")).toBe(false);
-    expect(config.fetches("src/a.psd")).toBe(false);
-    expect(config.fetches("docs/raw/a.pdf")).toBe(false);
-    expect(config.fetches("src/docs/raw/a.pdf")).toBe(true);
-    expect(parseLfsConfig('[remote "origin"]\nlfsurl = https://a.example').url).toBe(
-      "https://a.example",
-    );
-    expect(() => parseLfsConfig('[lfs]\nurl = "open')).toThrow("Bad config line 2.");
-  });
-});
-
 describe("LfsClient", () => {
   const client = new LfsClient(githubLfs("acme", "site", "ghu_token"));
 
@@ -150,26 +113,6 @@ describe("LfsClient", () => {
       `Basic ${btoa("x-access-token:ghu_token")}`,
     );
   });
-
-  it("uploads to lfs.pushurl, keeping the git host's credential from another server", async () => {
-    const configured = new LfsClient(
-      configuredRemote(
-        githubLfs("acme", "site", "ghu_token"),
-        parseLfsConfig(
-          "[lfs]\nurl = https://lfs.example/site\npushurl = https://push.example/site\n",
-        ),
-      ),
-    );
-    const calls = stubFetch({
-      "https://push.example/site/objects/batch": () => batchAnswer({}),
-    });
-
-    await configured.upload(object, new Blob([bytes]).stream());
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.headers.has("authorization")).toBe(false);
-    expect(() => parseLfsConfig("[lfs]\nurl = git@host:site")).toThrow("not an HTTP URL");
-  });
 });
 
 describe("fetchLfsObjects", () => {
@@ -189,7 +132,9 @@ describe("fetchLfsObjects", () => {
       });
 
       await expect(
-        fetchLfsObjects(root, { storage: { type: "github", repo: "acme/site", clientId: "id" } }),
+        fetchLfsObjects(root, join(root, "dist"), {
+          storage: { type: "github", repo: "acme/site", clientId: "id" },
+        }),
       ).resolves.toEqual({ fetched: 2, skipped: 0 });
       await expect(readFile(join(root, "src/assets/a.png"), "utf8")).resolves.toBe("hello lfs");
       await expect(readFile(join(root, "src/assets/b.png"), "utf8")).resolves.toBe("hello lfs");
@@ -202,26 +147,29 @@ describe("fetchLfsObjects", () => {
     }
   });
 
-  it("honors .lfsconfig: its server, its fetch filter and skipped download errors", async () => {
+  it("honors the fetch filter and skipped download errors", async () => {
     const root = await mkdtemp(join(tmpdir(), "astronaut-cms-lfs-"));
 
     try {
-      await mkdir(join(root, "masters"), { recursive: true });
+      await mkdir(join(root, "src/masters"), { recursive: true });
+      await mkdir(join(root, "public"), { recursive: true });
       await writeFile(join(root, ".gitattributes"), "*.png filter=lfs\n");
-      await writeFile(
-        join(root, ".lfsconfig"),
-        "[lfs]\n\turl = https://lfs.example/site\n\tfetchexclude = masters\n\tskipdownloaderrors = true\n",
-      );
-      await writeFile(join(root, "a.png"), formatPointer(object));
-      await writeFile(join(root, "masters/b.png"), formatPointer(object));
+      await writeFile(join(root, "src/a.png"), formatPointer(object));
+      await writeFile(join(root, "src/masters/b.png"), formatPointer(object));
+      await writeFile(join(root, "public/c.png"), formatPointer(object));
 
       stubFetch({
-        "https://lfs.example/site/objects/batch": () =>
+        [BATCH]: () =>
           Response.json({ objects: [{ ...object, error: { code: 404, message: "missing" } }] }),
       });
 
-      await expect(fetchLfsObjects(root, {})).resolves.toEqual({ fetched: 0, skipped: 1 });
-      await expect(readFile(join(root, "a.png"), "utf8")).resolves.toBe(formatPointer(object));
+      await expect(
+        fetchLfsObjects(root, join(root, "dist"), {
+          storage: { type: "github", repo: "acme/site", clientId: "id" },
+          lfs: { include: ["src/"], exclude: ["masters"], skipDownloadErrors: true },
+        }),
+      ).resolves.toEqual({ fetched: 0, skipped: 1 });
+      await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
     } finally {
       await rm(root, { recursive: true, force: true });
     }

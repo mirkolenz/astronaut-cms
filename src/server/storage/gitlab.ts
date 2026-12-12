@@ -28,10 +28,8 @@ import {
   StaleWriteError,
   exists,
   getErrorStatus,
-  isNotFound,
 } from "@/server/storage/types";
 import { ApiClient } from "@/server/storage/api";
-import { ApiError } from "@/server/errors";
 import { chunked } from "@/server/parallel";
 import { gitlabLfs, type LfsRemote } from "@/server/lfs";
 import { fetchRange } from "@/server/ranges";
@@ -364,51 +362,26 @@ export class GitLabStorage extends BranchedStorage {
    * are when the route proxies its download URL. `lfs` has an LFS file answered
    * with its object rather than its pointer, and is ignored for any other.
    */
-  async readMedia(path: string, range?: ByteRange): Promise<MediaContent> {
+  protected async readRepoMedia(repoPath: string, range?: ByteRange): Promise<MediaContent> {
     const ref = await this.readRef();
-    const repoPath = this.mediaRepoPath(path);
+    const { headers, ...bytes } = await fetchRange(
+      (forwarded) =>
+        this.api.send({
+          path: `${this.filePath(repoPath)}/raw`,
+          query: { ref, lfs: true },
+          headers: forwarded,
+          allow: [416],
+        }),
+      range,
+    );
 
-    try {
-      const { headers, ...bytes } = await fetchRange(
-        (forwarded) =>
-          this.api.send({
-            path: `${this.filePath(repoPath)}/raw`,
-            query: { ref, lfs: true },
-            headers: forwarded,
-            allow: [416],
-          }),
-        range,
-      );
-
-      return {
-        ...bytes,
-        // Read off the response rather than asked for: GitLab documents this
-        // header on the file endpoints, and where it is absent, as it is for an
-        // LFS object, the route simply falls back to the short cache.
-        version: headers.get("x-gitlab-blob-id") ?? undefined,
-      };
-    } catch (error) {
-      if (!isNotFound(error)) throw error;
-
-      return this.readPointedMedia(repoPath, ref);
-    }
-  }
-
-  /**
-   * GitLab answers `lfs` from its own LFS server alone, and with a 404 for an
-   * object it does not hold, such as one `.lfsconfig` keeps elsewhere. The
-   * pointer is then read and its object served from where `.lfsconfig` says.
-   */
-  private async readPointedMedia(repoPath: string, ref: string): Promise<MediaContent> {
-    const file = await this.api.json<{ content: string; blob_id: string }>({
-      path: this.filePath(repoPath),
-      query: { ref },
-    });
-    const object = await this.servePointer(fromBase64(file.content), file.blob_id);
-
-    if (!object) throw new ApiError(404, `"${repoPath}" could not be read.`);
-
-    return object;
+    return {
+      ...bytes,
+      // Read off the response rather than asked for: GitLab documents this
+      // header on the file endpoints, and where it is absent, as it is for an
+      // LFS object, the route simply falls back to the short cache.
+      version: headers.get("x-gitlab-blob-id") ?? undefined,
+    };
   }
 
   protected async moveFile(from: string, to: string, expectedVersion?: string): Promise<void> {

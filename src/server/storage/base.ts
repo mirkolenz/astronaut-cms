@@ -59,17 +59,10 @@ import { isRecord, type ComponentSchemaMap, type FieldSchema } from "@/shared/fi
 import { activeVariant } from "@/shared/field-to-zod";
 import { stripMediaPrefix } from "@/shared/paths";
 import { HttpError } from "@/server/errors";
+import type { ByteRange } from "@/shared/http";
 import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
 import { assertLibraryPath, assertSize, occupied } from "@/server/library-path";
-import {
-  configuredRemote,
-  formatPointer,
-  LfsClient,
-  lfsMatcher,
-  parseLfsConfig,
-  parsePointer,
-  type LfsRemote,
-} from "@/server/lfs";
+import { formatPointer, LfsClient, lfsMatcher, parsePointer, type LfsRemote } from "@/server/lfs";
 
 const untrashable =
   "This library keeps its deletions in the changeset rather than a trash. Discard the pending changes to bring a deleted file back.";
@@ -652,7 +645,13 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     await this.invalidating(() => this.removeFile(repoPath, `Delete ${repoPath}`));
   }
 
-  abstract readMedia(path: string): Promise<MediaContent>;
+  /** Checked here, so no backend's read can reach a path a write could not. */
+  async readMedia(path: string, range?: ByteRange): Promise<MediaContent> {
+    return this.readRepoMedia(this.mediaRepoPath(path), range);
+  }
+
+  /** The bytes of a repository path {@link mediaRepoPath} has already checked. */
+  protected abstract readRepoMedia(repoPath: string, range?: ByteRange): Promise<MediaContent>;
 
   /** The paths alone, which a backend may list without the sizes `listMedia` adds. */
   protected listPaths(): Promise<{ path: string }[]> {
@@ -877,36 +876,29 @@ export abstract class BranchedStorage extends StorageBase {
 
   /** The draft branch's `.gitattributes`, read at most once per request. */
   private readonly attributes = new Map<string, Promise<((path: string) => boolean) | null>>();
-  /** The LFS client of the draft branch's `.lfsconfig`, read at most once per request. */
-  private readonly lfsClients = new Map<string, Promise<LfsClient>>();
-
-  /** A file at the root of the draft branch, empty where there is none. */
-  private async readRootFile(path: string): Promise<string> {
-    return (await found(this.fetchFileContent(path)))?.content ?? "";
-  }
+  private lfsClient?: LfsClient;
 
   private async isLfsTracked(path: string): Promise<boolean> {
     const tracked = await memoized(this.attributes, ".gitattributes", async () =>
-      lfsMatcher(await this.readRootFile(".gitattributes")),
+      lfsMatcher((await found(this.fetchFileContent(".gitattributes")))?.content ?? ""),
     );
 
     return tracked?.(path) ?? false;
   }
 
-  /** The LFS servers `.lfsconfig` names, the git host's own where it names none. */
-  private lfs(): Promise<LfsClient> {
-    return memoized(this.lfsClients, ".lfsconfig", async () => {
-      const config = parseLfsConfig(await this.readRootFile(".lfsconfig"));
-
-      return new LfsClient(configuredRemote(this.lfsRemote, config));
-    });
+  /**
+   * The git host's own LFS server, whatever `.lfsconfig` names: a server a
+   * repository file names is one anybody who can push gets to point the CMS at.
+   */
+  private lfs(): LfsClient {
+    return (this.lfsClient ??= new LfsClient(this.lfsRemote));
   }
 
-  /** The object `content` points to, from the LFS server `.lfsconfig` names, or null where it is no pointer. */
+  /** The object `content` points to, from the git host's LFS server, or null where it is no pointer. */
   protected async servePointer(content: string, version: string): Promise<MediaContent | null> {
     const pointer = parsePointer(content);
 
-    return pointer && { ...(await (await this.lfs()).serve(pointer)), version };
+    return pointer && { ...(await this.lfs().serve(pointer)), version };
   }
 
   /** The ticket tells the admin whether to name the file by its SHA-256, which LFS needs up front. */
@@ -942,7 +934,7 @@ export abstract class BranchedStorage extends StorageBase {
 
     const object = { oid: sha256, size };
 
-    await (await this.lfs()).upload(object, body);
+    await this.lfs().upload(object, body);
     await this.commitMedia(repoPath, new TextEncoder().encode(formatPointer(object)), overwrite);
   }
 

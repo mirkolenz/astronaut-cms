@@ -22,6 +22,7 @@ interface CmsConfig {
   webmcp?: WebmcpConfig;
   contact?: string;
   platform?: PlatformConfig;
+  lfs?: LfsConfig;
 }
 ```
 
@@ -40,6 +41,7 @@ interface CmsConfig {
 | `webmcp`            | `WebmcpConfig`         | disabled                | Expose the CMS tools to agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/)   |
 | `contact`           | `string`               | —                       | Who editors send what the CMS cannot take, such as a file larger than the host accepts: an email address or a URL     |
 | `platform`          | `PlatformConfig`       | from the adapter        | The host's limits, see [`platform`](#platform)                                                                        |
+| `lfs`               | `LfsConfig`            | —                       | Which Git LFS objects a build fetches, see [`lfs`](#lfs)                                                              |
 
 ### `i18n`
 
@@ -98,6 +100,22 @@ Detected from the adapter, each one can be overridden, and `null` lifts it.
 
 Netlify's 6 MB request limit applies to a base64-encoded body, which leaves 4.5 MB of file.
 Cloudflare's request limit is that of the Free and Pro plans, set `maxRequestSize` for a larger one.
+
+### `lfs`
+
+Which Git LFS objects a build fetches where the host cloned without them, see [Git LFS](../../guides/media-library/#large-files-with-git-lfs).
+
+```ts
+{ include?: string[]; exclude?: string[]; skipDownloadErrors?: boolean }
+```
+
+| Property             | Default            | Description                                                                                           |
+| -------------------- | ------------------ | ----------------------------------------------------------------------------------------------------- |
+| `include`            | every tracked path | Only these paths are fetched, as gitignore patterns relative to the project root                      |
+| `exclude`            | —                  | These paths are never fetched, leaving their pointers in place                                        |
+| `skipDownloadErrors` | `false`            | Leave a pointer whose object fails to download in place, with a warning, instead of failing the build |
+
+`.lfsconfig` is not read, since a server a repository file names is one anybody who can push gets to point your deployment at.
 
 ## `StorageConfig`
 

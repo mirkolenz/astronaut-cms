@@ -40,7 +40,7 @@ export class StubStorage extends StorageBase {
   protected fetchFileContent(_path: string): Promise<VersionedContent> {
     return Promise.reject(new Error("n/a"));
   }
-  readMedia(): Promise<never> {
+  protected readRepoMedia(): Promise<never> {
     return Promise.reject(new Error("n/a"));
   }
   protected commitFile(

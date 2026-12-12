@@ -233,8 +233,8 @@ export class LocalStorage extends StorageBase {
   }
 
   /** Streamed from disk, and only the range asked for, so no read costs the whole file. */
-  async readMedia(path: string, range?: ByteRange): Promise<MediaContent> {
-    const fullPath = await this.resolve(this.mediaRepoPath(path));
+  protected async readRepoMedia(repoPath: string, range?: ByteRange): Promise<MediaContent> {
+    const fullPath = await this.resolve(repoPath);
     const stats = await stat(fullPath);
     const partial = range && partialContent(range, stats.size);
     const base = { version: statVersion(stats), partial };

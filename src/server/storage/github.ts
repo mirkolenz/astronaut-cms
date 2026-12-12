@@ -34,7 +34,7 @@ import { ApiClient } from "@/server/storage/api";
 import { githubLfs, MAX_POINTER_SIZE, type LfsRemote } from "@/server/lfs";
 import { encodeKeyPath } from "@/shared/media";
 
-export const GITHUB_API = "https://api.github.com";
+const GITHUB_API = "https://api.github.com";
 
 export interface GitHubConfig extends BranchOptions {
   owner: string;
@@ -295,8 +295,8 @@ export class GitHubStorage extends BranchedStorage {
    * An LFS file comes back as its pointer, which this call carries inline, and
    * is served from the LFS server instead.
    */
-  async readMedia(path: string): Promise<MediaContent> {
-    const { download_url, sha, content } = await this.getRepoFile(this.mediaRepoPath(path), true);
+  protected async readRepoMedia(repoPath: string): Promise<MediaContent> {
+    const { download_url, sha, content } = await this.getRepoFile(repoPath, true);
     // Only content small enough to be a pointer is decoded, never an inline image.
     const object =
       content && content.length <= 2 * MAX_POINTER_SIZE
@@ -305,7 +305,7 @@ export class GitHubStorage extends BranchedStorage {
 
     if (object) return object;
 
-    if (!download_url) throw new Error(`No download URL for ${path}`);
+    if (!download_url) throw new Error(`No download URL for ${repoPath}`);
 
     return { download: download_url, version: sha };
   }

@@ -45,6 +45,22 @@ export interface CmsConfig {
   contact?: string;
   /** The host's limits, detected from the adapter. See {@link PlatformConfig}. */
   platform?: PlatformConfig;
+  /** How a build fetches the Git LFS objects a checkout lacks. See {@link LfsConfig}. */
+  lfs?: LfsConfig;
+}
+
+/**
+ * Which Git LFS objects a build fetches where the host cloned without them.
+ * Paths are gitignore patterns relative to the project root, so `masters`
+ * matches that directory at any depth and `/masters` only at the root.
+ */
+export interface LfsConfig {
+  /** Only these paths are fetched (default: every path `.gitattributes` routes through LFS). */
+  include?: string[];
+  /** These paths are never fetched, their pointers stay in place. */
+  exclude?: string[];
+  /** Keep a pointer whose object fails to download, with a warning, instead of failing the build (default: false). */
+  skipDownloadErrors?: boolean;
 }
 
 /**
