@@ -36,6 +36,7 @@ describe("link policy", () => {
       "Re:Invent",
       "/contact",
       "10:30",
+      "Data: what we collect",
     ]) {
       expect(isLinkLike(text)).toBe(false);
     }

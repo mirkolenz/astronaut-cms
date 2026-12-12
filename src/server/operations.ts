@@ -1,44 +1,45 @@
 /**
- * Everything the CMS can do, in one place.
- *
- * This registry is the security boundary, not the session cookie. A cookie
- * decides *who* is asking; this decides what asking can accomplish. Every
- * operation names a CMS capability (an entry in a collection, a file in the
- * library), and none of them takes a repository path, a ref, a commit or a
- * provider parameter, so a browser that has been fully compromised can still
- * only do the things an editor could have done through the UI, and nothing
- * wider.
- *
- * It is also the only contract: the typed client, the assistant's tools and (in
- * time) an MCP adapter are all projections of this object, so none of them can
- * drift from what the server actually accepts.
+ * Everything the CMS can do, and the security boundary: no operation takes a repository path, ref or
+ * provider parameter. The typed client and the assistant's tools are projections of this registry.
  */
 import { z } from "zod";
-import { client } from "virtual:astronaut-cms/server";
+import { client, components } from "virtual:astronaut-cms/server";
+import { componentEntries } from "@/shared/component-lookup";
+import { referencedCollections, referenceSchema } from "@/shared/entry-references";
 import { collectionEnum } from "@/shared/collection-schema";
 import {
   ALL_FORMATS,
   DEFAULT_SORT,
   DEPLOYMENT_TARGETS,
+  entryFilePath,
   orderEntries,
   type EntryMeta,
 } from "@/shared/types";
-import { ContentValidationError, diagnostic, type Diagnostic } from "@/shared/diagnostics";
 import {
-  assetReferenceSchema,
+  ContentValidationError,
+  diagnostic,
+  diagnosticPath,
+  type Diagnostic,
+} from "@/shared/diagnostics";
+import {
+  blockingReferences,
   describeReference,
-  referencesFor,
-  type AssetReference,
+  isMedia,
+  referencesTo,
+  targetKey,
+  type ReferenceAction,
   type ReferenceIndex,
+  type Target,
 } from "@/shared/references";
-import { buildReferenceIndex } from "@/server/references";
+import { referenceIndex, scanEntries } from "@/server/references";
+import { rebased, renamed, rewriteEntry } from "@/server/rewrite";
 import { inParallel } from "@/server/parallel";
 import { validateReorder } from "@/server/validation";
-import { RateLimiter, limited } from "@/shared/rate-limit";
 import type { RequestContext } from "@/server/context";
 import { HttpError } from "@/server/errors";
-import { changesetDigest } from "@/shared/digest";
-import { mediaLibraries, type MediaLocation } from "@/shared/media";
+import type { EntryEdit } from "@/server/storage/types";
+import type { Failure } from "@/shared/errors";
+import { isTransactionalMedia, mediaLibraries, type MediaLocation } from "@/shared/media";
 
 /**
  * One operation: a schema for what the caller may send and a handler that runs
@@ -69,7 +70,7 @@ function op<S extends z.ZodType, O>(
       if (!parsed.success) {
         throw new ContentValidationError(
           parsed.error.issues.map((issue) =>
-            diagnostic(issue.message, issue.path.join(".") || undefined),
+            diagnostic(issue.message, diagnosticPath(issue.path) || undefined),
           ),
         );
       }
@@ -111,30 +112,119 @@ const library = z.enum(mediaLibraries(client.media));
 
 const mediaFile = z.object({ library, path: mediaPathSchema });
 
-/**
- * The reference scan reads every entry of every collection, which is by a wide
- * margin the most expensive thing a signed-in caller can ask for: one provider
- * request per entry, against a quota the editor's own token is charged for. The
- * general request budget is far too loose to bound it, so it gets its own,
- * serialized, and rare enough that a person never notices.
- *
- * The admin caches its index for display, but a mutation scans again so its
- * acknowledgement is checked against current references. In practice only the
- * assistant reaches this repeatedly.
- */
-const scans = new RateLimiter({ requests: 10, windowMs: 60_000, concurrency: 1 });
+/** Whether a change to `target` reaches the live site at once, outside the changeset. */
+const isLive = (target: Target): boolean =>
+  isMedia(target) && !isTransactionalMedia(client.media, target.library);
 
-function scan(ctx: RequestContext): Promise<ReferenceIndex> {
-  return limited(
-    scans,
-    ctx.session.login,
-    () => new HttpError("A reference scan is already running. Try again in a moment.", 429),
-    () => buildReferenceIndex(ctx.storage),
+/** Whether any library writes outside the changeset, which is what the published scan is for. */
+const hasLiveLibrary = mediaLibraries(client.media).some(
+  (id) => !isTransactionalMedia(client.media, id),
+);
+
+/** The collections a field or component prop can declare a reference to, all a scan can find. */
+const referable = new Set(
+  [
+    ...Object.values(client.collections).map((col) => col.schema),
+    ...componentEntries(components).map(([, def]) => def.props),
+  ].flatMap((schema) => {
+    const references = schema && referenceSchema(schema);
+
+    return references ? referencedCollections(references) : [];
+  }),
+);
+
+/**
+ * The draft's references, and the published content's where they decide an action on `target`,
+ * every target without one. An entry no schema can reference needs no scan.
+ */
+async function findReferences(ctx: RequestContext, target?: Target): Promise<ReferenceIndex> {
+  if (target && !isMedia(target) && !referable.has(target.collection)) return {};
+
+  const live = target ? isLive(target) : hasLiveLibrary;
+  const [draft, published] = await Promise.all([
+    scanEntries(ctx.storage, `draft:${ctx.session.login}`),
+    live ? scanEntries(ctx.published(), "published") : [],
+  ]);
+
+  return referenceIndex(draft, published, isLive);
+}
+
+/** Refuses `action` on `target` while references block it, see {@link blockingReferences}. */
+function assertUnblocked(target: Target, index: ReferenceIndex, action: ReferenceAction): void {
+  const blocking = blockingReferences(target, referencesTo(index, target), action);
+
+  if (blocking.length === 0) return;
+
+  const name = isMedia(target) ? `"${target.path}"` : `${target.collection}/${target.id}`;
+  const list = blocking.map(describeReference).join(", ");
+
+  refuse(
+    action === "delete"
+      ? `${name} is still referenced by ${list}. Update them first.`
+      : `${name} is used by the published site through ${list}. Publish content that no longer references it first.`,
   );
 }
 
-/** The references a human saw before accepting a destructive media action. */
-const acknowledgedReferences = z.array(assetReferenceSchema).optional();
+async function assertUnreferenced(ctx: RequestContext, target: Target): Promise<void> {
+  assertUnblocked(target, await findReferences(ctx, target), "delete");
+}
+
+/**
+ * The entries declaring a reference to `from`, rewritten to name `to`, a new id
+ * or path, for the rename to commit along with itself. A textual mention is
+ * left as it is, the admin lists it as one the rename breaks.
+ */
+async function renameEdits(ctx: RequestContext, from: Target, to: string): Promise<EntryEdit[]> {
+  const index = await findReferences(ctx, from);
+
+  assertUnblocked(from, index, "rename");
+
+  // Unblocked, so every reference is the draft's. One edit per entry, however often it names `from`.
+  const referrers = new Map(
+    referencesTo(index, from)
+      .filter((reference) => reference.declared)
+      .map((reference) => [
+        targetKey({ collection: reference.collection, id: reference.entryId }),
+        reference,
+      ]),
+  );
+  const edits = await inParallel([...referrers.values()], async ({ collection, entryId }) => {
+    const col = client.collections[collection];
+
+    if (!col) return null;
+
+    const entry = await ctx.storage.getEntry(collection, entryId);
+
+    return rewriteEntry(col, entry, renamed(from, to, entry.path));
+  });
+
+  return edits.filter((edit) => edit !== null);
+}
+
+/**
+ * `edits` with the renamed entry's relative library references re-based onto the
+ * file it moves to, which they would otherwise miss from another directory.
+ */
+async function withMovedEntry(
+  ctx: RequestContext,
+  { collection, id }: { collection: string; id: string },
+  newId: string,
+  edits: EntryEdit[],
+): Promise<EntryEdit[]> {
+  const col = client.collections[collection];
+
+  if (!col) return edits;
+
+  const own = edits.find((edit) => edit.collection === collection && edit.id === id);
+  const entry = own ?? (await ctx.storage.getEntry(collection, id));
+  const moved = rewriteEntry(
+    col,
+    entry,
+    rebased(entry.path, entryFilePath(col, newId, entry.format)),
+  );
+
+  return moved ? [...edits.filter((edit) => edit !== own), moved] : edits;
+}
 
 function assertValid(diagnostics: Diagnostic[]): void {
   if (diagnostics.length > 0) throw new ContentValidationError(diagnostics);
@@ -157,46 +247,6 @@ async function assertInLibrary(
   if ((await ctx.media(library).existingMedia([path])).has(path)) return;
 
   refuse(`"${path}" is not in the ${library} media library. Use a path listMedia reports.`);
-}
-
-async function assertReferencesAcknowledged(
-  ctx: RequestContext,
-  location: MediaLocation,
-  acknowledged: AssetReference[] | undefined,
-): Promise<void> {
-  const index = await scan(ctx);
-  const references = referencesFor(index, location);
-
-  if (acknowledged !== undefined) {
-    const keys = (items: AssetReference[]) =>
-      items
-        .map(({ collection, entryId, where, declared }) =>
-          JSON.stringify([collection, entryId, where, declared]),
-        )
-        .sort();
-
-    if (JSON.stringify(keys(references)) !== JSON.stringify(keys(acknowledged))) {
-      throw new HttpError("References to this file changed. Review them again.", 412);
-    }
-
-    return;
-  }
-
-  if (references.length === 0) return;
-
-  refuse(
-    `"${location.path}" is still referenced by ${references.map(describeReference).join(", ")}. Update them first.`,
-  );
-}
-
-/** In sequence, so a path outside the library never spends the scan budget. */
-async function assertMovable(
-  ctx: RequestContext,
-  file: MediaLocation,
-  acknowledged: AssetReference[] | undefined,
-): Promise<void> {
-  await assertInLibrary(ctx, file);
-  await assertReferencesAcknowledged(ctx, file, acknowledged);
 }
 
 /**
@@ -225,7 +275,12 @@ async function listInOrder(ctx: RequestContext, collection: string): Promise<Ent
 export const operations = {
   // --- Entries -------------------------------------------------------------
 
-  listEntries: op(z.object({ collection }), (ctx, input) => listInOrder(ctx, input.collection)),
+  // Without the blob a listing names, which is the server's to compare and nobody's to read.
+  listEntries: op(z.object({ collection }), async (ctx, input) =>
+    (await listInOrder(ctx, input.collection)).map(
+      ({ id, collection, format, path }): EntryMeta => ({ id, collection, format, path }),
+    ),
+  ),
 
   getEntry: op(entryRef, (ctx, { collection, id }) => ctx.storage.getEntry(collection, id)),
 
@@ -241,17 +296,26 @@ export const operations = {
     return { ...ok, ...(version && { version }) };
   }),
 
+  /** Refused while another entry references it, which the deletion would break. */
   deleteEntry: op(entryRef.extend({ expectedVersion }), async (ctx, input) => {
+    await assertUnreferenced(ctx, { collection: input.collection, id: input.id });
     await ctx.storage.deleteEntry(input.collection, input.id, input.expectedVersion);
 
     return ok;
   }),
 
-  renameEntry: op(rename.extend({ expectedVersion }), async (ctx, input) => {
-    await ctx.storage.renameEntry(input.collection, input.id, input.newId, input.expectedVersion);
+  /** Updates every reference to the entry in the same commit. */
+  renameEntry: op(
+    rename.extend({ expectedVersion }),
+    async (ctx, { collection, id, newId, expectedVersion }) => {
+      const entry = { collection, id };
+      const edits = await withMovedEntry(ctx, entry, newId, await renameEdits(ctx, entry, newId));
 
-    return ok;
-  }),
+      await ctx.storage.renameEntry(collection, id, newId, expectedVersion, edits);
+
+      return ok;
+    },
+  ),
 
   /**
    * No `expectedVersion`: the copy lands at an id nothing has read, so there is
@@ -299,11 +363,7 @@ export const operations = {
   // The digest names the changeset the editor reviewed, so anything written
   // after the review, by an agent or another tab, blocks the publish.
   publish: op(z.object({ digest: z.string() }), async (ctx, input) => {
-    if (input.digest !== (await changesetDigest(await ctx.storage.getChanges()))) {
-      throw new HttpError("The changes were updated after your review. Review them again.", 412);
-    }
-
-    await ctx.storage.publish();
+    await ctx.storage.publish(input.digest);
 
     return ok;
   }),
@@ -335,28 +395,47 @@ export const operations = {
       ctx.media(library).beginUpload(path, size, overwrite),
   ),
 
-  /** Within one library: a file never moves to the other, whose references are spelled differently. */
+  /**
+   * Within one library, every reference updated. The repository library moves the file in that
+   * commit, another moves it first and back again where its references cannot follow.
+   */
   renameMedia: op(
-    z.object({ library, from: mediaPathSchema, to: mediaPathSchema, acknowledgedReferences }),
-    async (ctx, { library, from, to, acknowledgedReferences }) => {
+    z.object({ library, from: mediaPathSchema, to: mediaPathSchema }),
+    async (ctx, { library, from, to }) => {
       const file = { library, path: from };
 
-      await assertMovable(ctx, file, acknowledgedReferences);
-      await ctx.media(library).renameMedia(from, to);
+      await assertInLibrary(ctx, file);
+
+      const edits = await renameEdits(ctx, file, to);
+      // Not `isTransactionalMedia`, which a dev run's object store in the working tree is too.
+      const repo = library === "repo";
+
+      if (!repo) await ctx.media(library).renameMedia(from, to);
+
+      try {
+        await ctx.storage.updateReferences(
+          edits,
+          `Rename ${from} to ${to}`,
+          repo ? { from, to } : undefined,
+        );
+      } catch (error) {
+        if (!repo) await ctx.media(library).renameMedia(to, from);
+
+        throw error;
+      }
 
       return ok;
     },
   ),
 
-  deleteMedia: op(
-    mediaFile.extend({ acknowledgedReferences }),
-    async (ctx, { acknowledgedReferences, ...file }) => {
-      await assertMovable(ctx, file, acknowledgedReferences);
-      await ctx.media(file.library).deleteMedia(file.path);
+  /** Refused while content references the file, in the published content too for an object store. */
+  deleteMedia: op(mediaFile, async (ctx, file) => {
+    await assertInLibrary(ctx, file);
+    await assertUnreferenced(ctx, file);
+    await ctx.media(file.library).deleteMedia(file.path);
 
-      return ok;
-    },
-  ),
+    return ok;
+  }),
 
   /**
    * The deletions still undoable. A repository library answers with none, so the
@@ -381,22 +460,12 @@ export const operations = {
     return ok;
   }),
 
-  /** Every entry read once, so the admin can show what reaches each library file. */
-  getReferences: op(none, scan),
+  /** What reaches each library file and entry, so the admin can show it before an action. */
+  getReferences: op(none, (ctx) => findReferences(ctx)),
 };
 
-/**
- * Why one operation could not run. Carries the status the admin branches on,
- * because inside a batch there is no HTTP status left to carry it.
- */
-export interface OperationError {
-  status: number;
-  message: string;
-  validation?: Diagnostic[];
-}
-
-/** What one operation of a batch answers with. */
-export type OperationResult = { ok: true; data: unknown } | { ok: false; error: OperationError };
+/** What one operation of a batch answers with, a failure carrying the code the admin branches on. */
+export type OperationResult = { ok: true; data: unknown } | { ok: false; error: Failure };
 
 type Operations = typeof operations;
 export type OperationName = keyof Operations;
@@ -425,7 +494,7 @@ export async function dispatch(
   input: unknown,
 ): Promise<unknown> {
   if (!Object.hasOwn(operations, name)) {
-    throw new HttpError(`Unknown operation: ${name}`, 404);
+    throw new HttpError(`Unknown operation: ${name}`, "notFound");
   }
 
   // `async` so a schema rejection reaches the caller the same way a backend

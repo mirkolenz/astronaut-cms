@@ -5,9 +5,6 @@ import type { RequestContext } from "@/server/context";
 import { HttpError } from "@/server/errors";
 import { READ_ONLY_OPERATIONS, isWriteOperation } from "@/shared/operations";
 import { ContentValidationError } from "@/shared/diagnostics";
-import { changesetDigest } from "@/shared/digest";
-import { referencesFor } from "@/shared/references";
-import type { EntryMeta, FileChange } from "@/shared/types";
 
 // The operation registry is the security boundary: a compromised admin can call
 // anything here and nothing else. These pin the two properties that make it
@@ -23,6 +20,7 @@ function context(overrides: Partial<RequestContext> = {}): RequestContext {
     session: { token: "", login: "test" },
     storage: new Proxy({}, { get: () => unreachable }) as RequestContext["storage"],
     media: () => new Proxy({}, { get: () => unreachable }) as never,
+    published: unreachable,
     ...overrides,
   };
 }
@@ -113,83 +111,53 @@ describe("dispatch", () => {
   });
 });
 
-describe("publish", () => {
-  const changes: FileChange[] = [{ path: "posts/a.md", kind: "added", patch: "+a" }];
-
-  function publishing() {
-    const published: string[] = [];
+describe("media references", () => {
+  function referencing(name: string) {
+    const writes: unknown[][] = [];
+    const entry = {
+      id: "first",
+      path: "src/content/blog/first.md",
+      format: "md" as const,
+      data: {},
+      body: "![cover](../../assets/cover.png)",
+    };
     const storage = {
-      getChanges: async () => changes,
-      publish: async () => void published.push("published"),
+      listEntries: async (collection: string) => [
+        { collection, id: entry.id, format: entry.format, path: entry.path },
+      ],
+      readEntry: async () => entry,
+      getEntry: async () => entry,
+      updateReferences: async (...args: unknown[]) => void writes.push(args),
     } as unknown as RequestContext["storage"];
+    const media = {
+      existingMedia: async () => new Set(["cover.png"]),
+      deleteMedia: async () => void writes.push(["delete"]),
+    } as unknown as ReturnType<RequestContext["media"]>;
+    const ctx = context({ session: { token: "", login: name }, storage, media: () => media });
 
-    return { ctx: context({ storage }), published };
+    return { ctx, writes };
   }
 
-  // A write after the review changes the digest, so what nobody saw never ships.
-  it("publishes only the changeset that was reviewed", async () => {
-    const { ctx, published } = publishing();
+  it("refuses to delete a file content references", async () => {
+    const { ctx, writes } = referencing("delete-test");
 
-    await expect(dispatch(ctx, "publish", { digest: "stale" })).rejects.toMatchObject({
-      status: 412,
-    });
-    expect(published).toEqual([]);
-
-    await dispatch(ctx, "publish", { digest: await changesetDigest(changes) });
-    expect(published).toEqual(["published"]);
+    await expect(
+      dispatch(ctx, "deleteMedia", { library: "repo", path: "cover.png" }),
+    ).rejects.toBeInstanceOf(ContentValidationError);
+    expect(writes).toEqual([]);
   });
-});
 
-describe("media reference acknowledgements", () => {
-  for (const name of ["deleteMedia", "renameMedia"] as const) {
-    it(`${name} refuses newly added references after a review`, async () => {
-      let ids = ["first"];
-      const actions: string[] = [];
-      const storage = {
-        listEntries: async (collection: string) =>
-          ids.map((id) => ({
-            collection,
-            id,
-            format: "md" as const,
-            path: `src/content/blog/${id}.md`,
-          })),
-        readEntry: async ({ id, path, format }: EntryMeta) => ({
-          id,
-          path,
-          format,
-          data: {},
-          body: "![cover](../../assets/cover.png)",
-        }),
-      } as unknown as RequestContext["storage"];
-      const media = {
-        existingMedia: async () => new Set(["cover.png"]),
-        deleteMedia: async () => void actions.push("delete"),
-        renameMedia: async () => void actions.push("rename"),
-      } as unknown as ReturnType<RequestContext["media"]>;
-      const ctx = context({
-        session: { token: "", login: `${name}-ack-test` },
-        storage,
-        media: () => media,
-      });
-      const file = { library: "repo" as const, path: "cover.png" };
-      const input =
-        name === "deleteMedia" ? file : { library: "repo", from: file.path, to: "moved.png" };
+  it("moves a file in one commit with the references it rewrites", async () => {
+    const { ctx, writes } = referencing("rename-test");
 
-      await expect(dispatch(ctx, name, input)).rejects.toBeInstanceOf(ContentValidationError);
+    await dispatch(ctx, "renameMedia", { library: "repo", from: "cover.png", to: "moved.png" });
 
-      const reviewed = referencesFor(await operations.getReferences.run(ctx, {}), file);
-
-      ids = ["first", "second"];
-
-      await expect(
-        dispatch(ctx, name, { ...input, acknowledgedReferences: reviewed }),
-      ).rejects.toMatchObject({ status: 412 });
-      expect(actions).toEqual([]);
-
-      const current = referencesFor(await operations.getReferences.run(ctx, {}), file);
-
-      await dispatch(ctx, name, { ...input, acknowledgedReferences: current.toReversed() });
-      expect(actions).toHaveLength(1);
-    });
-  }
+    expect(writes).toEqual([
+      [
+        [expect.objectContaining({ id: "first", body: "![cover](../../assets/moved.png)" })],
+        "Rename cover.png to moved.png",
+        { from: "cover.png", to: "moved.png" },
+      ],
+    ]);
+  });
 });

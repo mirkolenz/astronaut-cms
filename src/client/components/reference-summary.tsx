@@ -1,0 +1,103 @@
+import { useTranslation } from "react-i18next";
+import type { ReferenceCheck } from "@/client/hooks/use-reference-check";
+import { ConfirmDialog } from "@/client/components/confirm-dialog";
+import { describeReference, type Reference, type Target } from "@/shared/references";
+
+function ReferenceList({ title, references }: { title: string; references: Reference[] }) {
+  return (
+    <div>
+      <p>{title}</p>
+      <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5 text-xs">
+        {references.map((reference, i) => (
+          <li key={i}>{describeReference(reference)}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** What an action does to the references reaching its target, a rename updating the declared ones and breaking the rest. */
+export function ReferenceSummary({
+  check: { target, action, references, blocking, pending, error },
+}: {
+  check: ReferenceCheck;
+}) {
+  const { t } = useTranslation();
+
+  if (!target) return null;
+
+  if (error) return <p>{t(($) => $.media.referencesUnavailable, { message: error.message })}</p>;
+
+  if (pending) return <p>{t(($) => $.media.scanningReferences)}</p>;
+
+  if (blocking.length > 0) {
+    return (
+      <ReferenceList
+        title={
+          action === "delete"
+            ? t(($) => $.references.deleteBlocked)
+            : t(($) => $.references.renameBlocked)
+        }
+        references={blocking}
+      />
+    );
+  }
+
+  if (action === "delete") return null;
+
+  const updated = references.filter((reference) => reference.declared);
+  const broken = references.filter((reference) => !reference.declared);
+
+  return (
+    <>
+      {updated.length > 0 && (
+        <ReferenceList title={t(($) => $.references.renameUpdates)} references={updated} />
+      )}
+      {broken.length > 0 && (
+        <ReferenceList title={t(($) => $.references.renameBreaks)} references={broken} />
+      )}
+    </>
+  );
+}
+
+/** Confirms deleting the target of `check`, open while it has one and refused while references block it. */
+export function ReferenceConfirmDialog<T extends Target>({
+  check,
+  title,
+  message,
+  isPending,
+  onConfirm,
+  onCancel,
+}: {
+  check: ReferenceCheck<T>;
+  title: string;
+  message: string;
+  isPending: boolean;
+  onConfirm: (target: T) => void;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  const { target } = check;
+
+  return (
+    <ConfirmDialog
+      open={target !== null}
+      title={title}
+      description={
+        <div className="grid gap-2">
+          <p>{message}</p>
+          <ReferenceSummary check={check} />
+        </div>
+      }
+      confirmLabel={t(($) => $.common.delete)}
+      pendingLabel={t(($) => $.common.deleting)}
+      isPending={isPending}
+      variant="destructive"
+      disabled={!check.ready}
+      onConfirm={() => {
+        if (target) onConfirm(target);
+      }}
+      onCancel={onCancel}
+    />
+  );
+}

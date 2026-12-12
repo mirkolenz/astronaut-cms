@@ -1,5 +1,6 @@
 import { isRecord, type FieldSchema } from "@/shared/field-schema";
 import { activeVariant } from "@/shared/field-to-zod";
+import { childPath as child } from "@/shared/diagnostics";
 
 // Walks a (FieldSchema, value) pair in tandem and collects every leaf that holds
 // a path to another resource, a cross-collection `reference`, an `image`/`file`
@@ -21,75 +22,117 @@ export interface ResolvableLeaf {
 export const isAsset = (leaf: ResolvableLeaf): boolean =>
   leaf.kind === "image" || leaf.kind === "file";
 
-function child(path: string, key: string | number): string {
-  if (typeof key === "number") return `${path}[${key}]`;
-
-  return path ? `${path}.${key}` : key;
-}
+/** Replaces a leaf with the string returned, keeps it with nothing returned. */
+export type LeafVisitor = (leaf: ResolvableLeaf) => string | undefined;
 
 export function collectResolvableLeaves(
   schema: FieldSchema,
   value: unknown,
   path = "",
 ): ResolvableLeaf[] {
-  if (value === null || value === undefined) return [];
+  const leaves: ResolvableLeaf[] = [];
+
+  mapResolvableLeaves(
+    schema,
+    value,
+    (leaf) => {
+      leaves.push(leaf);
+
+      return undefined;
+    },
+    path,
+  );
+
+  return leaves;
+}
+
+/**
+ * `value` with every leaf `visit` returns a string for replaced by it. What
+ * nothing replaces inside is returned as it is, so a walk that only reads copies nothing.
+ */
+export function mapResolvableLeaves(
+  schema: FieldSchema,
+  value: unknown,
+  visit: LeafVisitor,
+  path = "",
+): unknown {
+  if (value === null || value === undefined) return value;
+
+  const leaf = (kind: ResolvableLeaf["kind"], extra?: Partial<ResolvableLeaf>): unknown =>
+    typeof value === "string" && value !== ""
+      ? (visit({ kind, value, path, ...extra }) ?? value)
+      : value;
+  const map = (field: FieldSchema | undefined, item: unknown, key: string | number): unknown =>
+    field ? mapResolvableLeaves(field, item, visit, child(path, key)) : item;
 
   switch (schema.type) {
     case "reference":
-      return typeof value === "string" && value !== ""
-        ? [{ kind: "reference", collection: schema.collection, value, path }]
-        : [];
+      return leaf("reference", { collection: schema.collection });
 
     case "image":
-      return typeof value === "string" && value !== ""
-        ? [{ kind: "image", value, path, ...(schema.repoOnly && { repoOnly: true }) }]
-        : [];
+      return leaf("image", schema.repoOnly ? { repoOnly: true } : undefined);
 
     case "file":
-      return typeof value === "string" && value !== "" ? [{ kind: "file", value, path }] : [];
+      return leaf("file");
 
     case "string":
-      return (schema.format === "link" || schema.format === "anchor") &&
-        typeof value === "string" &&
-        value !== ""
-        ? [{ kind: schema.format, value, path }]
-        : [];
+      return schema.format === "link" || schema.format === "anchor" ? leaf(schema.format) : value;
 
     case "object":
       return isRecord(value)
-        ? Object.entries(schema.shape).flatMap(([key, field]) =>
-            collectResolvableLeaves(field, value[key], child(path, key)),
+        ? mapRecord(
+            value,
+            Object.keys(schema.shape).filter((key) => Object.hasOwn(value, key)),
+            (item, key) => map(schema.shape[key], item, key),
           )
-        : [];
-
-    case "array":
-      return Array.isArray(value)
-        ? value.flatMap((item, i) => collectResolvableLeaves(schema.element, item, child(path, i)))
-        : [];
-
-    case "tuple":
-      return Array.isArray(value)
-        ? schema.items.flatMap((field, i) =>
-            collectResolvableLeaves(field, value[i], child(path, i)),
-          )
-        : [];
+        : value;
 
     case "record":
       return isRecord(value)
-        ? Object.entries(value).flatMap(([key, item]) =>
-            collectResolvableLeaves(schema.value, item, child(path, key)),
-          )
-        : [];
+        ? mapRecord(value, Object.keys(value), (item, key) => map(schema.value, item, key))
+        : value;
+
+    case "array":
+      return Array.isArray(value)
+        ? mapArray(value, (item, i) => map(schema.element, item, i))
+        : value;
+
+    case "tuple":
+      return Array.isArray(value)
+        ? mapArray(value, (item, i) => map(schema.items[i], item, i))
+        : value;
 
     case "union": {
       const variant = activeVariant(schema, value);
 
-      return variant ? collectResolvableLeaves(variant, value, path) : [];
+      return variant ? mapResolvableLeaves(variant, value, visit, path) : value;
     }
 
     default:
-      return [];
+      return value;
   }
+}
+
+// The keys of a record mapped in order, the record itself where no item changed.
+function mapRecord(
+  value: Record<string, unknown>,
+  keys: string[],
+  map: (item: unknown, key: string) => unknown,
+): Record<string, unknown> {
+  const changed = keys.flatMap((key) => {
+    const item = map(value[key], key);
+
+    return item === value[key] ? [] : [[key, item] as const];
+  });
+
+  return changed.length > 0 ? { ...value, ...Object.fromEntries(changed) } : value;
+}
+
+// The items of an array mapped in order, the array itself where none changed.
+function mapArray(value: unknown[], map: (item: unknown, index: number) => unknown): unknown[] {
+  const mapped = value.map(map);
+
+  return mapped.some((item, i) => item !== value[i]) ? mapped : value;
 }
 
 /**

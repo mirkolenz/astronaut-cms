@@ -53,19 +53,38 @@ export function allowedLinks<T extends z.ZodType<string>>(schema: T): T {
   return schema.refine(isAllowedLink, LINK_MESSAGE);
 }
 
+// The schemes a browser runs as script, with a space after the colon too.
+const SCRIPT_PROTOCOLS: ReadonlySet<string> = new Set(["javascript:", "vbscript:"]);
+
 /**
  * Whether plain text would act as a link if rendered as an `href`: it resolves
  * off the page, to a scheme a browser acts on or to another host. Prose that
- * merely contains a colon ("ISBN:978", "Update: new pricing") does not.
+ * merely contains a colon ("ISBN:978", "Update: new pricing") does not, and
+ * neither does a scheme followed by a space ("Data: what we collect"), unless
+ * it is one a browser runs as script.
  */
 export function isLinkLike(value: string): boolean {
+  const text = value.replace(/[\t\n\r]/g, "").trimStart();
+
   // Without a colon or a pair of slashes there is neither a scheme nor a host,
   // which settles nearly all prose without parsing it.
-  if (!/:|[\\/]{2}/.test(value.replace(/[\t\n\r]/g, ""))) return false;
+  if (!/:|[\\/]{2}/.test(text)) return false;
 
   const url = resolve(value);
 
-  return url !== null && !url.href.startsWith(BASE.href) && NAVIGABLE_PROTOCOLS.has(url.protocol);
+  if (url === null || url.href.startsWith(BASE.href) || !NAVIGABLE_PROTOCOLS.has(url.protocol)) {
+    return false;
+  }
+
+  const scheme = url.protocol.length;
+  const next = text.charAt(scheme);
+  const spaced = next !== "" && next.trim() === "";
+
+  return (
+    !spaced ||
+    SCRIPT_PROTOCOLS.has(url.protocol) ||
+    text.slice(0, scheme).toLowerCase() !== url.protocol
+  );
 }
 
 /** Whether any string inside a value of unknown shape acts as a link. */

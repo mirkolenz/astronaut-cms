@@ -57,6 +57,23 @@ export function referenceSchema(field: FieldSchema): ReferenceSchema | null {
   }
 }
 
+/** The collections a reference schema can name. */
+export function referencedCollections(schema: ReferenceSchema): string[] {
+  switch (schema.type) {
+    case "reference":
+      return [schema.collection];
+
+    case "fields":
+      return Object.values(schema.fields).flatMap(referencedCollections);
+
+    case "each":
+      return referencedCollections(schema.item);
+
+    case "union":
+      return schema.variants.flatMap(referencedCollections);
+  }
+}
+
 function fieldsSchema(fields: [string, FieldSchema][]): ReferenceSchema | null {
   const pruned = Object.fromEntries(
     fields.flatMap(([key, field]) => {

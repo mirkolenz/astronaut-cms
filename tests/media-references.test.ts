@@ -1,70 +1,129 @@
 import { describe, expect, it } from "vitest";
-import { indexEntry } from "@/server/references";
+import { entryMentions, referenceIndex, type ScannedEntry } from "@/server/references";
+import { rebased, renamed, rewriteEntry } from "@/server/rewrite";
 import {
-  referencesFor,
+  blockingReferences,
+  isMedia,
+  referencesTo,
   staleReferences,
-  type IndexedFile,
-  type ReferenceIndex,
+  type Target,
 } from "@/shared/references";
-import type { CollectionManifestEntry } from "@/shared/types";
+import type { CollectionManifestEntry, EntryContent } from "@/shared/types";
 
-// What may be deleted is decided by two different kinds of evidence: a schema
-// field or a markdown image that declares a value to be an asset, and a body
-// that merely mentions a path.
-// Deletion has to trust both, or an image used in markdown prose looks unused.
+// What may be deleted, and what a rename rewrites, is decided by two kinds of
+// evidence: a schema field, a component prop or a markdown image that declares
+// a value to be an asset or a reference, and a body that merely mentions a path.
 
 const posts: CollectionManifestEntry = {
   name: "posts",
   type: "content",
   loaderType: "glob",
-  loaderPattern: "**/*.md",
+  loaderPattern: "**/*.mdx",
   loaderBase: "src/content/blog",
   loaderFileName: null,
   sort: { by: "id" },
+  i18n: null,
   singleton: null,
-  schema: { type: "object", shape: { cover: { type: "image" } } },
+  schema: {
+    type: "object",
+    shape: { cover: { type: "image" }, author: { type: "reference", collection: "team" } },
+  },
 };
 
-function index(): ReferenceIndex {
-  const result = new Map<string, IndexedFile>();
+const hello: EntryContent = {
+  id: "hello",
+  path: "src/content/blog/hello.mdx",
+  format: "mdx",
+  data: { cover: "/src/assets/cover.png", author: "priya" },
+  body: [
+    "Prose with ![alt](../../assets/inline.png) and a note on /src/assets/%C3%BCber.pdf.",
+    "",
+    '<Figure src="/src/assets/cover.png" alt="Cover" />',
+  ].join("\n"),
+};
 
-  indexEntry(result, posts, {
-    id: "hello",
-    path: "src/content/blog/hello.md",
-    format: "md",
-    data: { cover: "/src/assets/cover.png" },
-    body: "Prose with ![alt](../../assets/inline.png) and a note on ../../assets/brief.pdf.",
-  });
+const scanned = (entry: EntryContent): ScannedEntry => ({
+  entry: { id: entry.id, collection: "posts", format: entry.format, path: entry.path },
+  mentions: entryMentions(posts, entry),
+});
 
-  return [...result.values()];
-}
+describe("references", () => {
+  it("files fields, props, images, entry references and textual mentions under their targets", () => {
+    const index = referenceIndex([scanned(hello)], [], isMedia);
 
-describe("asset references", () => {
-  it("collects a schema field, a markdown image and a path only the body mentions", () => {
-    const references = index();
-
-    expect(referencesFor(references, { library: "repo", path: "cover.png" })[0]).toMatchObject({
-      collection: "posts",
-      entryId: "hello",
-      declared: true,
-    });
-    expect(referencesFor(references, { library: "repo", path: "inline.png" })).toEqual([
+    expect(referencesTo(index, { library: "repo", path: "cover.png" })).toEqual([
+      expect.objectContaining({ where: "cover", declared: true }),
+      expect.objectContaining({ where: '<Figure> prop "src"', declared: true }),
+    ]);
+    expect(referencesTo(index, { library: "repo", path: "inline.png" })).toEqual([
       expect.objectContaining({ where: "markdown image", declared: true }),
     ]);
-    expect(referencesFor(references, { library: "repo", path: "brief.pdf" })[0]).toMatchObject({
-      where: "body",
-      declared: false,
-    });
+    expect(referencesTo(index, { library: "repo", path: "über.pdf" })).toEqual([
+      expect.objectContaining({ where: "body", declared: false }),
+    ]);
+    expect(referencesTo(index, { collection: "team", id: "priya" })).toEqual([
+      expect.objectContaining({ entryId: "hello", where: "author", declared: true }),
+    ]);
   });
 
-  // The two reports weigh the same evidence differently: prose is enough to keep
-  // a file, never enough to call an entry broken.
+  // Prose is enough to keep a file, never enough to call an entry broken.
   it("reports a declared reference to a missing file, but not a textual one", () => {
-    expect(staleReferences(index(), "repo", [])).toEqual([
-      expect.objectContaining({ path: "cover.png", entryId: "hello", declared: true }),
+    const index = referenceIndex([scanned(hello)], [], isMedia);
+
+    expect(staleReferences(index, "repo", ["cover.png", "über.pdf"])).toEqual([
       expect.objectContaining({ path: "inline.png", where: "markdown image" }),
     ]);
-    expect(staleReferences(index(), "repo", ["cover.png", "inline.png"])).toEqual([]);
-    expect(staleReferences(index(), "s3", [])).toEqual([]);
+    expect(staleReferences(index, "s3", [])).toEqual([]);
+  });
+
+  it("blocks a rename only by the live site, and a deletion by anything but the entry itself", () => {
+    const index = referenceIndex([scanned(hello)], [scanned(hello)], isMedia);
+    const cover = { library: "repo" as const, path: "cover.png" };
+    const references = referencesTo(index, cover);
+
+    expect(references.every((reference) => reference.live)).toBe(true);
+    expect(blockingReferences(cover, references, "rename")).toHaveLength(2);
+    expect(referencesTo(index, { collection: "team", id: "priya" })[0]?.live).toBeUndefined();
+
+    const self = { collection: "posts", id: "hello" };
+    const own = [{ collection: "posts", entryId: "hello", where: "related", declared: true }];
+
+    expect(blockingReferences(self, own, "delete")).toEqual([]);
+  });
+});
+
+describe("rewriting references", () => {
+  it("respells every declared reference to a renamed file in its own form", () => {
+    const rename = (from: Target, to: string) =>
+      rewriteEntry(posts, hello, renamed(from, to, hello.path));
+    const moved = rename({ library: "repo", path: "cover.png" }, "new cover.png");
+
+    expect(moved?.data.cover).toBe("/src/assets/new cover.png");
+    expect(moved?.body).toBe(
+      hello.body.replace('src="/src/assets/cover.png"', 'src="/src/assets/new cover.png"'),
+    );
+
+    const image = rename({ library: "repo", path: "inline.png" }, "a (1).png");
+
+    expect(image?.body).toContain("![alt](<../../assets/a (1).png>)");
+    expect(image?.data).toBe(hello.data);
+  });
+
+  // A rename into another directory would otherwise break the entry's own relative images.
+  it("re-bases an entry's relative references onto the file it moves to", () => {
+    const rebase = (path: string) => rewriteEntry(posts, hello, rebased(hello.path, path));
+
+    expect(rebase("src/content/blog/2026/hello.mdx")?.body).toContain(
+      "![alt](../../../assets/inline.png)",
+    );
+    expect(rebase("src/content/blog/goodbye.mdx")).toBeNull();
+  });
+
+  it("renames an entry reference and leaves an entry without one alone", () => {
+    const rename = (id: string, to: string) =>
+      rewriteEntry(posts, hello, renamed({ collection: "team", id }, to, hello.path));
+
+    expect(rename("priya", "priya-k")?.data.author).toBe("priya-k");
+    expect(rename("omar", "omar-k")).toBeNull();
   });
 });

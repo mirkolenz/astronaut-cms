@@ -20,6 +20,51 @@ export function* componentEntries<T extends ComponentNode<T>>(
   }
 }
 
+/** A name MDX renders as a component, and one that is safe as an identifier and a file name. */
+const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
+
+/**
+ * Every component by name. An MDX body names a component alone, so a name
+ * stands for one definition, which a child set may repeat but not redefine.
+ * Names may not differ in case alone either, since each names a generated file.
+ */
+export function componentIndex<T extends ComponentNode<T>>(
+  tree: Record<string, T>,
+): Map<string, T> {
+  const index = new Map<string, T>();
+  // Each name by its lower case, so one differing in case alone is found too.
+  const names = new Map<string, string>();
+
+  for (const [name, def] of componentEntries(tree)) {
+    if (!COMPONENT_NAME.test(name)) {
+      throw new Error(
+        `Component name "${name}" in cms.config has to be an uppercase letter followed by letters and digits, such as "HeroBanner", since MDX renders only such names as components.`,
+      );
+    }
+
+    const previous = index.get(name);
+
+    if (previous && previous !== def) {
+      throw new Error(
+        `Component name "${name}" is defined twice in cms.config: names must be unique.`,
+      );
+    }
+
+    const other = names.get(name.toLowerCase());
+
+    if (other !== undefined && other !== name) {
+      throw new Error(
+        `Component names "${other}" and "${name}" in cms.config differ in case alone: names must be unique.`,
+      );
+    }
+
+    names.set(name.toLowerCase(), name);
+    index.set(name, def);
+  }
+
+  return index;
+}
+
 /** Finds a component by name anywhere in the tree, including nested child sets. */
 export function findComponent<T extends ComponentSchema>(
   name: string,

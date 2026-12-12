@@ -27,5 +27,5 @@ export function imageUrls(tree: Nodes): string[] {
     if (node.type === "definition") definitions.set(node.identifier, node.url);
   }
 
-  return [...urls, ...referenced.values().flatMap((id) => definitions.get(id) ?? [])];
+  return [...urls, ...[...referenced].flatMap((id) => definitions.get(id) ?? [])];
 }

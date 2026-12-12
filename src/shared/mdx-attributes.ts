@@ -14,7 +14,26 @@
  */
 import { parseExpressionAt } from "acorn";
 import type { Expression, Property } from "estree";
-import type { MdxJsxAttribute } from "mdast-util-mdx";
+import type { Nodes } from "mdast";
+import type {
+  MdxJsxAttribute,
+  MdxJsxExpressionAttribute,
+  MdxJsxFlowElement,
+  MdxJsxTextElement,
+} from "mdast-util-mdx";
+
+/** A component element, written as a block or within a line. */
+export type JsxChild = MdxJsxFlowElement | MdxJsxTextElement;
+
+export const isJsxElement = (node: Nodes): node is JsxChild =>
+  node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement";
+
+/** A literal attribute rather than a spread expression, named `key` where one is given. */
+export const isAttribute = (
+  attr: MdxJsxAttribute | MdxJsxExpressionAttribute,
+  key?: string,
+): attr is MdxJsxAttribute =>
+  attr.type === "mdxJsxAttribute" && (key === undefined || attr.name === key);
 
 /** A statically-known attribute value, or `unknown` for one only a runtime has. */
 export type StaticValue = { known: true; value: unknown } | { known: false };
@@ -47,6 +66,17 @@ export function valueToAttribute(name: string, value: unknown): MdxJsxAttribute 
     name,
     value: { type: "mdxJsxAttributeValueExpression", value: JSON.stringify(value) },
   };
+}
+
+/** {@link valueToAttribute} as source text, a string in quotes where it needs no escaping. */
+export function attributeSource(name: string, value: unknown): string {
+  const { value: spelled } = valueToAttribute(name, value);
+
+  if (spelled === null || spelled === undefined) return name;
+
+  if (typeof spelled !== "string") return `${name}={${spelled.value}}`;
+
+  return /["&]/u.test(spelled) ? `${name}={${JSON.stringify(spelled)}}` : `${name}="${spelled}"`;
 }
 
 function evaluate(node: Expression): StaticValue {

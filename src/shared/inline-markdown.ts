@@ -45,7 +45,7 @@ const firstViolation = (nodes: PhrasingContent[]): string | null =>
   nodes.map(violation).find((message) => message !== null) ?? null;
 
 /** Why a text is not inline Markdown the CMS accepts, or null when it is. */
-export function inlineMarkdownIssue(text: string): string | null {
+function inlineMarkdownIssue(text: string): string | null {
   const nodes = phrasing(text);
 
   return nodes

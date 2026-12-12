@@ -1,103 +1,173 @@
 /**
- * What reaches which library file.
- *
- * The authoritative half is schema-driven: a value is an asset because its
- * schema says so, never because the string looks like a path. That misses prose
- * and Markdoc tags, which a textual pass covers too.
- * A hit there is reported as undeclared: it means "something mentions this",
- * which is all that is needed to stop a deletion.
- *
- * It runs here rather than in the admin because it is what a rename or a
- * deletion is refused on. A precondition only the caller checks is caller
- * discipline; this one is a rule of the library.
+ * What reaches which library file and which entry, declared by a schema or, for
+ * a library file, mentioned in prose, which blocks a deletion but no rename updates.
  */
 import { client as config, components } from "virtual:astronaut-cms/server";
-import { isLibraryFile, mediaLibrary, mediaPath } from "@/shared/media";
+import { libraryAdmits, mediaPath } from "@/shared/media";
 import { validateBody } from "@/shared/body-validation";
-import { dataLeaves, isAsset } from "@/shared/resolvable-leaves";
-import type { CollectionManifestEntry, EntryContent } from "@/shared/types";
-import { fileKey, type IndexedFile, type ReferenceIndex } from "@/shared/references";
-import type { StorageBackend } from "@/server/storage/types";
+import { dataLeaves } from "@/shared/resolvable-leaves";
+import { declaredAssets } from "@/shared/entry-assets";
+import { BoundedCache, Queued } from "@/shared/coalesce";
+import type { CollectionManifestEntry, EntryContent, EntryMeta } from "@/shared/types";
+import { targetKey, type Reference, type ReferenceIndex, type Target } from "@/shared/references";
+import type { EntryReader, StoredEntryMeta } from "@/server/storage/types";
 import { inParallel } from "@/server/parallel";
 
+/** A reference as one entry holds it, before it is filed under its target. */
+interface Mention {
+  target: Target;
+  where: string;
+  declared: boolean;
+}
+
+/** An entry and everything it references. */
+export interface ScannedEntry {
+  entry: EntryMeta;
+  mentions: Mention[];
+}
+
 /**
- * Paths and object-store URLs a body mentions with no schema to declare them.
- * Only a match under a library counts, with an extension that library admits,
- * so ordinary prose cannot produce one. Bounded as well to a path-sized run:
- * the leading class contains `.` too, so an unbounded one backtracks
- * quadratically over a long stretch of dots that ends in no extension.
+ * Paths and object-store URLs a body mentions with no schema to declare them,
+ * percent-decoded as a URL spells them. Only a match under a library counts,
+ * with an extension that library admits, so ordinary prose cannot produce one.
+ * Bounded as well to a path-sized run: the leading class contains `.` too, so an
+ * unbounded one backtracks quadratically over a long stretch of dots.
  */
 function* textualPaths(body: string): Generator<string> {
-  for (const [match] of body.matchAll(/(?:https?:)?[\w@.%/-]{1,200}\.[a-zA-Z0-9]+/g)) yield match;
+  for (const [match] of body.matchAll(/(?:https?:)?[\p{L}\p{N}_@.%/-]{1,200}\.[\p{L}\p{N}]+/gu)) {
+    try {
+      yield decodeURI(match);
+    } catch {
+      yield match;
+    }
+  }
 }
 
-export function indexEntry(
-  index: Map<string, IndexedFile>,
-  col: CollectionManifestEntry,
-  entry: EntryContent,
-): void {
-  const base = entry.path;
-  // Keyed by the library file a value resolves to, so a file an entry declares
-  // is not counted again when its body also mentions it, however it is spelled.
-  const declared = new Set<string>();
+/** Everything one entry references, each target once with the strongest evidence for it. */
+export function entryMentions(col: CollectionManifestEntry, entry: EntryContent): Mention[] {
+  const body = validateBody(entry.body, entry.format, components);
+  const leaves = [...dataLeaves(col.schema, entry.data), ...body.leaves];
+  const mentions: Mention[] = leaves.flatMap((leaf) =>
+    leaf.kind === "reference" && leaf.collection
+      ? [
+          {
+            target: { collection: leaf.collection, id: leaf.value },
+            where: leaf.path,
+            declared: true,
+          },
+        ]
+      : [],
+  );
+  // Keyed by the library file a value resolves to, so a file is not counted
+  // again when the body also mentions it, however it is spelled.
+  const seen = new Set<string>();
 
-  const add = (value: string, where: string, isDeclared: boolean): void => {
-    const location = mediaPath(value, config.media, base);
+  for (const { leaf, location } of declaredAssets(leaves, body.images, config.media, entry.path)) {
+    if (!location) continue;
 
-    if (location == null) return;
+    seen.add(targetKey(location));
+    mentions.push({ target: location, where: leaf.path, declared: true });
+  }
 
-    const key = fileKey(location.library, location.path);
+  for (const value of textualPaths(entry.body)) {
+    const location = mediaPath(value, config.media, entry.path);
 
-    if (isDeclared) {
-      declared.add(key);
-    } else {
-      const { extensions } = mediaLibrary(config.media, location.library);
-
-      if (declared.has(key) || !isLibraryFile(location.path, extensions)) return;
+    if (!location || seen.has(targetKey(location)) || !libraryAdmits(config.media, location)) {
+      continue;
     }
 
-    const reference = { collection: col.name, entryId: entry.id, where, declared: isDeclared };
-    const existing = index.get(key);
-
-    if (existing) existing.references.push(reference);
-    else index.set(key, { ...location, references: [reference] });
-  };
-
-  const body = validateBody(entry.body, entry.format, components);
-
-  for (const leaf of [...dataLeaves(col.schema, entry.data), ...body.leaves]) {
-    if (isAsset(leaf)) add(leaf.value, leaf.path, true);
+    seen.add(targetKey(location));
+    mentions.push({ target: location, where: "body", declared: false });
   }
 
-  // A markdown image names its file as plainly as a schema field does.
-  for (const url of body.images) {
-    add(url, "markdown image", true);
-  }
+  return mentions;
+}
 
-  for (const value of textualPaths(entry.body)) add(value, "body", false);
+/** Each entry's mentions by the contents they were read from, so a scan reads only what changed. */
+const memo = new BoundedCache<Mention[]>(20_000);
+
+async function mentionsOf(
+  reader: EntryReader,
+  col: CollectionManifestEntry,
+  entry: StoredEntryMeta,
+): Promise<Mention[]> {
+  const key = entry.blob && `${entry.collection}\0${entry.id}\0${entry.path}\0${entry.blob}`;
+  const cached = key && memo.get(key);
+
+  if (cached) return cached;
+
+  const mentions = entryMentions(col, await reader.readEntry(entry));
+
+  if (key) memo.set(key, mentions);
+
+  return mentions;
+}
+
+/** Scans of each branch, one at a time, see {@link Queued}. */
+const scans = new Queued<ScannedEntry[]>();
+
+/**
+ * Every entry of every collection with what it references, reading only contents not seen before.
+ * Scans of one `branch` run one at a time, and a failed read fails the whole scan.
+ */
+export function scanEntries(reader: EntryReader, branch: string): Promise<ScannedEntry[]> {
+  return scans.run(branch, async () => {
+    const listings = await Promise.all(
+      Object.values(config.collections).map(async (col) =>
+        (await reader.listEntries(col.name)).map((entry) => ({ col, entry })),
+      ),
+    );
+
+    return inParallel(listings.flat(), async ({ col, entry }) => ({
+      entry,
+      mentions: await mentionsOf(reader, col, entry),
+    }));
+  });
 }
 
 /**
- * Walks every entry of every collection: one read per entry, so it is built on
- * demand rather than refreshed eagerly. Collections are listed together, then
- * their entries read through one bounded pool.
- *
- * A read that fails takes the whole scan with it. The index is what deletions
- * and renames are checked against, and an entry that could not be read cannot be
- * shown to reference nothing: skipping it would turn a transient provider error
- * into a file classified as unused and a destructive operation waved through.
+ * The scanned entries filed under the targets they reach. The published scan
+ * adds only the references to targets `isLive` admits, those a change outside
+ * the changeset reaches, and marks them, so the live site's use of such a file
+ * is what an action on it is checked against.
  */
-export async function buildReferenceIndex(storage: StorageBackend): Promise<ReferenceIndex> {
-  const index = new Map<string, IndexedFile>();
-  const listings = await Promise.all(
-    Object.values(config.collections).map(async (col) =>
-      (await storage.listEntries(col.name)).map((meta) => ({ col, meta })),
-    ),
-  );
+export function referenceIndex(
+  draft: readonly ScannedEntry[],
+  published: readonly ScannedEntry[],
+  isLive: (target: Target) => boolean,
+): ReferenceIndex {
+  const index: ReferenceIndex = {};
+  const file = ({ entry, mentions }: ScannedEntry, live: boolean): void => {
+    for (const { target, where, declared } of mentions) {
+      if (live && !isLive(target)) continue;
 
-  await inParallel(listings.flat(), async ({ col, meta }) => {
-    indexEntry(index, col, await storage.readEntry(meta));
-  });
+      const key = targetKey(target);
+      const reference: Reference = {
+        collection: entry.collection,
+        entryId: entry.id,
+        where,
+        declared,
+        ...(live && { live: true as const }),
+      };
+      const indexed = index[key];
 
-  return [...index.values()];
+      if (!indexed) {
+        index[key] = { ...target, references: [reference] };
+
+        continue;
+      }
+
+      const same = indexed.references.find(
+        (r) => r.collection === entry.collection && r.entryId === entry.id && r.where === where,
+      );
+
+      if (!same) indexed.references.push(reference);
+      else if (live) same.live = true;
+    }
+  };
+
+  for (const scanned of draft) file(scanned, false);
+  for (const scanned of published) file(scanned, true);
+
+  return index;
 }
