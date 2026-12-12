@@ -286,6 +286,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           mediaServer,
           astroConfig.base,
           astroConfig.trailingSlash,
+          dev,
         );
         // Route patterns are relative to `base`, the CMS's own URLs start at its root, which includes it.
         const mountPoint = resolveMountPoint(effectiveConfig);

@@ -25,9 +25,6 @@ import { z } from "zod";
 
 export const SESSION_COOKIE = "astronaut_cms_session";
 
-/** Cookie lifetime. A session outlives a lapsed token, which is refreshed in place. */
-export const SESSION_TTL = 30 * 24 * 60 * 60;
-
 /** Renewed this long before the provider token lapses, so a request never races it. */
 const REFRESH_MARGIN_MS = 60_000;
 
@@ -103,7 +100,7 @@ export type Login = z.infer<typeof loginSchema>;
 const KEY_INFO = new TextEncoder().encode("astronaut-cms session v2");
 
 // Deriving is a KDF call per request otherwise, and the secret is fixed for the
-// life of the instance.
+// life of the instance, or for one editor at a time behind an access proxy.
 let cachedKey: { secret: string; key: Promise<CryptoKey> } | null = null;
 
 function sealingKey(secret: string): Promise<CryptoKey> {
@@ -132,14 +129,14 @@ export async function issue(
   audience: TokenAudience,
   claims: Record<string, unknown>,
   secret: string,
-  ttlSeconds: number,
+  ttlMs: number,
 ): Promise<string> {
   return new EncryptJWT(claims)
     .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
     .setIssuer(ISSUER)
     .setAudience(audience)
     .setIssuedAt()
-    .setExpirationTime(Math.floor(Date.now() / 1000) + ttlSeconds)
+    .setExpirationTime(Math.floor((Date.now() + ttlMs) / 1000))
     .encrypt(await sealingKey(secret));
 }
 
@@ -184,7 +181,8 @@ interface CookieOptions {
   path: string;
   /** Omitted to expire the cookie, which is what signing out is. */
   value?: string;
-  maxAge?: number;
+  /** How long a cookie with a value lasts. */
+  maxAgeMs: number;
 }
 
 /**
@@ -196,13 +194,13 @@ interface CookieOptions {
  * possible because the admin page reads no session (see `astro/admin.astro`): a
  * page that had to would need the cookie scoped wide enough to reach it.
  */
-export function cmsCookie({ name, url, path, value, maxAge }: CookieOptions): string {
+export function cmsCookie({ name, url, path, value, maxAgeMs }: CookieOptions): string {
   const attributes = [
     `${name}=${value ?? ""}`,
     `Path=${path}`,
     "HttpOnly",
     "SameSite=Lax",
-    `Max-Age=${value ? (maxAge ?? SESSION_TTL) : 0}`,
+    `Max-Age=${value ? Math.floor(maxAgeMs / 1000) : 0}`,
   ];
 
   // Decided by the host rather than the scheme, which a TLS-terminating proxy

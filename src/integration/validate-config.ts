@@ -21,6 +21,45 @@ function validateNode(): void {
   );
 }
 
+/** An access proxy's keys have to come from where only the proxy can publish them. */
+function validateAccess(access: CmsConfig["access"]): void {
+  if (access?.type === "cloudflare") {
+    if (URL.parse(`https://${access.teamDomain}`)?.host !== access.teamDomain) {
+      throw new Error(
+        `astronaut-cms: access.teamDomain must be a bare host such as "acme.cloudflareaccess.com", not "${access.teamDomain}".`,
+      );
+    }
+  } else if (access?.type === "jwt" && URL.parse(access.jwksUrl)?.protocol !== "https:") {
+    throw new Error(`astronaut-cms: access.jwksUrl must be an https URL, not "${access.jwksUrl}".`);
+  }
+
+  if (access && !access.audience) {
+    throw new Error(
+      "astronaut-cms: access.audience is required, or any token the proxy signs would do.",
+    );
+  }
+}
+
+/** A session has to last, while its access check may run on every request. */
+function validateSession(session: CmsConfig["session"]): void {
+  const { maxAgeSeconds, accessCheckSeconds } = session ?? {};
+
+  if (maxAgeSeconds != null && !(Number.isInteger(maxAgeSeconds) && maxAgeSeconds > 0)) {
+    throw new Error(
+      `astronaut-cms: session.maxAgeSeconds must be a positive integer, not ${maxAgeSeconds}.`,
+    );
+  }
+
+  if (
+    accessCheckSeconds != null &&
+    !(Number.isInteger(accessCheckSeconds) && accessCheckSeconds >= 0)
+  ) {
+    throw new Error(
+      `astronaut-cms: session.accessCheckSeconds must be a non-negative integer, not ${accessCheckSeconds}.`,
+    );
+  }
+}
+
 /** What an enabled assistant has to declare before any of it is resolved. */
 function validateAi(config: CmsConfig): void {
   if (!config.ai?.enabled) return;
@@ -123,6 +162,8 @@ export function validateConfig(
 
   validateS3(config, site);
   validateAi(config);
+  validateAccess(config.access);
+  validateSession(config.session);
 
   // Local storage has no sign-in and runs in Node only, so it is never deployed.
   if (config.admin && configuredStorage === "local") {

@@ -88,16 +88,17 @@ What it grants can be, though.
 
 A call that carries the editor's own token is re-decided by the provider every time, so a collaborator removed from the repository fails it immediately.
 Two things in the CMS do not work that way: the assistant relay and an object-store media library both spend the deployment's own credentials, and neither asks the provider anything.
-So the server re-checks repository access before it serves any request, and records the confirmation in the session cookie so it stands for five minutes.
+So the server re-checks repository access before it serves any request, and records the confirmation in the session cookie so it stands for [`session.accessCheckSeconds`](../../reference/configuration/#session), five minutes by default.
 It lives in the cookie rather than in memory because a serverless deployment answers most requests from an instance that has never seen this editor before, and an in-memory window would mean an outbound round trip on the critical path of nearly every request.
-Removing someone's access therefore stops them spending your AI budget and rewriting your bucket within that window, not in thirty days.
+Removing someone's access therefore stops them spending your AI budget and rewriting your bucket within that window, not when the cookie expires after `session.maxAgeSeconds`, thirty days by default.
 
 Signing out is not only local either.
 The CMS revokes the token at the provider as well, so the grant ends when the editor says so rather than whenever it would have lapsed on its own; both providers revoke the grant rather than the single credential, so the refresh token goes with it.
 It is best effort, because the cookie is cleared whatever the provider answers, and it is deliberately the one thing a session the CMS has otherwise stopped honouring can still do.
 
 Rotating the OAuth client secret invalidates every session at once, which is the thing you would do on compromise anyway.
-That is the immediate lever, and the five-minute re-check is the one that follows a routine offboarding.
+That is the immediate lever, and the access re-check is the one that follows a routine offboarding.
+With an [access proxy](#behind-an-access-proxy) in front of the site, revoking someone there ends their session with their next request.
 
 ### When a session lapses
 
@@ -135,11 +136,15 @@ It says where the store lives and nothing about what is in it.
 A request with no session cookie does no cryptography and reads no environment variable before its 401, and a request with a forged one is answered identically to one with none.
 A deployment that cannot reach its own secret reports that through the session endpoint, so it reaches the sign-in screen where an operator looks, rather than whoever sends a cookie.
 
-<Aside type="tip" title="Behind an access proxy">
-  Cloudflare Access is free; Vercel's equivalent needs Pro and Netlify's needs a paid plan, so most
-  deployments will not have one. The measures above are what the CMS can do on its own, and they are
-  why it does them rather than assuming a proxy.
-</Aside>
+### Behind an access proxy
+
+The measures above are what the CMS does on its own, since most deployments have no proxy in front of them.
+With one that signs who is asking, Cloudflare Access or Google Cloud IAP say, set [`access`](../../reference/configuration/#access), and a build checks that signature on every CMS request.
+
+- **No way around the proxy.** A proxy only guards the hostnames it was told about, while a deployment usually answers on others too, a `*.workers.dev` or preview address, or the origin itself. A request without a valid token for your application reaches nothing, the sign-in included.
+- **A session is bound to the proxy's identity.** The session records who the proxy said was signing in, and a request from anyone else is treated as signed out. A copied cookie is no use without the same login at the proxy, and revoking someone's session at the proxy ends their CMS session with their next request.
+
+The admin page and its bundle are static assets, which the host serves on every hostname it answers on, so the bundle stays as public as above on the hostnames the proxy does not cover.
 
 ## Denial of service
 

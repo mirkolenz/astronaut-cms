@@ -9,6 +9,8 @@ import type { AstroConfig } from "astro";
 import { join } from "pathe";
 import { DEFAULT_MOUNT_POINT } from "@/shared/auth";
 import type {
+  AccessConfig,
+  AccessVerifier,
   AiLimits,
   AiServerConfig,
   CmsClientConfig,
@@ -19,7 +21,9 @@ import type {
   ResolvedImageOptimization,
   ResolvedPlatform,
   S3MediaConfig,
+  ServerSessionConfig,
   ServerStorageConfig,
+  SessionConfig,
   StorageConfig,
   StorageType,
 } from "@/integration/types";
@@ -335,6 +339,7 @@ export function resolveServerConfig(
   media: MediaServerConfig | null,
   base: string,
   trailingSlash: AstroConfig["trailingSlash"],
+  dev: boolean,
 ): CmsServerConfig {
   return {
     root: join("/", base, resolveMountPoint(config)),
@@ -342,7 +347,41 @@ export function resolveServerConfig(
     storage: resolveServerStorage(config, rootDir),
     media,
     ai: resolveAiServer(config),
+    // Nothing stands in front of `astro dev`, while a build checks every request.
+    access: dev ? null : resolveAccess(config.access),
+    session: resolveSession(config.session),
   };
+}
+
+/** Defaults for {@link SessionConfig}. */
+const DEFAULT_SESSION: Required<SessionConfig> = {
+  maxAgeSeconds: 30 * 24 * 60 * 60,
+  accessCheckSeconds: 5 * 60,
+};
+
+function resolveSession(session: SessionConfig | undefined): ServerSessionConfig {
+  const { maxAgeSeconds, accessCheckSeconds } = { ...DEFAULT_SESSION, ...session };
+
+  return { maxAgeMs: maxAgeSeconds * 1000, accessCheckMs: accessCheckSeconds * 1000 };
+}
+
+function resolveAccess(access: AccessConfig | undefined): AccessVerifier | null {
+  if (access?.type === "cloudflare") {
+    const origin = `https://${access.teamDomain}`;
+
+    return {
+      header: "cf-access-jwt-assertion",
+      jwksUrl: `${origin}/cdn-cgi/access/certs`,
+      issuer: origin,
+      audience: access.audience,
+    };
+  }
+
+  if (!access) return null;
+
+  const { type: _, ...verifier } = access;
+
+  return verifier;
 }
 
 /** Defaults for {@link AiLimits}: generous for an editor, bounded for a bill. */

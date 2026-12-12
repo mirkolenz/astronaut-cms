@@ -22,6 +22,8 @@ interface CmsConfig {
   webmcp?: WebmcpConfig;
   contact?: string;
   platform?: PlatformConfig;
+  access?: AccessConfig;
+  session?: SessionConfig;
   lfs?: LfsConfig;
 }
 ```
@@ -41,6 +43,8 @@ interface CmsConfig {
 | `webmcp`            | `WebmcpConfig`         | disabled                | Expose the CMS tools to agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/)   |
 | `contact`           | `string`               | —                       | Who editors send what the CMS cannot take, such as a file larger than the host accepts: an email address or a URL     |
 | `platform`          | `PlatformConfig`       | from the adapter        | The host's limits, see [`platform`](#platform)                                                                        |
+| `access`            | `AccessConfig`         | —                       | The access proxy in front of the site, see [`access`](#access)                                                        |
+| `session`           | `SessionConfig`        | —                       | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                     |
 | `lfs`               | `LfsConfig`            | —                       | Which Git LFS objects a build fetches, see [`lfs`](#lfs)                                                              |
 
 ### `i18n`
@@ -100,6 +104,67 @@ Detected from the adapter, each one can be overridden, and `null` lifts it.
 
 Netlify's 6 MB request limit applies to a base64-encoded body, which leaves 4.5 MB of file.
 Cloudflare's request limit is that of the Free and Pro plans, set `maxRequestSize` for a larger one.
+
+### `access`
+
+The access proxy in front of the site, which signs who is asking into a header as a JWT.
+A build then refuses every CMS request without a valid token, and binds each session to the identity it started under, see [Security Model](../../guides/security/#behind-an-access-proxy).
+`astro dev` checks nothing, since nothing stands in front of it.
+
+```ts
+// Cloudflare Access
+{
+  type: "cloudflare";
+  teamDomain: string;
+  audience: string;
+}
+
+// Any proxy that publishes its signing keys as a JWKS
+{
+  type: "jwt";
+  header: string;
+  jwksUrl: string;
+  issuer: string;
+  audience: string;
+}
+```
+
+| Property     | Description                                                                      |
+| ------------ | -------------------------------------------------------------------------------- |
+| `teamDomain` | The Cloudflare Zero Trust team domain, such as `acme.cloudflareaccess.com`       |
+| `audience`   | The token's `aud`: the Application Audience (AUD) tag of a Cloudflare Access app |
+| `header`     | The request header the proxy puts the token in                                   |
+| `jwksUrl`    | Where the proxy publishes its signing keys, an https URL                         |
+| `issuer`     | The token's `iss`                                                                |
+
+Google Cloud IAP, for example, is a `jwt` proxy:
+
+```ts
+access: {
+  type: "jwt",
+  header: "x-goog-iap-jwt-assertion",
+  jwksUrl: "https://www.gstatic.com/iap/verify/public_key-jwk",
+  issuer: "https://cloud.google.com/iap",
+  audience: "/projects/<project-number>/global/backendServices/<service-id>",
+}
+```
+
+Vercel Deployment Protection and Netlify's password and team-login protection sign nothing the CMS could check, so they protect the CMS only on the hostnames they cover.
+
+### `session`
+
+How long an editor stays signed in and how often the provider confirms that they may still write to the repository, see [Revocation](../../guides/security/#revocation).
+
+```ts
+{ maxAgeSeconds?: number; accessCheckSeconds?: number }
+```
+
+| Property             | Default          | Description                                                                                                 |
+| -------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `maxAgeSeconds`      | `2592000` (30 d) | How long a session lasts since it was last renewed                                                          |
+| `accessCheckSeconds` | `300` (5 min)    | How long a confirmation stands, and so how quickly a revoked editor is signed out. `0` checks every request |
+
+A shorter check costs one provider request per editor and window.
 
 ### `lfs`
 

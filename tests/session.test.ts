@@ -22,11 +22,11 @@ const session: Session = {
 };
 
 const SECRET = "a-long-deployment-secret";
-const HOUR = 3600;
+const HOUR_MS = 3_600_000;
 
 describe("sealed session", () => {
   it("round-trips through the cookie value", async () => {
-    const token = await issue("session", session, SECRET, HOUR);
+    const token = await issue("session", session, SECRET, HOUR_MS);
 
     expect(token).not.toContain("ghu_secret");
     await expect(verify("session", token, SECRET, sessionSchema)).resolves.toMatchObject(session);
@@ -36,7 +36,7 @@ describe("sealed session", () => {
   // same way: nothing there. Anything else is a way to probe the key.
   it("refuses a token it did not issue", async () => {
     const first = "first-secret";
-    const token = await issue("session", session, first, HOUR);
+    const token = await issue("session", session, first, HOUR_MS);
 
     await expect(verify("session", token, "second-secret", sessionSchema)).resolves.toBeNull();
     await expect(verify("session", `${token}x`, first, sessionSchema)).resolves.toBeNull();
@@ -47,7 +47,7 @@ describe("sealed session", () => {
   // session would verify as a sign-in cookie, and, once MCP lands, an
   // authorization code as an access token.
   it("refuses a token issued for another purpose", async () => {
-    const login = await issue("oauth-login", { verifier: "abc" }, SECRET, HOUR);
+    const login = await issue("oauth-login", { verifier: "abc" }, SECRET, HOUR_MS);
 
     await expect(verify("session", login, SECRET, loginSchema)).resolves.toBeNull();
     await expect(verify("oauth-login", login, SECRET, loginSchema)).resolves.toEqual({
@@ -58,7 +58,7 @@ describe("sealed session", () => {
   // The cookie's Max-Age is the browser's to honour; this is the server's own
   // ceiling, so a copied value stops working whatever the browser was told.
   it("refuses a token past its expiry", async () => {
-    const expired = await issue("session", session, SECRET, -1);
+    const expired = await issue("session", session, SECRET, -HOUR_MS);
 
     await expect(verify("session", expired, SECRET, sessionSchema)).resolves.toBeNull();
   });
@@ -68,9 +68,9 @@ describe("sealed session", () => {
   // under a different secret in between evicts the derivation cache, which is
   // what makes this a test of the derivation rather than of the cache.
   it("derives the same key wherever it runs", async () => {
-    const token = await issue("session", session, "deployment-secret", HOUR);
+    const token = await issue("session", session, "deployment-secret", HOUR_MS);
 
-    await issue("session", session, "some-other-secret", HOUR);
+    await issue("session", session, "some-other-secret", HOUR_MS);
 
     await expect(
       verify("session", token, "deployment-secret", sessionSchema),
@@ -92,6 +92,7 @@ describe("cookie scope", () => {
       url: new URL("http://x.test/cms/api/rpc"),
       path: "/cms/api",
       value: "v",
+      maxAgeMs: HOUR_MS,
     });
 
     expect(attributes).toContain("Path=/cms/api");
@@ -105,6 +106,7 @@ describe("cookie scope", () => {
         url: new URL("http://localhost:4321/cms/api/rpc"),
         path: "/cms/api",
         value: "v",
+        maxAgeMs: HOUR_MS,
       }),
     ).not.toContain("Secure");
   });
@@ -115,6 +117,7 @@ describe("cookie scope", () => {
         name: "s",
         url: new URL("https://x.test/docs/cms/api/logout"),
         path: "/docs/cms/api",
+        maxAgeMs: HOUR_MS,
       }),
     ).toContain("Max-Age=0");
   });

@@ -45,8 +45,28 @@ export interface CmsConfig {
   contact?: string;
   /** The host's limits, detected from the adapter. See {@link PlatformConfig}. */
   platform?: PlatformConfig;
+  /** The access proxy in front of the site, whose identity every CMS request has to carry. See {@link AccessConfig}. */
+  access?: AccessConfig;
+  /** How long a sign-in lasts and how often it is confirmed. See {@link SessionConfig}. */
+  session?: SessionConfig;
   /** How a build fetches the Git LFS objects a checkout lacks. See {@link LfsConfig}. */
   lfs?: LfsConfig;
+}
+
+/**
+ * An editor's session. The cookie is stateless and cannot be torn up before it
+ * expires, so what revokes an editor is the provider: once their access or the
+ * app's grant is gone, the next confirmation signs them out.
+ */
+export interface SessionConfig {
+  /** How long a session lasts since its last renewal, in seconds (default: 30 days). */
+  maxAgeSeconds?: number;
+  /**
+   * How long the provider's confirmation that the editor may still write to the
+   * repository stands, in seconds (default: 5 minutes). This is how quickly a
+   * revoked editor loses access, `0` confirms on every request.
+   */
+  accessCheckSeconds?: number;
 }
 
 /**
@@ -62,6 +82,42 @@ export interface LfsConfig {
   /** Keep a pointer whose object fails to download, with a warning, instead of failing the build (default: false). */
   skipDownloadErrors?: boolean;
 }
+
+/**
+ * An access proxy in front of the site that signs who is asking into a header,
+ * as a JWT. A build then refuses every CMS request without a valid one, so a
+ * hostname the proxy does not cover, a `*.workers.dev` address or the origin
+ * itself, reaches nothing. A session is bound to the identity it was started
+ * under, so a copied cookie is no use without the same login at the proxy.
+ * `astro dev` has no proxy in front of it and checks nothing.
+ */
+export type AccessConfig =
+  | {
+      /** Cloudflare Access. */
+      type: "cloudflare";
+      /** The team domain, such as `acme.cloudflareaccess.com`. */
+      teamDomain: string;
+      /** The Application Audience (AUD) tag of the Access application. */
+      audience: string;
+    }
+  | {
+      /**
+       * Any proxy that signs a JWT into a header with keys it publishes as a
+       * JWKS, such as Google Cloud IAP or Pomerium.
+       */
+      type: "jwt";
+      /** The request header carrying the token. */
+      header: string;
+      /** Where the proxy publishes its signing keys. */
+      jwksUrl: string;
+      /** The token's `iss`. */
+      issuer: string;
+      /** The token's `aud`. */
+      audience: string;
+    };
+
+/** How a request's proxy identity is checked, null where none is configured or in `astro dev`. */
+export type AccessVerifier = Omit<Extract<AccessConfig, { type: "jwt" }>, "type">;
 
 /**
  * How your host deploys the site and each draft branch of a Git backend. The
@@ -486,6 +542,14 @@ export interface CmsServerConfig {
   media: MediaServerConfig | null;
   /** Null when the assistant is disabled. */
   ai: AiServerConfig | null;
+  access: AccessVerifier | null;
+  session: ServerSessionConfig;
+}
+
+/** {@link SessionConfig} with its defaults applied, in milliseconds. */
+export interface ServerSessionConfig {
+  maxAgeMs: number;
+  accessCheckMs: number;
 }
 
 export interface CmsClientConfig {

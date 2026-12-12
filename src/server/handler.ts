@@ -40,6 +40,7 @@ import { RateLimiter, limited } from "@/shared/rate-limit";
 import { Coalesced } from "@/shared/coalesce";
 import { relay, relayLimiter } from "@/ai/handler";
 import { createContext, type RequestContext } from "@/server/context";
+import { proxySubject } from "@/server/access-proxy";
 import { HttpError, readJson } from "@/server/errors";
 import { MergeConflictError, StaleWriteError, isNotFound } from "@/server/storage/types";
 import { dispatch, type OperationError, type OperationResult } from "@/server/operations";
@@ -58,7 +59,6 @@ import {
 } from "@/server/oauth";
 import {
   SESSION_COOKIE,
-  SESSION_TTL,
   cmsCookie,
   isLoopback,
   isSameOrigin,
@@ -78,7 +78,7 @@ const MAX_RPC_BYTES = 4 * 1024 * 1024;
 
 /** Carries the PKCE verifier between the redirect out and the redirect back. */
 const LOGIN_COOKIE = "astronaut_cms_login";
-const LOGIN_MAX_AGE = 600;
+const LOGIN_MAX_AGE_MS = 10 * 60_000;
 
 /**
  * Set by signing out and cleared by the next sign-in, so the admin shows the
@@ -151,34 +151,28 @@ function fail(message: string, status: number, validation?: Diagnostic[]): Respo
  */
 const apiPath = joinUrl(serverConfig.root, API_BASE);
 
+/** One of the CMS's cookies, scoped to its API, or the expired form of it without a value. */
+const apiCookie =
+  (name: string, maxAgeMs: number) =>
+  (url: URL, value?: string): string =>
+    cmsCookie({ name, url, path: apiPath, value, maxAgeMs });
+
 /** The session cookie, or the expired form of it that signing out sets. */
-function sessionCookie(url: URL, value?: string): string {
-  return cmsCookie({ name: SESSION_COOKIE, url, path: apiPath, value });
-}
+const sessionCookie = apiCookie(SESSION_COOKIE, serverConfig.session.maxAgeMs);
 
 /** The signed-out marker, or the expired form of it that signing in sets. */
-function signedOutCookie(url: URL, value?: string): string {
-  return cmsCookie({ name: SIGNED_OUT_COOKIE, url, path: apiPath, value });
-}
+const signedOutCookie = apiCookie(SIGNED_OUT_COOKIE, serverConfig.session.maxAgeMs);
 
 /**
  * The sign-in cookie, or the expired form of it every callback sets. A verifier
  * is spent on the one code it was minted for, so it is torn up whichever way the
  * callback ends rather than left to time out.
  */
-function loginCookie(url: URL, value?: string): string {
-  return cmsCookie({
-    name: LOGIN_COOKIE,
-    url,
-    path: apiPath,
-    value,
-    maxAge: LOGIN_MAX_AGE,
-  });
-}
+const loginCookie = apiCookie(LOGIN_COOKIE, LOGIN_MAX_AGE_MS);
 
 /** The token inside it, whose own `exp` matches the cookie's `Max-Age`. */
 const issueSession = (session: Session, secret: string): Promise<string> =>
-  issue("session", session, secret, SESSION_TTL);
+  issue("session", session, secret, serverConfig.session.maxAgeMs);
 
 /** The CMS's own absolute URL for a path under its root. */
 function cmsUrl(url: URL, path: string): string {
@@ -198,14 +192,17 @@ function cmsUrl(url: URL, path: string): string {
  *
  * Beside it go the provider, instance and repository, so a session is only
  * good for the deployment that issued it, even where one OAuth app serves
- * several. JSON, so no combination can be spelled to collide with another.
+ * several, and who the access proxy says is asking, so a session started under
+ * one identity at the proxy, or before there was one, does not decrypt under
+ * another. JSON, so no combination can be spelled to collide with another.
  */
-function sessionSecret(provider: ProviderConfig): string {
+function sessionSecret(provider: ProviderConfig, subject: string | null): string {
   return JSON.stringify([
     clientSecret(provider),
     provider.provider,
     provider.instanceUrl,
     provider.target,
+    subject,
   ]);
 }
 
@@ -272,6 +269,7 @@ async function authenticate(
   request: Request,
   url: URL,
   provider: ProviderConfig | null,
+  subject: string | null,
 ): Promise<Authenticated> {
   if (!provider) {
     return isLoopback(url)
@@ -288,14 +286,15 @@ async function authenticate(
 
   let secret: string;
   try {
-    secret = sessionSecret(provider);
+    secret = sessionSecret(provider, subject);
   } catch (err) {
     // A deployment that cannot reach its secret cannot have issued this cookie
     // either, so whoever sent one is told nothing more than "not signed in".
     return { kind: "misconfigured", error: describeFailure(err) };
   }
 
-  // A cookie another deployment sealed does not decrypt here, see `sessionSecret`.
+  // A cookie another deployment or proxy identity sealed does not decrypt here,
+  // see `sessionSecret`.
   const stored = await verify("session", raw, secret, sessionSchema);
 
   if (!stored) return { kind: "anonymous" };
@@ -321,7 +320,10 @@ async function authenticate(
     session = { ...renewed, ...(session.checkedAt != null && { checkedAt: session.checkedAt }) };
   }
 
-  if (session.checkedAt == null || session.checkedAt + ACCESS_TTL_MS <= Date.now()) {
+  if (
+    session.checkedAt == null ||
+    session.checkedAt + serverConfig.session.accessCheckMs <= Date.now()
+  ) {
     const { error, at } = await checkAccess(provider, session.token);
 
     if (error) return { kind: "revoked", error, session };
@@ -340,9 +342,6 @@ async function authenticate(
 const describeFailure = (err: unknown): string =>
   err instanceof OAuthError ? err.message : "Sign-in is unavailable.";
 
-/** How long a confirmed authorization stands before the provider is asked again. */
-const ACCESS_TTL_MS = 5 * 60_000;
-
 /** What the provider answered about a token, and when. */
 interface AccessCheck {
   /** Why the token may no longer be used, absent while it still may. */
@@ -356,7 +355,7 @@ interface AccessCheck {
  * with a lapsed `checkedAt` cannot make every request a provider round trip.
  * The session takes the check's own time, so the window is not doubled.
  */
-const checks = new Coalesced<AccessCheck>(ACCESS_TTL_MS);
+const checks = new Coalesced<AccessCheck>(serverConfig.session.accessCheckMs);
 
 /**
  * How long a completed refresh answers for the token it consumed. Long enough to
@@ -450,6 +449,10 @@ async function answer(request: Request, clientAddress?: string): Promise<Respons
   // The injected route only matches below the API path, so it is a prefix.
   const path = withoutTrailingSlash(url.pathname.slice(apiPath.length));
 
+  // Before anything else, the sign-in included, so a request that went around
+  // the proxy reaches nothing at all.
+  const subject = await proxySubject(request);
+
   // Both halves of the sign-in dance share a budget: the redirect out mints a
   // state cookie, and only a caller holding one can reach the exchange. Both are
   // navigations, so a failure lands on the admin rather than on a JSON error.
@@ -464,17 +467,17 @@ async function answer(request: Request, clientAddress?: string): Promise<Respons
 
   // The provider sending the editor back is the one request another site
   // causes that the CMS takes, since the sign-in cookie vouches for it instead.
-  if (path === "/callback") return signingIn(() => completeLogin(request, url));
+  if (path === "/callback") return signingIn(() => completeLogin(request, url, subject));
 
   // A cookie rides along with any request this origin receives, whoever caused
   // it, a top-level `GET` from another site included, so everything else has to
   // prove the admin itself asked.
   if (!isSameOrigin(request, url)) return fail("Cross-origin request blocked.", 403);
 
-  if (path === "/login") return signingIn(() => startLogin(url));
+  if (path === "/login") return signingIn(() => startLogin(url, subject));
 
   const provider = providerConfig();
-  const authenticated = await authenticate(request, url, provider);
+  const authenticated = await authenticate(request, url, provider, subject);
 
   // A POST, so a third-party page cannot sign an editor out with a top-level
   // navigation.
@@ -757,7 +760,7 @@ async function upload(ctx: RequestContext, request: Request, url: URL): Promise<
   return json({ ok: true });
 }
 
-async function startLogin(url: URL): Promise<Response> {
+async function startLogin(url: URL, subject: string | null): Promise<Response> {
   const provider = providerConfig();
 
   if (!provider) return fail("This deployment does not sign in.", 400);
@@ -779,8 +782,8 @@ async function startLogin(url: URL): Promise<Response> {
           await issue(
             "oauth-login",
             { verifier, returnTo } satisfies Login,
-            sessionSecret(provider),
-            LOGIN_MAX_AGE,
+            sessionSecret(provider, subject),
+            LOGIN_MAX_AGE_MS,
           ),
         ),
       ],
@@ -789,12 +792,16 @@ async function startLogin(url: URL): Promise<Response> {
   });
 }
 
-async function completeLogin(request: Request, url: URL): Promise<Response> {
+async function completeLogin(
+  request: Request,
+  url: URL,
+  subject: string | null,
+): Promise<Response> {
   const provider = providerConfig();
 
   if (!provider) return fail("This deployment does not sign in.", 400);
 
-  const secret = sessionSecret(provider);
+  const secret = sessionSecret(provider, subject);
   const cookie = readCookie(request, LOGIN_COOKIE);
   const login = cookie ? await verify("oauth-login", cookie, secret, loginSchema) : null;
   const params = url.searchParams;
