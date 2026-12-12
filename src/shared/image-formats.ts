@@ -1,4 +1,5 @@
 import type { ImageMetadata } from "astro";
+import { getFileExtension } from "@/shared/paths";
 
 /**
  * astro:assets' input formats. The values have to be written out because astro
@@ -25,3 +26,7 @@ export type AstroImageFormat = keyof typeof FORMATS;
 
 /** The same formats as a list, for the library glob's `{png,jpg,…}` brace pattern. */
 export const ASTRO_IMAGE_FORMATS = Object.keys(FORMATS) as AstroImageFormat[];
+
+/** Whether astro:assets can optimize the file, by its extension in any case. */
+export const isImagePath = (path: string) =>
+  Object.hasOwn(FORMATS, getFileExtension(path).toLowerCase());

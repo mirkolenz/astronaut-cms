@@ -1,4 +1,5 @@
-import { constants } from "node:fs";
+import { createHash } from "node:crypto";
+import { constants, createReadStream } from "node:fs";
 import { copyFile, link, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "pathe";
 import { found, isErrnoCode } from "@/server/storage/types";
@@ -10,6 +11,15 @@ export async function listFiles(directory: string): Promise<string[]> {
   return (entries ?? [])
     .filter((entry) => !entry.isDirectory())
     .map((entry) => relative(directory, join(entry.parentPath, entry.name)));
+}
+
+/** The hex MD5 of a file's bytes, streamed. It detects changes, it secures nothing. */
+export async function md5File(path: string): Promise<string> {
+  const hash = createHash("md5");
+
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+
+  return hash.digest("hex");
 }
 
 /** Errors of a filesystem that cannot hard link, or not across the two paths. */

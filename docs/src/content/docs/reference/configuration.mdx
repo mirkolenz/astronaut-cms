@@ -272,9 +272,10 @@ The bounds of the two libraries may overlap.
 
 The library in the repository. Its uploads are commits on the draft branch, published with content.
 
-| Property    | Type     | Default        | Description                                  |
-| ----------- | -------- | -------------- | -------------------------------------------- |
-| `directory` | `string` | `"src/assets"` | Media directory relative to the project root |
+| Property               | Type      | Default        | Description                                                                     |
+| ---------------------- | --------- | -------------- | ------------------------------------------------------------------------------- |
+| `directory`            | `string`  | `"src/assets"` | Media directory relative to the project root                                    |
+| `failOnOriginalImages` | `boolean` | `false`        | Fail the build if a public output file matches a repository image byte for byte |
 
 Its uploads stream through the CMS route, so its `maxFileSize` never exceeds the host's limits (see [`platform`](#platform)).
 Every library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys.

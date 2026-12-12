@@ -1,0 +1,33 @@
+import { statSync } from "node:fs";
+import { relative } from "pathe";
+import { globFiles } from "@/integration/glob-files";
+import { inParallel } from "@/server/parallel";
+import { md5File } from "@/server/storage/files";
+import { isImagePath } from "@/shared/image-formats";
+
+const size = (path: string) => statSync(path).size;
+const hashed = (path: string) => md5File(path).then((digest): [string, string] => [digest, path]);
+
+/** Match by bytes even when Vite renamed a file. Only hash files with a possible match by size. */
+export async function checkImageOutput(library: string, output: string) {
+  const sources = Map.groupBy(globFiles(library, "**/*").filter(isImagePath), size);
+  const outputs = globFiles(output, "**/*").filter((file) => sources.has(size(file)));
+  const sizes = new Set(outputs.map(size));
+  const images = [...sources].flatMap(([bytes, paths]) => (sizes.has(bytes) ? paths : []));
+  const [imageDigests, outputDigests] = await Promise.all([
+    inParallel(images, hashed),
+    inParallel(outputs, hashed),
+  ]);
+  const byDigest = new Map(imageDigests);
+  const originals = outputDigests.flatMap(([digest, file]) => {
+    const source = byDigest.get(digest);
+
+    return source ? [`${relative(library, source)} -> ${relative(output, file)}`] : [];
+  });
+
+  if (originals.length) {
+    throw new Error(
+      `astronaut-cms: The build contains original repository images. Check unrendered image fields, raw URLs and on-demand imports.\n${originals.join("\n")}`,
+    );
+  }
+}

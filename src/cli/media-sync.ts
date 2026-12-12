@@ -7,12 +7,11 @@
  * as the admin does, through the same signed terms and size limits, and
  * deletes into the trash.
  */
-import { createHash } from "node:crypto";
-import { createReadStream, openAsBlob } from "node:fs";
+import { openAsBlob } from "node:fs";
 import { rm, stat } from "node:fs/promises";
 import { join } from "pathe";
 import type { ObjectStoreLibrary } from "@/server/media";
-import { listFiles, writeAtomic } from "@/server/storage/files";
+import { listFiles, md5File, writeAtomic } from "@/server/storage/files";
 import { inParallel } from "@/server/parallel";
 import { errorMessage } from "@/shared/errors";
 
@@ -97,14 +96,6 @@ function md5Of(etag: string | undefined): string | undefined {
   }
 }
 
-async function md5(file: string): Promise<string> {
-  const hash = createHash("md5");
-
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
-
-  return hash.digest("hex");
-}
-
 /**
  * The library files under `directory`, keyed by library path, by size alone.
  * A file is only hashed where that decides something: its counterpart has
@@ -126,7 +117,7 @@ async function localFiles(
 
       files.set(path, {
         size,
-        md5: counterpart?.md5 && counterpart.size === size ? await md5(file) : undefined,
+        md5: counterpart?.md5 && counterpart.size === size ? await md5File(file) : undefined,
       });
     },
   );

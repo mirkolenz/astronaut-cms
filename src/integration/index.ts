@@ -13,6 +13,7 @@ import { loadConfigs } from "@/integration/load-config";
 import { findConfig } from "@/integration/config-files";
 import { secretsSchema } from "@/integration/env-schema";
 import { checkContent, missingSingletons, type ContentCheck } from "@/integration/check-content";
+import { checkImageOutput } from "@/integration/check-image-output";
 import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
 import { contentEntries } from "@/integration/content-files";
 import { componentModules, componentTypes, writeModules } from "@/integration/component-codegen";
@@ -104,6 +105,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
   let watched: string[] = [];
   // Written once the config is set up, injected once astro allows it.
   let injectedTypes: { filename: string; content: string }[] = [];
+  let imageDirectory: string | undefined;
 
   return {
     name: "astronaut-cms",
@@ -128,7 +130,8 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         const devStorage =
           dev && (config.localStorageInDev ?? true) && configuredStorage !== "local";
         const options = parseConfig(config, { rootDir, site: astroConfig.site, dev, devStorage });
-        const { s3 } = options.media;
+        const { repo, s3 } = options.media;
+        imageDirectory = repo.failOnOriginalImages ? join(rootDir, repo.directory) : undefined;
         const admin = options.admin ?? options.storage.type !== "local";
 
         if (devStorage) {
@@ -417,6 +420,10 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
       "astro:config:done": ({ injectTypes }) => {
         for (const types of injectedTypes) injectTypes(types);
+      },
+
+      "astro:build:done": async ({ dir }) => {
+        if (imageDirectory) await checkImageOutput(imageDirectory, fileURLToPath(dir));
       },
 
       // Some may lie outside the site's root, so the dev server has to be told to watch them.

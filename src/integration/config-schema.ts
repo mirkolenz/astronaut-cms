@@ -409,6 +409,8 @@ const repoMediaSchema = z.strictObject({
   ...libraryShape,
   /** Repository directory holding the library (default: "src/assets"). */
   directory: z.string().overwrite(trimSlashes).default("src/assets"),
+  /** Fail a build that publishes an unchanged image from this library. */
+  failOnOriginalImages: z.boolean().default(false),
 });
 
 /**

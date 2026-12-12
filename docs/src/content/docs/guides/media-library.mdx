@@ -50,7 +50,7 @@ Every library takes these:
 | `maxFileSize`       | `number`                           | see below  | Largest upload in bytes, refused by the admin and again by the server         |
 | `optimizeImages`    | `ImageOptimizationConfig \| false` | enabled    | How an image is reshaped in the browser before it is uploaded to this library |
 
-The repository library (`media.repo`) adds `directory` (default `"src/assets"`).
+The repository library (`media.repo`) adds `directory` (default `"src/assets"`) and [`failOnOriginalImages`](/astronaut-cms/guides/asset-handling/#what-a-build-bundles) (default `false`).
 A build bundles only the files of it that content references, see [What a build bundles](/astronaut-cms/guides/asset-handling/#what-a-build-bundles).
 Every library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys.
 The object store (`media.s3`) is described in [Where files are stored](#where-files-are-stored).

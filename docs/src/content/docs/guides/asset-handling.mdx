@@ -275,6 +275,10 @@ A page rendered on demand resolves the same files, so it finds every file conten
 
 Every `image()` or `file()` value your content declares is checked when you build: a repository path the media directory does not hold fails the build, naming the entry and the field or prop it came from, rather than turning into a broken image at render time.
 
+Set `media.repo.failOnOriginalImages` to `true` to fail a build when a public output file matches a repository image byte for byte, even under a different name.
+This includes unchanged SVGs and images offered as downloads.
+The check is off by default and never deletes files.
+
 ### Files your own code uses
 
 A path written in site code rather than in an entry, the default Open Graph image of a layout say, is no reference of content, so a build does not bundle it, and `resolveImage()` fails naming the file.

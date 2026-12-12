@@ -2,7 +2,6 @@ import { statSync } from "node:fs";
 import { join } from "pathe";
 import { errorMessage } from "@/shared/errors";
 import { diagnostic, formatDiagnostic, type Diagnostic } from "@/shared/diagnostics";
-import { getFileExtension } from "@/shared/paths";
 import {
   mediaLibrary,
   remoteMediaUrl,
@@ -14,7 +13,7 @@ import { libraryPathError } from "@/shared/validation";
 import type { ResolvableLeaf } from "@/shared/resolvable-leaves";
 import { declaredAssets, type DeclaredAsset } from "@/shared/entry-assets";
 import { checkEntry } from "@/shared/entry-checks";
-import { ASTRO_IMAGE_FORMATS } from "@/shared/image-formats";
+import { isImagePath } from "@/shared/image-formats";
 import { inParallel } from "@/server/parallel";
 import { upstreamFetch } from "@/server/upstream";
 import type { ContentEntry } from "@/integration/content-files";
@@ -128,10 +127,7 @@ function formProblem(
 
   const valid =
     libraryPathError(location.path, mediaLibrary(media, location.library).extensions) === null &&
-    (kind !== "image" ||
-      ASTRO_IMAGE_FORMATS.some(
-        (format) => format === getFileExtension(location.path).toLowerCase(),
-      ));
+    (kind !== "image" || isImagePath(location.path));
 
   return valid ? null : [unresolvable(leaf, location, media)];
 }
