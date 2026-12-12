@@ -51,17 +51,10 @@ in
     # and the demo reads the package's types from `dist/`.
     script = ''
       npm run build
+      npm pack --dry-run --ignore-scripts
       npm exec --workspace demo -- astro sync
       npm exec --workspace docs -- astro sync
       oxlint --type-aware --type-check
-    '';
-  };
-
-  package = job {
-    name = "package";
-    script = ''
-      npm run build
-      npm pack --dry-run --ignore-scripts
     '';
   };
 }

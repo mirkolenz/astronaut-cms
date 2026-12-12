@@ -23,10 +23,7 @@
       packages = {
         docs = site { workspace = "docs"; };
         demo = site { workspace = "demo"; };
-        release-env = pkgs.buildEnv {
-          name = "release-env";
-          paths = [ nodejs ];
-        };
+        release-env = nodejs;
       };
       checks = {
         inherit (config.packages) docs demo;

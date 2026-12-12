@@ -6,6 +6,8 @@ on:
 jobs:
   check:
     uses: ./.github/workflows/check.yml
+    secrets:
+      CACHIX_TOKEN: ${{ secrets.CACHIX_TOKEN }}
   release:
     runs-on: ubuntu-latest
     if: ${{ github.repository_owner == 'mirkolenz' }}
@@ -26,7 +28,7 @@ jobs:
         with:
           extra-conf: |
             accept-flake-config = true
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         with:
           name: mirkolenz
           authToken: ${{ secrets.CACHIX_TOKEN }}
@@ -52,7 +54,7 @@ jobs:
         with:
           extra-conf: |
             accept-flake-config = true
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         with:
           name: mirkolenz
           authToken: ${{ secrets.CACHIX_TOKEN }}

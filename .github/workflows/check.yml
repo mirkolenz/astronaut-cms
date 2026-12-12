@@ -2,6 +2,13 @@ name: check
 on:
   pull_request:
   workflow_call:
+    secrets:
+      CACHIX_TOKEN:
+        required: false
+# Only pull requests share a group, a run called by the release workflow gets its own.
+concurrency:
+  group: check-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -13,7 +20,7 @@ jobs:
         with:
           extra-conf: |
             accept-flake-config = true
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         with:
           name: mirkolenz
           authToken: ${{ secrets.CACHIX_TOKEN }}
