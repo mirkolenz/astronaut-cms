@@ -1,21 +1,16 @@
-import { dirname, join } from "pathe";
+import { join } from "pathe";
 import { z } from "zod";
-import {
-  globRoots,
-  type CollectionManifestEntry,
-  type CommitCheck,
-  type FileChange,
-  type MediaFile,
-} from "@/shared/types";
-import { projectPath } from "@/shared/paths";
+import type { CommitCheck, FileChange, MediaFile } from "@/shared/types";
 import { libraryPathError } from "@/shared/validation";
 import {
   BranchedStorage,
+  changedAfterReview,
   fromBase64,
-  memoized,
   type BranchHead,
   type BranchOptions,
+  type FileWrite,
   type StorageOptions,
+  type TreeFile,
 } from "@/server/storage/base";
 import type {
   ChangeRequestSummary,
@@ -27,6 +22,7 @@ import {
   MergeConflictError,
   StaleWriteError,
   exists,
+  found,
   getErrorStatus,
 } from "@/server/storage/types";
 import { ApiClient } from "@/server/storage/api";
@@ -35,8 +31,9 @@ import { gitlabLfs, type LfsRemote } from "@/server/lfs";
 import { fetchRange } from "@/server/ranges";
 import type { ByteRange } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
+import { occupied } from "@/server/library-path";
 
-export interface GitLabConfig extends BranchOptions {
+interface GitLabConfig extends BranchOptions {
   project: string;
   branch: string;
   instanceUrl: string;
@@ -47,14 +44,6 @@ export function gitlabClient(instanceUrl: string, token: string, api = "api/v4")
   return new ApiClient(joinUrl(instanceUrl, api), {
     authorization: `Bearer ${token}`,
   });
-}
-
-/** One blob of a repository tree, reduced to what a listing needs. */
-interface TreeFile {
-  path: string;
-  size?: number;
-  /** The blob hash, which names the contents and so can address them. */
-  version?: string;
 }
 
 /** A page of the repository tree API. */
@@ -152,15 +141,6 @@ export class GitLabStorage extends BranchedStorage {
   private readonly graphql: ApiClient;
   protected readonly lfsRemote: LfsRemote;
 
-  /**
-   * Listings already made this request, keyed by ref and path. Every collection
-   * and the media library walk the tree separately, and the walk is paginated,
-   * so a reference scan would otherwise re-page the same subtree once per
-   * collection. GitHub's `trees` is the same idea over one whole-repository
-   * listing; GitLab has no recursive-everything endpoint worth the payload.
-   */
-  private readonly trees = new Map<string, Promise<TreeFile[]>>();
-
   constructor(config: GitLabConfig, options: StorageOptions, token: string) {
     super(options, config);
     this.config = config;
@@ -187,30 +167,27 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   /**
-   * Every blob below `path`, or only those directly in it. GitLab pages this
-   * endpoint and reports the next page in a header, so a repository larger than
-   * one page would otherwise be listed down to its first hundred files.
+   * GitLab pages this endpoint and reports the next page in a header, so a
+   * repository larger than one page would otherwise be listed down to its first
+   * hundred files. A path that does not exist answers 404 rather than nothing.
    */
-  private async listTree(path: string, recursive = true): Promise<TreeFile[]> {
-    const ref = await this.readRef();
-
-    return memoized(this.trees, `${ref}:${recursive}:${path}`, () =>
-      this.walkTree(path, ref, recursive),
-    );
-  }
-
-  private async walkTree(path: string, ref: string, recursive: boolean): Promise<TreeFile[]> {
-    const found: TreeFile[] = [];
+  protected async walkTree(path: string, ref: string, recursive: boolean): Promise<TreeFile[]> {
+    const files: TreeFile[] = [];
     let page = "1";
 
     while (page) {
-      const response = await this.api.send({
-        path: `${this.project}/repository/tree`,
-        query: { path, ref, recursive, per_page: 100, page },
-      });
+      const response = await found(
+        this.api.send({
+          path: `${this.project}/repository/tree`,
+          query: { path, ref, recursive, per_page: 100, page },
+        }),
+      );
+
+      if (!response) return files;
+
       const items = treeSchema.parse(await response.json());
 
-      found.push(
+      files.push(
         ...items
           .filter((item) => item.type === "blob")
           .map((item) => ({ path: item.path, version: item.id })),
@@ -218,18 +195,7 @@ export class GitLabStorage extends BranchedStorage {
       page = response.headers.get("x-next-page") ?? "";
     }
 
-    return found;
-  }
-
-  protected async globPaths(col: CollectionManifestEntry): Promise<string[]> {
-    // A literal pattern's root is its file, found among its directory's own blobs.
-    const trees = await Promise.all(
-      globRoots(col).map(({ path, file }) =>
-        file ? this.listTree(projectPath(dirname(path)), false) : this.listTree(path),
-      ),
-    );
-
-    return trees.flat().map((item) => item.path);
+    return files;
   }
 
   /** A repository file's own bytes. GitLab encodes the whole path as one segment. */
@@ -250,12 +216,23 @@ export class GitLabStorage extends BranchedStorage {
       query: { ref: await this.readRef() },
     });
 
-    return { content: fromBase64(file.content), version: file.last_commit_id };
+    return { content: fromBase64(file.content, path), version: file.last_commit_id };
   }
 
-  protected override invalidate(): void {
-    super.invalidate();
-    this.trees.clear();
+  /**
+   * The commit that last changed `path`, read off a HEAD request, or undefined
+   * where the ref holds no such file. It is also what `last_commit_id` compares.
+   */
+  private async lastCommitOf(path: string): Promise<string | undefined> {
+    const response = await found(
+      this.api.send({
+        path: this.filePath(path),
+        method: "HEAD",
+        query: { ref: await this.readRef() },
+      }),
+    );
+
+    return response && (response.headers.get("x-gitlab-last-commit-id") ?? "");
   }
 
   /** The tree alone, which names every file but none of their sizes. */
@@ -307,9 +284,16 @@ export class GitLabStorage extends BranchedStorage {
           }),
         );
 
-        if (errors?.length) throw new Error(`GitLab: ${errors.map((e) => e.message).join("; ")}`);
+        if (errors?.length) throw new Error(`GitLab: ${errors.map((e) => e.message).join(", ")}`);
 
-        return data?.project?.repository.blobs.nodes ?? [];
+        // Null for a project the token cannot read, which is not one without files.
+        if (!data?.project) {
+          throw new Error(
+            `GitLab: project "${this.config.project}" is not readable with this token.`,
+          );
+        }
+
+        return data.project.repository.blobs.nodes;
       }),
     );
 
@@ -331,11 +315,13 @@ export class GitLabStorage extends BranchedStorage {
     expectedVersion?: string,
   ): Promise<void> {
     await this.commit(
-      {
-        action: "delete",
-        file_path: path,
-        ...(expectedVersion !== undefined && { last_commit_id: expectedVersion }),
-      },
+      [
+        {
+          action: "delete",
+          file_path: path,
+          ...(expectedVersion !== undefined && { last_commit_id: expectedVersion }),
+        },
+      ],
       message,
     );
   }
@@ -384,49 +370,51 @@ export class GitLabStorage extends BranchedStorage {
     };
   }
 
-  protected async moveFile(from: string, to: string, expectedVersion?: string): Promise<void> {
+  // A move without content keeps the file's own.
+  protected async commitFiles(writes: readonly FileWrite[], message: string): Promise<void> {
     await this.commit(
-      {
-        action: "move",
-        file_path: to,
+      writes.map(({ path, content, from, version }) => ({
+        action: from === undefined ? "update" : "move",
+        file_path: path,
+        content,
         previous_path: from,
-        ...(expectedVersion !== undefined && { last_commit_id: expectedVersion }),
-      },
-      `Rename ${from} to ${to}`,
+        last_commit_id: version,
+      })),
+      message,
     );
   }
 
   protected async doUpdate(branch: string, message: string): Promise<void> {
-    // GitLab has no direct branch-to-branch merge endpoint; open a transient MR
-    // from default into the draft and accept it. An MR with nothing to merge is refused.
+    // GitLab has no direct branch-to-branch merge endpoint, so a transient MR
+    // from default into the draft is opened and accepted. One with nothing to merge is refused.
     if ((await this.computeBehind(branch)) === 0) return;
 
-    let iid: number;
+    const { iid } = await this.openSyncRequest(branch);
 
     try {
-      const created = await this.createMergeRequest(
+      await this.acceptMergeRequest(iid, { merge_commit_message: message });
+    } catch (err) {
+      // Closed rather than deleted, which only an owner may, so the next update opens a fresh one.
+      await this.closeChangeRequest(iid).catch(() => undefined);
+
+      throw err;
+    }
+  }
+
+  /** The transient MR of an update, or the one a concurrent update opened, which GitLab answers a second one with 409. */
+  private async openSyncRequest(branch: string): Promise<MergeRequest> {
+    try {
+      return await this.createMergeRequest(
         this.config.branch,
         branch,
         `Sync ${this.config.branch} into ${branch}`,
         "Auto-merge from Astronaut CMS update.",
       );
-
-      iid = created.iid;
     } catch (err) {
-      // A transient MR from a concurrent update already covers this one.
-      if (getErrorStatus(err) === 409) return;
+      const [open] =
+        getErrorStatus(err) === 409 ? await this.openMergeRequests(this.config.branch, branch) : [];
 
-      throw err;
-    }
-
-    try {
-      await this.acceptMergeRequest(iid, {
-        merge_commit_message: message,
-      });
-    } catch (err) {
-      await this.api
-        .run({ path: `${this.project}/merge_requests/${iid}`, method: "DELETE" })
-        .catch(() => undefined);
+      if (open) return open;
 
       throw err;
     }
@@ -447,8 +435,8 @@ export class GitLabStorage extends BranchedStorage {
     }>({ path: `${this.project}/repository/compare`, query: { from, to } });
   }
 
-  protected async diffAgainstDefault(branch: string): Promise<FileChange[]> {
-    const cmp = await this.compare(this.config.branch, branch);
+  protected async diffAgainstDefault(ref: string): Promise<FileChange[]> {
+    const cmp = await this.compare(this.config.branch, ref);
 
     return (cmp.diffs ?? []).map((diff) => ({
       path: diff.new_path,
@@ -512,12 +500,16 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   protected async findOpenChangeRequest(branch: string): Promise<ChangeRequestSummary | null> {
-    const [first] = await this.api.json<MergeRequest[]>({
-      path: `${this.project}/merge_requests`,
-      query: { source_branch: branch, state: "opened" },
-    });
+    const [first] = await this.openMergeRequests(branch);
 
     return first ? summarize(first) : null;
+  }
+
+  private openMergeRequests(source: string, target?: string): Promise<MergeRequest[]> {
+    return this.api.json<MergeRequest[]>({
+      path: `${this.project}/merge_requests`,
+      query: { source_branch: source, target_branch: target, state: "opened" },
+    });
   }
 
   private async createMergeRequest(
@@ -552,11 +544,12 @@ export class GitLabStorage extends BranchedStorage {
     });
   }
 
-  protected async acceptChangeRequest(request: ChangeRequestSummary): Promise<void> {
+  protected async acceptChangeRequest(request: ChangeRequestSummary, head: string): Promise<void> {
     await this.acceptMergeRequest(request.id, {
       squash: true,
       should_remove_source_branch: true,
       squash_commit_message: request.title,
+      sha: head,
     });
   }
 
@@ -582,26 +575,27 @@ export class GitLabStorage extends BranchedStorage {
     const version = precondition && "version" in precondition ? precondition.version : undefined;
     const present =
       precondition === undefined
-        ? await exists(
-            this.api.send({ path: this.filePath(path), query: { ref: await this.readRef() } }),
-          )
+        ? (await this.lastCommitOf(path)) !== undefined
         : version !== undefined;
 
     return this.commit(
-      {
-        action: present ? "update" : "create",
-        file_path: path,
-        content,
-        encoding,
-        // Only on an update: a create has no prior state to have moved on, and
-        // GitLab rejects the field outright when the file is not there.
-        ...(present && version !== undefined && { last_commit_id: version }),
-      },
+      [
+        {
+          action: present ? "update" : "create",
+          file_path: path,
+          content,
+          encoding,
+          // Only on an update: a create has no prior state to have moved on, and
+          // GitLab rejects the field outright when the file is not there.
+          ...(present && version !== undefined && { last_commit_id: version }),
+        },
+      ],
       message,
     );
   }
 
-  private async commit(action: CommitAction, message: string): Promise<string | undefined> {
+  /** One commit of every action, refused whole where any of their preconditions fails. */
+  private async commit(actions: CommitAction[], message: string): Promise<string | undefined> {
     const branchExists = await this.branchExists();
 
     let created: { id?: string };
@@ -612,23 +606,15 @@ export class GitLabStorage extends BranchedStorage {
         body: {
           branch: this.branch,
           commit_message: this.draftMessage(message),
-          actions: [action],
+          actions,
           ...(branchExists ? {} : { start_branch: this.config.branch }),
         },
+        upload: actions.some((action) => action.encoding === "base64"),
       });
     } catch (err) {
-      // GitLab refuses both a stale `last_commit_id` and a create onto an
-      // occupied path with a 400 that reads like any other bad request, so the
-      // precondition the action carries is what identifies it. A create is
-      // itself a precondition: the path has to be absent for it to succeed.
-      const precondition =
-        action.action === "create" ||
-        action.action === "move" ||
-        action.last_commit_id !== undefined;
+      const refused = getErrorStatus(err) === 400 ? await this.refusal(actions) : undefined;
 
-      if (precondition && getErrorStatus(err) === 400) throw new StaleWriteError(action.file_path);
-
-      throw err;
+      throw refused ?? err;
     }
 
     if (!branchExists) this.markBranchExists(true);
@@ -636,6 +622,38 @@ export class GitLabStorage extends BranchedStorage {
     // The commit that just landed, which is what `last_commit_id` for this file
     // now is, so the editor that wrote it can write again without re-reading.
     return created.id;
+  }
+
+  /** Why the first action whose precondition no longer holds is refused, if one is. */
+  private async refusal(actions: CommitAction[]): Promise<Error | undefined> {
+    const refusals = await Promise.all(actions.map((action) => this.actionRefusal(action)));
+
+    return refusals.find(Boolean);
+  }
+
+  /**
+   * Why an action's precondition no longer holds, if it does not. GitLab answers both a stale
+   * `last_commit_id` and an occupied path with a 400, so the files are looked at again.
+   */
+  private async actionRefusal({
+    action,
+    file_path,
+    previous_path,
+    last_commit_id,
+  }: CommitAction): Promise<Error | undefined> {
+    const [target, source] = await Promise.all([
+      this.lastCommitOf(file_path),
+      previous_path === undefined ? undefined : this.lastCommitOf(previous_path),
+    ]);
+
+    if ((action === "create" || action === "move") && target !== undefined) {
+      return occupied(file_path);
+    }
+
+    const moved = last_commit_id !== undefined && (source ?? target) !== last_commit_id;
+    const vanished = action === "move" && source === undefined;
+
+    return moved || vanished ? new StaleWriteError(previous_path ?? file_path) : undefined;
   }
 
   private async acceptMergeRequest(iid: number, options: Record<string, unknown>): Promise<void> {
@@ -646,6 +664,9 @@ export class GitLabStorage extends BranchedStorage {
         body: options,
       });
     } catch (err) {
+      // Only a merge pinned to a `sha` is refused with 409, for a head that moved.
+      if (getErrorStatus(err) === 409) throw changedAfterReview();
+
       // The detailed merge status is GitLab's canonical conflict signal.
       const mr = await this.api
         .json<MergeRequest>({ path: `${this.project}/merge_requests/${iid}` })

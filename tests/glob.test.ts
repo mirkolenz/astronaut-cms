@@ -28,6 +28,7 @@ const posts = (
   loaderBase,
   loaderFileName: null,
   sort: { by: "id" },
+  i18n: null,
   singleton: null,
 });
 
@@ -122,7 +123,7 @@ describe("glob collections", () => {
     };
     const root = project(files);
     const col = posts("**/*.md");
-    const ours = contentEntries(root, { posts: col }, {}).map(({ file, data }) =>
+    const ours = contentEntries(root, { posts: col }, {}).entries.map(({ file, data }) =>
       globEntryId(col, file, data),
     );
 
@@ -130,7 +131,8 @@ describe("glob collections", () => {
   });
 
   it("list and check only the files their loader loads", async () => {
-    const col = posts(["**/*.md", "!drafts/**"]);
+    // A bare directory ignores what lies below it, as astro's walk skips it.
+    const col = posts(["**/*.md", "!drafts"]);
     const files = [
       "src/content/posts/a.md",
       "src/content/posts/drafts/b.md",
@@ -146,7 +148,7 @@ describe("glob collections", () => {
     expect(await store.listEntries("posts")).toEqual([
       { id: "a", collection: "posts", format: "md", path: "src/content/posts/a.md" },
     ]);
-    expect(contentEntries(root, { posts: col }, {}).map((entry) => entry.file)).toEqual([
+    expect(contentEntries(root, { posts: col }, {}).entries.map((entry) => entry.file)).toEqual([
       "src/content/posts/a.md",
     ]);
   });

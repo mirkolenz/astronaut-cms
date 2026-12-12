@@ -20,6 +20,7 @@ const firma: CollectionManifestEntry = {
   loaderBase: "src/content",
   loaderFileName: null,
   sort: { by: "id" },
+  i18n: null,
   singleton: {
     main: { id: "firma", format: "yml", path: "src/content/firma.yml" },
     translations: [],
@@ -33,17 +34,19 @@ const collections: CollectionManifest = { firma };
 
 const i18n = { locales: ["en", "de"], defaultLocale: "de" };
 const textsSource = {
-  loaderType: "glob",
+  loaderType: "glob" as const,
   loaderPattern: "*/site.yaml",
   loaderBase: "src/content/texts",
-} as const;
+  i18n,
+};
 
 describe("singleton collections", () => {
   it("are the glob collections naming one literal file", () => {
     const main = (loaderPattern: string | string[] | null) =>
-      findSingleton({ loaderType: "glob", loaderPattern, loaderBase: "" }, null)?.main ?? null;
+      findSingleton({ loaderType: "glob", loaderPattern, loaderBase: "", i18n: null })?.main ??
+      null;
 
-    expect(findSingleton(firma, null)).toEqual(firma.singleton);
+    expect(findSingleton(firma)).toEqual(firma.singleton);
     expect(main(["./site/About Us.md"])).toEqual({
       id: "site/about-us",
       format: "md",
@@ -60,20 +63,18 @@ describe("singleton collections", () => {
     }
 
     expect(
-      findSingleton({ loaderType: "file", loaderPattern: null, loaderBase: null }, null),
+      findSingleton({ loaderType: "file", loaderPattern: null, loaderBase: null, i18n: null }),
     ).toBeNull();
   });
 
   it("are localized with one file per language, the default language's the main one", () => {
-    expect(findSingleton(textsSource, i18n)).toEqual({
+    expect(findSingleton(textsSource)).toEqual({
       main: { id: "de/site", format: "yaml", path: "src/content/texts/de/site.yaml" },
       translations: [{ id: "en/site", format: "yaml", path: "src/content/texts/en/site.yaml" }],
     });
-    expect(
-      findSingleton({ ...textsSource, loaderPattern: "{de,en}/site.yaml" }, i18n),
-    ).not.toBeNull();
-    expect(findSingleton({ ...textsSource, loaderPattern: "*/*.yaml" }, i18n)).toBeNull();
-    expect(findSingleton(textsSource, null)).toBeNull();
+    expect(findSingleton({ ...textsSource, loaderPattern: "{de,en}/site.yaml" })).not.toBeNull();
+    expect(findSingleton({ ...textsSource, loaderPattern: "*/*.yaml" })).toBeNull();
+    expect(findSingleton({ ...textsSource, i18n: null })).toBeNull();
   });
 
   it("list, write and delete only their one entry", async () => {
@@ -115,7 +116,7 @@ describe("singleton collections", () => {
       ...firma,
       ...textsSource,
       name: "texts",
-      singleton: findSingleton(textsSource, i18n),
+      singleton: findSingleton(textsSource),
     };
     const store = new TreeStorage(storageOptions({ texts }));
     const entry = { data: { name: "Wolf" }, body: "", format: "yaml" as const };

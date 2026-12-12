@@ -4,6 +4,7 @@ import { join } from "pathe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatPointer, githubLfs, LfsClient, lfsMatcher, parsePointer } from "@/server/lfs";
 import { fetchLfsObjects } from "@/integration/lfs-objects";
+import { cmsConfigSchema } from "@/integration/config-schema";
 import { lfsObject } from "@tests/fixtures/lfs";
 
 const bytes = new TextEncoder().encode("hello lfs");
@@ -81,6 +82,11 @@ describe("lfsMatcher", () => {
     expect(tracked("build/out.bin")).toBe(false);
   });
 
+  // Git's wildmatch has no braces, so the pattern names a file called exactly that.
+  it("reads no brace expansion into a pattern", () => {
+    expect(lfsMatcher("*.{png,jpg} filter=lfs\n")?.("a.png")).toBe(false);
+  });
+
   it("has nothing to match where no line routes a path through LFS", () => {
     expect(lfsMatcher("* text=auto\n*.png binary\n")).toBeNull();
   });
@@ -132,9 +138,14 @@ describe("fetchLfsObjects", () => {
       });
 
       await expect(
-        fetchLfsObjects(root, join(root, "dist"), {
-          storage: { type: "github", repo: "acme/site", clientId: "id" },
-        }),
+        fetchLfsObjects(
+          root,
+          join(root, "dist"),
+          cmsConfigSchema.parse({
+            storage: { type: "github", repo: "acme/site", clientId: "id" },
+          }),
+          undefined,
+        ),
       ).resolves.toEqual({ fetched: 2, skipped: 0 });
       await expect(readFile(join(root, "src/assets/a.png"), "utf8")).resolves.toBe("hello lfs");
       await expect(readFile(join(root, "src/assets/b.png"), "utf8")).resolves.toBe("hello lfs");
@@ -142,6 +153,33 @@ describe("fetchLfsObjects", () => {
       await expect(readFile(join(root, "src/assets/c.txt"), "utf8")).resolves.toBe(
         formatPointer(object),
       );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a download that is not the object its pointer names", async () => {
+    const root = await mkdtemp(join(tmpdir(), "astronaut-cms-lfs-"));
+
+    try {
+      await mkdir(join(root, "src"), { recursive: true });
+      await writeFile(join(root, ".gitattributes"), "*.png filter=lfs\n");
+      await writeFile(join(root, "src/a.png"), formatPointer(object));
+
+      stubFetch({
+        [BATCH]: () => batchAnswer({ download: { href: "https://storage.example/get" } }),
+        "https://storage.example/get": () => new Response("tampered!"),
+      });
+
+      await expect(
+        fetchLfsObjects(
+          root,
+          join(root, "dist"),
+          cmsConfigSchema.parse({ storage: { type: "github", repo: "acme/site", clientId: "id" } }),
+          undefined,
+        ),
+      ).rejects.toThrow(/does not match its pointer/);
+      await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -164,10 +202,15 @@ describe("fetchLfsObjects", () => {
       });
 
       await expect(
-        fetchLfsObjects(root, join(root, "dist"), {
-          storage: { type: "github", repo: "acme/site", clientId: "id" },
-          lfs: { include: ["src/"], exclude: ["masters"], skipDownloadErrors: true },
-        }),
+        fetchLfsObjects(
+          root,
+          join(root, "dist"),
+          cmsConfigSchema.parse({
+            storage: { type: "github", repo: "acme/site", clientId: "id" },
+            lfs: { include: ["src/"], exclude: ["masters"], skipDownloadErrors: true },
+          }),
+          undefined,
+        ),
       ).resolves.toEqual({ fetched: 0, skipped: 1 });
       await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
     } finally {

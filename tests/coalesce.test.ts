@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Coalesced } from "@/shared/coalesce";
+import { BoundedCache, Coalesced, Queued } from "@/shared/coalesce";
 
 // Both providers rotate the refresh token, so a second concurrent exchange of
 // the same one does not just waste a call, it invalidates the first. This is the
@@ -61,4 +61,41 @@ describe("coalesced calls", () => {
     await expect(shared.run("k", () => Promise.reject(new Error("down")))).rejects.toThrow("down");
     await expect(shared.run("k", () => Promise.resolve("up"))).resolves.toBe("up");
   });
+});
+
+// A reference scan has to see every write that landed before it was asked for.
+it("runs one call per key at a time, joining a queued call but never a running one", async () => {
+  const queued = new Queued<number>();
+  const running = deferred<number>();
+  let calls = 0;
+
+  const first = queued.run("k", () => {
+    calls++;
+
+    return running.promise;
+  });
+
+  // Started, so a caller from now on waits for it.
+  await Promise.resolve();
+
+  const work = () => Promise.resolve(++calls);
+  const later = [queued.run("k", work), queued.run("k", work)];
+
+  expect(calls).toBe(1);
+
+  running.resolve(1);
+
+  await expect(first).resolves.toBe(1);
+  await expect(Promise.all(later)).resolves.toEqual([2, 2]);
+});
+
+it("drops the least recently used value past its limit", () => {
+  const cache = new BoundedCache<number>(2);
+
+  cache.set("a", 1);
+  cache.set("b", 2);
+  cache.get("a");
+  cache.set("c", 3);
+
+  expect([cache.get("a"), cache.get("b"), cache.get("c")]).toEqual([1, undefined, 3]);
 });

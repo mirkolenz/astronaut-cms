@@ -61,19 +61,20 @@ describe("batched calls", () => {
   it("fails only the operation that failed, and marks a batch carrying a write", async () => {
     stubFetch(() => ({
       body: [
-        { ok: false, error: { status: 409, message: "Merge conflict" } },
+        { ok: false, error: { code: "mergeConflict", message: "Merge conflict" } },
         { ok: true, data: { ok: true } },
       ],
     }));
 
-    const { call, isMergeConflict } = await import("@/client/lib/api");
+    const { call } = await import("@/client/lib/api");
+    const { errorCode } = await import("@/shared/errors");
     const [failed, succeeded] = await Promise.allSettled([
       call("publish", { digest: "" }),
       call("discard", {}),
     ]);
 
     expect(failed.status).toBe("rejected");
-    expect(isMergeConflict((failed as PromiseRejectedResult).reason)).toBe(true);
+    expect(errorCode((failed as PromiseRejectedResult).reason)).toBe("mergeConflict");
     expect(succeeded.status).toBe("fulfilled");
     expect(requests[0]?.headers.get("x-astronaut-cms-write")).toBe("1");
   });

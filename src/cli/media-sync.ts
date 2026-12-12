@@ -8,11 +8,11 @@
  * deletes into the trash.
  */
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "pathe";
+import { createReadStream, openAsBlob } from "node:fs";
+import { rm, stat } from "node:fs/promises";
+import { join } from "pathe";
 import type { ObjectStoreLibrary } from "@/server/media";
-import { listFiles } from "@/server/storage/files";
+import { listFiles, writeAtomic } from "@/server/storage/files";
 import { inParallel } from "@/server/parallel";
 import { errorMessage } from "@/shared/errors";
 
@@ -28,25 +28,32 @@ export interface SyncOptions {
 }
 
 /** One side's view of a file: its size, and its MD5 where that side knows it. */
-export interface SyncFile {
+interface SyncFile {
   size: number;
   md5?: string;
 }
 
-export interface SyncPlan {
+interface SyncPlan {
   /** Missing on the target. */
   copy: string[];
   /** Differing, and replaced because `overwrite` is set. */
   replace: string[];
   /** Differing, and left alone. */
   conflicts: string[];
+  /** Of equal size, without digests on both sides to compare, and left alone. */
+  unverified: string[];
   /** Missing on the source, and deleted because `delete` is set. */
   remove: string[];
 }
 
-/** Equal sizes, and equal digests where both sides know one. */
-const same = (a: SyncFile, b: SyncFile): boolean =>
-  a.size === b.size && (a.md5 === undefined || b.md5 === undefined || a.md5 === b.md5);
+/** Whether two files are the same, which equal sizes alone cannot say. */
+function compare(a: SyncFile, b: SyncFile): "same" | "differs" | "unknown" {
+  if (a.size !== b.size) return "differs";
+
+  if (a.md5 === undefined || b.md5 === undefined) return "unknown";
+
+  return a.md5 === b.md5 ? "same" : "differs";
+}
 
 /** What a sync from `source` to `target` does, in path order. */
 export function planSync(
@@ -54,13 +61,15 @@ export function planSync(
   target: ReadonlyMap<string, SyncFile>,
   options: Pick<SyncOptions, "overwrite" | "delete">,
 ): SyncPlan {
-  const plan: SyncPlan = { copy: [], replace: [], conflicts: [], remove: [] };
+  const plan: SyncPlan = { copy: [], replace: [], conflicts: [], unverified: [], remove: [] };
 
   for (const [path, file] of [...source].toSorted(([a], [b]) => a.localeCompare(b))) {
     const existing = target.get(path);
+    const outcome = existing && compare(file, existing);
 
-    if (!existing) plan.copy.push(path);
-    else if (!same(file, existing)) (options.overwrite ? plan.replace : plan.conflicts).push(path);
+    if (!outcome) plan.copy.push(path);
+    else if (outcome === "differs") (options.overwrite ? plan.replace : plan.conflicts).push(path);
+    else if (outcome === "unknown") (options.overwrite ? plan.replace : plan.unverified).push(path);
   }
 
   if (options.delete) {
@@ -146,16 +155,13 @@ async function each(paths: string[], step: (path: string) => Promise<void>): Pro
   return failures;
 }
 
-/** Copies one file from the bucket into the dev directory. */
+/** Streams one file from the bucket into the dev directory, moved into place once complete. */
 async function pullFile(
   library: ObjectStoreLibrary,
   directory: string,
   path: string,
 ): Promise<void> {
-  const target = join(directory, path);
-
-  await mkdir(dirname(target), { recursive: true });
-  await writeFile(target, await library.download(path));
+  await writeAtomic(join(directory, path), await library.download(path));
 }
 
 /** Uploads one file of the dev directory as the admin would. */
@@ -165,9 +171,10 @@ async function pushFile(
   path: string,
   overwrite: boolean,
 ): Promise<void> {
-  const bytes = await readFile(join(directory, path));
-  const ticket = await library.beginUpload(path, bytes.byteLength, overwrite);
-  const response = await fetch(ticket.url, { method: "PUT", headers: ticket.headers, body: bytes });
+  // A file-backed blob streams from disk as it is sent.
+  const body = await openAsBlob(join(directory, path));
+  const ticket = await library.beginUpload(path, body.size, overwrite);
+  const response = await fetch(ticket.url, { method: "PUT", headers: ticket.headers, body });
 
   if (!response.ok) throw new Error(`upload failed (${response.status})`);
 }

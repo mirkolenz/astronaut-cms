@@ -26,13 +26,21 @@ export async function fetchRange(
   const response = await send(range ? { range: rangeHeader(range) } : {});
 
   if (response.status !== 416 && (!response.ok || !response.body)) {
-    throw new HttpError(`Could not read the media file (${response.status}).`, 502);
+    await response.body?.cancel();
+
+    // A file gone at the source is gone here, anything else is the source failing.
+    throw response.status === 404
+      ? new HttpError("The media file does not exist.", "notFound")
+      : new HttpError(`Could not read the media file (${response.status}).`, "upstream");
   }
 
   if (response.status === 206 && !response.headers.has("content-range")) {
     await response.body?.cancel();
 
-    throw new HttpError("The media source returned partial bytes without a content range.", 502);
+    throw new HttpError(
+      "The media source returned partial bytes without a content range.",
+      "upstream",
+    );
   }
 
   return { ...relayRange(response, range ?? null), headers: response.headers };
@@ -47,21 +55,29 @@ function sliceStream(
   let position = 0;
 
   return new ReadableStream({
+    // Reads on past the chunks before `start` within one pull, since a pull
+    // that enqueues nothing is never called again.
     async pull(controller) {
-      const { done, value } = await reader.read();
+      for (;;) {
+        const { done, value } = await reader.read();
 
-      if (done) return controller.close();
+        if (done) return controller.close();
 
-      const from = Math.max(start - position, 0);
-      const to = Math.min(end + 1 - position, value.length);
+        const from = Math.max(start - position, 0);
+        const to = Math.min(end + 1 - position, value.length);
 
-      position += value.length;
+        position += value.length;
 
-      if (from < to) controller.enqueue(value.subarray(from, to));
+        if (from < to) controller.enqueue(value.subarray(from, to));
 
-      if (position > end) {
-        controller.close();
-        await reader.cancel();
+        if (position > end) {
+          controller.close();
+          await reader.cancel();
+
+          return;
+        }
+
+        if (from < to) return;
       }
     },
     cancel: (reason) => reader.cancel(reason),

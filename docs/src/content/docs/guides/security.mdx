@@ -15,7 +15,7 @@ Everything below follows from that.
 
 **The session cookie decides who is asking.** It is an encrypted JWT (a JWE, `dir` + A256GCM), marked `HttpOnly`, `SameSite=Lax` and `Secure` on every host but loopback, whatever scheme a proxy forwards, and scoped to the CMS API path, so it is never attached to a request for your site's own pages. The provider token lives inside it and is only ever decrypted inside a server route.
 
-**The operation registry decides what asking can accomplish.** Every operation names a CMS capability — an entry in a collection, a file in the library — and none of them takes a repository path, a ref, a commit or a provider parameter. So a browser that has been fully compromised can still only do the things an editor could have done through the interface.
+**The operation registry decides what asking can accomplish.** Every operation names a CMS capability, such as an entry in a collection or a file in the library, and none of them takes a repository path, a ref, a commit or a provider parameter. So a browser that has been fully compromised can still only do the things an editor could have done through the interface.
 
 That second boundary is the one that matters most.
 Successful script injection in the admin can act as the editor while the tab is open, which is unavoidable for any cookie-authenticated application, but it has nothing portable to steal and no way to reach past the CMS into the repository.
@@ -23,7 +23,8 @@ Successful script injection in the admin can act as the editor while the tab is 
 ### Signing in
 
 The whole flow runs on the server.
-The browser is redirected out, redirected back, and handed a sealed cookie; it never sees an authorization code, a client secret, or the token the exchange produces.
+The browser is redirected out, redirected back, and handed a sealed cookie.
+It never sees an authorization code, a client secret, or the token the exchange produces.
 
 Authorization Code with PKCE, at both providers.
 PKCE is not standing in for a client secret here, because the CMS is a confidential client and both GitHub and GitLab still require the secret at the token exchange.
@@ -57,14 +58,14 @@ Encryption, not signing. A signed JWT is base64, readable by anyone holding it, 
 The envelope buys two things a hand-rolled seal has to be talked into:
 
 - **`exp` the server enforces.** A cookie's `Max-Age` is the browser's to honour. The token carries its own expiry, so a copied value stops working regardless.
-- **`aud` binding.** Every kind of token the CMS issues shares one key. Without an audience, a session would verify as a sign-in cookie — and, once MCP lands, an authorization code as an access token. Binding it makes that structural rather than a matter of which fields each reader happens to check.
+- **`aud` binding.** Every kind of token the CMS issues shares one key. Without an audience, a session would verify as a sign-in cookie, and once MCP lands, an authorization code would verify as an access token. Binding it makes that structural rather than a matter of which fields each reader happens to check.
 
 It is also what MCP's authorization codes and access tokens will be issued as, so there is one token mechanism rather than two.
 
 ### Where the cookie key comes from
 
 There is no session secret to generate.
-The key is derived from the OAuth client secret your deployment already holds — high entropy, server-only, identical on every instance, and stable across deploys, which is exactly what a cookie key has to be.
+The key is derived from the OAuth client secret your deployment already holds: high entropy, server-only, identical on every instance, and stable across deploys, which is exactly what a cookie key has to be.
 
 The derivation is HKDF-SHA256 with a fixed `info` string, so the two are separate keys that happen to share one input: the cookie key reveals nothing about the client secret, and a secret used for anything else derives a different key.
 Reusing it costs nothing in strength, because anyone holding the client secret can already impersonate your OAuth app at the provider, which is strictly worse than forging a session.
@@ -75,9 +76,9 @@ Otherwise an editor of one site could present their own cookie to the other and 
 Rotating the client secret is how you end every session at once.
 
 <Aside type="note">
-  The alternative — generating a secret at build time — was rejected deliberately: it would change
-  on every deploy (signing everyone out), differ between instances of a scaled deployment, and land
-  in the build artifact. A secret the deployment already manages has none of those problems.
+  The alternative, generating a secret at build time, was rejected deliberately. It would change on
+  every deploy (signing everyone out), differ between instances of a scaled deployment, and land in
+  the build artifact. A secret the deployment already manages has none of those problems.
 </Aside>
 
 ### Revocation
@@ -91,9 +92,13 @@ Two things in the CMS do not work that way: the assistant relay and an object-st
 So the server re-checks repository access before it serves any request, and records the confirmation in the session cookie so it stands for [`session.accessCheckSeconds`](../../reference/configuration/#session), five minutes by default.
 It lives in the cookie rather than in memory because a serverless deployment answers most requests from an instance that has never seen this editor before, and an in-memory window would mean an outbound round trip on the critical path of nearly every request.
 Removing someone's access therefore stops them spending your AI budget and rewriting your bucket within that window, not when the cookie expires after `session.maxAgeSeconds`, thirty days by default.
+Only a definite refusal by the provider ends the session.
+An outage or a rate limit keeps the last confirmation for one more window, so a provider hiccup does not lock every editor out, and only after that do requests fail with the outage.
+A failed check is remembered like an answer, so requests during an outage do not each wait on the provider again.
 
 Signing out is not only local either.
-The CMS revokes the token at the provider as well, so the grant ends when the editor says so rather than whenever it would have lapsed on its own; both providers revoke the grant rather than the single credential, so the refresh token goes with it.
+The CMS revokes the token at the provider as well, so the grant ends when the editor says so rather than whenever it would have lapsed on its own.
+Both providers revoke the grant rather than the single credential, so the refresh token goes with it.
 It is best effort, because the cookie is cleared whatever the provider answers, and it is deliberately the one thing a session the CMS has otherwise stopped honouring can still do.
 
 Rotating the OAuth client secret invalidates every session at once, which is the thing you would do on compromise anyway.
@@ -148,13 +153,13 @@ The admin page and its bundle are static assets, which the host serves on every 
 
 ## Denial of service
 
-The work runs on the server, so it costs your compute and your provider quota. Three budgets bound it, and all three are in-process.
+The work runs on the server, so it costs your compute and your provider quota. Two budgets bound it, and both are in-process.
 
 | Surface                         | Budget                                              | What it stops                                                                        |
 | ------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Sign-in (`/login`, `/callback`) | 20/min, 4 at once, per caller address               | An unauthenticated flood of code exchanges, each an outbound request to the provider |
 | Everything else (`/rpc`)        | 300 operations/min, 12 requests at once, per editor | A runaway assistant loop or a compromised tab                                        |
-| The reference scan              | 10/min, **1 at once**, per editor                   | The one operation that reads every entry in the repository                           |
+| Uploads (`/upload`)             | 300/min, 4 at once and 100 queued, per editor       | A burst of uploads holding the slots operations need                                 |
 
 The sign-in cap matters more than its size suggests. Redeeming a code means calling the provider, so a flood costs invocations _and_ risks the provider rate-limiting your deployment's address, which would break sign-in for everyone. PKCE narrows what can reach that call at all: a callback is checked against the sign-in cookie first, so only a caller who started a real sign-in gets as far as spending one.
 
@@ -167,25 +172,30 @@ The sign-in cap matters more than its size suggests. Redeeming a code means call
 </Aside>
 
 The admin sends whatever it needs in the same tick as one request, so a navigation is one invocation rather than five.
+The reference scans a deletion or rename is checked against run one at a time per editor and branch, and read only the entries that changed since the last one, so a loop of agent calls cannot multiply them.
 The budget is charged per operation rather than per request, and a batch is capped at twenty, so batching spends fewer invocations on the same budget instead of working around it.
 
 The one amplification left is reading an entry whose format the caller did not name: the server tries each extension the collection allows, so up to four provider requests for one call. It is bounded and charged to the editor's own provider quota rather than to a shared one.
 
 ## Concurrent edits
 
-Every write carries the version of the file it was based on — saving, deleting, renaming and reordering alike — so a write cannot silently discard one that landed while the editor was open.
-The version is opaque — the server compares it, never dereferences it — so it stays a token the caller echoes back rather than the repository ref the operation registry exists to keep out of a caller's hands.
+Every write carries the version of the file it was based on, saving, deleting, renaming and reordering alike, so a write cannot silently discard one that landed while the editor was open.
+The version is opaque, the server compares it and never dereferences it, so it stays a token the caller echoes back rather than the repository ref the operation registry exists to keep out of a caller's hands.
 
 Each backend lowers it to a precondition the provider enforces: `last_commit_id` on GitLab's commit API, a blob-hash check against the very commit the write will name as its parent on GitHub (where the branch is then advanced without `force`, so a branch that moved in between fails as a non-fast-forward), and a content digest against the working tree in development.
-A mismatch is a `412`, kept distinct from the `409` a provider returns when it cannot merge a branch: both are the editor's to resolve, but only one of them is resolved by reloading the entry.
+A mismatch is refused with the error code `staleVersion`, kept distinct from the `mergeConflict` of a branch the provider cannot merge: both are the editor's to resolve, but only one of them is resolved by reloading the entry.
+A create, a duplicate or a rename onto an id or a path that is already taken is refused with `occupied` instead, since reloading cannot resolve it either.
+Every refusal carries such a code in its `error` envelope, since an HTTP status alone is shared by several of them.
 
 For a file collection the version is the _container's_, so editing one entry conflicts with a concurrent edit to any other.
 That is correct rather than strict: they are the same file, and the save rewrites all of them. Reordering carries that same container version.
 
-Renaming is two writes, of which only the first is based on what the caller read — the second is based on what the request has just done. Which one that is depends on the layout: in a file collection both entries share a container, so the version guards the write that adds the new entry; in a glob collection they are separate files, so it guards the removal of the old one.
+Renaming is one commit, guarded by the version of what moves.
+In a file collection both entries share a container, so the version guards its rewrite.
+In a glob collection the entry's file moves, so the version guards that file, and its new path has to be free.
 
 The assistant's partial-edit tools carry the version of the read they derived the edit from, so a human saving the same entry mid-run refuses the agent's write rather than losing their own.
-A full overwrite carries none, because there is nothing it was based on — that tool is documented as replacing whatever is there.
+A full overwrite carries none, because there is nothing it was based on, and that tool is documented as replacing whatever is there.
 Duplicating carries none either: the copy lands at an id nothing has read, so there is no version a caller could honestly name, and what a duplicate has to be safe against is an occupied destination, which the backend checks.
 
 ## What a session entitles you to
@@ -212,7 +222,7 @@ base-uri 'none'; form-action 'self'
 `img-src` and `media-src` name no host but the admin's own, so neither an entry body nor a model's reply can make the admin load an image from a host of its choosing and carry data off in its URL.
 An object-store library adds its store origin to `connect-src`, because presigned uploads go browser-to-store, and its public base to `img-src` and `media-src`.
 
-The CMS needs an SSR adapter, so the admin always renders on demand and the policy always reaches the browser as a header — which is what lets it carry `frame-ancestors`, something a `<meta>` policy cannot.
+The CMS needs an SSR adapter, so the admin always renders on demand and the policy always reaches the browser as a header, which is what lets it carry `frame-ancestors`, something a `<meta>` policy cannot.
 Every CMS response also carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` and `Cross-Origin-Opener-Policy: same-origin`.
 Media served through the CMS adds `Content-Security-Policy: sandbox` and keeps its own type only for images, videos and audio, everything else is `application/octet-stream`, so no library file can run as a page or load as a script on the admin's origin.
 
@@ -276,7 +286,7 @@ A bucket that must stay closed sits behind a CDN holding the credential, which i
 
 Every library URL carries the file's version, whichever way it is served, and it always means the same thing: this address is these bytes.
 On a public base that is what stops a CDN from serving a replaced file to every editor until it expires.
-Through the CMS it is what lets the answer be cached indefinitely — but only when the version matches what the backend just read back.
+Through the CMS it is what lets the answer be cached indefinitely, but only when the version matches what the backend just read back.
 The policy comes from the file rather than from whatever a caller appended, so a `?v` the file does not have gets the short cache rather than pinning the wrong bytes in a browser for a year.
 
 That version is also the response's `ETag`, so the short cache ends in a `304` with no body rather than in the file again.
@@ -291,10 +301,11 @@ A redirect could not carry the long cache, since where it points is the provider
 The bucket does not have to be public for the first case: a CDN holding the credential (CloudFront with an origin access control, an R2 custom domain) is a public base as far as the CMS is concerned, and is the setup to prefer.
 See [Reading the library](/astronaut-cms/guides/media-library/#reading-the-library).
 
-### Deletion and renaming are refused while referenced
+### Deletion is refused while referenced
 
-The server reads every entry and refuses to remove or move a file that content still points at.
-This is a rule of the library rather than caller discipline: the assistant cannot talk its way past it, because only a human who has been shown those references in the media view can acknowledge them and proceed.
+The server checks what content references before every deletion and rename, and refuses to delete an entry or a file that content still points at.
+A rename updates the references in the same commit instead, and an object-store file, which moves outside the changeset, is neither renamed nor deleted while the published content uses it.
+This is a rule of the library rather than caller discipline, so the assistant cannot talk its way past it.
 
 Beyond that, deletion is undoable: the object is moved to a `.trash/` prefix inside the library rather than dropped, and the media view restores it from there.
 This is what makes it safe to let the assistant delete media at all, since a wrong delete costs a restore rather than the file.
@@ -323,10 +334,10 @@ The agent reads content: entry bodies, attached documents, media listings.
 Any of it can try to instruct the model, so the boundary is not "will the model be fooled" but "what is the worst a fooled model can do".
 
 Every tool the agent can call is one operation on the CMS server, validated exactly as the interface's own calls are.
-Repository writes land in the **pending changeset** — the draft branch the editor reviews and then publishes or discards as a whole — so a destructive call talked out of a model costs a discard.
+Repository writes land in the **pending changeset**, the draft branch the editor reviews and then publishes or discards as a whole, so a destructive call talked out of a model costs a discard.
 A branch preview builds that changeset before anyone reviews it, and the published site serves it to every visitor, so an entry body may carry no code.
 See [allowed body content](/astronaut-cms/guides/cms-config/#allowed-body-content) for the subset every write is held to.
-Media deletion and renaming are refused while content still references the file, and an object-store deletion goes to the trash prefix.
+Deleting an entry or a media file is refused while content still references it, a rename updates the references along with it, and an object-store deletion goes to the trash prefix.
 The agent cannot publish.
 An image in the model's reply is shown as a link rather than loaded, and the editor previews an image in an entry body only when a media library lists it, since loading either would send its URL, and anything a fooled model put into it, to any host without a click.
 
@@ -339,12 +350,13 @@ An image in the model's reply is shown as a link rather than loaded, and the edi
 ### Cost
 
 The relay holds the gateway credential, so a session is otherwise a licence to bill your account without bound.
-Request size and output tokens are capped per editor by [`ai.limits`](/astronaut-cms/guides/ai-agent/#cost-controls); request rate and concurrency are capped too, but follow from `ai.maxSteps` rather than being configured beside it.
+Request size and output tokens are capped per editor by [`ai.limits`](/astronaut-cms/guides/ai-agent/#cost-controls).
+Request rate and concurrency are capped too, but follow from `ai.maxSteps` rather than being configured beside it.
 
 <Aside type="caution">
   Those limits bind one warm instance, not the deployment: the route holds no shared state. They
   stop a runaway agent loop or a single hijacked session from draining a budget unattended. Set a
-  spending cap at the gateway as well — that is the only ceiling that counts across instances.
+  spending cap at the gateway as well, since that is the only ceiling that counts across instances.
 </Aside>
 
 ## Checklist
@@ -364,7 +376,7 @@ Request size and output tokens are capped per editor by [`ai.limits`](/astronaut
 </StepItem>
 
 <StepItem title="Cap AI spend at the gateway">
-  `ai.limits` is the brake; the gateway budget is the ceiling.
+  `ai.limits` is the brake, and the gateway budget is the ceiling.
 </StepItem>
 
 <StepItem title="Set a lifecycle rule on the media .trash/ prefix">
@@ -372,6 +384,6 @@ Request size and output tokens are capped per editor by [`ai.limits`](/astronaut
 </StepItem>
 
   <StepItem title="Enable bucket versioning">
-    Recoverable deletion is in the CMS; versioning is what survives a credential compromise.
+    Recoverable deletion is in the CMS, while versioning is what survives a credential compromise.
   </StepItem>
 </Steps>

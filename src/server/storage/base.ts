@@ -1,4 +1,4 @@
-import { join } from "pathe";
+import { dirname, join } from "pathe";
 import { TomlDate } from "smol-toml";
 import type {
   BranchStatus,
@@ -7,18 +7,13 @@ import type {
   MediaContent,
   MediaUpload,
   BuildMode,
+  EntryEdit,
   PublishMode,
   StorageBackend,
+  StoredEntryMeta,
   UploadTicket,
 } from "@/server/storage/types";
-import {
-  found,
-  mapMergeError,
-  StaleWriteError,
-  versioned,
-  type Precondition,
-  type VersionedContent,
-} from "@/server/storage/types";
+import { found, versioned, type Precondition, type VersionedContent } from "@/server/storage/types";
 import type {
   CollectionManifest,
   CollectionManifestEntry,
@@ -32,9 +27,18 @@ import type {
   CommitCheck,
   Deployment,
   DeploymentTarget,
+  GlobEntry,
   TrashedFile,
 } from "@/shared/types";
-import { dataFormatOf, entryFilePath, globEntry } from "@/shared/types";
+import {
+  ALL_FORMATS,
+  dataFormatOf,
+  entryFilePath,
+  globEntry,
+  globRoots,
+  weakMemo,
+  type EntryFormat,
+} from "@/shared/types";
 import {
   parseContent,
   parseMultiEntryFile,
@@ -57,10 +61,11 @@ import {
 } from "@/shared/media";
 import { isRecord, type ComponentSchemaMap, type FieldSchema } from "@/shared/field-schema";
 import { activeVariant } from "@/shared/field-to-zod";
-import { stripMediaPrefix } from "@/shared/paths";
+import { isWithinDir, projectPath, stripMediaPrefix } from "@/shared/paths";
+import { changesetDigest } from "@/shared/digest";
 import { HttpError } from "@/server/errors";
 import type { ByteRange } from "@/shared/http";
-import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
+import { childPath, ContentValidationError, diagnostic } from "@/shared/diagnostics";
 import { assertLibraryPath, assertSize, occupied } from "@/server/library-path";
 import { formatPointer, LfsClient, lfsMatcher, parsePointer, type LfsRemote } from "@/server/lfs";
 
@@ -90,11 +95,11 @@ export interface BranchHead {
 }
 
 const entryNotFound = (collection: string, id: string): HttpError =>
-  new HttpError(`Entry not found: ${collection}/${id}`, 404);
+  new HttpError(`Entry not found: ${collection}/${id}`, "notFound");
 
-/** An entry changed since the caller read it. */
-const staleEntry = (collection: string, id: string): StaleWriteError =>
-  new StaleWriteError(`${collection}/${id}`);
+/** The refusal of a create or rename onto an id another entry already has. */
+const entryExists = (collection: string, id: string): HttpError =>
+  new HttpError(`An entry ${collection}/${id} already exists.`, "occupied");
 
 /** The schema of the value at `key` inside a container that `field` describes. */
 function childSchema(
@@ -115,8 +120,11 @@ function childSchema(
   }
 }
 
-/** Restore TOML date types lost when entry data passed through the JSON API. */
-function restoreTomlDates<T>(
+/**
+ * Restore the dates lost when entry data passed through the JSON API, which
+ * YAML and TOML write as dates, and as strings only what is no date.
+ */
+function restoreDates<T>(
   value: T,
   previous: unknown,
   schema: FieldSchema | null | undefined,
@@ -124,7 +132,7 @@ function restoreTomlDates<T>(
 ): T {
   const field = schema?.type === "union" ? activeVariant(schema, value) : (schema ?? undefined);
   const restore = (item: unknown, old: unknown, key: string | number): unknown =>
-    restoreTomlDates(item, old, childSchema(field, key), path ? `${path}.${key}` : `${key}`);
+    restoreDates(item, old, childSchema(field, key), childPath(path, key));
 
   if (typeof value === "string" && (previous instanceof Date || field?.type === "date")) {
     const date = new TomlDate(value);
@@ -137,7 +145,7 @@ function restoreTomlDates<T>(
 
     if (field?.type !== "date") return value;
 
-    throw new ContentValidationError([diagnostic("Expected a TOML date.", path)]);
+    throw new ContentValidationError([diagnostic("Expected a date.", path)]);
   }
 
   if (Array.isArray(value)) {
@@ -157,20 +165,47 @@ function restoreTomlDates<T>(
   return value;
 }
 
-/** Both providers hand file contents back this way, whitespace and all. */
-export const fromBase64 = (content: string): string =>
-  new TextDecoder().decode(Uint8Array.fromBase64(content));
+/** `data` with its dates restored, see {@link restoreDates}, which JSON has none of. */
+function storedData(
+  format: EntryFormat,
+  data: Record<string, unknown>,
+  previous: () => unknown,
+  schema: FieldSchema | null | undefined,
+): Record<string, unknown> {
+  return format === "json" ? data : restoreDates(data, previous(), schema);
+}
+
+/** Base64 as UTF-8 text, a malformed sequence replaced unless `fatal`. */
+export const base64Text = (content: string, fatal = false): string =>
+  new TextDecoder("utf-8", { fatal }).decode(Uint8Array.fromBase64(content));
+
+/**
+ * File contents as both providers hand them back. Decoded strictly, so a file
+ * that is not UTF-8 is refused rather than corrupted by a save.
+ */
+export function fromBase64(content: string, path: string): string {
+  try {
+    return base64Text(content, true);
+  } catch {
+    throw new HttpError(`"${path}" is not UTF-8 text, so the CMS cannot edit it.`, "invalid");
+  }
+}
+
+/** Refuses to publish anything but the changeset the editor reviewed, which `digest` names. */
+async function assertReviewed(changes: readonly FileChange[], digest: string): Promise<void> {
+  if (digest !== (await changesetDigest(changes))) throw changedAfterReview();
+}
+
+/** The changeset moved on after the editor reviewed it. */
+export const changedAfterReview = (): HttpError =>
+  new HttpError("The changes were updated after your review. Review them again.", "staleChangeset");
 
 /**
  * What `load` answers for `key`, loaded at most once into `cache` and shared by
  * every caller. A failure is dropped rather than kept, so the next caller
  * retries instead of reading it.
  */
-export function memoized<K, V>(
-  cache: Map<K, Promise<V>>,
-  key: K,
-  load: () => Promise<V>,
-): Promise<V> {
+function memoized<K, V>(cache: Map<K, Promise<V>>, key: K, load: () => Promise<V>): Promise<V> {
   const cached = cache.get(key);
 
   if (cached) return cached;
@@ -184,6 +219,36 @@ export function memoized<K, V>(
   cache.set(key, pending);
 
   return pending;
+}
+
+/** One blob of a repository tree, reduced to what a listing needs. */
+export interface TreeFile {
+  path: string;
+  size?: number;
+  /** The blob hash, which names the contents and so can address them. */
+  version?: string;
+}
+
+/**
+ * What one commit does to one path: writes `content` there, or moves the file at
+ * `from` there, rewritten with `content` where both are given. `version` is what
+ * the file written, or moved, has to be at.
+ */
+export interface FileWrite {
+  path: string;
+  content?: string;
+  from?: string;
+  version?: string;
+}
+
+/**
+ * A file collection's container rewritten by `mutate`, at `version` where one is
+ * named, which a rename changes along with the entries it updates.
+ */
+interface ContainerChange {
+  collection: string;
+  version?: string;
+  mutate: (entries: FileEntries) => FileEntries | void;
 }
 
 /** A file collection's container, parsed. */
@@ -207,6 +272,8 @@ export interface StorageOptions {
   components: ComponentSchemaMap;
   /** The signed-in editor, which is what the draft branch is named after. */
   login: string;
+  /** Reads the default branch, which the live site is built from, rather than the draft. Never written. */
+  published?: boolean;
 }
 
 /** How a Git backend's draft branch is published and built. */
@@ -216,6 +283,22 @@ export interface BranchOptions {
   /** Start of the name of the checks that report a deployment, every check without it. */
   deploymentStatus?: string;
 }
+
+/**
+ * The directories glob collections are listed from, one inside another folded
+ * into it, so a subtree two collections read from is listed once.
+ */
+const foldedRoots = weakMemo((collections: CollectionManifest): string[] => {
+  const dirs = new Set(
+    Object.values(collections).flatMap((col) =>
+      globRoots(col).flatMap(({ path, file }) => (file ? [] : [path])),
+    ),
+  );
+
+  return [...dirs].filter(
+    (dir) => !dirs.values().some((other) => other !== dir && isWithinDir(dir, other)),
+  );
+});
 
 /** Whether hosts and CI skip the commit, see {@link BranchedStorage.draftMessage}. */
 const isMarked = (head: Pick<BranchHead, "message">): boolean =>
@@ -274,7 +357,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
    * read and write looks its entry up in it, so a rename would otherwise list
    * the collection three times.
    */
-  private readonly listings = new Map<string, Promise<EntryMeta[]>>();
+  private readonly listings = new Map<string, Promise<StoredEntryMeta[]>>();
+  /** Each file this request read, so a lookup that probed it and the read after it share one fetch. */
+  private readonly reads = new Map<string, Promise<VersionedContent>>();
 
   constructor(options: StorageOptions) {
     this.options = options;
@@ -287,7 +372,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     this.libraryOf = libraryOf;
   }
 
-  listEntries(collection: string): Promise<EntryMeta[]> {
+  listEntries(collection: string): Promise<StoredEntryMeta[]> {
     return memoized(this.listings, collection, async () => {
       const col = this.schemas[collection];
 
@@ -296,9 +381,13 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       if (this.isFileCollection(collection)) return this.listFileCollectionEntries(collection);
 
       return Iterator.from(await this.globPaths(col))
-        .map((path) => globEntry(col, path))
-        .filter((entry) => entry !== null)
-        .map((entry) => ({ ...entry, collection }))
+        .flatMap((file) => {
+          const entry = globEntry(col, file.path);
+
+          return entry
+            ? [{ ...entry, collection, ...(file.version && { blob: file.version }) }]
+            : [];
+        })
         .toArray();
     });
   }
@@ -307,7 +396,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
    * Repository paths at or below a glob collection's `globRoots`, of which the
    * listing keeps the files its loader loads.
    */
-  protected abstract globPaths(col: CollectionManifestEntry): Promise<Iterable<string>>;
+  protected abstract globPaths(col: CollectionManifestEntry): Promise<Iterable<TreeFile>>;
   abstract listMedia(): Promise<MediaFile[]>;
   /**
    * All three take repository paths, lowered by the funnels below, and persist a
@@ -319,10 +408,10 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     overwrite: boolean,
   ): Promise<void>;
   /**
-   * Moves a file in one atomic step that refuses an occupied destination, and a
-   * source that is no longer at `expectedVersion`.
+   * Writes every one of `writes` in one atomic commit, refusing it whole where a
+   * file is no longer at its version or a move finds its destination occupied.
    */
-  protected abstract moveFile(from: string, to: string, expectedVersion?: string): Promise<void>;
+  protected abstract commitFiles(writes: readonly FileWrite[], message: string): Promise<void>;
   /** The content of a repository file, by project-relative path. */
   protected abstract fetchFileContent(path: string): Promise<VersionedContent>;
 
@@ -344,10 +433,16 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return this.invalidating(() => this.commitFile(path, content, message, precondition));
   }
 
-  /** Drops the listings and containers this request read, which a write has made stale. */
+  /** Drops the files and listings this request read, which a write has made stale. */
   protected invalidate(): void {
     this.containers.clear();
     this.listings.clear();
+    this.reads.clear();
+  }
+
+  /** A repository file, fetched at most once between writes. */
+  protected readFile(path: string): Promise<VersionedContent> {
+    return memoized(this.reads, path, () => this.fetchFileContent(path));
   }
 
   /**
@@ -371,7 +466,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     expectedVersion?: string,
   ): Promise<void>;
 
-  abstract publish(): Promise<void>;
+  abstract publish(digest: string): Promise<void>;
   abstract update(): Promise<void>;
   abstract discard(): Promise<void>;
   abstract getStatus(): Promise<BranchStatus>;
@@ -396,27 +491,30 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     const stored = this.isFileCollection(collection)
       ? undefined
       : await this.storedEntry(collection, id);
-    const path =
-      !data.createOnly && stored?.format === data.format
-        ? stored.path
-        : entryFilePath(col, id, data.format);
+
+    // Another format is another file, which would leave the stored one beside it.
+    if (stored && !data.createOnly && stored.format !== data.format) {
+      throw new ContentValidationError([
+        diagnostic(`The entry is stored as ${stored.format}, which a save cannot change.`),
+      ]);
+    }
+
+    const path = stored && !data.createOnly ? stored.path : entryFilePath(col, id, data.format);
 
     await assertEntryWritable(this.contentSource, { col, id, path, ...data });
 
-    if (data.createOnly && stored && stored.path !== path) throw staleEntry(collection, id);
+    if (data.createOnly && stored && stored.path !== path) throw entryExists(collection, id);
 
     const edited = this.isFileCollection(collection)
       ? await this.editFileCollection(collection, (entries, format) => {
-          if (data.createOnly && entries.has(id)) throw staleEntry(collection, id);
+          if (data.createOnly && entries.has(id)) throw entryExists(collection, id);
 
           entries.set(
             id,
-            format === "toml"
-              ? restoreTomlDates(data.data, entries.get(id), col.schema)
-              : data.data,
+            storedData(format, data.data, () => entries.get(id), col.schema),
           );
         })
-      : await this.editEntryFile(path, data, col.schema, !data.createOnly && stored?.path === path);
+      : await this.editEntryFile(path, data, col.schema, !data.createOnly && stored !== undefined);
 
     // A new entry claims its path by requiring it to be absent. In a file
     // collection the path is the container, which may well exist already.
@@ -500,7 +598,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       return { id, path, data, body: "", format, ...(version && { version }) };
     }
 
-    const { content, version } = await this.fetchFileContent(path);
+    const { content, version } = await this.readFile(path);
     const { data, body } = parseContent(content, format);
 
     return { id, path, data, body, format, ...(version && { version }) };
@@ -528,46 +626,128 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     oldId: string,
     newId: string,
     expectedVersion?: string,
+    edits: readonly EntryEdit[] = [],
   ): Promise<void> {
     if (oldId === newId) return;
 
     const col = this.schema(collection);
     const inContainer = this.isFileCollection(collection);
-    const entry = await this.getEntry(collection, oldId);
+    const [entry, taken] = await Promise.all([
+      this.getEntry(collection, oldId),
+      !inContainer && this.storedEntry(collection, newId),
+    ]);
     // The container stays where it is, a glob entry's file takes the new id's name.
     const target = inContainer ? entry.path : entryFilePath(col, newId, entry.format);
 
     await assertEntryWritable(this.contentSource, { ...entry, col, id: newId, path: target });
 
-    if (!inContainer) {
-      assertEntryDeletable(col, oldId);
+    const message = `Rename ${collection}/${oldId} to ${newId}`;
 
-      if (await this.storedEntry(collection, newId)) {
-        throw staleEntry(collection, newId);
-      }
+    if (inContainer) {
+      await this.commitEdits(edits, message, {
+        container: {
+          collection,
+          version: expectedVersion,
+          mutate: (entries) => {
+            if (entries.has(newId)) throw entryExists(collection, newId);
 
-      await this.invalidating(() => this.moveFile(entry.path, target, expectedVersion));
+            return new Map(
+              entries.entries().map(([id, item]) => [id === oldId ? newId : id, item]),
+            );
+          },
+        },
+      });
 
       return;
     }
 
-    const { path, content } = await this.editFileCollection(collection, (entries) => {
-      if (entries.has(newId)) throw staleEntry(collection, newId);
+    assertEntryDeletable(col, oldId);
 
-      return new Map(entries.entries().map(([id, item]) => [id === oldId ? newId : id, item]));
+    if (taken) throw entryExists(collection, newId);
+
+    await this.commitEdits(edits, message, {
+      move: { path: target, from: entry.path, version: expectedVersion },
     });
-
-    await this.persist(
-      path,
-      content,
-      `Rename ${collection}/${oldId} to ${newId}`,
-      versioned(expectedVersion),
-    );
   }
 
-  /** The entry as the memoized listing reports it, or undefined when there is none. */
+  async updateReferences(
+    edits: readonly EntryEdit[],
+    message: string,
+    media?: { from: string; to: string },
+  ): Promise<void> {
+    const from = media && this.mediaRepoPath(media.from);
+    const to = media && this.mediaRepoPath(media.to);
+
+    await this.commitEdits(edits, message, {
+      move: from && to && from !== to ? { path: to, from } : undefined,
+    });
+  }
+
+  /**
+   * Writes `edits` with the file `move` moves or the `container` it rewrites in one commit,
+   * a moved file carrying its own edit, so an entry referencing itself is renamed and rewritten at once.
+   */
+  private async commitEdits(
+    edits: readonly EntryEdit[],
+    message: string,
+    { move, container }: { move?: FileWrite; container?: ContainerChange } = {},
+  ): Promise<void> {
+    const inContainers = Map.groupBy(
+      edits.filter((edit) => this.isFileCollection(edit.collection)),
+      (edit) => edit.collection,
+    );
+
+    if (container && !inContainers.has(container.collection)) {
+      inContainers.set(container.collection, []);
+    }
+
+    const writes: FileWrite[] = await Promise.all([
+      ...edits
+        .filter((edit) => !this.isFileCollection(edit.collection))
+        .map(async (edit) => {
+          const source = (await found(this.readFile(edit.path)))?.content;
+          const content = serializeContent(edit.data, edit.body, edit.format, source);
+
+          return edit.path === move?.from
+            ? { ...move, content }
+            : { path: edit.path, content, version: edit.version };
+        }),
+      ...inContainers.entries().map(async ([collection, group]) => {
+        const own = container?.collection === collection ? container : undefined;
+        const { path, content, version } = await this.editFileCollection(collection, (entries) => {
+          for (const edit of group) entries.set(edit.id, edit.data);
+
+          return own?.mutate(entries);
+        });
+
+        return { path, content, version: own?.version ?? version };
+      }),
+    ]);
+
+    if (move && !writes.some((write) => write.from === move.from)) writes.push(move);
+
+    if (writes.length > 0) await this.invalidating(() => this.commitFiles(writes, message));
+  }
+
+  /**
+   * The entry as stored, or undefined when there is none. A glob entry is
+   * nearly always at the path its id spells, which is probed first, so only a
+   * miss (a new entry, or a file astro slugged into the id) lists the collection.
+   */
   private async storedEntry(collection: string, id: string): Promise<EntryMeta | undefined> {
-    return (await this.listEntries(collection)).find((entry) => entry.id === id);
+    const col = this.schemas[collection];
+    const listed = async () =>
+      (await this.listEntries(collection)).find((entry) => entry.id === id);
+
+    if (!col || this.isFileCollection(collection)) return listed();
+
+    const candidates = ALL_FORMATS.map((format) =>
+      globEntry(col, entryFilePath(col, id, format)),
+    ).filter((entry): entry is GlobEntry => entry?.id === id);
+    const probed = await Promise.all(candidates.map((entry) => found(this.readFile(entry.path))));
+    const hit = candidates.find((_, index) => probed[index]);
+
+    return hit ? { ...hit, collection } : listed();
   }
 
   /** What entry validation resolves references and assets against. */
@@ -621,22 +801,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   async uploadMedia(path: string, upload: MediaUpload, overwrite: boolean): Promise<void> {
     const repoPath = this.assertUploadable(path, upload.size);
 
-    try {
-      await this.invalidating(() => this.writeMedia(repoPath, upload, overwrite));
-    } catch (error) {
-      if (!overwrite && error instanceof StaleWriteError) throw occupied(path);
-
-      throw error;
-    }
+    await this.invalidating(() => this.writeMedia(repoPath, upload, overwrite));
   }
 
-  async renameMedia(oldPath: string, newPath: string): Promise<void> {
-    const from = this.mediaRepoPath(oldPath);
-    const to = this.mediaRepoPath(newPath);
-
-    if (from === to) return;
-
-    await this.invalidating(() => this.moveFile(from, to));
+  async renameMedia(from: string, to: string): Promise<void> {
+    await this.updateReferences([], `Rename ${from} to ${to}`, { from, to });
   }
 
   async deleteMedia(path: string): Promise<void> {
@@ -678,11 +847,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   }
 
   restoreMedia(): Promise<never> {
-    return Promise.reject(new HttpError(untrashable, 400));
+    return Promise.reject(new HttpError(untrashable, "invalid"));
   }
 
   purgeTrash(): Promise<never> {
-    return Promise.reject(new HttpError(untrashable, 400));
+    return Promise.reject(new HttpError(untrashable, "invalid"));
   }
 
   /**
@@ -741,7 +910,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     if (!path) return empty;
 
-    const file = await found(this.fetchFileContent(path));
+    const file = await found(this.readFile(path));
 
     return file
       ? { path, format, version: file.version, ...parseMultiEntryFile(file.content, format) }
@@ -758,12 +927,12 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return { layout, ...(version && { version }) };
   }
 
-  private async listFileCollectionEntries(collection: string): Promise<EntryMeta[]> {
-    const { entries, format, path } = await this.readFileCollection(collection);
+  private async listFileCollectionEntries(collection: string): Promise<StoredEntryMeta[]> {
+    const { entries, format, path, version } = await this.readFileCollection(collection);
 
     return entries
       .keys()
-      .map((id) => ({ id, collection, format, path }))
+      .map((id) => ({ id, collection, format, path, ...(version && { blob: version }) }))
       .toArray();
   }
 
@@ -777,12 +946,14 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     schema: FieldSchema | null,
     replaces: boolean,
   ): Promise<{ path: string; content: string; version?: string }> {
-    const source = replaces ? (await found(this.fetchFileContent(path)))?.content : undefined;
+    const source = replaces ? (await found(this.readFile(path)))?.content : undefined;
 
-    const data =
-      entry.format === "toml"
-        ? restoreTomlDates(entry.data, source && parseContent(source, "toml").data, schema)
-        : entry.data;
+    const data = storedData(
+      entry.format,
+      entry.data,
+      () => source && parseContent(source, entry.format).data,
+      schema,
+    );
 
     return { path, content: serializeContent(data, entry.body, entry.format, source) };
   }
@@ -848,17 +1019,75 @@ export abstract class BranchedStorage extends StorageBase {
   protected abstract findOpenChangeRequest(branch: string): Promise<ChangeRequestSummary | null>;
   protected abstract createChangeRequest(branch: string): Promise<ChangeRequestSummary>;
   protected abstract closeChangeRequest(id: number): Promise<void>;
-  protected abstract acceptChangeRequest(request: ChangeRequestSummary): Promise<void>;
+  /** Merges the request, refused where the source branch is no longer at `head`. */
+  protected abstract acceptChangeRequest(
+    request: ChangeRequestSummary,
+    head: string,
+  ): Promise<void>;
   protected abstract deleteUserBranch(branch: string): Promise<void>;
   protected abstract doUpdate(branch: string, message: string): Promise<void>;
   protected abstract computeBehind(branch: string): Promise<number>;
-  /** Files the draft branch changes relative to the default branch. */
-  protected abstract diffAgainstDefault(branch: string): Promise<FileChange[]>;
+  /** Files `ref`, a branch or a commit, changes relative to the default branch. */
+  protected abstract diffAgainstDefault(ref: string): Promise<FileChange[]>;
   protected abstract readHead(branch: string): Promise<BranchHead>;
   /** The branch's head with the commit statuses and check runs on it, a missing branch not found. */
   protected abstract readChecks(
     branch: string,
   ): Promise<{ head: BranchHead; checks: CommitCheck[] }>;
+
+  // --- Repository listings ---
+
+  /** The blob hash of `path` in a listing this request already made, so it is not asked for again. */
+  protected async listedVersion(path: string): Promise<string | undefined> {
+    const listings = await Promise.allSettled(this.trees.values());
+
+    return listings
+      .flatMap((listing) => (listing.status === "fulfilled" ? listing.value : []))
+      .find((file) => file.path === path)?.version;
+  }
+
+  /**
+   * The listings this request made, keyed by ref, depth and path. Every
+   * collection and the media library walk their own roots, so a reference scan
+   * would otherwise list the same subtree once per collection.
+   */
+  private readonly trees = new Map<string, Promise<TreeFile[]>>();
+
+  /** Every blob below `path` on `ref`, or only those directly in it, none where there is no such directory. */
+  protected abstract walkTree(path: string, ref: string, recursive: boolean): Promise<TreeFile[]>;
+
+  protected async listTree(path: string, recursive = true): Promise<TreeFile[]> {
+    const ref = await this.readRef();
+
+    return memoized(this.trees, `${ref}:${recursive}:${path}`, () =>
+      this.walkTree(path, ref, recursive),
+    );
+  }
+
+  /**
+   * Only the roots a collection reads from, filtered from the listing of the
+   * directory they lie in, or a literal pattern's file from its directory's own blobs.
+   */
+  protected async globPaths(col: CollectionManifestEntry): Promise<TreeFile[]> {
+    const trees = await Promise.all(
+      globRoots(col).map(async ({ path }) => {
+        const outer = foldedRoots(this.schemas).find((root) => isWithinDir(path, root));
+
+        if (outer === undefined) return this.listTree(projectPath(dirname(path)), false);
+
+        const files = await this.listTree(outer);
+
+        return outer === path ? files : files.filter((file) => isWithinDir(file.path, path));
+      }),
+    );
+
+    return trees.flat();
+  }
+
+  protected override invalidate(): void {
+    super.invalidate();
+    this.trees.clear();
+  }
 
   // --- Git LFS ---
   //
@@ -895,10 +1124,14 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   /** The object `content` points to, from the git host's LFS server, or null where it is no pointer. */
-  protected async servePointer(content: string, version: string): Promise<MediaContent | null> {
+  protected async servePointer(
+    content: string,
+    version: string,
+    range?: ByteRange,
+  ): Promise<MediaContent | null> {
     const pointer = parsePointer(content);
 
-    return pointer && { ...(await this.lfs().serve(pointer)), version };
+    return pointer && { ...(await this.lfs().serve(pointer, range)), version };
   }
 
   /** The ticket tells the admin whether to name the file by its SHA-256, which LFS needs up front. */
@@ -929,7 +1162,10 @@ export abstract class BranchedStorage extends StorageBase {
     if (!sha256) {
       await body.cancel();
 
-      throw new HttpError(`"${repoPath}" is stored with Git LFS, which needs its SHA-256.`, 400);
+      throw new HttpError(
+        `"${repoPath}" is stored with Git LFS, which needs its SHA-256.`,
+        "invalid",
+      );
     }
 
     const object = { oid: sha256, size };
@@ -955,14 +1191,26 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   protected async readRef(): Promise<string> {
+    if (this.options.published) return this.defaultBranch;
+
     return (await this.branchExists()) ? this.branch : this.defaultBranch;
   }
 
-  async publish(): Promise<void> {
-    if (!(await this.branchExists())) return;
+  /**
+   * The changeset is read at one head, and the merge is pinned to that head, so
+   * a commit landing after the review fails the merge rather than shipping unseen.
+   */
+  async publish(digest: string): Promise<void> {
+    const head = await found(this.readHead(this.branch));
+
+    await assertReviewed(head ? await this.diffAgainstDefault(head.sha) : [], digest);
+
+    if (!head) return;
 
     // Reviewers judge a pull request by its checks, which marked drafts never start.
-    if (this.publishMode === "pull-request") await this.buildBranch();
+    if (this.publishMode === "pull-request" && isMarked(head)) {
+      await head.commitEmpty(BUILD_MESSAGE);
+    }
 
     const cr =
       (await this.findOpenChangeRequest(this.branch)) ??
@@ -970,12 +1218,7 @@ export abstract class BranchedStorage extends StorageBase {
 
     if (this.publishMode === "pull-request") return;
 
-    try {
-      await this.acceptChangeRequest(cr);
-    } catch (err) {
-      throw mapMergeError(err);
-    }
-
+    await this.acceptChangeRequest(cr, head.sha);
     await this.dropBranch();
   }
 

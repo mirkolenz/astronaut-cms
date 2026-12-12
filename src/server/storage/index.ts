@@ -16,7 +16,11 @@ import type { Session } from "@/server/session";
  * nobody can trust. Everything it memoizes (the repository tree, whether the
  * draft branch exists) is therefore scoped to the request that needs it.
  */
-export function createStorage(session: Session, library: MediaLibraryId = "repo"): StorageBase {
+export function createStorage(
+  session: Session,
+  library: MediaLibraryId = "repo",
+  published = false,
+): StorageBase {
   const { storage } = serverConfig;
   const options: StorageOptions = {
     collections: client.collections,
@@ -24,6 +28,7 @@ export function createStorage(session: Session, library: MediaLibraryId = "repo"
     library: workingTreeLibrary(library),
     components,
     login: session.login,
+    published,
   };
 
   switch (storage.type) {

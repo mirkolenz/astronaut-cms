@@ -12,8 +12,9 @@ import type {
 } from "@/shared/types";
 import type { PresignedUpload } from "@/media/s3-store";
 import { ApiError } from "@/server/errors";
+import { occupied } from "@/server/library-path";
 
-export type { BuildMode, PublishMode } from "@/integration/types";
+export type { BuildMode, PublishMode } from "@/integration/config-schema";
 
 /**
  * The draft branch's standing relative to the default branch. What is *on* the
@@ -129,13 +130,9 @@ export function satisfies(actual: string | undefined, precondition: Precondition
   return "absent" in precondition ? actual === undefined : actual === precondition.version;
 }
 
-export function mapMergeError(err: unknown): Error {
-  const status = getErrorStatus(err);
-
-  if (status === 405 || status === 406 || status === 409) return new MergeConflictError();
-
-  return Error.isError(err) ? err : new Error(String(err), { cause: err });
-}
+/** The refusal of a write whose precondition failed: a path taken, or a file that changed. */
+export const failedPrecondition = (path: string, precondition: Precondition): Error =>
+  "absent" in precondition ? occupied(path) : new StaleWriteError(path);
 
 /**
  * Where the bytes of one library file come from: a URL they can be downloaded
@@ -162,13 +159,25 @@ export type MediaContent = {
     }
 );
 
+/** An entry as a listing names it, with the hash of its file's contents where the backend has one. */
+export type StoredEntryMeta = EntryMeta & { blob?: string };
+
+/** What a reference scan reads, from the draft branch or the published one alike. */
+export type EntryReader = Pick<StorageBackend, "listEntries" | "readEntry">;
+
+/**
+ * An entry rewritten by a rename of something it references, written only where
+ * the file is still at the version it was read at.
+ */
+export type EntryEdit = EntryContent & { collection: string };
+
 /**
  * Content storage, as the operation registry addresses it. The media library is
  * part of it for a repository backend and configured separately for an object
  * store (see `server/media.ts`), which is why the two halves are declared apart.
  */
 export interface StorageBackend {
-  listEntries(collection: string): Promise<EntryMeta[]>;
+  listEntries(collection: string): Promise<StoredEntryMeta[]>;
   getEntry(collection: string, id: string): Promise<EntryContent>;
   /** The entry a listing reported, read without looking it up in the listing again. */
   readEntry(meta: EntryMeta): Promise<EntryContent>;
@@ -185,17 +194,32 @@ export interface StorageBackend {
    * honestly claim.
    */
   deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void>;
+  /** Moves the entry, writing `edits`, the entries referencing it, in the same commit. */
   renameEntry(
     collection: string,
     oldId: string,
     newId: string,
     expectedVersion?: string,
+    edits?: readonly EntryEdit[],
+  ): Promise<void>;
+  /**
+   * Writes `edits` in one commit. Where the renamed file is in the repository
+   * library, `media` names it, and it moves in that commit too.
+   */
+  updateReferences(
+    edits: readonly EntryEdit[],
+    message: string,
+    media?: { from: string; to: string },
   ): Promise<void>;
   duplicateEntry(collection: string, sourceId: string, targetId: string): Promise<void>;
   reorderEntries(collection: string, ids: string[], expectedVersion?: string): Promise<void>;
   getFileLayout(collection: string): Promise<FileCollectionInfo>;
 
-  publish(): Promise<void>;
+  /**
+   * Publishes the changeset `digest` names (see `changesetDigest`), and nothing
+   * written after the editor reviewed it.
+   */
+  publish(digest: string): Promise<void>;
   update(): Promise<void>;
   discard(): Promise<void>;
   getStatus(): Promise<BranchStatus>;

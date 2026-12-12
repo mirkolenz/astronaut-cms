@@ -14,6 +14,10 @@ export function projectPath(...parts: string[]): string {
   return path === "." ? "" : path;
 }
 
+/** Whether the project-relative `path` is `dir` or lies below it, `""` being the project root. */
+export const isWithinDir = (path: string, dir: string): boolean =>
+  dir === "" || path === dir || path.startsWith(`${dir}/`);
+
 /** The library-relative form of a repository path, or null when it is outside the library. */
 export function stripMediaPrefix(path: string, mediaDirectory: string): string | null {
   const rel = relative(mediaDirectory, path);

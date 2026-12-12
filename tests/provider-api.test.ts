@@ -4,6 +4,7 @@ import { ApiError } from "@/server/errors";
 import { GitHubStorage } from "@/server/storage/github";
 import { GitLabStorage } from "@/server/storage/gitlab";
 import { getErrorStatus, StaleWriteError } from "@/server/storage/types";
+import { changesetDigest } from "@/shared/digest";
 import type { StorageOptions } from "@/server/storage/base";
 import { client } from "virtual:astronaut-cms/server";
 import { storageOptions } from "@tests/fixtures/storage";
@@ -94,6 +95,17 @@ describe("ApiClient", () => {
     expect(getErrorStatus(error)).toBe(409);
     expect((error as ApiError).message).toBe("Merge conflict");
   });
+
+  it("sits out a short rate limit on a read once", async () => {
+    stubFetch([{ status: 429, headers: { "retry-after": "0" } }, { body: { ok: true } }]);
+
+    await expect(new ApiClient("https://api.example.com", {}).json({ path: "x" })).resolves.toEqual(
+      {
+        ok: true,
+      },
+    );
+    expect(calls).toHaveLength(2);
+  });
 });
 
 describe("GitHub requests", () => {
@@ -104,14 +116,16 @@ describe("GitHub requests", () => {
       "ghu_token",
     );
 
-  it("addresses the draft branch ref and the recursive tree of the ref it resolves to", async () => {
+  it("addresses the draft branch ref and lists only the collection's subtree", async () => {
     stubFetch([{ status: 404, body: { message: "Not Found" } }, { body: { tree: [] } }]);
 
     await storage().listEntries("posts");
 
     expect(calls[0]?.url).toBe("https://api.github.com/repos/acme/site/git/ref/heads/cms/alice");
     // The draft branch is absent, so the listing falls back to the default branch.
-    expect(calls[1]?.url).toBe("https://api.github.com/repos/acme/site/git/trees/main?recursive=1");
+    expect(calls[1]?.url).toBe(
+      "https://api.github.com/repos/acme/site/git/trees/main:src/content/blog?recursive=1",
+    );
     expect(calls[1]?.headers["x-github-api-version"]).toBe("2022-11-28");
   });
 
@@ -131,10 +145,10 @@ describe("GitHub requests", () => {
     expect(calls[1]?.headers.accept).toBe("application/vnd.github.object+json");
   });
 
+  // The entry is probed at the path its id spells, so no listing is needed.
   it("reads large file contents from the blob API", async () => {
     stubFetch([
       { status: 404, body: {} },
-      { body: { tree: [{ type: "blob", path: "src/content/blog/large.md", sha: "large" }] } },
       { body: { type: "file", sha: "large", content: "", encoding: "none" } },
       {
         body: {
@@ -148,7 +162,38 @@ describe("GitHub requests", () => {
 
     expect(entry.data).toEqual({ title: "Large" });
     expect(entry.body).toBe("\nBody\n");
-    expect(calls[3]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs/large");
+    expect(calls[2]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs/large");
+  });
+
+  it("refuses a file that is not UTF-8 rather than corrupting it", async () => {
+    stubFetch([
+      { status: 404, body: {} },
+      { body: { type: "file", sha: "s", content: btoa("\xff\xfe"), encoding: "base64" } },
+    ]);
+
+    await expect(storage().getEntry("posts", "binary")).rejects.toThrow(/not UTF-8/);
+  });
+
+  // Two writes of one editor race for the ref, so the loser rebuilds on the new tip.
+  it("rebuilds a commit whose branch moved while it was made", async () => {
+    stubFetch([
+      { body: {} },
+      { body: { object: { sha: "parent" } } },
+      { body: { tree: { sha: "tree" } } },
+      { body: { sha: "tree2" } },
+      { body: { sha: "commit" } },
+      { status: 422, body: { message: "Update is not a fast forward" } },
+      { body: { object: { sha: "moved" } } },
+      { body: { tree: { sha: "tree" } } },
+      { body: { sha: "tree3" } },
+      { body: { sha: "commit2" } },
+      { body: {} },
+    ]);
+
+    await storage().deleteMedia("a.png");
+
+    expect(JSON.parse(calls[9]?.body ?? "")).toMatchObject({ parents: ["moved"] });
+    expect(calls[10]).toMatchObject({ method: "PATCH", body: '{"sha":"commit2"}' });
   });
 
   it("does not turn a failed repository listing into an empty repository", async () => {
@@ -171,7 +216,7 @@ describe("GitHub requests", () => {
       },
     ]);
 
-    await expect(storage().listEntries("posts")).rejects.toThrow(/incomplete repository tree/);
+    await expect(storage().listEntries("posts")).rejects.toThrow(/incomplete tree/);
   });
 
   it("does not report a discarded branch when the provider failed to delete it", async () => {
@@ -296,10 +341,86 @@ describe("GitHub requests", () => {
     expect(calls).toHaveLength(1);
   });
 
-  // GitHub's default squash message lists the branch's commits, markers included.
-  it("publishes with its own squash message", async () => {
+  // The compare API stops at its file limit, so the trees are told apart instead, which writes nothing.
+  it("diffs the trees of a changeset past the compare limit", async () => {
+    const files = Array.from({ length: 300 }, (_, index) => ({
+      filename: `f${index}`,
+      status: "modified",
+      patch: `+${index}`,
+      sha: `n${index}`,
+    }));
+    const tree = (blobs: Record<string, string>) => ({
+      body: { tree: Object.entries(blobs).map(([path, sha]) => ({ type: "blob", path, sha })) },
+    });
+
     stubFetch([
       { body: {} },
+      { body: { behind_by: 0, merge_base_commit: { sha: "base" }, files } },
+      tree({ keep: "k", gone: "g", f0: "o0" }),
+      tree({ keep: "k", f0: "n0", f1: "n1" }),
+    ]);
+
+    await expect(storage().getChanges()).resolves.toEqual([
+      { path: "f0", kind: "modified", patch: "+0", version: "n0" },
+      { path: "f1", kind: "added", patch: "+1", version: "n1" },
+      { path: "gone", kind: "deleted", patch: undefined, version: "g" },
+    ]);
+    expect(calls[2]?.url).toBe("https://api.github.com/repos/acme/site/git/trees/base?recursive=1");
+    expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "GET", "GET"]);
+  });
+
+  // A collection inside another's directory is read from that directory's listing.
+  it("lists a subtree two collections read from once", async () => {
+    const nested = { ...client.collections.posts!, name: "all", loaderBase: "src/content" };
+
+    stubFetch([
+      { status: 404, body: {} },
+      { body: { tree: [{ type: "blob", path: "blog/a.md", sha: "a" }] } },
+    ]);
+
+    const github = new GitHubStorage(
+      { owner: "acme", repo: "site", branch: "main", publishMode: "direct", builds: "on-demand" },
+      storageOptions({ ...client.collections, all: nested }),
+      "ghu_token",
+    );
+    const [posts, all] = await Promise.all([
+      github.listEntries("posts"),
+      github.listEntries("all"),
+    ]);
+
+    expect(posts.map((entry) => entry.id)).toEqual(["a"]);
+    expect(all.map((entry) => entry.id)).toEqual(["blog/a"]);
+    expect(calls[1]?.url).toBe(
+      "https://api.github.com/repos/acme/site/git/trees/main:src/content?recursive=1",
+    );
+    expect(calls).toHaveLength(2);
+  });
+
+  // GitHub's default squash message lists the branch's commits, markers included,
+  // and the merge is pinned to the head whose changes the editor reviewed.
+  it("publishes the reviewed head with its own squash message", async () => {
+    const head = {
+      body: {
+        commit: {
+          sha: "head",
+          commit: { message: "Update", tree: { sha: "tree" }, committer: { date: "" } },
+        },
+      },
+    };
+    const files = [{ filename: "src/content/blog/a.md", status: "added", patch: "+a", sha: "a" }];
+    const digest = await changesetDigest([
+      { path: "src/content/blog/a.md", kind: "added", patch: "+a", version: "a" },
+    ]);
+
+    stubFetch([head, { body: { behind_by: 0, files } }]);
+
+    await expect(storage().publish("stale")).rejects.toMatchObject({ code: "staleChangeset" });
+    expect(calls.map((call) => call.method)).not.toContain("PUT");
+
+    calls.length = 0;
+    stubFetch([
+      head,
+      { body: { behind_by: 0, files } },
       { body: [] },
       { body: { number: 7, title: "CMS draft", html_url: "https://pr" } },
       { body: {} },
@@ -307,12 +428,14 @@ describe("GitHub requests", () => {
       { body: {} },
     ]);
 
-    await storage().publish();
+    await storage().publish(digest);
 
-    expect(calls[3]?.url).toBe("https://api.github.com/repos/acme/site/pulls/7/merge");
-    expect(JSON.parse(calls[3]?.body ?? "")).toMatchObject({
+    expect(calls[1]?.url).toBe("https://api.github.com/repos/acme/site/compare/main...head");
+    expect(calls[4]?.url).toBe("https://api.github.com/repos/acme/site/pulls/7/merge");
+    expect(JSON.parse(calls[4]?.body ?? "")).toMatchObject({
       merge_method: "squash",
       commit_message: "Published with Astronaut CMS.",
+      sha: "head",
     });
   });
 });
@@ -433,6 +556,31 @@ describe("GitLab requests", () => {
     expect(calls[1]?.url).toContain("page=1");
     expect(calls[2]?.url).toContain("page=2");
     expect(entries.map((entry) => entry.id)).toEqual(["a", "b"]);
+  });
+
+  // GitLab answers 404 for a path that does not exist, as a new collection's directory.
+  it("lists a missing directory as empty", async () => {
+    stubFetch([
+      { status: 404, body: {} },
+      { status: 404, body: { message: "404 Tree Not Found" } },
+    ]);
+
+    await expect(storage().listEntries("posts")).resolves.toEqual([]);
+  });
+
+  // Closing is what any member may do, deleting is the owner's alone.
+  it("closes the transient merge request of a failed update", async () => {
+    stubFetch([
+      { body: {} },
+      { body: { commits: [{}] } },
+      { body: { iid: 3 } },
+      { status: 405, body: { message: "Method Not Allowed" } },
+      { body: { detailed_merge_status: "mergeable" } },
+      { body: {} },
+    ]);
+
+    await expect(storage().update()).rejects.toMatchObject({ status: 405 });
+    expect(calls[5]).toMatchObject({ method: "PUT", body: '{"state_event":"close"}' });
   });
 
   // The tree API reports no sizes, so they are read from GraphQL, the file's own

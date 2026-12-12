@@ -86,6 +86,24 @@ describe("git-backed changeset", () => {
     expect(readFileSync(join(rootDir, "src/content/post.md"), "utf-8")).toBe("staged\n");
   });
 
+  // A media name is a path, not a pattern, so `a[1].svg` never stands for `a1.svg`.
+  it("matches paths literally", async () => {
+    write("src/assets/a1.svg", "one\n");
+    write("src/assets/a[1].svg", "bracket\n");
+    git("add", "-A");
+    git("commit", "-qm", "brackets");
+    write("src/assets/a1.svg", "one edited\n");
+    write("src/assets/a[1].svg", "bracket edited\n");
+
+    const changes = await readChanges(rootDir, managed);
+
+    expect(changes.find((change) => change.path === "src/assets/a[1].svg")?.patch).not.toContain(
+      "a1.svg",
+    );
+
+    await discardChanges(rootDir, managed);
+  });
+
   it("reports nothing pending outside a repository", async () => {
     const outside = mkdtempSync(join(tmpdir(), "astronaut-cms-nogit-"));
 

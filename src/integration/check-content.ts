@@ -5,57 +5,60 @@ import { diagnostic, formatDiagnostic, type Diagnostic } from "@/shared/diagnost
 import { getFileExtension } from "@/shared/paths";
 import {
   mediaLibrary,
-  mediaPath,
   remoteMediaUrl,
   repoOnlyRefusal,
   type ClientMediaConfig,
   type MediaLocation,
 } from "@/shared/media";
 import { libraryPathError } from "@/shared/validation";
-import { isAsset, type ResolvableLeaf } from "@/shared/resolvable-leaves";
+import type { ResolvableLeaf } from "@/shared/resolvable-leaves";
+import { declaredAssets, type DeclaredAsset } from "@/shared/entry-assets";
 import { checkEntry } from "@/shared/entry-checks";
 import { ASTRO_IMAGE_FORMATS } from "@/shared/image-formats";
 import { inParallel } from "@/server/parallel";
+import { upstreamFetch } from "@/server/upstream";
 import type { ContentEntry } from "@/integration/content-files";
 import type { CollectionManifest, GlobEntry } from "@/shared/types";
 
+/** What {@link checkContent} finds. */
+export interface ContentCheck {
+  /** Content the admin would refuse to save, one line per finding. */
+  problems: string[];
+  /** Every library file a reference of the right form names, which a build bundles. */
+  referenced: { kind: ResolvableLeaf["kind"]; location: MediaLocation }[];
+}
+
 /**
  * The entries on disk that the admin would refuse to save, their data or their
- * body, one line per finding. A developer can commit anything, but an editor who
- * opens such an entry could not save it again without first removing what they
- * did not write, so the build refuses it where the developer sees it instead.
+ * body, and the library files they reference. A developer can commit anything,
+ * but an editor who opens such an entry could not save it again without first
+ * removing what they did not write, so the build refuses it where the developer
+ * sees it instead.
  */
 export async function checkContent(
   entries: ContentEntry[],
   rootDir: string,
   media: ClientMediaConfig,
-): Promise<string[]> {
+): Promise<ContentCheck> {
   const checked = entries.map((entry) => {
     const { diagnostics, leaves } = checkEntry(entry.collection, {
       path: entry.file,
       data: entry.data,
       body: entry.body,
     });
-    const locate = (leaf: ResolvableLeaf): Asset => ({
-      leaf,
-      location: mediaPath(leaf.value, media, entry.file),
-    });
-    // A markdown image is no schema leaf, but a page renders it all the same.
-    // One outside the libraries (another host, `public/`) is not the CMS's to check.
-    const images = (entry.body?.images ?? [])
-      .map((url) => locate({ kind: "image", value: url, path: "body" }))
-      .filter(({ location }) => location);
-    const assets = [...leaves.filter(isAsset).map(locate), ...images].map((asset) => ({
-      ...asset,
-      problem: formProblem(asset, media),
-    }));
+    const assets = declaredAssets(leaves, entry.body?.images ?? [], media, entry.file).map(
+      (asset) => ({ ...asset, problem: formProblem(asset, media) }),
+    );
 
     return { entry, diagnostics, assets };
   });
-  const remote = await remoteFiles(
-    checked.flatMap(({ assets }) =>
-      assets.flatMap(({ location, problem }) => (problem === null && location) || []),
+  const referenced = checked.flatMap(({ assets }) =>
+    assets.flatMap(({ leaf, location, problem }) =>
+      problem === null && location ? [{ kind: leaf.kind, location }] : [],
     ),
+  );
+  const remote = await remoteFiles(
+    referenced.map(({ location }) => location),
     media,
   );
   const exists = (location: MediaLocation): boolean => {
@@ -65,8 +68,7 @@ export async function checkContent(
       ? isRegularFile(join(rootDir, directory, location.path))
       : remote.has(location.path);
   };
-
-  return checked.flatMap(({ entry: { file, scope, body }, diagnostics, assets }) => {
+  const problems = checked.flatMap(({ entry: { file, scope, body }, diagnostics, assets }) => {
     // A file collection holds many entries in one file, so its findings name the entry.
     const where = body ? file : `${file} (${scope})`;
     const missing = assets.flatMap(
@@ -76,9 +78,9 @@ export async function checkContent(
 
     return [...diagnostics, ...missing].map((d) => `${where}: ${formatDiagnostic(d)}`);
   });
-}
 
-const REMOTE_TIMEOUT_MS = 30_000;
+  return { problems, referenced };
+}
 
 /**
  * The object-store files among `locations` that the bucket serves, asked of
@@ -97,9 +99,8 @@ async function remoteFiles(
   const paths = new Set(locations.filter((l) => l.library === "s3").map((l) => l.path));
 
   await inParallel([...paths], async (path) => {
-    const response = await fetch(remoteMediaUrl(path, s3.publicUrl), {
+    const response = await upstreamFetch(remoteMediaUrl(path, s3.publicUrl), {
       method: "HEAD",
-      signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
     }).catch((error: unknown) => {
       throw new Error(`${path}: HEAD failed: ${errorMessage(error)}`, { cause: error });
     });
@@ -111,17 +112,14 @@ async function remoteFiles(
   return found;
 }
 
-/** An asset reference and the library file it names, if any. */
-interface Asset {
-  leaf: ResolvableLeaf;
-  location: MediaLocation | null;
-}
-
 /**
  * Why an asset reference cannot name a usable file, whatever the library holds,
  * or null when only its existence is left to check.
  */
-function formProblem({ leaf, location }: Asset, media: ClientMediaConfig): Diagnostic[] | null {
+function formProblem(
+  { leaf, location }: DeclaredAsset,
+  media: ClientMediaConfig,
+): Diagnostic[] | null {
   const { kind, value, repoOnly, path } = leaf;
 
   if (!location) return [diagnostic(`"${value}" does not address a media library.`, path)];
@@ -131,7 +129,9 @@ function formProblem({ leaf, location }: Asset, media: ClientMediaConfig): Diagn
   const valid =
     libraryPathError(location.path, mediaLibrary(media, location.library).extensions) === null &&
     (kind !== "image" ||
-      ASTRO_IMAGE_FORMATS.some((format) => format === getFileExtension(location.path)));
+      ASTRO_IMAGE_FORMATS.some(
+        (format) => format === getFileExtension(location.path).toLowerCase(),
+      ));
 
   return valid ? null : [unresolvable(leaf, location, media)];
 }

@@ -15,12 +15,14 @@ describe("planSync", () => {
     ["stale.png", { size: 3 }],
   ]);
 
-  // Additive unless asked: a differing file is reported, nothing is deleted.
+  // Additive unless asked: a differing file is reported, nothing is deleted,
+  // and equal sizes without digests to compare prove nothing.
   it("copies what is missing and leaves the rest", () => {
     expect(planSync(source, target, { overwrite: false, delete: false })).toEqual({
       copy: ["new.png"],
       replace: [],
       conflicts: ["changed.png"],
+      unverified: ["same.png"],
       remove: [],
     });
   });
@@ -28,8 +30,9 @@ describe("planSync", () => {
   it("replaces and deletes when asked", () => {
     expect(planSync(source, target, { overwrite: true, delete: true })).toEqual({
       copy: ["new.png"],
-      replace: ["changed.png"],
+      replace: ["changed.png", "same.png"],
       conflicts: [],
+      unverified: [],
       remove: ["stale.png"],
     });
   });

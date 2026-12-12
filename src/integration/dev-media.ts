@@ -14,7 +14,7 @@ import { encodeKeyPath, mediaPath, type MediaRefConfig } from "@/shared/media";
 import { descendants } from "@/shared/markdown-images";
 
 /** Where a markdown image or link written in `file` points in dev, or null to leave it. */
-export type DevMediaRewrite = (node: Image | Link, file: string) => string | null;
+type DevMediaRewrite = (node: Image | Link, file: string) => string | null;
 
 export function devMediaRewrite(
   media: MediaRefConfig,

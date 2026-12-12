@@ -9,7 +9,7 @@ import { S3Store, s3Credentials } from "@/media/s3-store";
 import { ObjectStoreLibrary } from "@/server/media";
 import { HttpError } from "@/server/errors";
 import { createStorage } from "@/server/storage";
-import type { MediaBackend, StorageBackend } from "@/server/storage/types";
+import type { EntryReader, MediaBackend, StorageBackend } from "@/server/storage/types";
 import type { StorageBase } from "@/server/storage/base";
 import type { Session } from "@/server/session";
 import type { MediaLibraryId } from "@/shared/media";
@@ -26,6 +26,8 @@ export interface RequestContext {
    * the assistant's above all, never touch media at all.
    */
   media: (library: MediaLibraryId) => MediaBackend;
+  /** The default branch's entries, which the live site is built from, opened on first use. */
+  published: () => EntryReader;
 }
 
 /**
@@ -36,7 +38,7 @@ export interface RequestContext {
 function openObjectStore(session: Session): MediaBackend {
   const s3 = client.media.s3;
 
-  if (!s3) throw new HttpError("No object-store media library is configured.", 404);
+  if (!s3) throw new HttpError("No object-store media library is configured.", "notFound");
 
   if (s3.directory != null) return createStorage(session, "s3");
 
@@ -58,5 +60,12 @@ export function createContext(session: Session): RequestContext {
   // object-store reference against the store's own listing.
   storage.useMediaLibraries(media);
 
-  return { session, storage, media };
+  let published: EntryReader | null = null;
+
+  return {
+    session,
+    storage,
+    media,
+    published: () => (published ??= createStorage(session, "repo", true)),
+  };
 }

@@ -2,8 +2,9 @@
  * Host-facing asset resolver.
  *
  * Resolves CMS asset path strings to optimized assets via lazy loader maps the CMS
- * Vite plugin generates per project, a glob over each library directory, so any
- * file resolves, in dev a freshly uploaded one without a restart. Paths are
+ * Vite plugin generates per project. In dev they glob each library directory, so
+ * a freshly uploaded file resolves without a restart. A build maps exactly the
+ * library files content references, so it bundles nothing else. Paths are
  * root-absolute (e.g. "/src/assets/hero.png"), relative paths (e.g. "./hero.png")
  * resolve against a `base` argument (the referencing content file, such as `entry.filePath`).
  *
@@ -27,9 +28,7 @@
  * `src` from an `.astro` wrapper rather than calling these directly.
  */
 import type { ImageMetadata } from "astro";
-import { join } from "pathe";
-import { assetKey } from "@/shared/asset-path";
-import { mediaPath } from "@/shared/media";
+import { libraryFile, mediaPath } from "@/shared/media";
 import { images, files, media } from "virtual:astronaut-cms/assets";
 
 /**
@@ -47,6 +46,13 @@ export type ResolvedImage = MediaRegistry extends { s3: false }
   : ImageMetadata | string;
 type AssetKind = "image" | "file";
 
+/** A map keyed in NFC like {@link libraryFile}, since macOS may report a name decomposed. */
+const composed = <T>(map: Record<string, T>): Record<string, T> =>
+  Object.fromEntries(Object.entries(map).map(([key, load]) => [key.normalize("NFC"), load]));
+
+const imageMap = composed(images);
+const fileMap = composed(files);
+
 /**
  * The one place the libraries are told apart, so a new one is added here rather
  * than in every exported resolver. A repository asset is loaded through the map,
@@ -54,27 +60,35 @@ type AssetKind = "image" | "file";
  * working tree, becomes the file there, loaded through the map like any other.
  */
 async function resolve<T>(
-  map: Record<string, () => Promise<T>>,
+  map: Record<string, () => Promise<{ default: T }>>,
   kind: AssetKind,
   ref: string,
   base?: string,
 ): Promise<T | string> {
   const location = mediaPath(ref, media, base);
 
-  if (location?.library !== "s3") return load(map, kind, assetKey(ref, base));
+  if (!location) {
+    const relative = base == null && !ref.startsWith("/") && !URL.canParse(ref);
 
-  const directory = media.s3?.directory;
+    throw new Error(
+      `CMS ${kind} "${ref}" is not in a media library.${relative ? " A relative path needs a base, such as entry.filePath." : ""}`,
+    );
+  }
 
-  // Pure string work, which never reaches the store.
-  return directory == null ? ref : load(map, kind, join("/", directory, location.path));
-}
+  const key = libraryFile(location, media);
 
-function load<T>(map: Record<string, () => Promise<T>>, kind: AssetKind, key: string): Promise<T> {
+  // An object-store URL, pure string work, which never reaches the store.
+  if (key == null) return ref;
+
   const loader = map[key];
 
-  if (!loader) throw new Error(`CMS ${kind} not found: ${key}`);
+  if (!loader) {
+    throw new Error(
+      `CMS ${kind} "${key}" not found. A build bundles only the library files content references, so import one that only code uses directly.`,
+    );
+  }
 
-  return loader();
+  return (await loader()).default;
 }
 
 /**
@@ -84,8 +98,8 @@ function load<T>(map: Record<string, () => Promise<T>>, kind: AssetKind, key: st
  */
 export const resolveImage = async (path: string, base?: string): Promise<ResolvedImage> =>
   // Only an object store yields a string, and the generated types say whether there is one.
-  (await resolve(images, "image", path, base)) as ResolvedImage;
+  (await resolve(imageMap, "image", path, base)) as ResolvedImage;
 
 /** Resolve an asset path to a file URL. See {@link resolveImage} for base semantics. */
 export const resolveFile = async (path: string, base?: string): Promise<string> =>
-  resolve(files, "file", path, base);
+  resolve(fileMap, "file", path, base);

@@ -6,6 +6,8 @@
 import { AwsClient } from "aws4fetch";
 import { z } from "zod";
 import { ensureOk } from "@/server/errors";
+import { strongTag } from "@/shared/http";
+import { upstreamFetch } from "@/server/upstream";
 import {
   encodeKeyPath,
   remoteMediaUrl,
@@ -52,7 +54,7 @@ export interface PresignedUpload {
 }
 
 /** One object in the library, keyed absolutely (prefix included). */
-export interface StoredObject {
+interface StoredObject {
   key: string;
   size: number;
   /**
@@ -76,9 +78,13 @@ export interface MediaStore {
    * happens.
    */
   presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload>;
-  /** The object's bytes from the store itself, which a CDN in front may serve stale. */
-  get(key: string): Promise<Uint8Array<ArrayBuffer>>;
-  /** `ifAbsent` refuses a destination that already exists, in the store rather than in a prior check. */
+  /** The object's bytes from the store itself, which a CDN in front may serve stale, as they stream. */
+  get(key: string): Promise<ReadableStream<Uint8Array>>;
+  /**
+   * `ifAbsent` refuses a destination that already exists, in the store rather
+   * than in a prior check, where the store honours it on a copy. AWS S3 ignores
+   * it there, so a destination taken between a caller's check and the copy is replaced.
+   */
   copy(from: string, to: string, ifAbsent?: boolean): Promise<void>;
   remove(key: string): Promise<void>;
 }
@@ -93,13 +99,13 @@ const isFileKey = (key: string): boolean => !key.endsWith("/");
 
 /** An entity tag's opaque value (RFC 9110 `W/"..."` or `"..."`), absent rather than empty. */
 function versionOf(etag: string | undefined): string | undefined {
-  const tag = etag?.startsWith("W/") ? etag.slice(2) : etag;
+  const tag = etag && strongTag(etag);
   const quoted = tag !== undefined && tag.length >= 2 && tag.startsWith('"') && tag.endsWith('"');
 
   return (quoted ? tag.slice(1, -1) : tag) || undefined;
 }
 
-export interface S3Credentials {
+interface S3Credentials {
   accessKeyId: string;
   secretAccessKey: string;
   sessionToken?: string;
@@ -154,6 +160,11 @@ export class S3Store implements MediaStore {
     return new URL(remoteMediaUrl(key, this.base));
   }
 
+  /** A signed request through the client's retries. */
+  private send(url: URL, init?: RequestInit): Promise<Response> {
+    return upstreamFetch(url, init, { via: (input, signed) => this.client.fetch(input, signed) });
+  }
+
   async list(prefix: string): Promise<StoredObject[]> {
     const objects: StoredObject[] = [];
     let cursor: string | undefined;
@@ -173,7 +184,7 @@ export class S3Store implements MediaStore {
         )
         .join("&");
 
-      const response = await ensureOk(await this.client.fetch(url), `S3 list of "${prefix}"`);
+      const response = await ensureOk(await this.send(url), `S3 list of "${prefix}"`);
       const { ListBucketResult: result } = parseXml(await response.text(), ListBucketResult);
 
       for (const { Key: key, Size: size, ETag: etag } of result.Contents) {
@@ -187,7 +198,7 @@ export class S3Store implements MediaStore {
   }
 
   async head(key: string): Promise<StoredObject | null> {
-    const response = await this.client.fetch(this.url(key), { method: "HEAD" });
+    const response = await this.send(this.url(key), { method: "HEAD" });
 
     if (response.status === 404) return null;
 
@@ -256,7 +267,7 @@ export class S3Store implements MediaStore {
         ...(ifAbsent && { "if-none-match": "*" }),
       },
     });
-    const response = await fetch(request);
+    const response = await upstreamFetch(request);
     const body = await (await ensureOk(response, `S3 copy of ${from} to ${to}`)).text();
 
     // A copy can fail after the store has already answered 200.
@@ -265,16 +276,13 @@ export class S3Store implements MediaStore {
     }
   }
 
-  async get(key: string): Promise<Uint8Array<ArrayBuffer>> {
-    const response = await ensureOk(await this.client.fetch(this.url(key)), `S3 GET ${key}`);
+  async get(key: string): Promise<ReadableStream<Uint8Array>> {
+    const response = await ensureOk(await this.send(this.url(key)), `S3 GET ${key}`);
 
-    return new Uint8Array(await response.arrayBuffer());
+    return response.body ?? new Blob().stream();
   }
 
   async remove(key: string): Promise<void> {
-    await ensureOk(
-      await this.client.fetch(this.url(key), { method: "DELETE" }),
-      `S3 DELETE ${key}`,
-    );
+    await ensureOk(await this.send(this.url(key), { method: "DELETE" }), `S3 DELETE ${key}`);
   }
 }

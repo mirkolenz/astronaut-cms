@@ -12,8 +12,10 @@ import {
   isDataFormat,
   type CollectionManifest,
   type CollectionManifestEntry,
+  type EntryFormat,
   type GlobEntry,
 } from "@/shared/types";
+import { errorMessage } from "@/shared/errors";
 
 /**
  * One entry as it is on disk, parsed and its body walked once for the check
@@ -48,13 +50,17 @@ function loadedFiles(rootDir: string, collection: CollectionManifestEntry): Load
     .flatMap((path) => globEntry(collection, path) ?? []);
 }
 
-/** Every entry of every collection, each file read and each body walked once. */
+/**
+ * Every entry of every collection, each file read and each body walked once,
+ * and a problem naming each file that does not parse, so one cannot hide the rest.
+ */
 export function contentEntries(
   rootDir: string,
   collections: CollectionManifest,
   components: ComponentSchemaMap,
-): ContentEntry[] {
+): { entries: ContentEntry[]; problems: string[] } {
   const entries: ContentEntry[] = [];
+  const problems: string[] = [];
 
   for (const collection of Object.values(collections)) {
     // A file collection names a literal path, which may contain glob characters.
@@ -68,29 +74,41 @@ export function contentEntries(
       : loadedFiles(rootDir, collection);
 
     for (const { path: file, format } of files) {
-      const raw = readFileSync(join(rootDir, file), "utf-8");
-
-      // A file collection holds many entries in one file and has no body, so each
-      // is named by its id.
-      if (isFile && isDataFormat(format)) {
-        for (const [id, data] of parseMultiEntryFile(raw, format).entries) {
-          entries.push({ collection, file, scope: `entry "${id}"`, data, body: null });
-        }
-
-        continue;
+      try {
+        entries.push(...readEntries(collection, file, format, rootDir, components));
+      } catch (error) {
+        problems.push(`${file}: ${errorMessage(error)}`);
       }
-
-      const { data, body } = parseContent(raw, format);
-
-      entries.push({
-        collection,
-        file,
-        scope: "frontmatter",
-        data,
-        body: validateBody(body, format, components),
-      });
     }
   }
 
-  return entries;
+  return { entries, problems };
+}
+
+function readEntries(
+  collection: CollectionManifestEntry,
+  file: string,
+  format: EntryFormat,
+  rootDir: string,
+  components: ComponentSchemaMap,
+): ContentEntry[] {
+  const raw = readFileSync(join(rootDir, file), "utf-8");
+
+  // A file collection holds many entries in one file and has no body, so each
+  // is named by its id.
+  if (collection.loaderType === "file" && isDataFormat(format)) {
+    return [...parseMultiEntryFile(raw, format).entries].map(([id, data]) => ({
+      collection,
+      file,
+      scope: `entry "${id}"`,
+      data,
+      body: null,
+    }));
+  }
+
+  const { data, body } = parseContent(raw, format);
+
+  return [
+    { collection, file, scope: "frontmatter", data, body: validateBody(body, format, components) },
+  ];
 }

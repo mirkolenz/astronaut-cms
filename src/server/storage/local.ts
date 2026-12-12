@@ -11,7 +11,7 @@
  * a dev run, so `node:fs` never enters a Workers or edge bundle.
  */
 import { openAsBlob, type Stats } from "node:fs";
-import { link, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "pathe";
 import {
   globRoots,
@@ -20,7 +20,12 @@ import {
   type Deployment,
   type MediaFile,
 } from "@/shared/types";
-import { StorageBase, type StorageOptions } from "@/server/storage/base";
+import {
+  StorageBase,
+  type FileWrite,
+  type StorageOptions,
+  type TreeFile,
+} from "@/server/storage/base";
 import type {
   BranchStatus,
   MediaContent,
@@ -36,10 +41,11 @@ import {
 } from "@/server/storage/types";
 import { discardChanges, managedPaths, readChanges } from "@/server/storage/git-changes";
 import { assertWithinBase, isWithin } from "@/server/storage/paths";
-import { listFiles } from "@/server/storage/files";
+import { claim, listFiles, writeAtomic } from "@/server/storage/files";
 import { partialContent, type ByteRange } from "@/shared/http";
 import { sha256 } from "@/shared/digest";
 import { libraryDirectories } from "@/shared/media";
+import { occupied } from "@/server/library-path";
 
 export interface LocalConfig {
   /** Absolute project root. Every managed path is resolved against it. */
@@ -134,23 +140,22 @@ export class LocalStorage extends StorageBase {
     content: string | ReadableStream<Uint8Array>,
     createOnly = false,
   ): Promise<void> {
-    const fullPath = await this.resolve(path);
-
-    await mkdir(dirname(fullPath), { recursive: true });
-
     try {
-      await writeFile(fullPath, content, createOnly ? { flag: "wx" } : undefined);
+      await writeAtomic(await this.resolve(path), content, { exclusive: createOnly });
     } catch (error) {
-      if (createOnly && isErrnoCode(error, "EEXIST")) throw new StaleWriteError(path);
+      if (createOnly && isErrnoCode(error, "EEXIST")) throw occupied(path);
 
       throw error;
     }
   }
 
-  protected async globPaths(col: CollectionManifestEntry): Promise<string[]> {
-    return (
-      await Promise.all(globRoots(col).map(({ path, file }) => this.filesAt(path, file)))
-    ).flat();
+  protected async globPaths(col: CollectionManifestEntry): Promise<TreeFile[]> {
+    const paths = await Promise.all(
+      globRoots(col).map(({ path, file }) => this.filesAt(path, file)),
+    );
+
+    // Stamped by size and modification time, so a reference scan rereads only what changed.
+    return Promise.all(paths.flat().map((path) => this.fileAt(path)));
   }
 
   protected override async fetchFileContent(path: string): Promise<VersionedContent> {
@@ -175,8 +180,7 @@ export class LocalStorage extends StorageBase {
 
     if (precondition !== undefined && !absent) await this.assertVersion(path, precondition.version);
 
-    // `wx` is the claim itself: the check and the write are the same syscall,
-    // so nothing can take the path in between.
+    // The claim is one syscall that refuses an occupied path, so nothing can take it in between.
     await this.writeFileAt(path, content, absent);
 
     return sha256(content);
@@ -213,20 +217,53 @@ export class LocalStorage extends StorageBase {
     await this.writeFileAt(repoPath, body, !overwrite);
   }
 
-  protected async moveFile(from: string, to: string, expectedVersion?: string): Promise<void> {
-    if (expectedVersion !== undefined) await this.assertVersion(from, expectedVersion);
+  /**
+   * One write after another, a working tree having no commit to make them one.
+   * Every version and move destination is checked first, so a refusal comes before anything is written.
+   */
+  protected async commitFiles(writes: readonly FileWrite[]): Promise<void> {
+    await Promise.all(
+      writes.map(async ({ path, from, version }) => {
+        if (version !== undefined) await this.assertVersion(from ?? path, version);
 
+        if (from !== undefined) await this.assertFree(from, path);
+      }),
+    );
+
+    for (const { path, content, from } of writes) {
+      if (content !== undefined) await this.writeFileAt(path, content, from !== undefined);
+
+      if (from === undefined) continue;
+
+      if (content === undefined) await this.moveFile(from, path);
+      else await rm(await this.resolve(from));
+    }
+  }
+
+  /** Refuses a move onto a file, unless it is the source itself, which a case-only rename finds. */
+  private async assertFree(from: string, to: string): Promise<void> {
+    const [source, target] = await Promise.all([this.resolve(from), this.resolve(to)]);
+
+    if ((await found(stat(target))) && !(await sameFile(source, target))) throw occupied(to);
+  }
+
+  private async moveFile(from: string, to: string): Promise<void> {
     const source = await this.resolve(from);
     const target = await this.resolve(to);
 
     await mkdir(dirname(target), { recursive: true });
 
     try {
-      await link(source, target);
+      await claim(source, target);
     } catch (error) {
-      if (isErrnoCode(error, "EEXIST")) throw new StaleWriteError(to);
+      if (!isErrnoCode(error, "EEXIST")) throw error;
 
-      throw error;
+      // A case-only rename on a case-insensitive filesystem finds the source itself there.
+      if (!(await sameFile(source, target))) throw occupied(to);
+
+      await rename(source, target);
+
+      return;
     }
 
     await rm(source);
@@ -274,6 +311,12 @@ export class LocalStorage extends StorageBase {
   async getChanges(): Promise<FileChange[]> {
     return readChanges(this.rootDir, this.managed);
   }
+}
+
+async function sameFile(a: string, b: string): Promise<boolean> {
+  const [first, second] = await Promise.all([stat(a), stat(b)]);
+
+  return first.ino === second.ino && first.dev === second.dev;
 }
 
 /** Resolves every existing segment and preserves the missing tail of a new path. */

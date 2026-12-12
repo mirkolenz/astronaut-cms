@@ -178,7 +178,7 @@ async function checkResolvableLeaves(
 
 // --- Entry writes ----------------------------------------------------------
 
-export interface EntryWrite {
+interface EntryWrite {
   col: CollectionManifestEntry;
   id: string;
   /** Project-relative path of the file the entry is written to. */

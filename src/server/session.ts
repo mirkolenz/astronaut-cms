@@ -47,7 +47,7 @@ const ISSUER = "astronaut-cms";
  * makes that structural rather than a matter of which fields each reader
  * happens to check.
  */
-export type TokenAudience = "session" | "oauth-login";
+type TokenAudience = "session" | "oauth-login";
 
 /**
  * A provider username, which names the editor's draft branch. Both providers

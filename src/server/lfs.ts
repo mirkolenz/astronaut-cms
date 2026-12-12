@@ -11,7 +11,9 @@ import picomatch from "picomatch/posix.js";
 import { z } from "zod";
 import { ApiError, ensureOk } from "@/server/errors";
 import { chunked } from "@/server/parallel";
-import { basicAuthorization, withLength } from "@/shared/http";
+import { fetchRange, type RelayedBytes } from "@/server/ranges";
+import { upstreamFetch } from "@/server/upstream";
+import { basicAuthorization, withLength, type ByteRange } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
 
 /** A read-only token the build fetches LFS objects of a private repository with. */
@@ -107,10 +109,13 @@ export function lfsMatcher(gitattributes: string): ((path: string) => boolean) |
   return (path) => rules.findLast((rule) => rule.isMatch(path))?.lfs ?? false;
 }
 
+/** Picomatch reduced to git's wildmatch, which knows no braces, extglobs or leading `!`. */
+export const WILDMATCH = { dot: true, nobrace: true, noextglob: true, nonegate: true };
+
 /** A git wildmatch pattern: one with a slash anywhere is anchored at the root, a bare name matches at any depth. */
 function gitPattern(pattern: string): (path: string) => boolean {
   return picomatch(pattern.startsWith("/") ? pattern.slice(1) : pattern, {
-    dot: true,
+    ...WILDMATCH,
     basename: !pattern.includes("/"),
   });
 }
@@ -147,7 +152,7 @@ const actionSchema = z.object({
   header: z.record(z.string(), z.string()).optional(),
 });
 
-export type LfsAction = z.infer<typeof actionSchema>;
+type LfsAction = z.infer<typeof actionSchema>;
 
 const batchSchema = z.object({
   objects: z.array(
@@ -168,8 +173,10 @@ const batchSchema = z.object({
 type BatchObject = z.infer<typeof batchSchema>["objects"][number];
 
 /** A call made for its effect, whose answer is checked and then discarded. */
-async function send(href: string, init: RequestInit, what: string): Promise<void> {
-  await (await ensureOk(await fetch(href, init), `Git LFS ${what}`)).body?.cancel();
+async function send(href: string, init: RequestInit, what: string, upload = false): Promise<void> {
+  const response = await upstreamFetch(href, init, { slow: upload });
+
+  await (await ensureOk(response, `Git LFS ${what}`)).body?.cancel();
 }
 
 /** One repository's LFS server, through the batch API and the basic transfer. */
@@ -203,7 +210,7 @@ export class LfsClient {
       duplex: "half",
     };
 
-    await send(upload.href, init, "upload");
+    await send(upload.href, init, "upload", true);
 
     if (verify) {
       await send(
@@ -239,21 +246,28 @@ export class LfsClient {
 
   /**
    * How a route answers with `object`: its download URL where that needs no
-   * header, as a presigned URL does, and its bytes relayed otherwise.
+   * header, as a presigned URL does, and its bytes otherwise, relayed with the
+   * range asked for.
    */
-  async serve(
-    object: LfsObject,
-  ): Promise<{ download: string } | { body: ReadableStream<Uint8Array> }> {
-    const action = await this.download(object);
+  async serve(object: LfsObject, range?: ByteRange): Promise<{ download: string } | RelayedBytes> {
+    const { href, header } = await this.download(object);
 
-    return Object.keys(action.header ?? {}).length > 0
-      ? { body: await this.open(action) }
-      : { download: action.href };
+    if (Object.keys(header ?? {}).length === 0) return { download: href };
+
+    const { body, partial } = await fetchRange(
+      (forwarded) => upstreamFetch(href, { headers: { ...header, ...forwarded } }),
+      range,
+    );
+
+    return { body, partial };
   }
 
   /** The bytes a download action leads to, as they stream. */
   async open({ href, header }: LfsAction): Promise<ReadableStream<Uint8Array>> {
-    const response = await ensureOk(await fetch(href, { headers: header }), "Git LFS download");
+    const response = await ensureOk(
+      await upstreamFetch(href, { headers: header }),
+      "Git LFS download",
+    );
 
     if (!response.body) throw new ApiError(502, "Git LFS answered a download without a body.");
 
@@ -265,7 +279,7 @@ export class LfsClient {
     objects: readonly LfsObject[],
   ): Promise<BatchObject[]> {
     const { url } = this.remote;
-    const response = await fetch(joinUrl(url, "objects/batch"), {
+    const response = await upstreamFetch(joinUrl(url, "objects/batch"), {
       method: "POST",
       headers: { ...LFS_JSON, ...this.authorizationFor(url) },
       body: JSON.stringify({

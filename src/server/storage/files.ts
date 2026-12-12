@@ -1,6 +1,7 @@
-import { readdir } from "node:fs/promises";
-import { join, relative } from "pathe";
-import { found } from "@/server/storage/types";
+import { constants } from "node:fs";
+import { copyFile, link, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative } from "pathe";
+import { found, isErrnoCode } from "@/server/storage/types";
 
 /** Every file below `directory`, relative to it, and none for a directory that does not exist. */
 export async function listFiles(directory: string): Promise<string[]> {
@@ -9,4 +10,51 @@ export async function listFiles(directory: string): Promise<string[]> {
   return (entries ?? [])
     .filter((entry) => !entry.isDirectory())
     .map((entry) => relative(directory, join(entry.parentPath, entry.name)));
+}
+
+/** Errors of a filesystem that cannot hard link, or not across the two paths. */
+const LINKLESS = ["EPERM", "EXDEV", "ENOTSUP", "ENOSYS"];
+
+/**
+ * Puts the file at `source` at `target` too, refusing an occupied target with `EEXIST` in the
+ * same step. A hard link is that step, an exclusive copy stands in where there is none.
+ */
+export async function claim(source: string, target: string): Promise<void> {
+  try {
+    await link(source, target);
+  } catch (error) {
+    if (!LINKLESS.some((code) => isErrnoCode(error, code))) throw error;
+
+    await copyFile(source, target, constants.COPYFILE_EXCL);
+  }
+}
+
+/**
+ * Writes `content` beside `path` and moves it into place whole, so a failed write leaves `path`
+ * as it was. `exclusive` refuses an existing `path` with `EEXIST`.
+ */
+export async function writeAtomic(
+  path: string,
+  content: Parameters<typeof writeFile>[1],
+  { exclusive = false }: { exclusive?: boolean } = {},
+): Promise<void> {
+  const temp = join(dirname(path), `.${basename(path)}.${crypto.randomUUID()}.tmp`);
+
+  await mkdir(dirname(path), { recursive: true });
+
+  try {
+    await writeFile(temp, content);
+
+    if (exclusive) {
+      // A claim leaves the temporary name beside the target.
+      await claim(temp, path);
+      await rm(temp);
+    } else {
+      await rename(temp, path);
+    }
+  } catch (error) {
+    await rm(temp, { force: true });
+
+    throw error;
+  }
 }

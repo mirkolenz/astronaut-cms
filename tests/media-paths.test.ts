@@ -143,7 +143,7 @@ function fakeStore() {
       return size === undefined ? null : { key, size };
     },
     presignUpload: async (key) => ({ url: `https://s3.example.com/${key}`, headers: {} }),
-    get: async () => new Uint8Array(),
+    get: async () => new Blob().stream(),
     copy: async (from, to, ifAbsent) => {
       if (ifAbsent && objects.has(to)) throw new Error("PreconditionFailed");
 

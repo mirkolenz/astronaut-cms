@@ -130,7 +130,8 @@ The session cookie's key is derived from it, so there is nothing else to generat
 See [Where the cookie key comes from](/astronaut-cms/guides/security/#where-the-cookie-key-comes-from).
 
 You also need an SSR adapter (`@astrojs/node`, `@astrojs/cloudflare`, `@astrojs/vercel`, `@astrojs/netlify`, ...).
-The CMS holds the repository session on the server, so its API routes render on demand; the build fails with a message saying so if no adapter is registered.
+The CMS holds the repository session on the server, so its API routes render on demand.
+The build fails with a message saying so if no adapter is registered.
 To build a purely static site without the admin, for example for a deployment nobody edits, set `admin: false` and drop the adapter.
 
 ## How signing in works
@@ -149,8 +150,8 @@ The admin shows a sign-in button instead of redirecting after a sign-out, and wh
 
 Both GitHub and GitLab backends support two publish modes:
 
-- **`"direct"`** — Changes are committed to the editor's draft branch and merged into the configured branch when they publish.
-- **`"pull-request"` / `"merge-request"`** — Publishing opens a pull/merge request for review instead of merging.
+- **`"direct"`**: Changes are committed to the editor's draft branch and merged into the configured branch when they publish.
+- **`"pull-request"` / `"merge-request"`**: Publishing opens a pull/merge request for review instead of merging.
 
 Either way the draft branch (`cms/<username>`) is the changeset: everything on it is pending, and publish and discard act on all of it at once.
 

@@ -21,6 +21,7 @@ it("rejects asset references that the generated loader cannot resolve", async ()
       loaderBase: "src/content/pages",
       loaderFileName: null,
       sort: { by: "id" },
+      i18n: null,
       singleton: null,
     },
     file: "src/content/pages/home.mdx",
@@ -39,7 +40,7 @@ it("rejects asset references that the generated loader cannot resolve", async ()
     },
   };
 
-  const problems = await checkContent([entry], root, repoMedia());
+  const { problems } = await checkContent([entry], root, repoMedia());
 
   expect(problems).toHaveLength(4);
   expect(problems[0]).toContain("Figure.src");
@@ -61,6 +62,7 @@ it("treats only a 404 from the bucket as a missing file", async () => {
       loaderBase: "src/content/pages",
       loaderFileName: null,
       sort: { by: "id" },
+      i18n: null,
       singleton: null,
     },
     file: "src/content/pages/home.md",
@@ -72,7 +74,9 @@ it("treats only a 404 from the bucket as a missing file", async () => {
   const fetch = vi.spyOn(globalThis, "fetch");
 
   fetch.mockResolvedValue(new Response(null, { status: 404 }));
-  await expect(checkContent([entry(url)], project({}), s3Media())).resolves.toHaveLength(1);
+  await expect(checkContent([entry(url)], project({}), s3Media())).resolves.toMatchObject({
+    problems: [expect.stringContaining("a.pdf")],
+  });
 
   fetch.mockResolvedValue(new Response(null, { status: 503 }));
   await expect(checkContent([entry(url)], project({}), s3Media())).rejects.toThrow(

@@ -25,11 +25,12 @@ import { GITLAB_CLOUD, parseRepo } from "@/shared/repo";
 import { basicAuthorization } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
 import { getSecret } from "astro:env/server";
-import { ApiError } from "@/server/errors";
+import { ApiError, apiError } from "@/server/errors";
 import { editorLogin, type Session } from "@/server/session";
+import { upstreamFetch } from "@/server/upstream";
 import { githubClient } from "@/server/storage/github";
 import { gitlabClient } from "@/server/storage/gitlab";
-import type { StorageType } from "@/integration/types";
+import type { StorageType } from "@/integration/config-schema";
 
 /** GitLab access levels: 30 = Developer, the lowest that may push and open MRs. */
 const MIN_GITLAB_ACCESS_LEVEL = 30;
@@ -156,22 +157,27 @@ async function postToken(
   config: ProviderConfig,
   params: Record<string, string>,
 ): Promise<TokenResponse> {
-  const response = await fetch(endpoints(config).token, {
+  const body = new URLSearchParams({
+    ...params,
+    client_id: config.clientId,
+    client_secret: clientSecret(config),
+  });
+  const response = await upstreamFetch(endpoints(config).token, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-    body: new URLSearchParams({
-      ...params,
-      client_id: config.clientId,
-      client_secret: clientSecret(config),
-    }),
+    body,
   });
 
-  const body: unknown = await response.json().catch(() => ({}));
-  const token = tokenSchema.safeParse(body);
+  // An outage or a rate limit says nothing about the grant, so it fails as
+  // itself rather than as a refusal.
+  if (response.status === 429 || response.status >= 500) throw await apiError(response, "Sign-in");
+
+  const answer: unknown = await response.json().catch(() => ({}));
+  const token = tokenSchema.safeParse(answer);
 
   if (token.success) return token.data;
 
-  const { error, error_description } = tokenErrorSchema.safeParse(body).data ?? {};
+  const { error, error_description } = tokenErrorSchema.safeParse(answer).data ?? {};
 
   throw new OAuthError(error_description ?? error ?? "Sign-in failed.");
 }
@@ -185,7 +191,10 @@ function toSession(token: TokenResponse, login: string): Session {
   };
 }
 
-/** Redeems the callback's code, then refuses an editor who cannot write to the target. */
+/**
+ * Redeems the callback's code, then refuses an editor who cannot write to the
+ * target. The session starts confirmed, so its first request asks nothing again.
+ */
 export async function exchangeCode(
   config: ProviderConfig,
   code: string,
@@ -199,7 +208,10 @@ export async function exchangeCode(
     code_verifier: verifier,
   });
 
-  return toSession(token, await verifyAccess(config, token.access_token));
+  return {
+    ...toSession(token, await verifyAccess(config, token.access_token)),
+    checkedAt: Date.now(),
+  };
 }
 
 /**
@@ -211,6 +223,9 @@ export async function exchangeCode(
  * because both providers rotate it: spending one invalidates it, so the caller
  * has to hold it to keep two requests from spending the same one (see
  * `refreshes` in `handler.ts`).
+ *
+ * Null when the provider refused the token, which ends the session. Any other
+ * failure, an outage say, is thrown, since the token may still be good.
  */
 export async function refreshSession(
   config: ProviderConfig,
@@ -224,8 +239,10 @@ export async function refreshSession(
     });
 
     return toSession(token, login);
-  } catch {
-    return null;
+  } catch (err) {
+    if (err instanceof OAuthError) return null;
+
+    throw err;
   }
 }
 
@@ -257,22 +274,28 @@ export async function revokeSession(config: ProviderConfig, session: Session): P
       return;
     }
 
-    await fetch(joinUrl(gitlabUrl(config), "oauth/revoke"), {
+    const body = new URLSearchParams({
+      client_id: config.clientId,
+      client_secret: secret,
+      token: session.token,
+    });
+
+    await upstreamFetch(joinUrl(gitlabUrl(config), "oauth/revoke"), {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: config.clientId,
-        client_secret: secret,
-        token: session.token,
-      }),
+      body,
     });
   } catch {
     // Nothing to do about it, and nothing the editor could act on.
   }
 }
 
-/** What a provider answers to a token or a target it will not let through, as opposed to being down. */
-const REFUSED = new Set([401, 403, 404]);
+/**
+ * What a provider answers to a target it will not let this token at. A 401 is
+ * the token itself being dead, and a rate limit arrives as a 429 whatever its
+ * status was (see `apiError`), so neither reads as a refusal of access.
+ */
+const REFUSED = new Set([403, 404]);
 
 /** A lookup whose refusal means "not permitted", while anything else, an outage say, stays a failure. */
 const optional = <T>(lookup: Promise<T>): Promise<T | null> =>

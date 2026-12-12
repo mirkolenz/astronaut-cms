@@ -3,6 +3,7 @@ import { SignJWT } from "jose/jwt/sign";
 import { exportJWK } from "jose/key/export";
 import { generateKeyPair } from "jose/key/generate/keypair";
 import { resolveServerConfig } from "@/integration/resolve-config";
+import { cmsConfigSchema } from "@/integration/config-schema";
 
 const ACCESS = vi.hoisted(() => ({
   header: "cf-access-jwt-assertion",
@@ -45,19 +46,19 @@ describe("access proxy", () => {
 
     await expect(proxySubject(request(await token({})))).resolves.toBe("alice-id");
     // Around the proxy, a token for another of its applications, and a forged one.
-    await expect(proxySubject(request())).rejects.toMatchObject({ status: 403 });
+    await expect(proxySubject(request())).rejects.toMatchObject({ code: "forbidden" });
     await expect(proxySubject(request(await token({ aud: "other" })))).rejects.toMatchObject({
-      status: 403,
+      code: "forbidden",
     });
     await expect(
       proxySubject(request(await token({}, strangerKey.privateKey))),
-    ).rejects.toMatchObject({ status: 403 });
+    ).rejects.toMatchObject({ code: "forbidden" });
   });
 
   it("is checked by a build and never by astro dev", () => {
-    const config = {
+    const config = cmsConfigSchema.parse({
       access: { type: "cloudflare", teamDomain: "acme.cloudflareaccess.com", audience: "aud-tag" },
-    } as const;
+    });
 
     expect(resolveServerConfig(config, "/", null, "/", "ignore", false).access).toEqual(ACCESS);
     expect(resolveServerConfig(config, "/", null, "/", "ignore", true).access).toBeNull();

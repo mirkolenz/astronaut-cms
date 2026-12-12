@@ -53,9 +53,12 @@ describe("media caching", () => {
   it("answers a revalidation with 304 and no body", async () => {
     const etag = `"${await versionOf()}"`;
     const response = await get("", { "if-none-match": etag });
+    // A list, and a tag a proxy weakened, still name the same bytes.
+    const listed = await get("", { "if-none-match": `"other", W/${etag}` });
 
     expect(response.status).toBe(304);
     expect(await response.text()).toBe("");
+    expect(listed.status).toBe(304);
   });
 });
 

@@ -38,6 +38,14 @@ export class BodyTooLargeError extends Error {
   }
 }
 
+/** Thrown by {@link readStream} when a body ends short of the size it declared. */
+export class IncompleteBodyError extends Error {
+  constructor(size: number, received: number) {
+    super(`Request body ended after ${received} of its ${size} bytes.`);
+    this.name = "IncompleteBodyError";
+  }
+}
+
 /**
  * The body as it arrives, refusing anything over `maxBytes`. A route that
  * forwards a body to a paid upstream, spends a secret on it, or holds it in a
@@ -68,16 +76,29 @@ async function* chunks(
   }
 }
 
-/** The body as a stream, for an upload relayed as it arrives rather than held. */
-export function readStream(request: Request, maxBytes: number): ReadableStream<Uint8Array> {
-  const source = chunks(request, maxBytes);
+/**
+ * The body as a stream of exactly `size` bytes, for an upload relayed as it
+ * arrives rather than held. A body that ends short errors the stream, so what
+ * it feeds never commits a truncated file.
+ */
+export function readStream(request: Request, size: number): ReadableStream<Uint8Array> {
+  const source = chunks(request, size);
+  let received = 0;
 
   return new ReadableStream({
     async pull(controller) {
       const { done, value } = await source.next();
 
-      if (done) controller.close();
-      else controller.enqueue(value);
+      if (done) {
+        if (received < size) throw new IncompleteBodyError(size, received);
+
+        controller.close();
+
+        return;
+      }
+
+      received += value.length;
+      controller.enqueue(value);
     },
     async cancel() {
       await source.return(undefined);
@@ -128,6 +149,23 @@ export async function readBody(request: Request, maxBytes: number): Promise<stri
   }
 
   return text + decoder.decode();
+}
+
+/** An entity tag without the `W/` that marks a weak one. */
+export const strongTag = (etag: string): string => (etag.startsWith("W/") ? etag.slice(2) : etag);
+
+/**
+ * Whether an `If-None-Match` list names `etag`. Weak comparison, which is what
+ * RFC 9110 prescribes for this header, so a `W/` prefix a proxy added still matches.
+ */
+export function matchesEtag(header: string | null, etag: string): boolean {
+  return (
+    header?.split(",").some((entry) => {
+      const tag = entry.trim();
+
+      return tag === "*" || strongTag(tag) === etag;
+    }) ?? false
+  );
 }
 
 /** One `bytes=` range as a request spells it, a suffix when `start` is absent. */

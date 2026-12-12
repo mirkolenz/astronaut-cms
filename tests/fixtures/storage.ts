@@ -1,4 +1,4 @@
-import { StorageBase } from "@/server/storage/base";
+import { StorageBase, type FileWrite, type TreeFile } from "@/server/storage/base";
 import type { BranchStatus, Precondition, VersionedContent } from "@/server/storage/types";
 import { ApiError } from "@/server/errors";
 import type { StorageOptions } from "@/server/storage/base";
@@ -25,7 +25,7 @@ export const storageOptions = (collections: CollectionManifest): StorageOptions 
  * happened to subclass the real thing.
  */
 export class StubStorage extends StorageBase {
-  protected globPaths(): Promise<Iterable<string>> {
+  protected globPaths(): Promise<Iterable<TreeFile>> {
     return Promise.resolve([]);
   }
   listMedia(): Promise<MediaFile[]> {
@@ -34,7 +34,7 @@ export class StubStorage extends StorageBase {
   writeMedia() {
     return Promise.resolve();
   }
-  protected moveFile(_from: string, _to: string, _expectedVersion?: string): Promise<void> {
+  protected commitFiles(_writes: readonly FileWrite[], _message: string): Promise<void> {
     return Promise.resolve();
   }
   protected fetchFileContent(_path: string): Promise<VersionedContent> {
@@ -82,8 +82,8 @@ export class TreeStorage extends StubStorage {
   tree: string[] = [];
   written: string[] = [];
 
-  protected override globPaths(): Promise<string[]> {
-    return Promise.resolve(this.tree);
+  protected override globPaths(): Promise<TreeFile[]> {
+    return Promise.resolve(this.tree.map((path) => ({ path })));
   }
 
   protected override fetchFileContent(path: string): Promise<VersionedContent> {

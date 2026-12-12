@@ -20,7 +20,7 @@ const { access } = serverConfig;
 const proxy = access && { ...access, keys: createRemoteJWKSet(new URL(access.jwksUrl)) };
 
 const refused = () =>
-  new HttpError("The CMS only answers requests that come through its access proxy.", 403);
+  new HttpError("The CMS only answers requests that come through its access proxy.", "forbidden");
 
 /**
  * Who the proxy says is asking, or null where no proxy is configured. Refuses a

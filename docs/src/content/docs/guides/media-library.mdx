@@ -50,7 +50,8 @@ Every library takes these:
 | `maxFileSize`       | `number`                           | see below  | Largest upload in bytes, refused by the admin and again by the server         |
 | `optimizeImages`    | `ImageOptimizationConfig \| false` | enabled    | How an image is reshaped in the browser before it is uploaded to this library |
 
-The repository library (`media.repo`) adds `directory` (default `"src/assets"`) and `prune`.
+The repository library (`media.repo`) adds `directory` (default `"src/assets"`).
+A build bundles only the files of it that content references, see [What a build bundles](/astronaut-cms/guides/asset-handling/#what-a-build-bundles).
 Every library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys.
 The object store (`media.s3`) is described in [Where files are stored](#where-files-are-stored).
 
@@ -233,15 +234,16 @@ This is the setup to reach for when "the bucket must not be public" is the requi
 
 An object store keeps no history, so deleting through the CMS moves the object to a `.trash/` prefix instead of dropping it.
 The media view shows a **Trash** section listing what can still be brought back, with the path it would return to and when it was deleted.
-**Restore** puts it back, refusing if something has taken the name since; **Delete permanently** is the one media action nothing undoes.
+**Restore** puts it back, refusing if something has taken the name since.
+**Delete permanently** is the one media action nothing undoes.
 
 The trash is not a place you can otherwise address: it never appears in the library listing, no path can point into it, and it is reachable only through those two actions.
 
 <Aside type="caution">
   A trashed object is still an object. On a public bucket it remains readable at its own URL until
   the lifecycle rule removes it, so "deleted" here means "recoverable", not "gone". When you need a
-  file actually gone — someone asked you to remove their photo — delete it and then purge it from
-  the trash.
+  file actually gone, such as when someone asked you to remove their photo, delete it and then purge
+  it from the trash.
 </Aside>
 
 The assistant can delete media but cannot restore or purge: those are the media view's alone.
@@ -257,7 +259,7 @@ That is deliberate, since the point of the trash is to catch a delete that shoul
 | Astro's built-in service, on-demand page    | Optimized per request by `/_image` |
 | Vercel / Netlify / Cloudflare image service | Optimized at the edge              |
 
-The adapter image services — `@astrojs/vercel` with `imageService: true`, `@astrojs/netlify`'s Image CDN, `@astrojs/cloudflare` with `imageService: "cloudflare"` — rewrite an `<Image>` into a CDN URL that carries your source URL as a parameter, and the CDN fetches that source **from its own edge at request time**.
+The adapter image services, `@astrojs/vercel` with `imageService: true`, `@astrojs/netlify`'s Image CDN, and `@astrojs/cloudflare` with `imageService: "cloudflare"`, rewrite an `<Image>` into a CDN URL that carries your source URL as a parameter, and the CDN fetches that source **from its own edge at request time**.
 
 The integration already registers `publicUrl` in astro's `image.remotePatterns`, which each adapter translates into its own allowlist (`vercel.json` image domains, netlify.toml `remote_images`), so there is nothing further to configure.
 
@@ -286,6 +288,7 @@ astronaut-cms media push   # dev directory -> bucket
 ```
 
 Both copy what is missing on the other side and report a file that differs without touching it.
+A file of the same size whose contents cannot be compared, because the bucket names it by no MD5 (a multipart or SSE-KMS upload), is reported as unverified rather than taken as the same.
 `--overwrite` replaces such files, `--delete` removes what the source does not have (a push moves it to the trash), and `--dry-run` only shows the plan.
 A push uploads exactly as the admin does, with the same signed terms and size limits.
 Both read the credentials from the environment or the project's `.env` files.
@@ -303,7 +306,7 @@ git lfs track "*.mp4" "*.psd"
 
 - The CMS reads the `.gitattributes` at the root of the draft branch, so commit it before editors upload.
 - Uploads use the editor's own token, which needs write access as for every other change.
-- A build replaces pointer files with their objects before it reads the project, so a host that clones without LFS builds the same site. A public repository needs nothing for it. A private one needs `ASTRONAUT_CMS_LFS_TOKEN` set to a token that reads it (GitHub: a fine-grained token with Contents read, GitLab: a project access token with `read_repository`), unless the host fetches LFS itself (Vercel: Settings › Git › Git Large File Storage, Netlify: the `GIT_LFS_ENABLED` environment variable, GitHub Actions: `lfs: true` on `actions/checkout`).
+- A build replaces pointer files with their objects before it reads the project, so a host that clones without LFS builds the same site. Each object is checked against the SHA-256 and size its pointer names. A public repository needs nothing for it. A private one needs `ASTRONAUT_CMS_LFS_TOKEN` set to a token that reads it (GitHub: a fine-grained token with Contents read, GitLab: a project access token with `read_repository`), unless the host fetches LFS itself (Vercel: Settings › Git › Git Large File Storage, Netlify: the `GIT_LFS_ENABLED` environment variable, GitHub Actions: `lfs: true` on `actions/checkout`).
 - Uploads and the build's downloads count against the provider's LFS quota, which is 10 GiB of storage and 10 GiB of bandwidth per month on GitHub's free plans.
 - Uploads still pass through the host, so its [limits](#host-limits) apply.
 
@@ -381,22 +384,25 @@ The media library supports the following operations through the admin panel:
 - **Replace**: upload a new file to replace an existing one at the same path.
 - **Delete**: remove a file from the library.
 
+Rename, replace and delete are in the actions menu of each file.
+
 The media picker in the entry editor shows one tab per library.
 
 ## Usage and unused files
 
-**Check usage** reads your content once and then labels every file with how many entries use it, or
-marks it unused. **Unused only** narrows the library to those, which is how an object-store library
-is tidied up: uploads there are immediate, so a discarded draft leaves its uploads behind. The scan
-is not run until you ask for it, since it reads every entry.
+The media page labels every file with how many entries use it, or marks it unused.
+**Unused only** narrows the library to those, which is how an object-store library is tidied up: uploads there are immediate, so a discarded draft leaves its uploads behind.
+The scan remembers what each entry references by its contents, so it reads only the entries that changed since the last one.
+The labels stay current as content is edited in the admin, and the page scans anew whenever it is opened again after a few minutes.
 
-Deleting or renaming a referenced file warns first and names every entry that would break, so
-neither can silently produce a broken build. The same check applies to the assistant, which refuses
-both operations while a reference exists.
+Deleting a referenced file is refused, and the dialog names every entry that still uses it.
+Renaming one updates every reference in the same commit as the rename: `image()` and `file()` fields, component props and markdown images.
+A mention only the textual pass below finds, such as a path in raw HTML, cannot be updated safely, so the dialog lists it as one the rename breaks.
+An object-store file moves at once, outside the changeset, so the published content is checked as well: a file the live site still uses is neither renamed nor deleted until content without the reference is published.
+The assistant is held to the same rules.
 
-References are read from your content the way a build reads it — an `image()` or `file()` value is
-an asset because its schema says so — plus a textual pass over bodies, so an image used only in
-markdown prose or in a Markdoc tag still counts as referenced.
+References are read from your content the way a build reads it: an `image()` or `file()` value is an asset because its schema says so.
+A textual pass over bodies adds the rest, so an image used only in markdown prose or in a Markdoc tag still counts as referenced.
 
 The same scan reports the opposite problem: **references pointing at files the library no longer
 holds**. Only schema-declared references are reported there, since a path-shaped string in prose is
@@ -404,7 +410,7 @@ reason enough to keep a file but not to call an entry broken. For the repository
 catches these, for the object store nothing else does.
 
 <Aside type="note">
-  Files your own code uses count as used too, read off the build ([Files your own code
-  uses](/astronaut-cms/guides/asset-handling/#files-your-own-code-uses)). The deployed admin knows
-  the code it was built from, the one under `astro dev` counts content alone.
+  A file your own code imports is no reference of content, so the admin does not warn before
+  deleting it, and the next build fails naming the import ([Files your own code
+  uses](/astronaut-cms/guides/asset-handling/#files-your-own-code-uses)).
 </Aside>

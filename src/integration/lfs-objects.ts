@@ -9,13 +9,15 @@
  * `.lfsconfig` is not read: its servers are ones anybody who can push gets to
  * point the build at, and its fetch filters are `CmsConfig.lfs`.
  */
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, relative } from "pathe";
 import picomatch from "picomatch/posix.js";
 import { globFiles } from "@/integration/glob-files";
 import { resolveServerStorage } from "@/integration/resolve-config";
-import type { CmsConfig, LfsConfig, ServerStorageConfig } from "@/integration/types";
+import type { ParsedCmsConfig } from "@/integration/config-schema";
+import type { ServerStorageConfig } from "@/integration/types";
 import {
   githubLfs,
   gitlabLfs,
@@ -24,10 +26,12 @@ import {
   lfsMatcher,
   MAX_POINTER_SIZE,
   parsePointer,
+  WILDMATCH,
   type LfsObject,
   type LfsRemote,
 } from "@/server/lfs";
 import { inParallel } from "@/server/parallel";
+import { writeAtomic } from "@/server/storage/files";
 import { found } from "@/server/storage/types";
 import { unreachable } from "@/shared/unreachable";
 import { errorMessage } from "@/shared/errors";
@@ -52,11 +56,14 @@ function gitignorePattern(pattern: string): (path: string) => boolean {
   const anchored = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
   const glob = trimmed.includes("/") ? anchored : `**/${trimmed}`;
 
-  return picomatch([glob, `${glob}/**`], { dot: true });
+  return picomatch([glob, `${glob}/**`], WILDMATCH);
 }
 
 /** Whether a build fetches the object of a path, as `include` and `exclude` decide. */
-function fetchFilter({ include = [], exclude = [] }: LfsConfig): (path: string) => boolean {
+function fetchFilter({
+  include = [],
+  exclude = [],
+}: ParsedCmsConfig["lfs"]): (path: string) => boolean {
   const included = include.map(gitignorePattern);
   const excluded = exclude.map(gitignorePattern);
 
@@ -103,11 +110,13 @@ const guidance = (count: number, reason: string): string =>
  * Replaces every pointer file with its object, written beside it and moved into
  * place once complete. Answers how many files it replaced, and how many it left
  * as pointers where `lfs.skipDownloadErrors` lets a failed download pass.
+ * `token` reads the repository where it is private.
  */
 export async function fetchLfsObjects(
   rootDir: string,
   outDir: string,
-  config: CmsConfig,
+  config: ParsedCmsConfig,
+  token: string | undefined,
 ): Promise<{ fetched: number; skipped: number }> {
   const tracked = lfsMatcher(
     (await found(readFile(join(rootDir, ".gitattributes"), "utf8"))) ?? "",
@@ -116,12 +125,11 @@ export async function fetchLfsObjects(
   // Without a rule routing anything through LFS, there is nothing to walk the project for.
   if (!tracked) return { fetched: 0, skipped: 0 };
 
-  const lfsConfig = config.lfs ?? {};
-  const pointers = findPointers(rootDir, outDir, tracked, fetchFilter(lfsConfig));
+  const pointers = findPointers(rootDir, outDir, tracked, fetchFilter(config.lfs));
 
   if (pointers.length === 0) return { fetched: 0, skipped: 0 };
 
-  const remote = lfsRemote(resolveServerStorage(config, rootDir), process.env[LFS_TOKEN_ENV]);
+  const remote = lfsRemote(resolveServerStorage(config, rootDir), token);
 
   if (!remote) {
     throw new Error(guidance(pointers.length, "local storage names no remote repository"));
@@ -133,23 +141,37 @@ export async function fetchLfsObjects(
   const failures: unknown[] = [];
 
   await inParallel(pointers, async ({ path, object }) => {
-    const partial = `${path}.lfs-partial`;
-
     try {
       const download = (await downloads)(object);
+      const hash = createHash("sha256");
+      let size = 0;
+      const verified = (await lfs.open(download)).pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            hash.update(chunk);
+            size += chunk.byteLength;
+            controller.enqueue(chunk);
+          },
+          // The pointer names the bytes, so a download that is not them is refused rather than built.
+          flush() {
+            if (size !== object.size || hash.digest("hex") !== object.oid) {
+              throw new Error(
+                `The Git LFS object of ${relative(rootDir, path)} does not match its pointer.`,
+              );
+            }
+          },
+        }),
+      );
 
-      await writeFile(partial, await lfs.open(download));
-      await rename(partial, path);
+      await writeAtomic(path, verified);
     } catch (error) {
       failures.push(error);
-    } finally {
-      await rm(partial, { force: true });
     }
   });
 
   const [failure] = failures;
 
-  if (failures.length > 0 && !lfsConfig.skipDownloadErrors) {
+  if (failures.length > 0 && !config.lfs.skipDownloadErrors) {
     throw new Error(guidance(failures.length, errorMessage(failure, "unknown error")), {
       cause: failure,
     });

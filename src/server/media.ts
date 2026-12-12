@@ -172,7 +172,7 @@ export class ObjectStoreLibrary implements MediaBackend {
   }
 
   /** A library file's bytes, from the store rather than through `publicUrl`. */
-  download(path: string): Promise<Uint8Array<ArrayBuffer>> {
+  download(path: string): Promise<ReadableStream<Uint8Array>> {
     return this.store.get(this.toKey(path));
   }
 
@@ -194,6 +194,8 @@ export class ObjectStoreLibrary implements MediaBackend {
   async renameMedia(from: string, to: string): Promise<void> {
     const source = this.toKey(from);
     const target = this.toKey(to);
+
+    if (source === target) return;
 
     await this.moveInto(source, target, to);
   }
@@ -243,7 +245,7 @@ export class ObjectStoreLibrary implements MediaBackend {
   private parsed(id: string): { path: string; deletedAt: number } {
     const parsed = parseTrashId(id);
 
-    if (!parsed) throw new HttpError(`"${id}" is not a deleted file.`, 400);
+    if (!parsed) throw new HttpError(`"${id}" is not a deleted file.`, "invalid");
 
     return parsed;
   }

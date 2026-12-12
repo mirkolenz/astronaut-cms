@@ -1,21 +1,15 @@
-/**
- * A REST client for one Git provider, over `fetch` and nothing else.
- *
- * The provider SDKs were 1.1 MB of runtime JavaScript for the twenty-nine
- * endpoints the CMS actually calls, and `@gitbeaker` in particular drags in a
- * Node-only rate limiter and a query-string library that have no business in a
- * Workers bundle. This is the whole of what they were used for.
- *
- * Errors carry the HTTP status, which is the only thing any caller reads off
- * them (see `getErrorStatus`).
- */
-import { apiError } from "@/server/errors";
+/** A REST client for one Git provider, over `fetch` alone, since the provider SDKs are too heavy for Workers. */
+import { apiError, rateLimitWait } from "@/server/errors";
+import { upstreamFetch } from "@/server/upstream";
 import { joinUrl } from "@/shared/url";
 
-export interface ApiRequest {
+/** The longest rate limit wait a read sits out rather than failing. */
+const MAX_RETRY_WAIT = 10_000;
+
+interface ApiRequest {
   /** Appended to the base URL. Interpolate and encode path segments before passing them. */
   path: string;
-  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
   /** Overrides the client's default, e.g. to select a provider media type. */
@@ -23,6 +17,8 @@ export interface ApiRequest {
   headers?: Record<string, string>;
   /** Failure statuses answered as a response rather than thrown, e.g. a 416 to relay. */
   allow?: number[];
+  /** Carries a file's bytes, so the upstream is given the upload timeout to receive them. */
+  upload?: boolean;
 }
 
 export class ApiClient {
@@ -42,6 +38,7 @@ export class ApiClient {
     accept,
     headers,
     allow,
+    upload = false,
   }: ApiRequest): Promise<Response> {
     const url = new URL(joinUrl(this.baseUrl, path));
 
@@ -49,7 +46,7 @@ export class ApiClient {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
 
-    const response = await fetch(url, {
+    const init: RequestInit = {
       method,
       headers: {
         ...this.headers,
@@ -58,7 +55,17 @@ export class ApiClient {
         ...(body !== undefined && { "content-type": "application/json" }),
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),
-    });
+    };
+    const attempt = () => upstreamFetch(url, init, { slow: upload });
+    let response = await attempt();
+    const wait = method === "GET" || method === "HEAD" ? rateLimitWait(response) : undefined;
+
+    // A read is safe to repeat, so a short rate limit is sat out once.
+    if (wait !== undefined && wait <= MAX_RETRY_WAIT) {
+      await response.body?.cancel();
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      response = await attempt();
+    }
 
     if (!response.ok && !allow?.includes(response.status)) {
       throw await apiError(response);

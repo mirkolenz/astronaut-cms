@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { ContentValidationError } from "@/shared/diagnostics";
 import {
   StaleWriteError,
+  failedPrecondition,
   satisfies,
+  versioned,
   type Precondition,
   type VersionedContent,
 } from "@/server/storage/types";
+import type { FileWrite } from "@/server/storage/base";
+import { occupied } from "@/server/library-path";
 import { StubStorage, storageOptions } from "@tests/fixtures/storage";
 import type { CollectionManifest } from "@/shared/types";
 
@@ -42,7 +46,7 @@ class MemoryStorage extends StubStorage {
     precondition?: Precondition,
   ): Promise<string> {
     if (precondition && !satisfies(this.files.get(path)?.version, precondition)) {
-      return Promise.reject(new StaleWriteError(path));
+      return Promise.reject(failedPrecondition(path, precondition));
     }
 
     return Promise.resolve(this.seed(path, content));
@@ -62,19 +66,25 @@ class MemoryStorage extends StubStorage {
     return Promise.resolve();
   }
 
-  protected override moveFile(from: string, to: string, expectedVersion?: string): Promise<void> {
-    const file = this.files.get(from);
+  protected override commitFiles(writes: readonly FileWrite[]): Promise<void> {
+    for (const { path, from, version } of writes) {
+      const file = this.files.get(from ?? path);
 
-    if (
-      !file ||
-      this.files.has(to) ||
-      (expectedVersion !== undefined && file.version !== expectedVersion)
-    ) {
-      return Promise.reject(new StaleWriteError(from));
+      if (from !== undefined && this.files.has(path)) return Promise.reject(occupied(path));
+
+      if (!file || (version !== undefined && file.version !== version)) {
+        return Promise.reject(new StaleWriteError(from ?? path));
+      }
     }
 
-    this.files.delete(from);
-    this.files.set(to, file);
+    for (const { path, content, from } of writes) {
+      const file = this.files.get(from ?? path);
+
+      if (from !== undefined) this.files.delete(from);
+
+      if (content !== undefined) this.seed(path, content);
+      else if (file) this.files.set(path, file);
+    }
 
     return Promise.resolve();
   }
@@ -88,7 +98,7 @@ class MemoryStorage extends StubStorage {
   }
 
   protected override globPaths() {
-    return Promise.resolve(this.files.keys());
+    return Promise.resolve(this.files.keys().map((path) => ({ path })));
   }
 }
 
@@ -121,12 +131,18 @@ class ContainerStorage extends StubStorage {
     precondition?: Precondition,
   ): Promise<string> {
     if (precondition && !satisfies(this.file.version, precondition)) {
-      return Promise.reject(new StaleWriteError(path));
+      return Promise.reject(failedPrecondition(path, precondition));
     }
 
     this.file = { content, version: `v${++this.writes}` };
 
     return Promise.resolve(this.file.version!);
+  }
+
+  protected override async commitFiles(writes: readonly FileWrite[]): Promise<void> {
+    for (const { path, content, version } of writes) {
+      if (content !== undefined) await this.commitFile(path, content, "", versioned(version));
+    }
   }
 }
 
@@ -139,6 +155,7 @@ const collections: CollectionManifest = {
     loaderBase: "src/content/blog",
     loaderFileName: null,
     sort: { by: "id" },
+    i18n: null,
     singleton: null,
     schema: { type: "object", shape: { title: { type: "string" } } },
   },
@@ -153,6 +170,7 @@ const fileCollections: CollectionManifest = {
     loaderBase: null,
     loaderFileName: "src/data/authors.json",
     sort: { by: "file" },
+    i18n: null,
     singleton: null,
     schema: { type: "object", shape: { name: { type: "string" } } },
   },
@@ -167,6 +185,7 @@ const tomlCollections: CollectionManifest = {
     loaderBase: "src/data/events",
     loaderFileName: null,
     sort: { by: "id" },
+    i18n: null,
     singleton: null,
     schema: { type: "object", shape: { published: { type: "date" } } },
   },
@@ -246,8 +265,17 @@ describe("entry versions", () => {
     );
   });
 
+  // Another format is another file, which would leave the stored one beside it.
+  it("refuses a save that changes the stored format", async () => {
+    await expect(
+      storage().saveEntry("posts", "hello", { ...entry("v1"), format: "mdx" }),
+    ).rejects.toThrow(/stored as md/);
+  });
+
   it("reports a missing entry as not found", async () => {
-    await expect(storage().getEntry("posts", "missing")).rejects.toMatchObject({ status: 404 });
+    await expect(storage().getEntry("posts", "missing")).rejects.toMatchObject({
+      code: "notFound",
+    });
   });
 
   it("renames a glob entry by moving its file against the version read", async () => {
@@ -301,7 +329,7 @@ describe("entry versions", () => {
 
     await expect(
       store.saveEntry("posts", "hello", { ...entry(), createOnly: true }),
-    ).rejects.toBeInstanceOf(StaleWriteError);
+    ).rejects.toMatchObject({ code: "occupied" });
     await expect(store.getEntry("posts", "hello")).resolves.toMatchObject({
       body: "\nBody\n",
     });

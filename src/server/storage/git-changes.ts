@@ -26,12 +26,18 @@ import { isErrnoCode } from "@/server/storage/types";
 
 const run = promisify(execFile);
 
-// Diffs of edited content are small; the ceiling only has to keep a pathological
-// file (a committed binary, a generated data file) from being truncated mid-line.
+// A status names every pending file, so its ceiling is generous.
 const MAX_OUTPUT = 32 * 1024 * 1024;
 
-async function git(rootDir: string, args: string[]): Promise<string> {
-  const { stdout } = await run("git", args, { cwd: rootDir, maxBuffer: MAX_OUTPUT });
+// A patch past this is no review aid, so the file is listed without one, as the providers do.
+const MAX_PATCH = 1024 * 1024;
+
+// Paths are matched literally, so a media name holding `*`, `?` or `[` names only itself.
+async function git(rootDir: string, args: string[], maxBuffer = MAX_OUTPUT): Promise<string> {
+  const { stdout } = await run("git", ["--literal-pathspecs", ...args], {
+    cwd: rootDir,
+    maxBuffer,
+  });
 
   return stdout;
 }
@@ -40,13 +46,25 @@ async function git(rootDir: string, args: string[]): Promise<string> {
 const exitedWith = (error: unknown, code: number): error is Error & { stdout: string } =>
   isErrnoCode(error, code) && "stdout" in error;
 
-// `git diff --no-index`, used for untracked files, exits 1 precisely when it
-// found a difference, which is the normal case. Any other failure is a real one.
-async function diffUntracked(rootDir: string, path: string): Promise<string | undefined> {
+/**
+ * One file's patch, none where it is too large to show. `git diff --no-index`,
+ * used for untracked files, exits 1 precisely when it found a difference, which
+ * is the normal case. Any other failure is a real one.
+ */
+async function patchOf(rootDir: string, entry: StatusEntry): Promise<string | undefined> {
+  const paths = entry.untracked
+    ? ["--no-index", "--", "/dev/null", entry.path]
+    : ["--", entry.path];
+
   try {
-    return (await git(rootDir, ["diff", "--no-index", "--", "/dev/null", path])) || undefined;
+    return (
+      (await git(rootDir, ["diff", "--no-ext-diff", "--no-color", ...paths], MAX_PATCH)) ||
+      undefined
+    );
   } catch (error) {
     if (exitedWith(error, 1)) return error.stdout || undefined;
+
+    if (isErrnoCode(error, "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")) return undefined;
 
     throw error;
   }
@@ -127,14 +145,6 @@ async function readStatus(
   );
 }
 
-async function toFileChange(rootDir: string, entry: StatusEntry): Promise<FileChange> {
-  const patch = entry.untracked
-    ? await diffUntracked(rootDir, entry.path)
-    : (await git(rootDir, ["diff", "--", entry.path])) || undefined;
-
-  return { path: entry.path, kind: entry.kind, patch };
-}
-
 /** Unstaged changes to the managed paths, in the shape the git backends report. */
 export async function readChanges(rootDir: string, paths: string[]): Promise<FileChange[]> {
   const prefix = await repositoryPrefix(rootDir);
@@ -145,7 +155,11 @@ export async function readChanges(rootDir: string, paths: string[]): Promise<Fil
 
   const entries = await readStatus(rootDir, paths, prefix);
 
-  return inParallel(entries, (entry) => toFileChange(rootDir, entry));
+  return inParallel(entries, async (entry) => ({
+    path: entry.path,
+    kind: entry.kind,
+    patch: await patchOf(rootDir, entry),
+  }));
 }
 
 /** Restores every managed path to its staged state, deleting files that were newly added. */
@@ -189,10 +203,18 @@ export function managedPaths(options: {
     ...Object.values(collections).flatMap((collection) =>
       collection.loaderFileName
         ? [collection.loaderFileName]
-        : globRoots(collection).map((root) => root.path),
+        : globRoots(collection).map((root) => {
+            // The project root would hand the developer's every file to the CMS, a discard among them.
+            if (root.path === "") {
+              throw new Error(
+                `astronaut-cms: collection "${collection.name}" reads from the project root, which local storage cannot edit. Give its glob() loader a base directory.`,
+              );
+            }
+
+            return root.path;
+          }),
     ),
   ]);
 
-  // The project root would hand the developer's every file to the CMS, a discard among them.
   return [...paths].filter((path) => path !== "");
 }
