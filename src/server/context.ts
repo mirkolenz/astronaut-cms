@@ -3,8 +3,9 @@
  * carries. An operation receives this and nothing else, so it cannot reach a
  * credential, an environment variable or a store the request did not earn.
  */
+import { getSecret } from "astro:env/server";
 import { client, server as serverConfig } from "virtual:astronaut-cms/server";
-import { S3Store } from "@/media/s3-store";
+import { S3Store, s3Credentials } from "@/media/s3-store";
 import { ObjectStoreLibrary } from "@/server/media";
 import { HttpError } from "@/server/errors";
 import { createStorage } from "@/server/storage";
@@ -28,8 +29,9 @@ export interface RequestContext {
 }
 
 /**
- * The object store for this request: the bucket, or, in a dev run, a second
- * working-tree backend rooted at the store's dev directory.
+ * The object store for this request: the bucket in a build, and in a dev run,
+ * which never reaches the bucket, a second working-tree backend rooted at the
+ * store's dev directory.
  */
 function openObjectStore(session: Session): MediaBackend {
   const s3 = client.media.s3;
@@ -41,7 +43,9 @@ function openObjectStore(session: Session): MediaBackend {
   // Only a dev run leaves the server without the store, and it took the branch above.
   if (!serverConfig.media) throw new Error("The object store is not configured for this server.");
 
-  return new ObjectStoreLibrary(S3Store.fromEnv(serverConfig.media.s3), serverConfig.media, s3);
+  const store = new S3Store(serverConfig.media.s3, s3Credentials(getSecret));
+
+  return new ObjectStoreLibrary(store, serverConfig.media, s3);
 }
 
 export function createContext(session: Session): RequestContext {

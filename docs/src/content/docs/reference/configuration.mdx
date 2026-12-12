@@ -29,7 +29,7 @@ interface CmsConfig {
 | `mountPoint`        | `string`               | `"/admin"`              | URL path for the admin panel                                                                                          |
 | `admin`             | `boolean`              | `true` for Git storage  | Ship the admin and its API in `astro build`, `false` builds a purely static site. `astro dev` always serves the admin |
 | `storage`           | `StorageConfig`        | `{ type: "local" }`     | Storage backend configuration                                                                                         |
-| `localStorageInDev` | `boolean`              | `true`                  | Edit the working tree during `astro dev` instead of the configured backend                                            |
+| `localStorageInDev` | `boolean`              | `true`                  | Edit the working tree during `astro dev` instead of the configured backend. Required with `media.s3`                  |
 | `media`             | `MediaConfig`          | `{}`                    | Media libraries configuration                                                                                         |
 | `locale`            | `"en" \| "de"`         | `"en"`                  | Default admin panel UI language                                                                                       |
 | `i18n`              | `ContentI18n \| false` | the site's `astro` i18n | Content languages                                                                                                     |
@@ -171,7 +171,7 @@ type S3MediaConfig =
       region?: string;
       prefix?: string;
       forcePathStyle?: boolean;
-      devDirectory?: string | false;
+      devDirectory?: string;
       cacheControl?: string;
     }
   | {
@@ -180,7 +180,7 @@ type S3MediaConfig =
       publicUrl: string;
       accountId: string;
       prefix?: string;
-      devDirectory?: string | false;
+      devDirectory?: string;
       cacheControl?: string;
     };
 ```
@@ -195,7 +195,7 @@ type S3MediaConfig =
 | `prefix`         | both     | Key prefix the library is rooted at (default: the bucket root)                                                     |
 | `forcePathStyle` | `s3`     | Address objects as `<endpoint>/<bucket>/<key>`                                                                     |
 | `accountId`      | `r2`     | Cloudflare account id, for the S3 API endpoint                                                                     |
-| `devDirectory`   | both     | Where `astro dev` keeps the library instead of the bucket (default: `".astronaut-cms/s3"`), `false` for the bucket |
+| `devDirectory`   | both     | Where `astro dev` keeps the library instead of the bucket (default: `".astronaut-cms/s3"`)                         |
 | `cacheControl`   | both     | `Cache-Control` stored with every upload (default: `"public, max-age=3600"`)                                       |
 
 See the [Media Library](../../guides/media-library/#where-files-are-stored) guide for the setup an object store needs.

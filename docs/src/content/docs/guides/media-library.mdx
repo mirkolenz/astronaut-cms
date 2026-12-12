@@ -169,7 +169,10 @@ Content stores each of its files as its public URL under `publicUrl`, which astr
     ASTRONAUT_CMS_S3_SESSION_TOKEN=...
     ```
 
-    They are read by the CMS server alone and never reach the browser.
+    They are read by the CMS server alone and never reach the browser, and by
+    `astronaut-cms media pull` and `push`. The key needs `s3:ListBucket`,
+    `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the library's prefix. A build needs none
+    of them, since it reads the library through `publicUrl`.
 
   </StepItem>
 
@@ -266,17 +269,26 @@ The integration already registers `publicUrl` in astro's `image.remotePatterns`,
 - **Files never move between the libraries.** Their references are spelled differently, so a file stays in the library it was uploaded to.
 - **Replacing a file keeps its URL.** Every upload is stored with `media.s3.cacheControl` (default `public, max-age=3600`), which bounds how long a CDN or browser serves the old bytes.
 
-<Aside type="note">
-  `astro dev` keeps the object store in the working tree rather than the bucket, under
-  `media.s3.devDirectory` (default `.astronaut-cms/s3`, worth adding to `.gitignore`), exactly as it
-  substitutes local storage for content. Running the admin locally therefore needs no bucket
-  credentials and cannot touch what the deployed site serves. Only the bytes move: references are
-  still written as the store's URLs, so an entry edited in dev builds unchanged. It needs local
-  storage, since the files live in the working tree. Set `devDirectory: false` to point dev at the
-  bucket instead, and note that a dev run has no sign-in at all, so anyone who can reach the dev
-  server can reach the bucket. A markdown image is fetched by astro from `publicUrl` even in dev, so
-  one uploaded there only shows once it is in the bucket.
-</Aside>
+### Developing locally
+
+`astro dev` never reaches the bucket.
+It keeps the object store in `media.s3.devDirectory` (default `.astronaut-cms/s3`, worth adding to `.gitignore`), for the admin and the rendered pages alike, while `astro build` reads only the bucket.
+References are still written as the store's URLs, so an entry edited in dev builds unchanged: `Image.astro`, the asset resolver and markdown images all map them to the dev directory.
+This needs local storage in dev, so `localStorageInDev: false` is refused alongside `media.s3`.
+
+Two commands move files between the two:
+
+```sh
+astronaut-cms media pull   # bucket -> dev directory
+astronaut-cms media push   # dev directory -> bucket
+```
+
+Both copy what is missing on the other side and report a file that differs without touching it.
+`--overwrite` replaces such files, `--delete` removes what the source does not have (a push moves it to the trash), and `--dry-run` only shows the plan.
+A push uploads exactly as the admin does, with the same signed terms and size limits.
+Both read the credentials from the environment or the project's `.env` files.
+
+`astro dev` warns about a reference whose file is missing from the dev directory, and `astro build` fails on one the bucket does not serve, so a file uploaded in dev cannot ship without its `push`.
 
 ## Using Media in Content
 

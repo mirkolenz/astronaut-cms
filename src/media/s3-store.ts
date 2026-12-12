@@ -3,7 +3,6 @@
  * plain `fetch` requests signed by `aws4fetch`, which is small enough to load
  * with the route itself.
  */
-import { getSecret } from "astro:env/server";
 import { AwsClient } from "aws4fetch";
 import { z } from "zod";
 import { ApiError } from "@/server/errors";
@@ -77,6 +76,8 @@ export interface MediaStore {
    * happens.
    */
   presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload>;
+  /** The object's bytes from the store itself, which a CDN in front may serve stale. */
+  get(key: string): Promise<Uint8Array<ArrayBuffer>>;
   /** `ifAbsent` refuses a destination that already exists, in the store rather than in a prior check. */
   copy(from: string, to: string, ifAbsent?: boolean): Promise<void>;
   remove(key: string): Promise<void>;
@@ -102,6 +103,20 @@ export interface S3Credentials {
   accessKeyId: string;
   secretAccessKey: string;
   sessionToken?: string;
+}
+
+/** The credential from an environment, `astro:env` on the server and `process.env` in the CLI. */
+export function s3Credentials(read: (name: string) => string | undefined): S3Credentials {
+  const accessKeyId = read(S3_ACCESS_KEY_ID_ENV);
+  const secretAccessKey = read(S3_SECRET_ACCESS_KEY_ENV);
+
+  if (!accessKeyId || !secretAccessKey) {
+    throw new Error(
+      `Media storage credentials are missing: set ${S3_ACCESS_KEY_ID_ENV} and ${S3_SECRET_ACCESS_KEY_ENV}.`,
+    );
+  }
+
+  return { accessKeyId, secretAccessKey, sessionToken: read(S3_SESSION_TOKEN_ENV) || undefined };
 }
 
 const ListBucketResult = z.object({
@@ -139,24 +154,6 @@ export class S3Store implements MediaStore {
       service: "s3",
       region: target.region,
       retries: 2,
-    });
-  }
-
-  /** The store a library names, with the credential from the server's environment. */
-  static fromEnv(target: S3Target): S3Store {
-    const accessKeyId = getSecret(S3_ACCESS_KEY_ID_ENV);
-    const secretAccessKey = getSecret(S3_SECRET_ACCESS_KEY_ENV);
-
-    if (!accessKeyId || !secretAccessKey) {
-      throw new Error(
-        `Media storage credentials are missing: set ${S3_ACCESS_KEY_ID_ENV} and ${S3_SECRET_ACCESS_KEY_ENV}.`,
-      );
-    }
-
-    return new S3Store(target, {
-      accessKeyId,
-      secretAccessKey,
-      sessionToken: getSecret(S3_SESSION_TOKEN_ENV),
     });
   }
 
@@ -273,6 +270,12 @@ export class S3Store implements MediaStore {
     if (body && parseXml(body, CopyResponse).Error !== undefined) {
       throw new Error(`S3 copy of ${from} to ${to} failed: ${body}`);
     }
+  }
+
+  async get(key: string): Promise<Uint8Array<ArrayBuffer>> {
+    const response = await ensureOk(await this.client.fetch(this.url(key)), `GET ${key}`);
+
+    return new Uint8Array(await response.arrayBuffer());
   }
 
   async remove(key: string): Promise<void> {

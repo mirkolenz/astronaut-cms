@@ -2,11 +2,19 @@ import { statSync } from "node:fs";
 import { join } from "pathe";
 import { diagnostic, formatDiagnostic, type Diagnostic } from "@/shared/diagnostics";
 import { getFileExtension } from "@/shared/content-parser";
-import { mediaPath, repoOnlyRefusal, type ClientMediaConfig } from "@/shared/media";
+import {
+  mediaLibrary,
+  mediaPath,
+  remoteMediaUrl,
+  repoOnlyRefusal,
+  type ClientMediaConfig,
+  type MediaLocation,
+} from "@/shared/media";
 import { libraryPathError } from "@/shared/validation";
 import { isAsset, type ResolvableLeaf } from "@/shared/resolvable-leaves";
 import { checkEntry } from "@/shared/entry-checks";
 import { ASTRO_IMAGE_FORMATS } from "@/shared/image-formats";
+import { inParallel } from "@/server/parallel";
 import type { ContentEntry } from "@/integration/content-files";
 import type { CollectionManifest, GlobEntry } from "@/shared/types";
 
@@ -16,20 +24,124 @@ import type { CollectionManifest, GlobEntry } from "@/shared/types";
  * opens such an entry could not save it again without first removing what they
  * did not write, so the build refuses it where the developer sees it instead.
  */
-export function checkContent(
+export async function checkContent(
   entries: ContentEntry[],
   rootDir: string,
   media: ClientMediaConfig,
-): string[] {
-  return entries.flatMap(({ collection, file, scope, data, body }) => {
-    const { diagnostics, leaves } = checkEntry(collection, { path: file, data, body });
+): Promise<string[]> {
+  const checked = entries.map((entry) => {
+    const { diagnostics, leaves } = checkEntry(entry.collection, {
+      path: entry.file,
+      data: entry.data,
+      body: entry.body,
+    });
+    const locate = (leaf: ResolvableLeaf): Asset => ({
+      leaf,
+      location: mediaPath(leaf.value, media, entry.file),
+    });
+    // A markdown image is no schema leaf, but a page renders it all the same.
+    // One outside the libraries (another host, `public/`) is not the CMS's to check.
+    const images = (entry.body?.images ?? [])
+      .map((url) => locate({ kind: "image", value: url, path: "body" }))
+      .filter(({ location }) => location);
+    const assets = [...leaves.filter(isAsset).map(locate), ...images].map((asset) => ({
+      ...asset,
+      problem: formProblem(asset, media),
+    }));
+
+    return { entry, diagnostics, assets };
+  });
+  const remote = await remoteFiles(
+    checked.flatMap(({ assets }) =>
+      assets.flatMap(({ location, problem }) => (problem === null && location) || []),
+    ),
+    media,
+  );
+  const exists = (location: MediaLocation): boolean => {
+    const directory = mediaLibrary(media, location.library).directory;
+
+    return directory != null
+      ? isRegularFile(join(rootDir, directory, location.path))
+      : remote.has(location.path);
+  };
+
+  return checked.flatMap(({ entry: { file, scope, body }, diagnostics, assets }) => {
     // A file collection holds many entries in one file, so its findings name the entry.
     const where = body ? file : `${file} (${scope})`;
-
-    return [...diagnostics, ...assetProblems(leaves, file, rootDir, media)].map(
-      (d) => `${where}: ${formatDiagnostic(d)}`,
+    const missing = assets.flatMap(({ leaf, location, problem }) =>
+      problem ?? (location && !exists(location) ? [unresolvable(leaf, location, media)] : []),
     );
+
+    return [...diagnostics, ...missing].map((d) => `${where}: ${formatDiagnostic(d)}`);
   });
+}
+
+/**
+ * The object-store files among `locations` that the bucket serves, asked of
+ * `publicUrl` itself, which is what a build reads them from and needs no
+ * credential. Empty in dev, whose store is a directory of the project.
+ */
+async function remoteFiles(
+  locations: MediaLocation[],
+  media: ClientMediaConfig,
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  const s3 = media.s3;
+
+  if (!s3 || s3.directory != null) return found;
+
+  const paths = new Set(locations.filter((l) => l.library === "s3").map((l) => l.path));
+
+  await inParallel([...paths], async (path) => {
+    const response = await fetch(remoteMediaUrl(path, s3.publicUrl), { method: "HEAD" });
+
+    if (response.ok) found.add(path);
+  });
+
+  return found;
+}
+
+/** An asset reference and the library file it names, if any. */
+interface Asset {
+  leaf: ResolvableLeaf;
+  location: MediaLocation | null;
+}
+
+/**
+ * Why an asset reference cannot name a usable file, whatever the library holds,
+ * or null when only its existence is left to check.
+ */
+function formProblem({ leaf, location }: Asset, media: ClientMediaConfig): Diagnostic[] | null {
+  const { kind, value, repoOnly, path } = leaf;
+
+  if (!location) return [diagnostic(`"${value}" does not address a media library.`, path)];
+
+  if (location.library === "s3" && repoOnly) return [diagnostic(repoOnlyRefusal(value), path)];
+
+  const valid =
+    libraryPathError(location.path, mediaLibrary(media, location.library).extensions) === null &&
+    (kind !== "image" ||
+      ASTRO_IMAGE_FORMATS.some((format) => format === getFileExtension(location.path)));
+
+  return valid ? null : [unresolvable(leaf, location, media)];
+}
+
+/** A reference the build cannot resolve, naming where it was looked for. */
+function unresolvable(
+  { kind, value, path }: ResolvableLeaf,
+  location: MediaLocation,
+  media: ClientMediaConfig,
+): Diagnostic {
+  const directory = mediaLibrary(media, location.library).directory;
+  const where =
+    location.library === "repo"
+      ? `the media directory ("${media.repo.directory}")`
+      : directory != null
+        ? `the object store's dev directory ("${directory}"). Fetch it with "astronaut-cms media pull"`
+        : `the object store. Upload it with "astronaut-cms media push"`;
+  const article = kind === "image" ? "an image" : "a file";
+
+  return diagnostic(`"${value}" cannot be resolved as ${article} in ${where}.`, path);
 }
 
 function isRegularFile(path: string): boolean {
@@ -38,41 +150,6 @@ function isRegularFile(path: string): boolean {
   } catch {
     return false;
   }
-}
-
-/**
- * Every schema-declared asset has to name a file of the repository library, or
- * a URL under the object store where the field admits one, since a page that
- * renders it would otherwise fail on a path nothing can resolve.
- */
-function assetProblems(
-  leaves: ResolvableLeaf[],
-  file: string,
-  rootDir: string,
-  media: ClientMediaConfig,
-): Diagnostic[] {
-  return leaves.filter(isAsset).flatMap(({ kind, value, repoOnly, path }) => {
-    const location = mediaPath(value, media, file);
-
-    if (location?.library === "s3")
-      return repoOnly ? [diagnostic(repoOnlyRefusal(value), path)] : [];
-
-    const key = location?.path;
-    const resolvable =
-      key !== undefined &&
-      libraryPathError(key, media.repo.extensions) === null &&
-      isRegularFile(join(rootDir, media.repo.directory, key)) &&
-      (kind !== "image" || ASTRO_IMAGE_FORMATS.some((format) => format === getFileExtension(key)));
-
-    return resolvable
-      ? []
-      : [
-          diagnostic(
-            `"${value}" cannot be resolved as a ${kind} in the media directory ("${media.repo.directory}").`,
-            path,
-          ),
-        ];
-  });
 }
 
 /**

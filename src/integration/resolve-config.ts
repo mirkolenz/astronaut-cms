@@ -38,7 +38,7 @@ import type { CollectionManifest } from "@/shared/types";
 
 const DEFAULT_MOUNT_POINT = "/admin";
 const DEFAULT_MEDIA_DIRECTORY = "src/assets";
-export const DEFAULT_S3_DEV_DIRECTORY = ".astronaut-cms/s3";
+const DEFAULT_S3_DEV_DIRECTORY = ".astronaut-cms/s3";
 const DEFAULT_S3_CACHE_CONTROL = "public, max-age=3600";
 
 /**
@@ -100,7 +100,7 @@ export const storageType = (config: CmsConfig): "local" | "github" | "gitlab" =>
 export function resolveClientConfig(
   config: CmsConfig,
   astroI18n: AstroI18n | undefined,
-  s3DevDirectory: string | null,
+  dev: boolean,
   collections: CollectionManifest,
 ): CmsClientConfig {
   const type = storageType(config);
@@ -108,7 +108,7 @@ export function resolveClientConfig(
   return {
     mountPoint: config.mountPoint ?? DEFAULT_MOUNT_POINT,
     storageType: type,
-    media: resolveClientMedia(config, s3DevDirectory),
+    media: resolveClientMedia(config, dev),
     locale: config.locale ?? "en",
     contentI18n: resolveContentI18n(config, astroI18n),
     previewUrl: config.previewUrl,
@@ -166,13 +166,17 @@ function resolveLibrary(
   };
 }
 
+/** Where `astro dev` keeps an object store's files, relative to the project root. */
+export const s3DevDirectory = (s3: S3MediaConfig): string =>
+  trimSlashes(s3.devDirectory ?? DEFAULT_S3_DEV_DIRECTORY);
+
 /**
  * Enough for the admin to address a file, and nothing an object store could be
- * reached with. `s3DevDirectory` only says where the store's bytes are during a
- * dev run: the reference format is the store's either way, so it cannot differ
- * between a dev run and the build.
+ * reached with. A dev run keeps the store's bytes in its dev directory, but the
+ * reference format is the store's either way, so it cannot differ between a
+ * dev run and the build.
  */
-function resolveClientMedia(config: CmsConfig, s3DevDirectory: string | null): ClientMediaConfig {
+export function resolveClientMedia(config: CmsConfig, dev: boolean): ClientMediaConfig {
   const { repo, s3 } = config.media ?? {};
 
   return {
@@ -186,7 +190,7 @@ function resolveClientMedia(config: CmsConfig, s3DevDirectory: string | null): C
           publicUrl: trimSlashes(s3.publicUrl),
           // Where every presigned upload goes, which the admin's CSP has to allow.
           storeOrigin: s3BaseUrl(storeS3(s3)).origin,
-          ...(s3DevDirectory != null && { directory: s3DevDirectory }),
+          ...(dev && { directory: s3DevDirectory(s3) }),
         }
       : null,
   };

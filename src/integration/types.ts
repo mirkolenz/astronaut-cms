@@ -316,15 +316,14 @@ interface ObjectStoreConfig extends MediaLibraryConfig {
   publicUrl: string;
   /**
    * Where `astro dev` keeps the library instead of the bucket, relative to the
-   * project root (default: ".astronaut-cms/s3"). Without it, editing in dev
-   * uploads to, and deletes from, the same bucket the deployed site serves.
-   * Pass `false` to edit the bucket from dev anyway.
+   * project root (default: ".astronaut-cms/s3"). Dev reads and writes only this
+   * directory, the build only the bucket, and `astronaut-cms media pull` and
+   * `push` move files between the two.
    *
    * Only the bytes move: a reference is still written as the store's URL, so an
-   * entry edited in dev builds unchanged. Needs local storage, since the files
-   * are reached through the dev server's own file API.
+   * entry edited in dev builds unchanged.
    */
-  devDirectory?: string | false;
+  devDirectory?: string;
   /**
    * The `Cache-Control` every upload is stored with (default: "public,
    * max-age=3600"). Replacing a file keeps its URL, so this bounds how long a

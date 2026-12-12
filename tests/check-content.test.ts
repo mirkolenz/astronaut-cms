@@ -4,7 +4,7 @@ import type { ContentEntry } from "@/integration/content-files";
 import { repoMedia } from "@tests/fixtures/media";
 import { project } from "@tests/fixtures/project";
 
-it("rejects asset references that the generated loader cannot resolve", () => {
+it("rejects asset references that the generated loader cannot resolve", async () => {
   const root = project({
     "src/assets/photo.pdf": "document",
     "src/assets/logo.svg": "<svg/>",
@@ -39,7 +39,7 @@ it("rejects asset references that the generated loader cannot resolve", () => {
     },
   };
 
-  const problems = checkContent([entry], root, repoMedia());
+  const problems = await checkContent([entry], root, repoMedia());
 
   expect(problems).toHaveLength(4);
   expect(problems[0]).toContain("Figure.src");

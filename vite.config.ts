@@ -69,6 +69,7 @@ export default defineConfig({
             internal: src("internal/index.ts"),
             endpoint: src("server/endpoint.ts"),
             "server-local": src("server/storage/local.ts"),
+            cli: src("cli/index.ts"),
           },
           formats: ["es"],
         },

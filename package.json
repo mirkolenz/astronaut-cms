@@ -27,6 +27,9 @@
     "src/astro/licenses.ts"
   ],
   "type": "module",
+  "bin": {
+    "astronaut-cms": "./dist/server/cli.js"
+  },
   "exports": {
     ".": "./dist/server/integration.js",
     "./config": "./dist/server/config.js",

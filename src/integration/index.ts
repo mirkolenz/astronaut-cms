@@ -14,17 +14,18 @@ import { findConfig } from "@/integration/config-files";
 import { secretsSchema } from "@/integration/env-schema";
 import { sitemapListsAdmin } from "@/integration/sitemap-check";
 import { checkContent, missingSingletons } from "@/integration/check-content";
+import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
 import { mediaGraph, type MediaGraph } from "@/integration/media-graph";
 import { contentEntries } from "@/integration/content-files";
 import { componentModules, componentTypes, writeModules } from "@/integration/component-codegen";
 import { unexposable } from "@/shared/tools/exposable";
 import {
-  DEFAULT_S3_DEV_DIRECTORY,
   isByok,
   resolveClientConfig,
   resolveContentI18n,
   resolveMediaServer,
   resolveServerConfig,
+  s3DevDirectory,
   storageType,
 } from "@/integration/resolve-config";
 
@@ -171,7 +172,12 @@ export {};
 `;
 }
 
-export default function cms(config: CmsConfig = {}): AstroIntegration {
+/** The integration, carrying its config so the `astronaut-cms` CLI can read it from `astro.config`. */
+export interface CmsIntegration extends AstroIntegration {
+  config: CmsConfig;
+}
+
+export default function cms(config: CmsConfig = {}): CmsIntegration {
   let adminPath = "/";
   let graph: MediaGraph | null = null;
   // Written once the config is set up, injected once astro allows it.
@@ -179,6 +185,7 @@ export default function cms(config: CmsConfig = {}): AstroIntegration {
 
   return {
     name: "astronaut-cms",
+    config,
     hooks: {
       "astro:config:setup": async ({
         config: astroConfig,
@@ -197,18 +204,18 @@ export default function cms(config: CmsConfig = {}): AstroIntegration {
         // running the admin needs neither OAuth credentials nor the production bucket.
         const configuredStorage = storageType(config);
         const s3 = config.media?.s3;
+        const dev = command === "dev";
         const devStorage =
-          command === "dev" && (config.localStorageInDev ?? true) && configuredStorage !== "local";
-        // The working-tree stand-in for the store is reached through the dev file
-        // API, so it only exists where content is edited locally too. Only the
-        // bytes move: the reference format stays the store's, so an entry edited
-        // in dev builds unchanged.
-        const wantedDevDirectory =
-          command === "dev" && s3 && s3.devDirectory !== false
-            ? (s3.devDirectory ?? DEFAULT_S3_DEV_DIRECTORY)
-            : null;
-        const s3DevDirectory =
-          devStorage || configuredStorage === "local" ? wantedDevDirectory : null;
+          dev && (config.localStorageInDev ?? true) && configuredStorage !== "local";
+
+        // Dev keeps the object store in its dev directory and never reaches the
+        // bucket. That directory is reached through the dev file API, which only
+        // exists where content is edited locally too.
+        if (dev && s3 && configuredStorage !== "local" && config.localStorageInDev === false) {
+          throw new Error(
+            "astronaut-cms: media.s3 keeps its files in media.s3.devDirectory during \"astro dev\", which needs local storage. Remove localStorageInDev: false.",
+          );
+        }
 
         const effectiveConfig: CmsConfig = {
           ...config,
@@ -221,11 +228,9 @@ export default function cms(config: CmsConfig = {}): AstroIntegration {
           );
         }
 
-        if (wantedDevDirectory != null) {
+        if (dev && s3) {
           logger.info(
-            s3DevDirectory != null
-              ? `Object-store library served from "${s3DevDirectory}" for "astro dev" (the bucket is used in build; references keep its URL format either way)`
-              : `Editing the configured bucket in "astro dev": media.s3.devDirectory needs local storage, and this run uses "${configuredStorage}". Uploads and deletions here reach the bucket the deployed site serves.`,
+            `Object-store library served from "${s3DevDirectory(s3)}" for "astro dev" (the bucket is used in build). Sync it with "astronaut-cms media pull" and "push".`,
           );
         }
 
@@ -260,9 +265,8 @@ export default function cms(config: CmsConfig = {}): AstroIntegration {
             throw new Error("GitLab storage: 'clientId' is required for OAuth.");
         }
 
-        // Nothing reaches the store while the library is the working tree, so the
-        // route that would hold its credential is never injected.
-        const mediaServer = s3DevDirectory != null ? null : resolveMediaServer(effectiveConfig);
+        // Nothing reaches the store in dev, so the route never holds its credential there.
+        const mediaServer = dev ? null : resolveMediaServer(effectiveConfig);
 
         // Resolve CMS config path
         let userConfigPath: string | null = null;
@@ -318,12 +322,7 @@ export default function cms(config: CmsConfig = {}): AstroIntegration {
 
         // Every default is applied once, here; `clientConfig` is what the admin
         // and the rest of this hook both read.
-        const clientConfig = resolveClientConfig(
-          effectiveConfig,
-          astroConfig.i18n,
-          s3DevDirectory,
-          collections,
-        );
+        const clientConfig = resolveClientConfig(effectiveConfig, astroConfig.i18n, dev, collections);
         const mountPoint = clientConfig.mountPoint;
         adminPath = join("/", astroConfig.base, mountPoint);
 
@@ -341,7 +340,7 @@ export default function cms(config: CmsConfig = {}): AstroIntegration {
           // Content the admin would refuse to save fails a build, where whoever
           // committed it sees it, rather than surfacing later at an editor's save.
           const problems = [
-            ...checkContent(entries, rootDir, clientConfig.media),
+            ...(await checkContent(entries, rootDir, clientConfig.media)),
             ...missing.required,
           ];
 
@@ -386,7 +385,7 @@ export default function cms(config: CmsConfig = {}): AstroIntegration {
 
         // The working tree is only reachable from Node, so `astro dev` answers the
         // API itself there, whatever runtime the adapter renders in.
-        const devApi = command === "dev" && serverConfig.storage.type === "local";
+        const devApi = dev && serverConfig.storage.type === "local";
 
         const { s3: s3Library } = clientConfig.media;
 
@@ -407,10 +406,23 @@ export default function cms(config: CmsConfig = {}): AstroIntegration {
           ignore: [mountPoint, API_PATTERN],
         });
 
+        // Dev renders the store's files from its dev directory, so only a build
+        // reads `publicUrl`, and a markdown reference there is rewritten to them.
+        if (dev && s3Library) {
+          const rewrite = devMediaRewrite(clientConfig.media, rootDir, astroConfig.base);
+
+          if (!addDevMediaPlugin(astroConfig.markdown.processor, rewrite)) {
+            logger.warn(
+              `The markdown processor "${astroConfig.markdown.processor.name}" is not one the CMS can extend, so a markdown image under media.s3.publicUrl renders from the bucket in dev.`,
+            );
+          }
+        }
+
         updateConfig({
-          ...(s3Library && {
-            image: { remotePatterns: [mediaRemotePattern(s3Library.publicUrl)] },
-          }),
+          ...(s3Library &&
+            !dev && {
+              image: { remotePatterns: [mediaRemotePattern(s3Library.publicUrl)] },
+            }),
           env: { schema: secretsSchema(config) },
           vite: {
             plugins: [
@@ -425,7 +437,7 @@ export default function cms(config: CmsConfig = {}): AstroIntegration {
               ...graph.plugins,
               // The admin writes files the dev server watches; without this every
               // save reloads the page and wipes its state.
-              ...(command === "dev"
+              ...(dev
                 ? [cmsDevPlugin(devApi ? join("/", astroConfig.base, API_BASE) : null)]
                 : []),
             ],

@@ -7,7 +7,7 @@ import { project } from "@tests/fixtures/project";
 
 const plugin = (root: string, userConfigPath: string | null = null) =>
   cmsVitePlugin({
-    clientConfig: resolveClientConfig({}, undefined, null, {}),
+    clientConfig: resolveClientConfig({}, undefined, false, {}),
     serverConfig: resolveServerConfig({}, root, null, "ignore"),
     userConfigPath,
     components: {},

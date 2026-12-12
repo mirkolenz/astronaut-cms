@@ -178,7 +178,16 @@ export class ObjectStoreLibrary implements MediaBackend {
     return { redirect: remoteMediaUrl(path, this.config.publicUrl) };
   }
 
-  async beginUpload(path: string, size: number, overwrite: boolean): Promise<UploadTicket> {
+  /** A library file's bytes, from the store rather than through `publicUrl`. */
+  download(path: string): Promise<Uint8Array<ArrayBuffer>> {
+    return this.store.get(this.toKey(path));
+  }
+
+  async beginUpload(
+    path: string,
+    size: number,
+    overwrite: boolean,
+  ): Promise<Extract<UploadTicket, { direct: true }>> {
     const key = this.toKey(path);
     const presigned = await this.store.presignUpload(key, this.terms(path, size, overwrite));
 
