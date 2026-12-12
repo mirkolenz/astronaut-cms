@@ -11,7 +11,7 @@ import {
   type ComponentManifest,
 } from "@/internal/user-config";
 import { componentEntries } from "@/shared/component-lookup";
-import type { CollectionOptions, ComponentDefinition } from "@/config";
+import type { CollectionOptions, ComponentDefinition, SidebarEntry } from "@/config";
 import type { LoaderMarker } from "@/internal/loader-stubs";
 import type { SchemaContext } from "astro/content/config";
 import {
@@ -260,6 +260,14 @@ export interface LoadedConfigs {
   components: ComponentManifest;
   /** The file of each component's `component`, by name, nested ones included. */
   componentFiles: Record<string, string>;
+  /** The files of each page of `sidebar`, by key. */
+  pages: Record<string, PageFiles>;
+}
+
+/** The files of a page of `sidebar`. */
+export interface PageFiles {
+  component: string;
+  handler: string | null;
 }
 
 /**
@@ -283,11 +291,14 @@ export function loadConfigs(
 
     const manifest = withOptions(collections, cms?.collections ?? {});
     const components = processUserConfig(cms?.components, i18n);
-    const componentFiles = paths.cms
-      ? await resolveComponents(cms?.components ?? {}, manifest, paths.cms, resolve)
-      : {};
+    const [componentFiles, pages] = paths.cms
+      ? await Promise.all([
+          resolveComponents(cms?.components ?? {}, manifest, paths.cms, resolve),
+          resolvePages(cms?.sidebar ?? {}, paths.cms, resolve),
+        ])
+      : [{}, {}];
 
-    return { collections: manifest, components, componentFiles };
+    return { collections: manifest, components, componentFiles, pages };
   });
 }
 
@@ -328,4 +339,45 @@ async function resolveComponents(
   );
 
   return Object.fromEntries(files);
+}
+
+/** A key of `sidebar`, which names its page in the admin's URLs. */
+const SIDEBAR_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** The files of each page of `sidebar`, resolved as imports of `cms.config`, as components are. */
+async function resolvePages(
+  sidebar: Record<string, SidebarEntry>,
+  configPath: string,
+  resolve: ConfigResolve,
+): Promise<Record<string, PageFiles>> {
+  const file = async (key: string, option: string, specifier: string) => {
+    const path = await resolve(specifier, configPath);
+
+    if (!path || !existsSync(path)) {
+      throw new Error(`cms.config sidebar: the ${option} of "${key}", "${specifier}", names no file.`);
+    }
+
+    return path;
+  };
+
+  const pages = await Promise.all(
+    Object.entries(sidebar).map(async ([key, options]) => {
+      if (!SIDEBAR_KEY.test(key)) {
+        throw new Error(
+          `cms.config sidebar: "${key}" has to be lowercase letters and digits joined by hyphens, since it names the page in URLs.`,
+        );
+      }
+
+      if ("href" in options) return [];
+
+      const [component, handler] = await Promise.all([
+        file(key, "component", options.component),
+        options.handler ? file(key, "handler", options.handler) : null,
+      ]);
+
+      return [[key, { component, handler } satisfies PageFiles] as const];
+    }),
+  );
+
+  return Object.fromEntries(pages.flat());
 }

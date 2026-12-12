@@ -208,7 +208,8 @@ Its libraries are regular `dependencies` of the package, so a fix reaches your s
 
 The admin half is one prebuilt bundle, so your site installs none of its several hundred packages, the editor and its toolchain among them.
 None of that code ever runs on the server.
-The package's build enforces this: a server import of any package that is not a declared dependency fails it.
+The package's build enforces this: a server import of any package that is not a declared dependency fails it, and so does a type declaration naming a package your site cannot install.
+The admin's UI components name the packages they wrap, such as `radix-ui`, which are optional peer dependencies: install them only if you want their full types in your pages.
 
 A flaw in a bundled package can therefore reach at most an editor's browser tab, where it meets the rest of this page.
 The policy above keeps injected markup from becoming script and gives a script that got in nowhere to send anything.

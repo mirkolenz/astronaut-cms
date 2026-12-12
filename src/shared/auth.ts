@@ -58,6 +58,12 @@ export const MAX_BATCH_OPS = 20;
 export const API_MEDIA = `${API_BASE}/media`;
 /** Upload bytes, for a store the server cannot hand the browser a URL to. */
 export const API_UPLOAD = `${API_BASE}/upload`;
+/**
+ * Requests of the site's pages, addressed as `${API_PAGES}/<key>/<path>`. They
+ * run in the adapter's runtime, where the site's own server code does, even
+ * when the dev server answers the rest of the API.
+ */
+export const API_PAGES = `${API_BASE}/pages`;
 
 /**
  * What {@link API_SESSION} answers: the one question the admin shell can ask

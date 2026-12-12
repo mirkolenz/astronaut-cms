@@ -1,4 +1,3 @@
-
 import { esmExternalRequirePlugin, type Plugin } from "vite";
 import { owningPackage } from "./src/integration/licenses.ts";
 
@@ -12,7 +11,16 @@ interface DependencyPolicy {
   external: Iterable<string>;
   /** Fails the build on any other package rather than compiling it in. */
   strict?: boolean;
+  /**
+   * Packages the declarations may name besides `external`, such as the optional
+   * peers whose code is compiled in but whose types a site installs if it wants them.
+   */
+  types?: Iterable<string>;
 }
+
+/** The package a bare specifier names, such as `radix-ui` for `radix-ui/internal`. */
+const packageName = (specifier: string): string =>
+  specifier.split("/", specifier.startsWith("@") ? 2 : 1).join("/");
 
 /**
  * Decides per import whether a package is compiled in, from the package the
@@ -21,13 +29,19 @@ interface DependencyPolicy {
  * Specifiers with a scheme (`node:`, `virtual:`, `astro:`) are the host's.
  * The CommonJS packages compiled in then import the externals they require,
  * since an ES module has no `require`.
+ *
+ * A declaration never compiles in another package's: bundling declarations is
+ * unreliable, so a type stays an import, which fails the build unless a site
+ * can install the package it names.
  */
 export function dependencyPolicy({
   self,
   external,
   strict = false,
+  types = [],
 }: DependencyPolicy): [Plugin, ReturnType<typeof esmExternalRequirePlugin>] {
   const externals = new Set(external);
+  const named = new Set([...externals, ...types]);
 
   const policy: Plugin = {
     name: "dependency-policy",
@@ -41,13 +55,30 @@ export function dependencyPolicy({
 
         if (URL.canParse(id)) return { id, external: true };
 
-        const resolved = await this.resolve(id, importer, { ...options, skipSelf: true });
+        const declaration = DECLARATION.test(importer);
+        // A declaration may name a subpath that only declares types, such as
+        // `class-variance-authority/types`, which Vite's resolver cannot find.
+        const resolved = await this.resolve(id, importer, { ...options, skipSelf: true }).catch(
+          (error: unknown) => {
+            if (declaration) return null;
 
-        if (!resolved || resolved.external) return resolved;
+            throw error;
+          },
+        );
 
-        const owner = owningPackage(resolved.id)?.name;
+        if (resolved?.external) return resolved;
+
+        const owner = resolved ? owningPackage(resolved.id)?.name : packageName(id);
 
         if (!owner || owner === self) return resolved;
+
+        if (declaration) {
+          if (!named.has(owner) && !named.has(`@types/${owner}`)) {
+            this.error(`${importer} names a type of ${owner}, which a site does not install.`);
+          }
+
+          return { id, external: true };
+        }
 
         if (externals.has(owner)) return { id, external: true };
 

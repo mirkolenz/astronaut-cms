@@ -27,7 +27,7 @@ const en = {
     appName: "Astronaut CMS",
     collections: "Collections",
     workspace: "Workspace",
-    links: "Links",
+    site: "Site",
     breadcrumbRoot: "CMS",
     licenses: "Third-party licenses",
     toggleSidebar: "Toggle sidebar",

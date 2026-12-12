@@ -1,4 +1,4 @@
-import { defineCollection, defineComponent } from "astronaut-cms/config";
+import { defineCollection, defineComponent, defineLink, definePage } from "astronaut-cms/config";
 import { z } from "zod";
 import {
   Sparkles,
@@ -8,6 +8,8 @@ import {
   Quote as QuoteIcon,
   Image as ImageIcon,
   Building2,
+  ChartColumn,
+  Globe,
 } from "lucide-react";
 
 // A small, curated palette of blocks. Editors compose pages by inserting these
@@ -112,4 +114,15 @@ export const collections = {
     description: "Contact details shown in the footer.",
     icon: Building2,
   }),
+};
+
+// The sidebar's own entries: a page of the site rendered in the admin, and the site itself.
+export const sidebar = {
+  stats: definePage({
+    label: "Statistics",
+    icon: ChartColumn,
+    component: "@/admin/stats/Page.tsx",
+    handler: "@/admin/stats/handler.ts",
+  }),
+  website: defineLink({ label: "Website", href: "/", icon: Globe }),
 };

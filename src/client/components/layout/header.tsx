@@ -10,6 +10,7 @@ import { useCollectionI18n } from "@/client/lib/content-i18n";
 import { Scale } from "lucide-react";
 import { fileUrl } from "@/client/lib/routes";
 import { libraryLabel } from "@/client/lib/media";
+import { sitePages } from "@/client/lib/site-pages";
 import { LICENSES_PATH } from "@/shared/auth";
 import { UiLocaleMenu } from "@/client/components/layout/ui-locale-menu";
 import { IconButton, LabelTooltip } from "@/client/components/icon-button";
@@ -45,6 +46,8 @@ export function Header() {
     segments.push({ label: t(($) => $.changes.title) });
   } else if (routeId === "/assistant") {
     segments.push({ label: t(($) => $.ai.title) });
+  } else if (params.page) {
+    segments.push({ label: sitePages.get(params.page)?.label ?? params.page });
   } else if (params.library) {
     segments.push({ label: libraryLabel(params.library) });
   } else if (collection && isSingleton(collection)) {
@@ -76,7 +79,7 @@ export function Header() {
   }
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4 print:hidden">
       <LabelTooltip label={t(($) => $.layout.toggleSidebar)} shortcut={["mod", "B"]}>
         <SidebarTrigger aria-label={t(($) => $.layout.toggleSidebar)} />
       </LabelTooltip>

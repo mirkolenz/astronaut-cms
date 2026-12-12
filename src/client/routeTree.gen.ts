@@ -16,6 +16,7 @@ import { Route as CollectionsCollectionRouteImport } from "./routes/collections.
 import { Route as MediaLibraryRouteImport } from "./routes/media.$library";
 import { Route as CollectionsCollectionIndexRouteImport } from "./routes/collections.$collection.index";
 import { Route as CollectionsCollectionEntryRouteImport } from "./routes/collections.$collection.$entry";
+import { Route as PagesPageSplatRouteImport } from "./routes/pages.$page.$";
 
 const IndexRoute = IndexRouteImport.update({
   id: "/",
@@ -54,6 +55,11 @@ const CollectionsCollectionEntryRoute =
     path: "/$entry",
     getParentRoute: () => CollectionsCollectionRoute,
   } as any);
+const PagesPageSplatRoute = PagesPageSplatRouteImport.update({
+  id: "/pages/$page/$",
+  path: "/pages/$page/$",
+  getParentRoute: () => rootRouteImport,
+} as any);
 
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
@@ -62,6 +68,7 @@ export interface FileRoutesByFullPath {
   "/collections/$collection": typeof CollectionsCollectionRouteWithChildren;
   "/media/$library": typeof MediaLibraryRoute;
   "/collections/$collection/$entry": typeof CollectionsCollectionEntryRoute;
+  "/pages/$page/$": typeof PagesPageSplatRoute;
   "/collections/$collection/": typeof CollectionsCollectionIndexRoute;
 }
 export interface FileRoutesByTo {
@@ -70,6 +77,7 @@ export interface FileRoutesByTo {
   "/changes": typeof ChangesRoute;
   "/media/$library": typeof MediaLibraryRoute;
   "/collections/$collection/$entry": typeof CollectionsCollectionEntryRoute;
+  "/pages/$page/$": typeof PagesPageSplatRoute;
   "/collections/$collection": typeof CollectionsCollectionIndexRoute;
 }
 export interface FileRoutesById {
@@ -80,6 +88,7 @@ export interface FileRoutesById {
   "/collections/$collection": typeof CollectionsCollectionRouteWithChildren;
   "/media/$library": typeof MediaLibraryRoute;
   "/collections/$collection/$entry": typeof CollectionsCollectionEntryRoute;
+  "/pages/$page/$": typeof PagesPageSplatRoute;
   "/collections/$collection/": typeof CollectionsCollectionIndexRoute;
 }
 export interface FileRouteTypes {
@@ -91,6 +100,7 @@ export interface FileRouteTypes {
     | "/collections/$collection"
     | "/media/$library"
     | "/collections/$collection/$entry"
+    | "/pages/$page/$"
     | "/collections/$collection/";
   fileRoutesByTo: FileRoutesByTo;
   to:
@@ -99,6 +109,7 @@ export interface FileRouteTypes {
     | "/changes"
     | "/media/$library"
     | "/collections/$collection/$entry"
+    | "/pages/$page/$"
     | "/collections/$collection";
   id:
     | "__root__"
@@ -108,6 +119,7 @@ export interface FileRouteTypes {
     | "/collections/$collection"
     | "/media/$library"
     | "/collections/$collection/$entry"
+    | "/pages/$page/$"
     | "/collections/$collection/";
   fileRoutesById: FileRoutesById;
 }
@@ -117,6 +129,7 @@ export interface RootRouteChildren {
   ChangesRoute: typeof ChangesRoute;
   CollectionsCollectionRoute: typeof CollectionsCollectionRouteWithChildren;
   MediaLibraryRoute: typeof MediaLibraryRoute;
+  PagesPageSplatRoute: typeof PagesPageSplatRoute;
 }
 
 declare module "@tanstack/react-router" {
@@ -170,6 +183,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof CollectionsCollectionEntryRouteImport;
       parentRoute: typeof CollectionsCollectionRoute;
     };
+    "/pages/$page/$": {
+      id: "/pages/$page/$";
+      path: "/pages/$page/$";
+      fullPath: "/pages/$page/$";
+      preLoaderRoute: typeof PagesPageSplatRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
   }
 }
 
@@ -194,6 +214,7 @@ const rootRouteChildren: RootRouteChildren = {
   ChangesRoute: ChangesRoute,
   CollectionsCollectionRoute: CollectionsCollectionRouteWithChildren,
   MediaLibraryRoute: MediaLibraryRoute,
+  PagesPageSplatRoute: PagesPageSplatRoute,
 };
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { JsxEditor, JsxEditorProps } from "@/shared/jsx-editor";
 import type { z } from "zod";
 import type { schemaHelpers } from "@/shared/cms-markers";
@@ -119,17 +119,80 @@ export function defineCollection(options: CollectionOptions): CollectionOptions 
   return options;
 }
 
-/** A link the admin lists in its sidebar, such as the site itself or a dashboard of its own. */
+/** An entry of the admin's sidebar that leaves the admin, such as the site itself. */
 export interface LinkOptions {
   label: string;
-  /** A path of the site, such as `"/dashboard/"`, or a full URL, opened in place of the admin. */
+  /** A path of the site, such as `"/"`, or a full URL, opened in place of the admin. */
   href: string;
   icon?: ComponentIcon;
 }
 
-/** One entry of the `links` export of `cms.config`. */
+/** One link of the `sidebar` export of `cms.config`. */
 export function defineLink(options: LinkOptions): LinkOptions {
   return options;
+}
+
+/** A page the site adds to the admin, which opens it below `pages/<key>/` within its own layout. */
+export interface PageOptions {
+  label: string;
+  icon?: ComponentIcon;
+  /**
+   * The module whose default export renders the page, a React component taking
+   * `PageProps` from `astronaut-cms/admin`, imported as the site imports it,
+   * such as `"@/admin/shop/Page.tsx"`, or relative to `cms.config`. The admin
+   * loads it on first use, with the stylesheets it imports.
+   */
+  component: string;
+  /**
+   * The module whose default export, a {@link PageHandler}, answers the page's
+   * requests on the server, behind the CMS sign-in, see `usePageQuery`.
+   */
+  handler?: string;
+}
+
+/** What the admin renders a page's component with. */
+export interface PageProps {
+  /** The decoded path below the page's route, such as `["orders", "42"]`, empty on its start. */
+  segments: string[];
+}
+
+/** One page of the `sidebar` export of `cms.config`. */
+export function definePage(options: PageOptions): PageOptions {
+  return options;
+}
+
+/** One entry of the `sidebar` export of `cms.config`, listed in the sidebar in the order of its keys. */
+export type SidebarEntry = PageOptions | LinkOptions;
+
+/** A page's `component` module as the admin imports it. */
+export type PageModule = () => Promise<{ default: ComponentType<PageProps> }>;
+
+/** A request of a page to its handler. */
+export interface PageRequest {
+  request: Request;
+  /** The decoded path below the page's route, such as `["orders", "42"]`. */
+  segments: string[];
+  /** The signed-in editor, by their username at the Git provider. */
+  editor: { login: string };
+}
+
+/**
+ * Answers the requests of one page. Every request has passed the CMS sign-in
+ * and, unless it is a `GET`, its same-origin check.
+ */
+export type PageHandler = (page: PageRequest) => Response | Promise<Response>;
+
+/** The default export of a page's `handler` module. */
+export function defineHandler(handler: PageHandler): PageHandler {
+  return handler;
+}
+
+/**
+ * A failure of a page handler, whose message the page shows in its place, or
+ * which rejects the `send` of its mutation.
+ */
+export function pageError(message: string, status: number): Response {
+  return Response.json({ error: { message } }, { status });
 }
 
 /**

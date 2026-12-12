@@ -34,12 +34,16 @@ export const devApiEnvironment: EnvironmentOptions = {
 export const requestsPath = (req: IncomingMessage, path: string): boolean =>
   isWithin(req.url?.split("?")[0] ?? "/", path);
 
-/** Answers every request below `apiPath` from the dev API environment. */
-export function serveDevApi(server: ViteDevServer, apiPath: string): void {
+/**
+ * Answers every request below `apiPath` from the dev API environment, except
+ * those below `pagesPath`, whose handlers are the site's and run where the
+ * adapter renders, as they do once deployed.
+ */
+export function serveDevApi(server: ViteDevServer, apiPath: string, pagesPath: string): void {
   const environment = server.environments[DEV_API_ENVIRONMENT] as RunnableDevEnvironment;
 
   server.middlewares.use((req, res, next) => {
-    if (!requestsPath(req, apiPath)) return next();
+    if (!requestsPath(req, apiPath) || requestsPath(req, pagesPath)) return next();
 
     // Astro's own bridge, the one its Node adapter serves production with, so
     // a browser that goes away aborts `request.signal` and cancels the body.

@@ -5,10 +5,13 @@
 declare module "virtual:astronaut-cms/server" {
   import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
   import type { ComponentSchemaMap } from "@/shared/field-schema";
+  import type { PageHandler } from "@/config";
 
   export const client: CmsClientConfig;
   export const server: CmsServerConfig;
   export const components: ComponentSchemaMap;
+  /** The `handler` module of each page of `sidebar` that has one, imported on first use. */
+  export const pages: Record<string, () => Promise<{ default: PageHandler }>>;
 }
 
 /** The filesystem backend, linked only into the dev API, the one build that runs in Node for certain. */
@@ -51,5 +54,5 @@ declare module "virtual:astronaut-cms/user-config" {
 
   export const components: UserModule["components"];
   export const collectionIcons: UserModule["collectionIcons"];
-  export const links: UserModule["links"];
+  export const sidebar: UserModule["sidebar"];
 }

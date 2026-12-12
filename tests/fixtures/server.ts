@@ -1,4 +1,5 @@
 import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
+import type { PageHandler } from "@/config";
 import { repoMedia } from "@tests/fixtures/media";
 
 // Stand-in for the build-time `virtual:astronaut-cms/server` module. Local
@@ -36,3 +37,11 @@ export const server: CmsServerConfig = {
 };
 
 export { components } from "@tests/fixtures/user-config";
+
+/** A page whose handler echoes what it was asked, as `virtual:astronaut-cms/server` imports it. */
+export const pages: Record<string, () => Promise<{ default: PageHandler }>> = {
+  echo: async () => ({
+    default: async ({ request, segments, editor }) =>
+      Response.json({ method: request.method, segments, login: editor.login }),
+  }),
+};

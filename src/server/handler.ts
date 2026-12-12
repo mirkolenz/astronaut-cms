@@ -11,7 +11,11 @@
  * rather than one route per thing the CMS happens to do.
  */
 import { z } from "zod";
-import { client as clientConfig, server as serverConfig } from "virtual:astronaut-cms/server";
+import {
+  client as clientConfig,
+  pages,
+  server as serverConfig,
+} from "virtual:astronaut-cms/server";
 import {
   API_BASE,
   API_CALLBACK,
@@ -471,6 +475,15 @@ async function route(
   if (authenticated.kind !== "session") return fail("Not signed in.", 401);
 
   const { session } = authenticated;
+
+  // Before the context, which the site's handlers have no use for, and which a
+  // runtime without the working tree could not build for local storage.
+  if (path.startsWith("/pages/")) {
+    return limited(rpc, session.login, tooManyRequests, () =>
+      servePage(path.slice("/pages/".length), request, session, extra),
+    );
+  }
+
   const ctx = createContext(session);
 
   if (path === "/rpc" && request.method === "POST") {
@@ -535,6 +548,42 @@ async function route(
   }
 
   return fail("Not found.", 404);
+}
+
+/** A request of a site's page to its handler, `path` being the page's key followed by the handler's path. */
+async function servePage(
+  path: string,
+  request: Request,
+  session: Session,
+  extra: Record<string, string>,
+): Promise<Response> {
+  const [key = "", ...rest] = path.split("/");
+  const load = Object.hasOwn(pages, key) ? pages[key] : undefined;
+
+  if (!load) return fail("Unknown page.", 404);
+
+  let segments: string[];
+
+  try {
+    segments = rest.map(decodeURIComponent);
+  } catch {
+    return fail("Invalid page path.", 400);
+  }
+
+  const { default: handler } = await load();
+  const answer = await handler({ request, segments, editor: { login: session.login } });
+  // Copied, since a response the handler fetched has immutable headers.
+  const response = new Response(answer.body, answer);
+
+  // The handler's answer concerns the signed-in editor, so no cache may keep it
+  // unless the handler says otherwise.
+  if (!response.headers.has("cache-control")) response.headers.set("cache-control", "no-store");
+
+  for (const [name, value] of Object.entries({ ...HARDENING_HEADERS, ...extra })) {
+    response.headers.set(name, value);
+  }
+
+  return response;
 }
 
 /** One media file, `path` being the library id followed by the file's path within it. */

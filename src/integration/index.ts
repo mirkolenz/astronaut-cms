@@ -308,7 +308,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         }
 
         // Read once, for the check below and the components the server validates against.
-        const { collections, components, componentFiles } = await loadConfigs(
+        const { collections, components, componentFiles, pages } = await loadConfigs(
           rootDir,
           { content: contentConfigPath, cms: userConfigPath },
           resolveContentI18n(config, astroConfig.i18n),
@@ -458,6 +458,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
                 userConfigPath,
                 components,
                 componentsEntry: join(codegenDir, "components/index.ts"),
+                pages,
                 rootDir,
               }),
               ...graph.plugins,

@@ -16,6 +16,7 @@ const plugin = (root: string, userConfigPath: string | null = null) =>
     userConfigPath,
     components: {},
     componentsEntry: join(root, "components.ts"),
+    pages: {},
     rootDir: root,
   });
 

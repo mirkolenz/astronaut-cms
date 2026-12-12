@@ -10,7 +10,7 @@
 import type { IncomingMessage } from "node:http";
 import type { Plugin } from "vite";
 import { join } from "pathe";
-import { API_BASE, API_UPLOAD } from "@/shared/auth";
+import { API_BASE, API_PAGES, API_UPLOAD } from "@/shared/auth";
 import { WRITE_HEADER } from "@/shared/http";
 import {
   DEV_API_ENVIRONMENT,
@@ -102,7 +102,7 @@ export function cmsDevPlugin(root: string, serveApi: boolean): Plugin {
       });
 
       // After the window is armed, since the API answers without passing the request on.
-      if (serveApi) serveDevApi(server, join(root, API_BASE));
+      if (serveApi) serveDevApi(server, join(root, API_BASE), join(root, API_PAGES));
 
       for (const environment of Object.values(server.environments)) {
         suppressReloads(environment.hot, () => Date.now() < suppressReloadUntil);

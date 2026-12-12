@@ -65,12 +65,15 @@ function RootLayout() {
       <SidebarProvider
         defaultOpen={sidebarOpen}
         data-astronaut-cms
-        className="h-svh overflow-hidden text-foreground"
+        className="h-svh overflow-hidden text-foreground print:h-auto print:overflow-visible"
       >
-        <AppSidebar />
+        {/* Printing a page prints its content alone, across as many sheets as it takes. */}
+        <div className="contents print:hidden">
+          <AppSidebar />
+        </div>
         <SidebarInset className="min-w-0">
           <Header />
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-6">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-6 print:overflow-visible print:p-0">
             <Outlet />
           </div>
           <PublishBar />

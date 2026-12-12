@@ -4,6 +4,7 @@ import type { Plugin } from "vite";
 import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
 import type { CollectionSort } from "@/shared/types";
 import type { ComponentManifest } from "@/internal/user-config";
+import type { PageFiles } from "@/integration/load-config";
 import { parseMultiEntryFile } from "@/shared/content-parser";
 import { referenceSchema, type ReferenceSchema } from "@/shared/entry-references";
 import { getFileExtension } from "@/shared/paths";
@@ -21,6 +22,8 @@ export interface CmsVitePluginOptions {
   components: ComponentManifest;
   /** The generated module behind `astronaut-cms:components`. */
   componentsEntry: string;
+  /** The files of the pages of `sidebar`, by key. */
+  pages: Record<string, PageFiles>;
   rootDir: string;
 }
 
@@ -59,12 +62,17 @@ export function cmsVitePlugin(options: CmsVitePluginOptions): Plugin[] {
     "virtual:astronaut-cms/server": `\
 export const client = ${JSON.stringify(clientConfig)};
 export const server = ${JSON.stringify(serverConfig)};
-export const components = ${JSON.stringify(options.components)};`,
+export const components = ${JSON.stringify(options.components)};
+export const pages = ${lazyImports(options.pages, ({ handler }) => handler)};`,
     "virtual:astronaut-cms/local-storage": ({ devApi }) =>
       generateLocalStorageModule(options, devApi),
     "virtual:astronaut-cms/content": ({ watch }) =>
       generateContentModule(clientConfig, options.rootDir, watch),
-    "virtual:astronaut-cms/user-config": generateUserConfigModule(userConfigPath, clientConfig),
+    "virtual:astronaut-cms/user-config": generateUserConfigModule(
+      userConfigPath,
+      clientConfig,
+      options.pages,
+    ),
     // The media config comes along so the resolver reads no config module, which
     // would take the whole admin config into a site island that resolves an asset.
     "virtual:astronaut-cms/assets": `export const media = ${JSON.stringify(assetsMedia(clientConfig.media))};\n${generateAssetsModule(clientConfig.media)}`,
@@ -210,11 +218,26 @@ export const references = ${JSON.stringify(references)};
 export const contentI18n = ${JSON.stringify(contentI18n)};`;
 }
 
+/** An object literal importing the file `pick` names of each page on first use, leaving out pages without one. */
+function lazyImports(
+  pages: Record<string, PageFiles>,
+  pick: (files: PageFiles) => string | null,
+): string {
+  const entries = Object.entries(pages).flatMap(([key, files]) => {
+    const path = pick(files);
+
+    return path ? [`${JSON.stringify(key)}: () => import(${JSON.stringify(path)})`] : [];
+  });
+
+  return `{ ${entries.join(", ")} }`;
+}
+
 // The languages are inlined rather than imported from the content module, which
 // watches the file-sorted collections and would reload the admin on every save.
 function generateUserConfigModule(
   configPath: string | null,
   { contentI18n }: CmsClientConfig,
+  pages: Record<string, PageFiles>,
 ): string {
   const source = configPath
     ? `import * as config from ${JSON.stringify(configPath)};`
@@ -223,5 +246,5 @@ function generateUserConfigModule(
   return `\
 ${source}
 import { processUserModule } from "astronaut-cms/internal";
-export const { components, collectionIcons, links } = processUserModule(config, ${JSON.stringify(contentI18n)});`;
+export const { components, collectionIcons, sidebar } = processUserModule(config, ${JSON.stringify(contentI18n)}, ${lazyImports(pages, ({ component }) => component)});`;
 }

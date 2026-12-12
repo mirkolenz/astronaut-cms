@@ -1,11 +1,11 @@
 ---
 title: CMS Configuration
-description: Define collection options, sidebar links and custom MDX block components for the CMS editor.
+description: Define collection options, the pages and links of the admin's sidebar, and custom MDX block components for the CMS editor.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
 
-The CMS config file (`src/cms.config.ts`) holds everything the CMS adds to your content collections: the MDX block components editors can use in entry bodies, options per collection, and links of the admin's sidebar.
+The CMS config file (`src/cms.config.ts`) holds everything the CMS adds to your content collections: the MDX block components editors can use in entry bodies, options per collection, and the pages and links of the admin's sidebar.
 Everything else, such as storage, media and the assistant, is configured in `astro.config.ts`.
 
 The file is bundled into the admin and loaded on the server to render components, so keep secrets and Node-only imports out of it.
@@ -61,22 +61,101 @@ The `label` (default: the name, title-cased), `description` and `icon` are what 
 Agents read the `label` and `description` to learn what the collection is for.
 The `preview` path names an entry's page on the site, with `{id}` standing for the entry's id, see [Branch Previews](/astronaut-cms/guides/branch-previews/).
 
-## Links
+## Sidebar
 
-The `links` export lists pages the admin links to in its sidebar, such as the site itself or a dashboard the site serves next to the CMS:
+The `sidebar` export adds entries to the admin's sidebar, listed in the order of their keys.
+An entry is either a page the admin renders within its own layout or a link that leaves the admin:
 
 ```ts title="src/cms.config.ts"
-import { defineLink } from "astronaut-cms/config";
-import { Globe, LayoutDashboard } from "lucide-react";
+import { defineLink, definePage } from "astronaut-cms/config";
+import { Globe, Store } from "lucide-react";
 
-export const links = [
-  defineLink({ label: "Dashboard", href: "/dashboard/", icon: LayoutDashboard }),
-  defineLink({ label: "Website", href: "/", icon: Globe }),
-];
+export const sidebar = {
+  shop: definePage({
+    label: "Shop",
+    icon: Store,
+    component: "@/admin/shop/Page.tsx",
+    handler: "@/admin/shop/handler.ts",
+  }),
+  website: defineLink({ label: "Website", href: "/", icon: Globe }),
+};
 ```
 
+A key is lowercase letters and digits joined by hyphens, since it names the page in the admin's URLs, such as `/cms/pages/shop/`.
 A link opens in place of the admin, and the browser asks before discarding unsaved edits.
-The `icon` defaults to an external link icon.
+
+### Pages
+
+The `component` module's default export is a React component that receives `PageProps`.
+Its `segments` are the decoded path below the page, so `/cms/pages/shop/orders/42/` renders it with `["orders", "42"]`.
+It is built from the admin's own components, each its own entry below `astronaut-cms/ui/`, and from `astronaut-cms/admin`:
+
+```tsx title="src/admin/shop/Page.tsx"
+import { PageHeader, PageLink, usePageQuery, type PageProps } from "astronaut-cms/admin";
+import { Badge } from "astronaut-cms/ui/badge";
+import { orders } from "@/admin/shop/schemas";
+import "@/admin/shop/page.css";
+
+export default function ShopPage({ segments }: PageProps) {
+  const data = usePageQuery({ segments: ["orders"], output: orders });
+
+  return (
+    <>
+      <PageHeader title="Orders" />
+      {data.map((order) => (
+        <PageLink key={order.id} to={["orders", order.id]} className="tw:flex tw:gap-2">
+          {order.number} <Badge>{order.status}</Badge>
+        </PageLink>
+      ))}
+    </>
+  );
+}
+```
+
+The admin loads the module when the page first opens, with the stylesheets it imports, which your site's build compiles like its own.
+To style a page with Tailwind beyond the admin's components, give it a stylesheet of its own:
+
+```css title="src/admin/shop/page.css"
+@import "tailwindcss/theme.css" layer(theme) prefix(tw);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "astronaut-cms/theme.css";
+@source "./";
+```
+
+Its classes carry the `tw:` prefix of the [Tailwind docs](https://tailwindcss.com/docs/styling-with-utility-classes#using-the-prefix-option), such as `tw:flex` or `tw:md:grid-cols-3`, so they never meet the admin's own utilities, whose order would otherwise decide between the two.
+It leaves out Tailwind's reset, which the admin applies already, and `astronaut-cms/theme.css` adds the admin's colors, radii, fonts and dark mode, such as `tw:bg-primary` or `tw:dark:text-muted-foreground`.
+Since your stylesheet loads after the admin's, a class you pass to one of its components overrides that component's own.
+The components name the packages they wrap in their types, such as `radix-ui`, which your site installs as development dependencies if it wants those types checked.
+The module is a static asset like the rest of the admin, so data reaches a page only through its handler.
+Printing a page prints its content without the admin's sidebar and bars, so `tw:print:hidden` and `tw:hidden tw:print:block` shape what goes on paper.
+
+| Export of `astronaut-cms/admin` | What it does |
+| --- | --- |
+| `usePageQuery({ segments, output })` | Fetches a `GET` of the handler and validates the answer with a zod schema. The page suspends until the answer arrives, and a failure shows in its place |
+| `usePageMutation({ segments, input, output })` | Sends a `POST` of a JSON body, then fetches every query of the page again |
+| `PageLink` | Links a path below the page |
+| `PageHeader`, `ErrorBanner`, `toast` | The admin's page title, error alert and notifications |
+
+### Handlers
+
+The `handler` module's default export answers the page's requests on the server, in the runtime of the adapter, also during `astro dev`.
+Every request has passed the CMS sign-in, and a request other than a `GET` its same-origin check:
+
+```ts title="src/admin/shop/handler.ts"
+import { defineHandler, pageError } from "astronaut-cms/config";
+import { listOrders } from "@/lib/shop/db";
+
+export default defineHandler(async ({ request, segments, editor }) => {
+  if (request.method === "GET" && segments[0] === "orders") {
+    return Response.json(await listOrders());
+  }
+
+  return pageError("Not found.", 404);
+});
+```
+
+A failure answered with `pageError` shows in place of the page for a query, and rejects `send` for a mutation.
+An answer is never cached unless the handler sets its own `Cache-Control`.
 
 ## Component Definition
 

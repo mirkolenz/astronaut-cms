@@ -1,6 +1,6 @@
 ---
 title: Config Helpers
-description: API reference for defineCollection, defineLink, defineComponent, the schema helpers, file, link, anchor, localized, and the generated astronaut-cms:components module.
+description: API reference for defineCollection, definePage, defineHandler, pageError, defineLink, defineComponent, the schema helpers, file, link, anchor, localized, and the generated astronaut-cms:components module.
 ---
 
 These functions and types are exported from `astronaut-cms/config`, except for the generated [`astronaut-cms:components`](#astronaut-cmscomponents) module.
@@ -22,9 +22,52 @@ interface CollectionOptions {
 
 The `label`, `description` and `icon` name and explain the collection in the admin, and agents read the `label` and `description` too.
 
+## `definePage()`
+
+Types one page of the `sidebar` export of `cms.config.ts`, see [Sidebar](/astronaut-cms/guides/cms-config/#sidebar).
+
+```ts
+function definePage(options: PageOptions): PageOptions;
+
+interface PageOptions {
+  label: string;
+  icon?: ComponentIcon; // default: a page icon
+  component: string; // the module whose default export renders the page
+  handler?: string; // the module whose default export answers its requests
+}
+
+interface PageProps {
+  segments: string[]; // the decoded path below the page
+}
+```
+
+## `defineHandler()`
+
+Types the default export of a page's `handler` module.
+
+```ts
+function defineHandler(handler: PageHandler): PageHandler;
+
+type PageHandler = (page: PageRequest) => Response | Promise<Response>;
+
+interface PageRequest {
+  request: Request;
+  segments: string[]; // the decoded path below the page's handler
+  editor: { login: string }; // the username at the Git provider
+}
+```
+
+## `pageError()`
+
+A failure of a page handler, which the page shows in its place, or which rejects the `send` of its mutation.
+
+```ts
+function pageError(message: string, status: number): Response;
+```
+
 ## `defineLink()`
 
-Types one entry of the `links` export of `cms.config.ts`, a link of the admin's sidebar.
+Types one link of the `sidebar` export of `cms.config.ts`.
 
 ```ts
 function defineLink(options: LinkOptions): LinkOptions;

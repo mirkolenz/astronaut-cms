@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { GitCompareArrows, Image, Cloud, Bot, ExternalLink } from "lucide-react";
-import { links } from "virtual:astronaut-cms/user-config";
+import { GitCompareArrows, Image, Cloud, Bot, ExternalLink, PanelsTopLeft } from "lucide-react";
+import { sidebar } from "virtual:astronaut-cms/user-config";
 import type { ComponentIcon } from "@/config";
 import config from "@/client/lib/config";
 import { libraryLabel } from "@/client/lib/media";
@@ -115,21 +115,31 @@ export function AppSidebar() {
             {aiEnabled && <NavItem to="/assistant" icon={Bot} label={t(($) => $.ai.title)} />}
           </SidebarMenu>
         </SidebarGroup>
-        {links.length > 0 && (
+        {sidebar.length > 0 && (
           <SidebarGroup>
-            <SidebarGroupLabel>{t(($) => $.layout.links)}</SidebarGroupLabel>
+            <SidebarGroupLabel>{t(($) => $.layout.site)}</SidebarGroupLabel>
             <SidebarMenu>
-              {/* Plain anchors, they leave the admin, whose unsaved edits the browser guards. */}
-              {links.map(({ label, href, icon: Icon = ExternalLink }) => (
-                <SidebarMenuItem key={href}>
-                  <SidebarMenuButton asChild>
-                    <a href={href}>
-                      <Icon />
-                      <span>{label}</span>
-                    </a>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
+              {sidebar.map((item) =>
+                item.kind === "page" ? (
+                  <NavItem
+                    key={item.key}
+                    to="/pages/$page/$"
+                    params={{ page: item.key }}
+                    icon={item.icon ?? PanelsTopLeft}
+                    label={item.label}
+                  />
+                ) : (
+                  // A plain anchor, it leaves the admin, whose unsaved edits the browser guards.
+                  <SidebarMenuItem key={item.key}>
+                    <SidebarMenuButton asChild>
+                      <a href={item.href}>
+                        {item.icon ? <item.icon /> : <ExternalLink />}
+                        <span>{item.label}</span>
+                      </a>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ),
+              )}
             </SidebarMenu>
           </SidebarGroup>
         )}

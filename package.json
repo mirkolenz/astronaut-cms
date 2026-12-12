@@ -23,7 +23,8 @@
   ],
   "files": [
     "dist",
-    "src/astro/*.astro"
+    "src/astro/*.astro",
+    "src/astro/theme.css"
   ],
   "type": "module",
   "bin": {
@@ -35,8 +36,11 @@
     "./assets": "./dist/server/assets.js",
     "./content": "./dist/server/content.js",
     "./editor": "./dist/admin/editor.js",
+    "./admin": "./dist/admin/admin.js",
+    "./ui/*": "./dist/admin/ui/*.js",
     "./*.astro": "./src/astro/*.astro",
     "./styles.css": "./dist/styles/styles.css",
+    "./theme.css": "./src/astro/theme.css",
     "./bootstrap": "./dist/admin/bootstrap.js",
     "./internal": "./dist/server/internal.js",
     "./endpoint": "./dist/server/endpoint.js",
@@ -131,11 +135,33 @@
   },
   "peerDependencies": {
     "@astrojs/react": "^7",
+    "@shadcn/react": "^0.3",
     "astro": "^7",
+    "class-variance-authority": "^0.7",
+    "cmdk": "^1",
+    "radix-ui": "^1",
     "react": "^19",
     "react-dom": "^19",
+    "sonner": "^2",
     "vite": "^8",
     "zod": "^4"
+  },
+  "peerDependenciesMeta": {
+    "@shadcn/react": {
+      "optional": true
+    },
+    "class-variance-authority": {
+      "optional": true
+    },
+    "cmdk": {
+      "optional": true
+    },
+    "radix-ui": {
+      "optional": true
+    },
+    "sonner": {
+      "optional": true
+    }
   },
   "overrides": {
     "@mdxeditor/editor": {

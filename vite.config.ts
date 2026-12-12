@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { readdirSync } from "node:fs";
+import { parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
@@ -10,9 +11,13 @@ import { dependencyPolicy, environmentAliases } from "./vite.plugins.ts";
 
 const src = (path: string) => resolve(import.meta.dirname, "src", path);
 
+/** The admin's UI components, which sites build their pages with. */
+const UI_DIR = "client/components/ui";
+
 // The server compiles in no third-party code and may import only the declared
 // dependencies. The admin is one bundle with everything compiled in but React,
-// which the site's editors render inside it. See the security guide.
+// which the site's editors render inside it. Every declaration names only what
+// a site can install. See the security guide.
 export default defineConfig({
   base: "./",
   // The declarations the dts plugin emits are modules too, and not for stripping.
@@ -148,6 +153,14 @@ export default defineConfig({
           entry: {
             bootstrap: src("client/bootstrap.ts"),
             editor: src("client/editor.ts"),
+            admin: src("client/admin.ts"),
+            // Every UI component, each its own entry, as `astronaut-cms/ui/*` exports them.
+            ...Object.fromEntries(
+              readdirSync(src(UI_DIR))
+                .map((file) => parse(file))
+                .filter(({ ext }) => ext === ".tsx")
+                .map(({ name, base }) => [`ui/${name}`, src(`${UI_DIR}/${base}`)]),
+            ),
           },
           formats: ["es"],
         },
@@ -157,8 +170,13 @@ export default defineConfig({
           // Worker builds take these too.
           plugins: [
             // React is the site's, and the editor's declarations use the mdast types
-            // the server's already depend on.
-            dependencyPolicy({ self: pkg.name, external: ["react", "react-dom", "@types/mdast"] }),
+            // the server's already depend on. The declarations of the UI components
+            // name the packages they wrap, optional peers a site installs for their types.
+            dependencyPolicy({
+              self: pkg.name,
+              external: ["react", "react-dom", "@types/mdast"],
+              types: Object.keys(pkg.peerDependencies),
+            }),
           ],
           output: {
             // Vite keeps a library's whitespace, which a bundle nobody reads only pays for.

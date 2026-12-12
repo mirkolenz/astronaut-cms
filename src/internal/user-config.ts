@@ -11,7 +11,8 @@ import type {
   ComponentDefinition,
   ComponentIcon,
   JsxEditor,
-  LinkOptions,
+  SidebarEntry,
+  PageModule,
 } from "@/config";
 import type { DescribedComponent } from "@/shared/field-schema";
 import type { ContentI18n } from "@/shared/i18n";
@@ -29,7 +30,7 @@ export type ComponentManifest = Record<string, ClientComponentDef>;
 export interface CmsConfigModule {
   components?: Record<string, ComponentDefinition>;
   collections?: Record<string, CollectionOptions>;
-  links?: LinkOptions[];
+  sidebar?: Record<string, SidebarEntry>;
 }
 
 /**
@@ -76,28 +77,46 @@ export function processUserConfig(
   return walk(components ?? {});
 }
 
+/** An entry of the `sidebar` export, a page of the admin or a link out of it. */
+export type SidebarItem = { key: string; label: string; icon: ComponentIcon | null } & (
+  | { kind: "page"; load: PageModule }
+  | { kind: "link"; href: string }
+);
+
 /** The admin's view of `cms.config.ts`, as `virtual:astronaut-cms/user-config` exports it. */
 export interface UserModule {
   components: ComponentManifest;
   collectionIcons: Record<string, ComponentIcon>;
-  links: LinkOptions[];
+  sidebar: SidebarItem[];
 }
 
 /**
  * Lowers `cms.config.ts` into its {@link UserModule}.
  * The module is passed whole, so the bundler does not warn about the exports a site leaves out.
  * The collections contribute their icons only, the one option the manifest
- * cannot carry, being live components.
+ * cannot carry, being live components. `pages` imports the `component` of each
+ * page of `sidebar`, which only generated code can name.
  */
 export function processUserModule(
-  { components, collections = {}, links = [] }: CmsConfigModule,
+  { components, collections = {}, sidebar = {} }: CmsConfigModule,
   i18n: ContentI18n | null,
+  pages: Record<string, PageModule>,
 ): UserModule {
   return {
     components: processUserConfig(components, i18n),
     collectionIcons: Object.fromEntries(
       Object.entries(collections).flatMap(([name, { icon }]) => (icon ? [[name, icon]] : [])),
     ),
-    links,
+    sidebar: Object.entries(sidebar).map(([key, options]): SidebarItem => {
+      const item = { key, label: options.label, icon: options.icon ?? null };
+
+      if ("href" in options) return { ...item, kind: "link", href: options.href };
+
+      const load = pages[key];
+
+      if (!load) throw new Error(`cms.config sidebar: the page "${key}" has no module.`);
+
+      return { ...item, kind: "page", load };
+    }),
   };
 }
