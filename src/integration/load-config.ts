@@ -217,7 +217,7 @@ function withOptions(
 ): CollectionManifest {
   const resolved = { ...manifest };
 
-  for (const [name, { sort, label, description }] of Object.entries(options)) {
+  for (const [name, { sort, label, description, preview }] of Object.entries(options)) {
     const collection = resolved[name];
 
     if (!collection) {
@@ -242,7 +242,13 @@ function withOptions(
     }
 
     // The icon is a live component, which the admin reads off `cms.config` itself.
-    resolved[name] = { ...collection, sort: sort ?? collection.sort, label, description };
+    resolved[name] = {
+      ...collection,
+      sort: sort ?? collection.sort,
+      label,
+      description,
+      preview,
+    };
   }
 
   return resolved;

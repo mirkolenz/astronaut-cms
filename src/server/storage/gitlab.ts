@@ -3,16 +3,23 @@ import { z } from "zod";
 import {
   globRoots,
   type CollectionManifestEntry,
+  type CommitCheck,
   type FileChange,
   type MediaFile,
 } from "@/shared/types";
 import { projectPath } from "@/shared/paths";
-import { BranchedStorage, fromBase64, memoized, type StorageOptions } from "@/server/storage/base";
+import {
+  BranchedStorage,
+  fromBase64,
+  memoized,
+  type BranchHead,
+  type BranchOptions,
+  type StorageOptions,
+} from "@/server/storage/base";
 import type {
   ChangeRequestSummary,
   MediaContent,
   Precondition,
-  PublishMode,
   VersionedContent,
 } from "@/server/storage/types";
 import {
@@ -30,11 +37,10 @@ import { fetchRange } from "@/server/ranges";
 import type { ByteRange } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
 
-export interface GitLabConfig {
+export interface GitLabConfig extends BranchOptions {
   project: string;
   branch: string;
   instanceUrl: string;
-  publishMode: PublishMode;
 }
 
 /** The GitLab API of one instance, with the caller's token attached. */
@@ -115,6 +121,22 @@ interface MergeRequest {
   merge_error?: string | null;
 }
 
+interface CommitStatus {
+  name: string;
+  status: string;
+  target_url: string | null;
+}
+
+// Skipped and manual jobs have not run, so they say nothing about the preview.
+const NOT_RUN = new Set(["skipped", "manual"]);
+
+// Every status not listed has not finished yet.
+const FINISHED: Record<string, CommitCheck["state"]> = {
+  success: "success",
+  failed: "failure",
+  canceled: "failure",
+};
+
 const summarize = (mr: MergeRequest): ChangeRequestSummary => ({
   id: mr.iid,
   title: mr.title,
@@ -137,7 +159,7 @@ export class GitLabStorage extends BranchedStorage {
   private trees = new Map<string, Promise<TreeFile[]>>();
 
   constructor(config: GitLabConfig, options: StorageOptions, token: string) {
-    super(options, config.publishMode);
+    super(options, config);
     this.config = config;
     this.api = gitlabClient(config.instanceUrl, token);
     this.graphql = gitlabClient(config.instanceUrl, token, "api/graphql");
@@ -149,14 +171,16 @@ export class GitLabStorage extends BranchedStorage {
     return `projects/${encodeURIComponent(this.config.project)}`;
   }
 
+  private branchPath(branch: string): string {
+    return `${this.project}/repository/branches/${encodeURIComponent(branch)}`;
+  }
+
   protected get defaultBranch(): string {
     return this.config.branch;
   }
 
   protected async checkBranchExists(branch: string): Promise<boolean> {
-    return exists(
-      this.api.send({ path: `${this.project}/repository/branches/${encodeURIComponent(branch)}` }),
-    );
+    return exists(this.api.send({ path: this.branchPath(branch) }));
   }
 
   /**
@@ -215,7 +239,10 @@ export class GitLabStorage extends BranchedStorage {
    * bytes, so a read costs one request and still knows what state it saw.
    */
   protected override async fetchFileContent(path: string): Promise<VersionedContent> {
-    const file = await this.api.json<{ content: string; last_commit_id: string }>({
+    const file = await this.api.json<{
+      content: string;
+      last_commit_id: string;
+    }>({
       path: this.filePath(path),
       query: { ref: await this.readRef() },
     });
@@ -369,7 +396,7 @@ export class GitLabStorage extends BranchedStorage {
     await this.removeFile(repoPath, `Delete ${repoPath}`);
   }
 
-  protected async doUpdate(branch: string): Promise<void> {
+  protected async doUpdate(branch: string, message: string): Promise<void> {
     // GitLab has no direct branch-to-branch merge endpoint; open a transient MR
     // from default into the draft and accept it. An MR with nothing to merge is refused.
     if ((await this.computeBehind(branch)) === 0) return;
@@ -393,7 +420,9 @@ export class GitLabStorage extends BranchedStorage {
     }
 
     try {
-      await this.acceptMergeRequest(iid, {});
+      await this.acceptMergeRequest(iid, {
+        merge_commit_message: message,
+      });
     } catch (err) {
       await this.api
         .run({ path: `${this.project}/merge_requests/${iid}`, method: "DELETE" })
@@ -440,6 +469,46 @@ export class GitLabStorage extends BranchedStorage {
 
   protected async computeBehind(branch: string): Promise<number> {
     return (await this.compare(branch, this.config.branch)).commits?.length ?? 0;
+  }
+
+  // An empty commit needs GitLab 18.8, which added `allow_empty`.
+  protected async readHead(branch: string): Promise<BranchHead> {
+    const { commit } = await this.api.json<{
+      commit: { id: string; message: string; committed_date: string };
+    }>({ path: this.branchPath(branch) });
+
+    return {
+      sha: commit.id,
+      message: commit.message,
+      date: Date.parse(commit.committed_date),
+      commitEmpty: async (message) => {
+        await this.api.run({
+          path: `${this.project}/repository/commits`,
+          method: "POST",
+          body: { branch, commit_message: message, actions: [], allow_empty: true },
+        });
+      },
+    };
+  }
+
+  // The statuses endpoint takes a commit, not a branch, so the head is read first.
+  protected async readChecks(branch: string): Promise<{ head: BranchHead; checks: CommitCheck[] }> {
+    const head = await this.readHead(branch);
+    const statuses = await this.api.json<CommitStatus[]>({
+      path: `${this.project}/repository/commits/${head.sha}/statuses`,
+      query: { per_page: 100 },
+    });
+
+    return {
+      head,
+      checks: statuses
+        .filter(({ status }) => !NOT_RUN.has(status))
+        .map(({ name, status, target_url }) => ({
+          name,
+          state: FINISHED[status] ?? "pending",
+          url: target_url ?? undefined,
+        })),
+    };
   }
 
   protected async findOpenChangeRequest(branch: string): Promise<ChangeRequestSummary | null> {
@@ -493,7 +562,7 @@ export class GitLabStorage extends BranchedStorage {
 
   protected async deleteUserBranch(branch: string): Promise<void> {
     await this.api.run({
-      path: `${this.project}/repository/branches/${encodeURIComponent(branch)}`,
+      path: this.branchPath(branch),
       method: "DELETE",
     });
   }
@@ -545,7 +614,7 @@ export class GitLabStorage extends BranchedStorage {
         method: "POST",
         body: {
           branch: this.branch,
-          commit_message: message,
+          commit_message: this.draftMessage(message),
           actions: [action],
           ...(branchExists ? {} : { start_branch: this.config.branch }),
         },

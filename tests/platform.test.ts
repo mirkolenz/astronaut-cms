@@ -3,7 +3,7 @@ import { resolveClientConfig, resolvePlatform } from "@/integration/resolve-conf
 import type { CmsConfig } from "@/integration/types";
 
 const repoLibrary = (config: CmsConfig, adapter: string) =>
-  resolveClientConfig(config, undefined, false, {}, resolvePlatform(config, adapter)).media.repo;
+  resolveClientConfig(config, {}, false, {}, resolvePlatform(config, adapter)).media.repo;
 
 // The host's limits are not the library's to configure away: an upload passes
 // through the host and the file deploys with the site.

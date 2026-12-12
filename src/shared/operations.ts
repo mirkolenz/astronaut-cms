@@ -11,6 +11,7 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<string> = new Set([
   "getEntry",
   "getFileLayout",
   "getStatus",
+  "getDeployment",
   "getChanges",
   "listMedia",
   "getReferences",

@@ -35,6 +35,7 @@ import { fetchLfsObjects } from "@/integration/lfs-objects";
 export type {
   CmsConfig,
   PlatformConfig,
+  DeploymentsConfig,
   StorageConfig,
   MediaConfig,
   RepoMediaConfig,
@@ -340,7 +341,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         // and the rest of this hook both read.
         const clientConfig = resolveClientConfig(
           effectiveConfig,
-          astroConfig.i18n,
+          astroConfig,
           dev,
           collections,
           platform,

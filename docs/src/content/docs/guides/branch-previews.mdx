@@ -1,0 +1,166 @@
+---
+title: Branch Previews
+description: Preview the pending changes on the deployment your host builds of each draft branch, follow the site's deployment after publishing, build only on demand, and keep those builds fast.
+---
+
+import { Aside } from "@astrojs/starlight/components";
+
+Every save commits to the editor's draft branch, and most hosts build a deployment of every branch.
+The admin starts that build when an editor asks for it, shows while it builds, and links the deployment from the publish bar and the **Changes** page, which also links the page of each changed entry.
+After publishing, it reports the site's deployment the same way.
+
+## Setup
+
+Name the URL of a branch's deployment in `astro.config.ts`:
+
+```ts title="astro.config.ts"
+cms({
+  storage: { type: "github", repo: "acme/site", clientId: "..." },
+  deployments: {
+    preview: "https://{slug}--my-site.netlify.app",
+    status: "netlify/my-site",
+  },
+});
+```
+
+`{branch}` stands for the raw branch, such as `cms/alice`, and `{slug}` for its URL-safe form, such as `cms-alice`.
+
+| Host       | `preview`                                         | `status`            |
+| ---------- | ------------------------------------------------- | ------------------- |
+| Netlify    | `https://{slug}--my-site.netlify.app`             | `"netlify/my-site"` |
+| Vercel     | `https://my-site-git-{slug}-team.vercel.app`      | `"Vercel"`          |
+| Cloudflare | `https://{slug}-my-worker.my-account.workers.dev` | `"Workers Builds"`  |
+
+The `status` is the start of the name of the commit status or check run your host reports the deployment as.
+Without it, every check on the branch counts, so a running CI job also shows as building.
+Look the name up in the checks your Git provider lists for a commit.
+
+On GitHub, the app also needs **Commit statuses: Read-only** and **Checks: Read-only**, see [Setting up the GitHub App](/astronaut-cms/guides/storage-backends/#setting-up-the-github-app).
+GitLab's `api` scope already covers them.
+
+To link an entry's own page, name its path per collection in `cms.config.ts`, with `{id}` standing for the entry's id:
+
+```ts title="src/cms.config.ts"
+export const collections = {
+  posts: defineCollection({ preview: "/blog/{id}/" }),
+};
+```
+
+The **Changes** page then links each changed entry's page on the preview once the preview shows the latest changes.
+
+## Build status
+
+The **Preview** button reflects the checks on the branch's latest commit:
+
+- **Build preview** while the commit is marked to skip builds, see [on-demand builds](#on-demand-builds).
+- **Building preview** while any of them runs, polled every 5 seconds, or for up to 5 minutes after a commit the host has not reported on yet, polled every 15 seconds.
+- **Preview failed** when one failed, opening its link, which is typically the build log.
+- **Preview** once all of them passed, or when the host never reported any.
+
+After publishing directly, the publish bar follows the deployment of the default branch the same way, as **Deploying site**, **Deploy failed** and **View site**, linking Astro's [`site`](https://docs.astro.build/en/reference/configuration-reference/#site).
+It needs `site` to be set, and follows the same `status`.
+A pull request deploys nothing until someone merges it, so publishing one shows no site.
+
+## On-demand builds
+
+By default, saves start no build.
+Each draft commit starts with `[skip ci]`, which hosts and CI skip, so a burst of saves costs no build minutes.
+An editor builds the branch with **Build preview**, which commits nothing on top of it under a message without the marker.
+In `publishMode: "pull-request"`, publishing does the same, so the pull request's checks run on exactly what reviewers merge.
+Publishing squashes the branch under its own message, so the marker never reaches the default branch.
+
+Set `deployments.builds` to `"every-save"` to build every commit instead.
+
+| Platform                  | Honors `[skip ci]`                                       |
+| ------------------------- | -------------------------------------------------------- |
+| GitHub Actions            | Yes, for `push` and `pull_request` workflows             |
+| GitLab CI                 | Yes                                                      |
+| Netlify                   | Yes                                                      |
+| Cloudflare Pages          | Yes, as the message's prefix, which the CMS writes it as |
+| Cloudflare Workers Builds | Yes, though not yet documented                           |
+| Vercel                    | Only through an [Ignored Build Step](#vercel)            |
+
+On GitLab, **Build preview** needs GitLab 18.8 or later, which added empty commits to its API.
+
+<Aside type="caution">
+  Merging a pull request by hand squashes it under GitHub's default message, which lists the branch's commits and with them their marker, so the default branch would not deploy.
+  Set the repository's **Settings > General > Pull Requests > Allow squash merging** default to **Pull request title and description**.
+</Aside>
+
+### Vercel
+
+Vercel builds every commit unless its **Ignored Build Step** says otherwise.
+Under **Settings > Git > Ignored Build Step**, run a command that skips marked commits, with exit code 0 meaning skip:
+
+```sh
+[[ "$VERCEL_GIT_COMMIT_MESSAGE" == "[skip ci]"* ]] && exit 0 || exit 1
+```
+
+## Faster previews
+
+A preview is only as fast as the host's build, so a branch build should redo only what changed.
+
+### Keep the build cache
+
+Astro keeps what it can reuse in its `cacheDir`, `node_modules/.astro` by default: the content data store, optimized images, and the pages of an incremental build.
+Without it, every build starts from scratch.
+
+- **Vercel** keeps `node_modules` per branch, a new branch starting from the production branch's.
+- **Cloudflare Workers Builds** keeps `node_modules/.astro` once **Settings > Build > Build cache** is enabled.
+- **Netlify** keeps `node_modules` between builds.
+
+<Aside type="caution">
+  `npm ci` deletes `node_modules`, and with it a cache restored before the install. Check that your
+  host restores the cache after installing, or point Astro's `cacheDir` at a directory it keeps.
+</Aside>
+
+### Skip unchanged pages
+
+Astro's [incremental builds](https://docs.astro.build/en/reference/experimental-flags/incremental-build/) copy a page from the last build when neither its code nor its `cacheKey` changed:
+
+```ts title="astro.config.ts"
+export default defineConfig({
+  experimental: { incrementalBuild: true },
+});
+```
+
+Astro tracks a page's code itself, but its content only through the `cacheKey` its `getStaticPaths()` returns.
+`cacheKey()` from `astronaut-cms/content` keys the entries a page reads, along with every entry they reference:
+
+```astro title="src/pages/blog/[...slug].astro"
+---
+import { getCollection } from "astro:content";
+import { cacheKey } from "astronaut-cms/content";
+
+export async function getStaticPaths() {
+  const posts = await getCollection("posts");
+
+  return Promise.all(
+    posts.map(async (post) => ({
+      params: { slug: post.id },
+      props: { post },
+      cacheKey: await cacheKey(post, { collection: "settings", id: "site" }),
+    })),
+  );
+}
+---
+```
+
+References are followed along the collection schemas, through nested objects, lists and further references, so a post's author needs no mention.
+Pass what the page reads besides, as an entry or as a reference that `cacheKey()` loads itself, such as the site settings its layout shows.
+An entry left out keeps the page from re-rendering when that entry changes, which publishes stale content.
+A `file()` collection sets no digest, so its entries are keyed by their content.
+
+Some changes still re-render pages:
+
+- A page without `getStaticPaths()` renders on every build, which suits listings.
+- Reordering a collection sorted by file re-renders the pages that import `astronaut-cms/content`, since they import its order.
+- A change to the lockfile or the Astro config re-renders everything.
+
+And some need a hand:
+
+- With `build.concurrency` above 1, Astro renders every page.
+- A page with a [server island](https://docs.astro.build/en/guides/server-islands/) is only reused with a stable `ASTRO_KEY`.
+- After changing middleware or a remark, rehype or Vite plugin, run `astro build --force` once, since Astro cannot see those changes.
+
+Bundling and the host's own steps, such as cloning and uploading, take the same time on every build, which sets the floor for a preview.

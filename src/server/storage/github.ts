@@ -3,15 +3,21 @@ import {
   inGlobRoot,
   type ChangeKind,
   type CollectionManifestEntry,
+  type CommitCheck,
   type FileChange,
   type MediaFile,
 } from "@/shared/types";
-import { BranchedStorage, fromBase64, type StorageOptions } from "@/server/storage/base";
+import {
+  BranchedStorage,
+  fromBase64,
+  type BranchHead,
+  type BranchOptions,
+  type StorageOptions,
+} from "@/server/storage/base";
 import type {
   ChangeRequestSummary,
   MediaContent,
   Precondition,
-  PublishMode,
   VersionedContent,
 } from "@/server/storage/types";
 import {
@@ -28,11 +34,10 @@ import { encodeKeyPath } from "@/shared/media";
 
 export const GITHUB_API = "https://api.github.com";
 
-export interface GitHubConfig {
+export interface GitHubConfig extends BranchOptions {
   owner: string;
   repo: string;
   branch: string;
-  publishMode: PublishMode;
 }
 
 /** The GitHub API as the CMS addresses it, with the caller's token attached. */
@@ -66,6 +71,35 @@ const FILE_STATUS: Record<string, ChangeKind> = {
   unchanged: "modified",
 };
 
+// A completed check run's conclusion. A skipped one ran nothing and so says
+// nothing about the preview, which is why it has no state.
+const CONCLUSION_STATE: Record<string, CommitCheck["state"]> = {
+  success: "success",
+  neutral: "success",
+  failure: "failure",
+  cancelled: "failure",
+  timed_out: "failure",
+  action_required: "failure",
+  stale: "failure",
+};
+
+interface CombinedStatus {
+  statuses: Array<{
+    context: string;
+    state: CommitCheck["state"] | "error";
+    target_url: string | null;
+  }>;
+}
+
+interface CheckRuns {
+  check_runs: Array<{
+    name: string;
+    status: string;
+    conclusion: string | null;
+    details_url: string | null;
+  }>;
+}
+
 /** One blob of the repository tree, reduced to what a listing needs. */
 interface TreeFile {
   path: string;
@@ -95,7 +129,7 @@ export class GitHubStorage extends BranchedStorage {
   private treeCache: { ref: string; entries: Promise<TreeFile[]> } | null = null;
 
   constructor(config: GitHubConfig, options: StorageOptions, token: string) {
-    super(options, config.publishMode);
+    super(options, config);
     this.config = config;
     this.api = githubClient(token);
     this.lfsRemote = githubLfs(config.owner, config.repo, token);
@@ -128,7 +162,12 @@ export class GitHubStorage extends BranchedStorage {
       ref,
       entries: this.api
         .json<{
-          tree: Array<{ type: string; path: string; size?: number; sha: string }>;
+          tree: Array<{
+            type: string;
+            path: string;
+            size?: number;
+            sha: string;
+          }>;
           truncated?: boolean;
         }>({
           path: `${this.repo}/git/trees/${ref}`,
@@ -301,7 +340,7 @@ export class GitHubStorage extends BranchedStorage {
     await this.removeFile(repoPath, `Delete ${repoPath}`);
   }
 
-  protected async doUpdate(branch: string): Promise<void> {
+  protected async doUpdate(branch: string, message: string): Promise<void> {
     // Merging rewrites the branch this reads from, so the cached listing goes too.
     this.treeCache = null;
 
@@ -312,7 +351,7 @@ export class GitHubStorage extends BranchedStorage {
         body: {
           base: branch,
           head: this.config.branch,
-          commit_message: `Merge ${this.config.branch} into ${branch}`,
+          commit_message: message,
         },
       });
     } catch (err) {
@@ -353,6 +392,71 @@ export class GitHubStorage extends BranchedStorage {
     }));
   }
 
+  // The branch rather than its commit, which would list the commit's files and patches.
+  protected async readHead(branch: string): Promise<BranchHead> {
+    const { commit: head } = await this.api.json<{
+      commit: {
+        sha: string;
+        commit: { message: string; tree: { sha: string }; committer: { date: string } };
+      };
+    }>({ path: `${this.repo}/branches/${branch}` });
+
+    return {
+      sha: head.sha,
+      message: head.commit.message,
+      date: Date.parse(head.commit.committer.date),
+      commitEmpty: async (message) => {
+        const commit = await this.api.json<{ sha: string }>({
+          path: `${this.repo}/git/commits`,
+          method: "POST",
+          body: { message, tree: head.commit.tree.sha, parents: [head.sha] },
+        });
+
+        await this.advanceBranch(commit.sha);
+      },
+    };
+  }
+
+  /** Moves the draft branch without `force`, so a commit that landed in between fails this one. */
+  private async advanceBranch(sha: string): Promise<void> {
+    await this.api.run({
+      path: `${this.repo}/git/refs/heads/${this.branch}`,
+      method: "PATCH",
+      body: { sha },
+    });
+  }
+
+  // Hosts report a deployment either way: Netlify and Vercel as commit statuses,
+  // Cloudflare and GitHub Actions as check runs. Both take the branch, so all
+  // three are read at once.
+  protected async readChecks(branch: string): Promise<{ head: BranchHead; checks: CommitCheck[] }> {
+    const ref = encodeURIComponent(branch);
+    const [head, combined, runs] = await Promise.all([
+      this.readHead(branch),
+      this.api.json<CombinedStatus>({ path: `${this.repo}/commits/${ref}/status` }),
+      this.api.json<CheckRuns>({
+        path: `${this.repo}/commits/${ref}/check-runs`,
+        query: { per_page: 100 },
+      }),
+    ]);
+
+    // A status reports `error` for a failure of its own, which an editor cannot
+    // tell apart from the failure of what it checks.
+    const statuses = combined.statuses.map((status) => ({
+      name: status.context,
+      state: status.state === "error" ? ("failure" as const) : status.state,
+      url: status.target_url ?? undefined,
+    }));
+
+    const checkRuns = runs.check_runs.flatMap((run) => {
+      const state = run.status === "completed" ? CONCLUSION_STATE[run.conclusion ?? ""] : "pending";
+
+      return state ? [{ name: run.name, state, url: run.details_url ?? undefined }] : [];
+    });
+
+    return { head, checks: [...statuses, ...checkRuns] };
+  }
+
   protected async findOpenChangeRequest(branch: string): Promise<ChangeRequestSummary | null> {
     const [first] = await this.api.json<PullRequest[]>({
       path: `${this.repo}/pulls`,
@@ -389,7 +493,13 @@ export class GitHubStorage extends BranchedStorage {
     await this.api.run({
       path: `${this.repo}/pulls/${request.id}/merge`,
       method: "PUT",
-      body: { merge_method: "squash", commit_title: `${request.title} (#${request.id})` },
+      // Without a message, GitHub lists the branch's commits in it, and their
+      // build marker would then skip the deploy of the default branch.
+      body: {
+        merge_method: "squash",
+        commit_title: `${request.title} (#${request.id})`,
+        commit_message: "Published with Astronaut CMS.",
+      },
     });
   }
 
@@ -475,15 +585,11 @@ export class GitHubStorage extends BranchedStorage {
     const commit = await this.api.json<{ sha: string }>({
       path: `${this.repo}/git/commits`,
       method: "POST",
-      body: { message, tree: tree.sha, parents: [parentSha] },
+      body: { message: this.draftMessage(message), tree: tree.sha, parents: [parentSha] },
     });
 
     if (await this.branchExists()) {
-      await this.api.run({
-        path: `${this.repo}/git/refs/heads/${this.branch}`,
-        method: "PATCH",
-        body: { sha: commit.sha },
-      });
+      await this.advanceBranch(commit.sha);
     } else {
       await this.api.run({
         path: `${this.repo}/git/refs`,

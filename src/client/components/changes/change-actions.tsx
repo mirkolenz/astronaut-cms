@@ -11,7 +11,7 @@ import {
 } from "@/client/queries/use-entries";
 import { isStaleWrite } from "@/client/lib/api";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
-import { buildPreviewUrl } from "@/client/lib/preview-url";
+import { DeploymentButton } from "@/client/components/changes/deployment-button";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { Button } from "@/client/components/ui/button";
 import { toast } from "@/client/components/toast";
@@ -37,13 +37,10 @@ export function ChangeActions() {
   const [confirming, setConfirming] = useState<"publish" | "discard" | null>(null);
   const [digesting, setDigesting] = useState(false);
 
-  const { publish: canPublish, update: canUpdate } = config.capabilities;
+  const { publish: publishMode, update: canUpdate } = config.capabilities;
   const count = changes.data?.length ?? 0;
   const reviewed = useReviewedCount(changes.data ?? []);
   const behind = status.data?.behind ?? 0;
-  const branch = status.data?.branch;
-  const previewUrl =
-    branch && config.previewUrl ? buildPreviewUrl(config.previewUrl, branch) : null;
   const busy = publish.isPending || update.isPending || discard.isPending || changes.isFetching;
 
   // Only what this tab has shown is published: the digest pins the changeset to
@@ -76,6 +73,8 @@ export function ChangeActions() {
 
   return (
     <div className="flex items-center gap-2">
+      {/* Only a publish that merged deploys the site, so only then is it followed. */}
+      {publishMode === "direct" && publish.isSuccess && <DeploymentButton target="production" />}
       {canUpdate && (
         <Button
           variant="outline"
@@ -94,14 +93,8 @@ export function ChangeActions() {
       >
         {discard.isPending ? t(($) => $.publish.discarding) : t(($) => $.changes.discardAll)}
       </Button>
-      {previewUrl && (
-        <Button variant="outline" size="sm" asChild>
-          <a href={previewUrl} target="_blank" rel="noopener noreferrer">
-            {t(($) => $.publish.preview)}
-          </a>
-        </Button>
-      )}
-      {canPublish &&
+      <DeploymentButton target="preview" />
+      {publishMode &&
         (reviewed < count ? (
           <Button size="sm" asChild>
             <Link to="/changes">{t(($) => $.publish.review)}</Link>

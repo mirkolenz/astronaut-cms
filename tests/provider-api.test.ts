@@ -24,7 +24,11 @@ interface Call {
 const calls: Call[] = [];
 
 function stubFetch(
-  responses: Array<{ status?: number; body?: unknown; headers?: Record<string, string> }>,
+  responses: Array<{
+    status?: number;
+    body?: unknown;
+    headers?: Record<string, string>;
+  }>,
 ) {
   let next = 0;
 
@@ -95,7 +99,7 @@ describe("ApiClient", () => {
 describe("GitHub requests", () => {
   const storage = () =>
     new GitHubStorage(
-      { owner: "acme", repo: "site", branch: "main", publishMode: "direct" },
+      { owner: "acme", repo: "site", branch: "main", publishMode: "direct", builds: "on-demand" },
       options,
       "ghu_token",
     );
@@ -200,12 +204,123 @@ describe("GitHub requests", () => {
       expect.objectContaining({ method: "POST", url: expect.stringContaining("/git/trees") }),
     );
   });
+
+  // Hosts report a deployment as either kind, and a skipped run says nothing.
+  it("reads the branch head's commit statuses and check runs", async () => {
+    stubFetch([
+      {
+        body: {
+          commit: {
+            sha: "abc",
+            commit: { message: "Build preview", tree: { sha: "tree" }, committer: { date: "" } },
+          },
+        },
+      },
+      {
+        body: {
+          statuses: [{ context: "netlify/site", state: "error", target_url: "https://log" }],
+        },
+      },
+      {
+        body: {
+          check_runs: [
+            {
+              name: "Workers Builds",
+              status: "in_progress",
+              conclusion: null,
+              details_url: null,
+            },
+            {
+              name: "lint",
+              status: "completed",
+              conclusion: "skipped",
+              details_url: null,
+            },
+          ],
+        },
+      },
+    ]);
+
+    expect(await storage().getDeployment("preview")).toEqual({
+      state: "failure",
+      url: "https://log",
+    });
+    expect(calls[0]?.url).toBe("https://api.github.com/repos/acme/site/branches/cms/alice");
+    expect(calls[1]?.url).toBe("https://api.github.com/repos/acme/site/commits/cms%2Falice/status");
+  });
+
+  // Drafts are skipped, so a build needs a commit without the marker on top.
+  it("starts a build with an empty commit on a skipped draft", async () => {
+    stubFetch([
+      {
+        body: {
+          commit: {
+            sha: "head",
+            commit: {
+              message: "[skip ci] Update posts/a",
+              tree: { sha: "tree" },
+              committer: { date: "" },
+            },
+          },
+        },
+      },
+      { body: { sha: "build" } },
+      { body: {} },
+    ]);
+
+    await storage().buildBranch();
+
+    expect(calls[0]?.url).toBe("https://api.github.com/repos/acme/site/branches/cms/alice");
+    expect(JSON.parse(calls[1]?.body ?? "")).toEqual({
+      message: "Build preview",
+      tree: "tree",
+      parents: ["head"],
+    });
+    expect(calls[2]).toMatchObject({ method: "PATCH", body: '{"sha":"build"}' });
+  });
+
+  it("adds no build commit on a head that builds already", async () => {
+    stubFetch([
+      {
+        body: {
+          commit: {
+            sha: "head",
+            commit: { message: "Build preview", tree: { sha: "tree" }, committer: { date: "" } },
+          },
+        },
+      },
+    ]);
+
+    await storage().buildBranch();
+
+    expect(calls).toHaveLength(1);
+  });
+
+  // GitHub's default squash message lists the branch's commits, markers included.
+  it("publishes with its own squash message", async () => {
+    stubFetch([
+      { body: {} },
+      { body: [] },
+      { body: { number: 7, title: "CMS draft", html_url: "https://pr" } },
+      { body: {} },
+      { body: [] },
+      { body: {} },
+    ]);
+
+    await storage().publish();
+
+    expect(calls[3]?.url).toBe("https://api.github.com/repos/acme/site/pulls/7/merge");
+    expect(JSON.parse(calls[3]?.body ?? "")).toMatchObject({
+      merge_method: "squash",
+      commit_message: "Published with Astronaut CMS.",
+    });
+  });
 });
 
 describe("GitHub with Git LFS", () => {
   const storage = () =>
     new GitHubStorage(
-      { owner: "acme", repo: "site", branch: "main", publishMode: "direct" },
+      { owner: "acme", repo: "site", branch: "main", publishMode: "direct", builds: "on-demand" },
       options,
       "ghu_token",
     );
@@ -251,6 +366,9 @@ describe("GitHub with Git LFS", () => {
       content: btoa(pointer),
       encoding: "base64",
     });
+    expect(JSON.parse(calls[10]?.body ?? "")).toMatchObject({
+      message: expect.stringMatching(/^\[skip ci\] /),
+    });
   });
 
   it("redirects a tracked file to its object rather than its pointer", async () => {
@@ -284,6 +402,7 @@ describe("GitLab requests", () => {
         branch: "main",
         instanceUrl: "https://gitlab.com",
         publishMode: "direct",
+        builds: "on-demand",
       },
       options,
       "glpat",
@@ -364,7 +483,9 @@ describe("GitLab requests", () => {
     expect(calls[1]?.headers.range).toBe("bytes=0-1");
     // Answered with the object where the file is an LFS pointer.
     expect(calls[1]?.url).toContain("lfs=true");
-    expect(content).toMatchObject({ partial: { status: 206, contentRange: "bytes 0-1/10" } });
+    expect(content).toMatchObject({
+      partial: { status: 206, contentRange: "bytes 0-1/10" },
+    });
   });
 
   // GitLab resolves `lfs` from its own LFS server alone and answers 404 for an object kept elsewhere.
@@ -392,5 +513,42 @@ describe("GitLab requests", () => {
     expect(calls[4]?.url).toBe("https://lfs.example/site/objects/batch");
     // The GitLab token stays with GitLab.
     expect(calls[4]?.headers.authorization).toBeUndefined();
+  });
+
+  it("reads the statuses of the branch head's commit, none without a branch", async () => {
+    stubFetch([
+      { body: { commit: { id: "abc", message: "Publish", committed_date: "" } } },
+      {
+        body: [
+          { name: "deploy", status: "running", target_url: null },
+          { name: "approve", status: "manual", target_url: null },
+        ],
+      },
+    ]);
+
+    expect(await storage().getDeployment("production")).toEqual({ state: "pending" });
+    expect(calls[0]?.url).toBe(
+      "https://gitlab.com/api/v4/projects/group%2Fsite/repository/branches/main",
+    );
+    expect(calls[1]?.url).toBe(
+      "https://gitlab.com/api/v4/projects/group%2Fsite/repository/commits/abc/statuses?per_page=100",
+    );
+
+    stubFetch([{ status: 404, body: { message: "404 Branch Not Found" } }]);
+
+    expect(await storage().getDeployment("preview")).toBeNull();
+  });
+
+  it("starts a build with an empty commit on a skipped draft", async () => {
+    stubFetch([{ body: { commit: { message: "[skip ci] Update posts/a" } } }, { body: {} }]);
+
+    await storage().buildBranch();
+
+    expect(JSON.parse(calls[1]?.body ?? "")).toEqual({
+      branch: "cms/alice",
+      commit_message: "Build preview",
+      actions: [],
+      allow_empty: true,
+    });
   });
 });

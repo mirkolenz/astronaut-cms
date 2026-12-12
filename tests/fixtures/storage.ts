@@ -2,7 +2,7 @@ import { StorageBase } from "@/server/storage/base";
 import type { BranchStatus, Precondition, VersionedContent } from "@/server/storage/types";
 import { HttpError } from "@/server/errors";
 import type { StorageOptions } from "@/server/storage/base";
-import type { CollectionManifest, FileChange, MediaFile } from "@/shared/types";
+import type { CollectionManifest, Deployment, FileChange, MediaFile } from "@/shared/types";
 import { repoMedia } from "@tests/fixtures/media";
 
 /** The rest of the storage contract, for a test that only cares about its collections. */
@@ -65,6 +65,12 @@ export class StubStorage extends StorageBase {
   }
   getStatus(): Promise<BranchStatus> {
     return Promise.resolve({ branch: "", behind: 0 });
+  }
+  getDeployment(): Promise<Deployment | null> {
+    return Promise.resolve(null);
+  }
+  buildBranch() {
+    return Promise.resolve();
   }
   getChanges(): Promise<FileChange[]> {
     return Promise.resolve([]);

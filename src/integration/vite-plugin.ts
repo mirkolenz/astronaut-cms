@@ -5,6 +5,7 @@ import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
 import type { CollectionSort } from "@/shared/types";
 import type { ComponentManifest } from "@/internal/user-config";
 import { parseMultiEntryFile } from "@/shared/content-parser";
+import { referenceSchema, type ReferenceSchema } from "@/shared/entry-references";
 import { getFileExtension } from "@/shared/paths";
 import { ASTRO_IMAGE_FORMATS } from "@/shared/image-formats";
 import { libraryDirectories, type ClientMediaConfig, type MediaRefConfig } from "@/shared/media";
@@ -170,9 +171,10 @@ export const images = import.meta.glob(${imagesGlob}, { import: "default" });
 export const files = import.meta.glob(${filesGlob}, { query: "?url&no-inline", import: "default" });`;
 }
 
-// What `astronaut-cms/content` reads: the order behind `sortEntries` and the
-// content languages. File order is read off the file on every load and the file
-// is watched, so an edit reaches the site without a restart.
+// What `astronaut-cms/content` reads: the order behind `sortEntries`, the
+// references `cacheKey` follows, and the content languages. File order is read
+// off the file on every load and the file is watched, so an edit reaches the
+// site without a restart.
 function generateContentModule(
   { collections, contentI18n }: CmsClientConfig,
   rootDir: string,
@@ -180,9 +182,14 @@ function generateContentModule(
 ): string {
   const sorts: Record<string, CollectionSort> = {};
   const fileOrder: Record<string, string[]> = {};
+  const references: Record<string, ReferenceSchema> = {};
 
-  for (const { name, sort, loaderFileName } of Object.values(collections)) {
+  for (const { name, sort, loaderFileName, schema } of Object.values(collections)) {
     if (sort.by !== "id") sorts[name] = sort;
+
+    const referenced = schema && referenceSchema(schema);
+
+    if (referenced) references[name] = referenced;
 
     // A file sort is only accepted on a file() collection, which names its file.
     if (sort.by !== "file" || !loaderFileName) continue;
@@ -199,6 +206,7 @@ function generateContentModule(
   return `\
 export const sorts = ${JSON.stringify(sorts)};
 export const fileOrder = ${JSON.stringify(fileOrder)};
+export const references = ${JSON.stringify(references)};
 export const contentI18n = ${JSON.stringify(contentI18n)};`;
 }
 

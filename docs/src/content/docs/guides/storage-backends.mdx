@@ -66,7 +66,7 @@ A classic OAuth App issues a coarse token that covers every repository the edito
 A GitHub App issues a token limited to the installation that expires in hours and refreshes itself.
 
 1. Go to **Settings > Developer Settings > GitHub Apps** and create a new app.
-2. Under **Permissions**, grant **Repository permissions → Contents: Read and write** and **Pull requests: Read and write**. Nothing else is needed.
+2. Under **Permissions**, grant **Repository permissions → Contents: Read and write** and **Pull requests: Read and write**. For the [branch preview's build status](/astronaut-cms/guides/branch-previews/), also grant **Commit statuses: Read-only** and **Checks: Read-only**. Nothing else is needed.
 3. Set **Callback URL** to `https://your-site.example/cms/api/callback`. Under a site `base`, include it: `https://your-site.example/docs/cms/api/callback`. With `trailingSlash: "always"`, end it with a slash, since the routes only answer in that form. The integration logs the exact path on startup.
 4. Enable **Expire user authorization tokens**. The CMS refreshes them on its own, so editors never notice.
 5. Install the app on the content repository.

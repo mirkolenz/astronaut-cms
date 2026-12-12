@@ -17,7 +17,8 @@ import { CollapsibleItem } from "@/client/components/collapsible-item";
 import { CollapsibleContent } from "@/client/components/ui/collapsible";
 import { Badge } from "@/client/components/ui/badge";
 import { markReviewed, useIsReviewed, useReviewedCount } from "@/client/stores/review-store";
-import { EntryLink } from "@/client/components/changes/entry-link";
+import { EntryLink, EntryPreviewLink } from "@/client/components/changes/entry-link";
+import { useDeployment } from "@/client/queries/use-entries";
 import {
   Empty,
   EmptyDescription,
@@ -42,7 +43,8 @@ const KIND: Record<ChangeKind, KindPresentation> = {
   renamed: { icon: FileSymlink, variant: "outline", label: ($) => $.changes.renamed },
 };
 
-function ChangeRow({ change }: { change: FileChange }) {
+/** One change, linking its entry and, given the preview's address, the entry's page there. */
+function ChangeRow({ change, preview }: { change: FileChange; preview?: string }) {
   const { t } = useTranslation();
   const described = describeChange(change);
   const { icon: Icon, variant, label } = KIND[described.kind];
@@ -83,7 +85,16 @@ function ChangeRow({ change }: { change: FileChange }) {
         <Badge variant={variant}>{t(label)}</Badge>
         {/* A deleted entry has nowhere to navigate to. */}
         {described.collection && described.entryId && described.kind !== "deleted" && (
-          <EntryLink collection={described.collection} entryId={described.entryId} />
+          <>
+            <EntryLink collection={described.collection} entryId={described.entryId} />
+            {preview && (
+              <EntryPreviewLink
+                base={preview}
+                collection={described.collection}
+                entryId={described.entryId}
+              />
+            )}
+          </>
         )}
       </ItemActions>
       <CollapsibleContent className="basis-full">
@@ -104,6 +115,9 @@ function ChangeRow({ change }: { change: FileChange }) {
 export function ChangeList({ changes }: { changes: FileChange[] }) {
   const { t } = useTranslation();
   const reviewed = useReviewedCount(changes);
+  const { url, deployment } = useDeployment("preview");
+  // A preview that is building or failed shows an older changeset, if any.
+  const current = deployment?.state === "success" || deployment?.state === "unknown";
 
   if (changes.length === 0) {
     return (
@@ -126,7 +140,11 @@ export function ChangeList({ changes }: { changes: FileChange[] }) {
       </p>
       <ItemGroup>
         {changes.map((change) => (
-          <ChangeRow key={`${change.kind}:${change.path}`} change={change} />
+          <ChangeRow
+            key={`${change.kind}:${change.path}`}
+            change={change}
+            preview={current ? url : undefined}
+          />
         ))}
       </ItemGroup>
     </div>

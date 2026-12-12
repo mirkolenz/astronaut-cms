@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { getLocalizedEntry, localizeEntries, pickLocale, sortEntries } from "@/content";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { team } from "@tests/fixtures/astro-content";
+import { cacheKey, getLocalizedEntry, localizeEntries, pickLocale, sortEntries } from "@/content";
 
 const ids = (collection: string, ...list: string[]) =>
   sortEntries(list.map((id) => ({ id, collection, data: {} }))).map((entry) => entry.id);
@@ -60,5 +61,37 @@ describe("localized content", () => {
   it("picks a localized value, falling back to the default language", () => {
     expect(pickLocale({ de: "Hallo", en: "Hello" }, "en")).toBe("Hello");
     expect(pickLocale({ de: "Hallo" }, "en")).toBe("Hallo");
+  });
+});
+
+// Astro detects a page's content edits only through its key.
+describe("cacheKey", () => {
+  const post = {
+    collection: "posts",
+    id: "a",
+    data: { author: { collection: "team", id: "alice" } },
+    digest: "d1",
+  };
+
+  it("follows references transitively, keyed by content where a loader sets no digest", async () => {
+    onTestFinished(() => {
+      team.bob.data.role = "Code";
+    });
+
+    const key = await cacheKey(post);
+
+    expect(await cacheKey(post)).toBe(key);
+    expect(await cacheKey({ ...post, digest: "d2" })).not.toBe(key);
+
+    // Reached through alice, who bob mentors in turn.
+    team.bob.data.role = "Ops";
+    expect(await cacheKey(post)).not.toBe(key);
+  });
+
+  it("keys explicit dependencies, absent ones as absent", async () => {
+    const key = await cacheKey(post);
+
+    expect(await cacheKey(post, { collection: "team", id: "alice" })).toBe(key);
+    expect(await cacheKey(post, { collection: "team", id: "carol" })).not.toBe(key);
   });
 });

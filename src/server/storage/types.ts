@@ -4,13 +4,15 @@ import type {
   EntryContent,
   FileChange,
   FileCollectionInfo,
+  Deployment,
+  DeploymentTarget,
   MediaFile,
   SaveEntryRequest,
   TrashedFile,
 } from "@/shared/types";
 import type { PresignedUpload } from "@/media/s3-store";
 
-export type PublishMode = "direct" | "pull-request";
+export type { BuildMode, PublishMode } from "@/integration/types";
 
 /**
  * The draft branch's standing relative to the default branch. What is *on* the
@@ -198,6 +200,10 @@ export interface StorageBackend {
   update(): Promise<void>;
   discard(): Promise<void>;
   getStatus(): Promise<BranchStatus>;
+  /** Where the deployment of the target's branch stands, null without that branch. */
+  getDeployment(target: DeploymentTarget): Promise<Deployment | null>;
+  /** Starts a build of the draft branch when its head is marked for hosts to skip. */
+  buildBranch(): Promise<void>;
   /** Everything pending since the last publish, as one reviewable unit. */
   getChanges(): Promise<FileChange[]>;
 }

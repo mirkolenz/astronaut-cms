@@ -1,6 +1,8 @@
 /**
  * Reading content in the site the way the admin edits it: entry order, and the
- * language of localized collections and fields.
+ * language of localized collections and fields, and the keys incremental
+ * builds skip unchanged pages by, which follow references the way the admin
+ * reads them off the schemas.
  *
  * Entry order is the same the admin shows. Astro's content store
  * returns a collection sorted by id and keeps no trace of the order a `file()`
@@ -8,9 +10,11 @@
  * from what the integration read off the content.
  */
 import { type CollectionEntry, type CollectionKey, getEntry } from "astro:content";
-import { contentI18n, fileOrder, sorts } from "virtual:astronaut-cms/content";
+import { contentI18n, fileOrder, references, sorts } from "virtual:astronaut-cms/content";
+import { entryReferences } from "@/shared/entry-references";
 import { type ContentI18n, joinLocale, splitLocale } from "@/shared/i18n";
 import { DEFAULT_SORT, orderEntries } from "@/shared/types";
+import { sha256 } from "@/shared/digest";
 
 /** What ordering reads off an entry of astro's `getCollection`. */
 interface SortableEntry {
@@ -35,6 +39,66 @@ export function sortEntries<E extends SortableEntry>(entries: readonly E[]): E[]
     (entry, field) => entry.data[field],
     fileOrder[collection],
   );
+}
+
+/**
+ * What a page reads: an entry of astro's `getCollection` or `getEntry`, or a
+ * reference naming one, such as `{ collection: "settings", id: "site" }`,
+ * which {@link cacheKey} loads itself.
+ */
+export interface Dependency {
+  collection: CollectionKey;
+  id: string;
+  data?: unknown;
+  body?: string;
+  digest?: number | string;
+}
+
+/**
+ * A `cacheKey` for `getStaticPaths` that changes whenever one of `dependencies`
+ * or an entry they reference changes, so an incremental build re-renders a page
+ * exactly when its content did. Astro tracks a page's code itself but its
+ * content only through this key. References are followed along the collection
+ * schemas, so pass only what a page reads besides, such as a singleton its
+ * layout shows. An absent entry is keyed as absent.
+ *
+ * @example
+ * cacheKey: await cacheKey(post, { collection: "settings", id: "site" }),
+ */
+export async function cacheKey(
+  ...dependencies: readonly (Dependency | undefined)[]
+): Promise<string> {
+  const keys = new Map<string, unknown>();
+
+  await Promise.all(
+    dependencies.flatMap((dependency) => (dependency ? [collectKeys(dependency, keys)] : [])),
+  );
+
+  // Sorted, since references resolve in no fixed order.
+  return sha256(JSON.stringify([...keys].toSorted(([a], [b]) => (a < b ? -1 : 1))));
+}
+
+// Keys `dependency` and every entry it reaches through references, each once.
+async function collectKeys(dependency: Dependency, keys: Map<string, unknown>): Promise<void> {
+  const name = JSON.stringify([dependency.collection, dependency.id]);
+
+  if (keys.has(name)) return;
+
+  keys.set(name, null);
+
+  const entry: Dependency | undefined =
+    "data" in dependency ? dependency : await getEntry(dependency.collection, dependency.id);
+
+  if (!entry) return;
+
+  // A `file()` loader sets no digest, so its entries are keyed by their content.
+  keys.set(name, entry.digest ?? [entry.data, entry.body]);
+
+  const schema = references[entry.collection];
+
+  if (!schema) return;
+
+  await Promise.all(entryReferences(schema, entry.data).map((ref) => collectKeys(ref, keys)));
 }
 
 /** An entry of a localized collection as one language shows it. */

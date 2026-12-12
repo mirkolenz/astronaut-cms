@@ -103,6 +103,11 @@ export interface CollectionOptions {
   /** What the collection is for, shown in the admin and told to agents. */
   description?: string;
   icon?: ComponentIcon;
+  /**
+   * Path of an entry's page on the site, where `{id}` stands for the entry's id,
+   * such as `"/blog/{id}/"`. The admin opens it on the branch preview.
+   */
+  preview?: string;
 }
 
 /**

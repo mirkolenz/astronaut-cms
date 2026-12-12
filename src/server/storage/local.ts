@@ -17,6 +17,7 @@ import {
   globRoots,
   type CollectionManifestEntry,
   type FileChange,
+  type Deployment,
   type MediaFile,
 } from "@/shared/types";
 import { StorageBase, type StorageOptions } from "@/server/storage/base";
@@ -43,7 +44,10 @@ export class LocalStorage extends StorageBase {
   private readonly rootDir: string;
   private readonly managed: string[];
   /** The roots as the filesystem actually names them. Fixed, so resolved once. */
-  private canonicalRoots?: Promise<{ root: string; managed: Map<string, string> }>;
+  private canonicalRoots?: Promise<{
+    root: string;
+    managed: Map<string, string>;
+  }>;
 
   constructor(config: LocalConfig, options: StorageOptions) {
     super(options);
@@ -112,7 +116,9 @@ export class LocalStorage extends StorageBase {
 
       if (file) return (await stat(resolved)).isFile() ? [path] : [];
 
-      return (await listFiles(resolved)).map((entry) => relative(this.rootDir, join(resolved, entry)));
+      return (await listFiles(resolved)).map((entry) =>
+        relative(this.rootDir, join(resolved, entry)),
+      );
     } catch (error) {
       if (isNotFound(error)) return [];
 
@@ -263,6 +269,12 @@ export class LocalStorage extends StorageBase {
   async getStatus(): Promise<BranchStatus> {
     return { branch: "", behind: 0 };
   }
+
+  async getDeployment(): Promise<Deployment | null> {
+    return null;
+  }
+
+  async buildBranch(): Promise<void> {}
 
   async getChanges(): Promise<FileChange[]> {
     return readChanges(this.rootDir, this.managed);

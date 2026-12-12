@@ -10,7 +10,8 @@ export const client: CmsClientConfig = {
   contact: null,
   locale: "en",
   contentI18n: { locales: ["en", "de"], defaultLocale: "en" },
-  capabilities: { publish: false, update: false },
+  deployments: { preview: null, site: null },
+  capabilities: { publish: null, update: false },
   collections: {
     posts: {
       name: "posts",

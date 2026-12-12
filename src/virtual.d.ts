@@ -33,11 +33,14 @@ declare module "virtual:astronaut-cms/assets" {
 declare module "virtual:astronaut-cms/content" {
   import type { CollectionSort } from "@/shared/types";
   import type { ContentI18n } from "@/shared/i18n";
+  import type { ReferenceSchema } from "@/shared/entry-references";
 
   /** The collections whose `sort` is not astro's own. */
   export const sorts: Record<string, CollectionSort>;
   /** The file order of the collections sorted by file. */
   export const fileOrder: Record<string, string[]>;
+  /** Where the entries of the collections holding references hold them. */
+  export const references: Record<string, ReferenceSchema>;
   /** The content languages, null when the site edits no localized content. */
   export const contentI18n: ContentI18n | null;
 }

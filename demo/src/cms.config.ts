@@ -101,7 +101,11 @@ export const components = {
 
 // The team page lists members in the order of `src/data/team.json`.
 export const collections = {
-  posts: defineCollection({ label: "Blog", description: "Articles from the studio." }),
+  posts: defineCollection({
+    label: "Blog",
+    description: "Articles from the studio.",
+    preview: "/blog/{id}/",
+  }),
   team: defineCollection({ sort: { by: "file" }, description: "The people on the about page." }),
   studio: defineCollection({
     label: "Studio",

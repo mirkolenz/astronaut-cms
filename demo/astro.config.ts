@@ -13,6 +13,8 @@ import cms from "astronaut-cms";
 // as a static site and the admin is reachable through `astro dev` alone.
 export default defineConfig({
   site: "https://example.com",
+  // Skips the posts whose `cacheKey` is unchanged since the last build.
+  experimental: { incrementalBuild: true },
   integrations: [
     mdx(),
     react(),

@@ -20,6 +20,7 @@ import type {
   ResolvedPlatform,
   S3MediaConfig,
   ServerStorageConfig,
+  StorageConfig,
 } from "@/integration/types";
 import {
   s3BaseUrl,
@@ -132,25 +133,44 @@ export function resolveContentI18n(
 export const storageType = (config: CmsConfig): "local" | "github" | "gitlab" =>
   config.storage?.type ?? "local";
 
+type GitStorage = Exclude<StorageConfig, { type: "local" }>;
+
+/** The Git backend, absent for local storage. */
+const gitStorage = ({ storage }: CmsConfig): GitStorage | undefined =>
+  storage?.type === "local" ? undefined : storage;
+
+/** How a Git backend publishes, builds and reads the deployments of its branches. */
+const branchOptions = (config: CmsConfig, storage: GitStorage) => ({
+  publishMode: storage.publishMode ?? "direct",
+  builds: config.deployments?.builds ?? "on-demand",
+  deploymentStatus: config.deployments?.status,
+});
+
 export function resolveClientConfig(
   config: CmsConfig,
-  astroI18n: AstroI18n | undefined,
+  astro: { i18n?: AstroI18n; site?: string },
   dev: boolean,
   collections: CollectionManifest,
   platform: ResolvedPlatform,
 ): CmsClientConfig {
   const type = storageType(config);
+  const git = gitStorage(config);
 
   return {
     storageType: type,
     media: withHostLimits(resolveClientMedia(config, dev), platform),
     contact: config.contact ?? null,
     locale: config.locale ?? "en",
-    contentI18n: resolveContentI18n(config, astroI18n),
-    previewUrl: config.previewUrl,
+    contentI18n: resolveContentI18n(config, astro.i18n),
     // The working tree is already the live content: there is no draft branch to
-    // merge in either direction, only changes to keep or throw away.
-    capabilities: { publish: type !== "local", update: type !== "local" },
+    // merge in either direction or deploy, only changes to keep or throw away.
+    deployments: git
+      ? { preview: config.deployments?.preview ?? null, site: astro.site ?? null }
+      : { preview: null, site: null },
+    capabilities: {
+      publish: git ? branchOptions(config, git).publishMode : null,
+      update: git !== undefined,
+    },
     ...(config.ai?.enabled &&
       config.ai.models?.length && {
         ai: {
@@ -287,7 +307,7 @@ function resolveServerStorage(config: CmsConfig, rootDir: string): ServerStorage
       repo,
       branch: storage.branch ?? "main",
       clientId: storage.clientId,
-      publishMode: storage.publishMode ?? "direct",
+      ...branchOptions(config, storage),
     };
   }
 
@@ -299,7 +319,7 @@ function resolveServerStorage(config: CmsConfig, rootDir: string): ServerStorage
       instanceUrl: storage.instanceUrl ?? GITLAB_CLOUD,
       clientId: storage.clientId,
       scopes: storage.scopes ?? ["api"],
-      publishMode: storage.publishMode ?? "direct",
+      ...branchOptions(config, storage),
     };
   }
 

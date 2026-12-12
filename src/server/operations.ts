@@ -16,7 +16,13 @@
 import { z } from "zod";
 import { client } from "virtual:astronaut-cms/server";
 import { collectionEnum } from "@/shared/collection-schema";
-import { ALL_FORMATS, DEFAULT_SORT, orderEntries, type EntryMeta } from "@/shared/types";
+import {
+  ALL_FORMATS,
+  DEFAULT_SORT,
+  DEPLOYMENT_TARGETS,
+  orderEntries,
+  type EntryMeta,
+} from "@/shared/types";
 import { ContentValidationError, diagnostic, type Diagnostic } from "@/shared/diagnostics";
 import {
   assetReferenceSchema,
@@ -279,6 +285,15 @@ export const operations = {
   // --- The changeset -------------------------------------------------------
 
   getStatus: op(none, (ctx) => ctx.storage.getStatus()),
+  getDeployment: op(z.object({ target: z.enum(DEPLOYMENT_TARGETS) }), (ctx, input) =>
+    ctx.storage.getDeployment(input.target),
+  ),
+
+  buildBranch: op(none, async (ctx) => {
+    await ctx.storage.buildBranch();
+
+    return ok;
+  }),
   getChanges: op(none, (ctx) => ctx.storage.getChanges()),
 
   // The digest names the changeset the editor reviewed, so anything written

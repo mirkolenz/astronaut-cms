@@ -115,6 +115,8 @@ export interface CollectionManifestEntry {
   singleton: Singleton | null;
   label?: string;
   description?: string;
+  /** Path of an entry's page on the site, see `CollectionOptions.preview`. */
+  preview?: string;
 }
 
 export type CollectionManifest = Record<string, CollectionManifestEntry>;
@@ -432,6 +434,33 @@ export interface FileChange {
   patch?: string;
   /** Identifies the file's new state when there is no patch to tell versions apart. */
   version?: string;
+}
+
+/**
+ * One commit status or check run, as a host reports a deployment or a CI job.
+ * Reduced to what deciding whether a preview is ready needs, the same for
+ * every provider.
+ */
+export interface CommitCheck {
+  name: string;
+  state: "pending" | "success" | "failure";
+  /** Where the provider links it, such as a build log or the deployment. */
+  url?: string;
+}
+
+/** The draft branch, deployed as the preview, or the default branch, deployed as the site. */
+export const DEPLOYMENT_TARGETS = ["preview", "production"] as const;
+export type DeploymentTarget = (typeof DEPLOYMENT_TARGETS)[number];
+
+/**
+ * Where the deployment of a branch's head stands, the same for the preview and
+ * the site. `idle` when the head is only built on request, `queued` while no
+ * host has reported on it yet, and `unknown` when none ever did.
+ */
+export interface Deployment {
+  state: "idle" | "queued" | "pending" | "success" | "failure" | "unknown";
+  /** The first failed check's link, typically its build log. */
+  url?: string;
 }
 
 // Extracts allowed file extensions from loader metadata.

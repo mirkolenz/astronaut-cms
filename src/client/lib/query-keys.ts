@@ -12,6 +12,7 @@ import type { OperationInput, OperationName } from "@/server/operations";
 import config from "@/client/lib/config";
 import { queryClient } from "@/client/lib/query-client";
 import { isTransactionalMedia, type MediaLibraryId } from "@/shared/media";
+import type { DeploymentTarget } from "@/shared/types";
 
 export type QueryKey = readonly unknown[];
 
@@ -26,14 +27,19 @@ export const cmsKeys = {
     id === undefined ? [...root, "entry", collection] : [...root, "entry", collection, id],
   fileLayout: (collection: string) => [...root, "file-layout", collection],
   branchStatus: [...root, "branch-status"],
+  deployment: (target: DeploymentTarget) => [...root, "deployment", target],
   changes: [...root, "changes"],
   media: (library: MediaLibraryId) => [...root, "media", library],
   trash: (library: MediaLibraryId) => [...root, "trash", library],
   references: [...root, "references"],
 } as const;
 
-/** What the publish bar reports and what the changeset holds, which move together. */
-const CHANGESET: QueryKey[] = [cmsKeys.branchStatus, cmsKeys.changes];
+/** What the publish bar reports, what the changeset holds and its preview, which move together. */
+const CHANGESET: QueryKey[] = [
+  cmsKeys.branchStatus,
+  cmsKeys.changes,
+  cmsKeys.deployment("preview"),
+];
 
 /**
  * A library write moves the two lists a file can be in, and, only where the
@@ -80,7 +86,10 @@ export const INVALIDATIONS: { [K in OperationName]?: (input: OperationInput<K>) 
   renameEntry: collectionWrite,
   duplicateEntry: collectionWrite,
   reorderEntries: collectionWrite,
-  publish: () => CHANGESET,
+  publish: () => [...CHANGESET, cmsKeys.deployment("production")],
+  // An empty commit leaves the tree as it is, but GitLab pins files without a
+  // diff to the head, so the changeset's versions move with it.
+  buildBranch: () => [cmsKeys.deployment("preview"), cmsKeys.changes],
   // The default branch brings in content nothing here has seen, and a discard
   // wipes the draft branch: either way every cached answer is from a tree that
   // no longer exists.

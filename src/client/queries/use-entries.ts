@@ -2,7 +2,9 @@ import { useRef } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { call } from "@/client/lib/api";
 import { cmsKeys } from "@/client/lib/query-keys";
-import type { EntryContent, SaveEntryRequest } from "@/shared/types";
+import config from "@/client/lib/config";
+import { buildPreviewUrl } from "@/client/lib/preview-url";
+import type { Deployment, DeploymentTarget, EntryContent, SaveEntryRequest } from "@/shared/types";
 
 // None of these mutations invalidates anything: what a write ages is stated once
 // per operation in `lib/query-keys.ts` and applied by `call` itself, so the
@@ -135,6 +137,38 @@ export function useBranchStatus() {
   });
 }
 
+// The editor waits on a build, so it is polled while one runs, and more slowly
+// while the host has yet to report one, which the server bounds. Any other
+// state only moves with a write, which ages the query itself, so it is never
+// refetched on its own.
+const POLL: Partial<Record<Deployment["state"], number>> = { pending: 5_000, queued: 15_000 };
+
+/** Where a deployment is visited: the draft branch's preview, or the site once published. */
+function deploymentUrl(target: DeploymentTarget, branch: string | undefined): string | undefined {
+  const { preview, site } = config.deployments;
+
+  if (target === "production") return site ?? undefined;
+
+  return preview && branch ? buildPreviewUrl(preview, branch) : undefined;
+}
+
+/**
+ * Where a deployment stands and where it is visited, polled while it builds.
+ * Only a deployment that can be visited is asked about at all.
+ */
+export function useDeployment(target: DeploymentTarget) {
+  const url = deploymentUrl(target, useBranchStatus().data?.branch);
+  const { data } = useQuery({
+    queryKey: cmsKeys.deployment(target),
+    queryFn: () => call("getDeployment", { target }),
+    enabled: url !== undefined,
+    staleTime: Infinity,
+    refetchInterval: ({ state }) => (state.data && POLL[state.data.state]) || false,
+  });
+
+  return { url, deployment: data ?? undefined };
+}
+
 /**
  * The pending changeset: everything written since the last publish, whoever
  * wrote it. Every write ages it, so it refreshes on its own while an agent runs.
@@ -151,6 +185,10 @@ export function useChanges() {
 
 export function usePublish() {
   return useMutation({ mutationFn: (digest: string) => call("publish", { digest }) });
+}
+
+export function useBuildBranch() {
+  return useMutation({ mutationFn: () => call("buildBranch", {}) });
 }
 
 export function useUpdate() {

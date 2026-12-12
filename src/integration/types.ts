@@ -32,17 +32,8 @@ export interface CmsConfig {
    * treat those directories as ordinary folders.
    */
   i18n?: { locales?: string[]; defaultLocale?: string } | false;
-  /**
-   * URL pattern for branch previews from your hosting provider. Supports two
-   * placeholders: `{branch}` (raw branch, e.g. `cms/alice`) and `{slug}`
-   * (lowercased with non-alphanumerics replaced by `-`, e.g. `cms-alice`).
-   *
-   * Examples:
-   * - Netlify: `https://{slug}--my-site.netlify.app`
-   * - Cloudflare: `https://{slug}-my-worker.my-account.workers.dev`
-   * - Vercel: `https://my-site-git-{slug}-team.vercel.app`
-   */
-  previewUrl?: string;
+  /** How your host deploys the site and each draft branch. See {@link DeploymentsConfig}. */
+  deployments?: DeploymentsConfig;
   /** Agentic AI assistant configuration */
   ai?: AiConfig;
   /** Expose the CMS to agents running in the editor's browser. See {@link WebmcpConfig}. */
@@ -54,6 +45,36 @@ export interface CmsConfig {
   contact?: string;
   /** The host's limits, detected from the adapter. See {@link PlatformConfig}. */
   platform?: PlatformConfig;
+}
+
+/**
+ * How your host deploys the site and each draft branch of a Git backend. The
+ * admin links the draft branch's preview, shows whether it is still building,
+ * and links the page of each changed entry whose collection names a `preview`
+ * path in `cms.config`. After publishing, it follows the deployment of Astro's
+ * `site` the same way.
+ */
+export interface DeploymentsConfig {
+  /**
+   * URL pattern of a draft branch's deployment. Supports two placeholders:
+   * `{branch}` (raw branch, e.g. `cms/alice`) and `{slug}` (lowercased with
+   * non-alphanumerics replaced by `-`, e.g. `cms-alice`).
+   *
+   * Examples:
+   * - Netlify: `https://{slug}--my-site.netlify.app`
+   * - Cloudflare: `https://{slug}-my-worker.my-account.workers.dev`
+   * - Vercel: `https://my-site-git-{slug}-team.vercel.app`
+   */
+  preview?: string;
+  /**
+   * Start of the name of the commit status or check run that reports a
+   * deployment, e.g. `"netlify/my-site"` or `"Workers Builds"`, for the preview
+   * and the site alike. Without it, every check on the branch's head counts,
+   * CI jobs included.
+   */
+  status?: string;
+  /** When the host builds the draft branch (default: `"on-demand"`). */
+  builds?: BuildMode;
 }
 
 /**
@@ -170,6 +191,13 @@ export interface AiServerConfig {
 export type SupportedLocale = "en" | "de";
 
 export type PublishMode = "direct" | "pull-request";
+
+/**
+ * When the host builds the draft branch. `"on-demand"` starts every draft commit
+ * with `[skip ci]`, which hosts and CI skip, and builds once an editor asks for
+ * a preview or publishes a pull request. `"every-save"` builds each commit.
+ */
+export type BuildMode = "on-demand" | "every-save";
 
 export type StorageConfig =
   | { type: "local" }
@@ -408,6 +436,8 @@ export type ServerStorageConfig =
       branch: string;
       clientId: string;
       publishMode: PublishMode;
+      builds: BuildMode;
+      deploymentStatus?: string;
     }
   | {
       type: "gitlab";
@@ -417,6 +447,8 @@ export type ServerStorageConfig =
       clientId: string;
       scopes: string[];
       publishMode: PublishMode;
+      builds: BuildMode;
+      deploymentStatus?: string;
     };
 
 /**
@@ -447,7 +479,11 @@ export interface CmsClientConfig {
   locale: SupportedLocale;
   /** The site's content languages, or null when it is single-language. */
   contentI18n: ContentI18n | null;
-  previewUrl?: string;
+  /**
+   * Where the draft branch's preview (a URL pattern) and the published site are
+   * deployed, each null when it is not set or nothing is deployed.
+   */
+  deployments: { preview: string | null; site: string | null };
   ai?: {
     models: string[];
     maxSteps: number;
@@ -457,8 +493,11 @@ export interface CmsClientConfig {
      */
     byok?: GatewayEndpoint;
   };
-  /** What the changeset UI may offer, decided by the backend rather than the UI. */
-  capabilities: { publish: boolean; update: boolean };
+  /**
+   * What the changeset UI may offer, decided by the backend rather than the UI:
+   * how a changeset is published, null when it cannot be.
+   */
+  capabilities: { publish: PublishMode | null; update: boolean };
   /** Present exactly when the tools are exposed to agents in the browser. */
   webmcp?: { originTrialToken?: string };
   collections: CollectionManifest;

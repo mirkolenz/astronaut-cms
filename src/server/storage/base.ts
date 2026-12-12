@@ -6,6 +6,7 @@ import type {
   MediaBackend,
   MediaContent,
   MediaUpload,
+  BuildMode,
   PublishMode,
   StorageBackend,
   UploadTicket,
@@ -30,6 +31,9 @@ import type {
   MediaFile,
   FileCollectionInfo,
   FileChange,
+  CommitCheck,
+  Deployment,
+  DeploymentTarget,
   TrashedFile,
 } from "@/shared/types";
 import { asEntryFormat, entryFilePath, globEntry } from "@/shared/types";
@@ -74,6 +78,26 @@ const untrashable =
   "This library keeps its deletions in the changeset rather than a trash. Discard the pending changes to bring a deleted file back.";
 
 const BRANCH_PREFIX = "cms/";
+
+// The marker leads the message, since Cloudflare Pages only reads it as a prefix.
+// GitHub Actions, GitLab CI, Netlify and Cloudflare Workers Builds read it anywhere.
+const SKIP_BUILD = "[skip ci]";
+
+/** The message of the empty commit that starts a build of the draft branch. */
+const BUILD_MESSAGE = "Build preview";
+
+/** A host reports a new head within seconds, so one unreported for longer has none building it. */
+const UNREPORTED_WINDOW = 5 * 60_000;
+
+/** The head of a branch, and how to commit nothing on top of it. */
+export interface BranchHead {
+  sha: string;
+  message: string;
+  /** When the head was committed, in milliseconds since the epoch. */
+  date: number;
+  /** Commits nothing on top of the head, so the host builds what the branch holds. */
+  commitEmpty(message: string): Promise<void>;
+}
 
 const occupied = (path: string): HttpError =>
   new HttpError(`A file already exists at "${path}".`, 409);
@@ -189,6 +213,44 @@ export interface StorageOptions {
   components: ComponentSchemaMap;
   /** The signed-in editor, which is what the draft branch is named after. */
   login: string;
+}
+
+/** How a Git backend's draft branch is published and built. */
+export interface BranchOptions {
+  publishMode: PublishMode;
+  builds: BuildMode;
+  /** Start of the name of the checks that report a deployment, every check without it. */
+  deploymentStatus?: string;
+}
+
+/** Whether hosts and CI skip the commit, see {@link BranchedStorage.draftMessage}. */
+const isMarked = (head: Pick<BranchHead, "message">): boolean =>
+  head.message.startsWith(SKIP_BUILD);
+
+/**
+ * The checks reporting a head's deployment reduced to one state: failed when
+ * any failed, building while any runs. Without a report, a head that is only
+ * built on request waits for an editor, and any other is queued until the
+ * window for its first report has passed.
+ */
+export function deploymentOf(
+  head: { onRequest: boolean; date: number },
+  checks: readonly CommitCheck[],
+  status?: string,
+  now = Date.now(),
+): Deployment {
+  const relevant = status ? checks.filter((check) => check.name.startsWith(status)) : checks;
+  const failed = relevant.find((check) => check.state === "failure");
+
+  if (failed) return { state: "failure", url: failed.url };
+
+  if (relevant.some((check) => check.state === "pending")) return { state: "pending" };
+
+  if (relevant.length) return { state: "success" };
+
+  if (head.onRequest) return { state: "idle" };
+
+  return { state: now - head.date < UNREPORTED_WINDOW ? "queued" : "unknown" };
 }
 
 /**
@@ -309,6 +371,8 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   abstract update(): Promise<void>;
   abstract discard(): Promise<void>;
   abstract getStatus(): Promise<BranchStatus>;
+  abstract getDeployment(target: DeploymentTarget): Promise<Deployment | null>;
+  abstract buildBranch(): Promise<void>;
   abstract getChanges(): Promise<FileChange[]>;
 
   /**
@@ -540,8 +604,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     // Replacing a file is a different act from adding one: an upload that did
     // not ask to replace does not get to.
-    if (!overwrite && (await this.existingMedia([path])).has(path))
-      throw occupied(path);
+    if (!overwrite && (await this.existingMedia([path])).has(path)) throw occupied(path);
 
     return { direct: false, lfs: false };
   }
@@ -775,12 +838,21 @@ export abstract class BranchedStorage extends StorageBase {
   private branchExistsCache: Promise<boolean> | null = null;
 
   protected readonly publishMode: PublishMode;
+  protected readonly builds: BuildMode;
+  private readonly deploymentStatus: string | undefined;
   protected readonly branch: string;
 
-  constructor(options: StorageOptions, publishMode: PublishMode) {
+  constructor(options: StorageOptions, { publishMode, builds, deploymentStatus }: BranchOptions) {
     super(options);
     this.publishMode = publishMode;
+    this.builds = builds;
+    this.deploymentStatus = deploymentStatus;
     this.branch = `${BRANCH_PREFIX}${options.login}`;
+  }
+
+  /** A commit message for the draft branch, which on-demand builds mark for hosts and CI to skip. */
+  protected draftMessage(message: string): string {
+    return this.builds === "on-demand" ? `${SKIP_BUILD} ${message}` : message;
   }
 
   protected abstract get defaultBranch(): string;
@@ -790,10 +862,15 @@ export abstract class BranchedStorage extends StorageBase {
   protected abstract closeChangeRequest(id: number): Promise<void>;
   protected abstract acceptChangeRequest(request: ChangeRequestSummary): Promise<void>;
   protected abstract deleteUserBranch(branch: string): Promise<void>;
-  protected abstract doUpdate(branch: string): Promise<void>;
+  protected abstract doUpdate(branch: string, message: string): Promise<void>;
   protected abstract computeBehind(branch: string): Promise<number>;
   /** Files the draft branch changes relative to the default branch. */
   protected abstract diffAgainstDefault(branch: string): Promise<FileChange[]>;
+  protected abstract readHead(branch: string): Promise<BranchHead>;
+  /** The branch's head with the commit statuses and check runs on it, a missing branch not found. */
+  protected abstract readChecks(
+    branch: string,
+  ): Promise<{ head: BranchHead; checks: CommitCheck[] }>;
 
   // --- Git LFS ---
   //
@@ -911,6 +988,9 @@ export abstract class BranchedStorage extends StorageBase {
   async publish(): Promise<void> {
     if (!(await this.branchExists())) return;
 
+    // Reviewers judge a pull request by its checks, which marked drafts never start.
+    if (this.publishMode === "pull-request") await this.buildBranch();
+
     const cr =
       (await this.findOpenChangeRequest(this.branch)) ??
       (await this.createChangeRequest(this.branch));
@@ -929,7 +1009,10 @@ export abstract class BranchedStorage extends StorageBase {
   async update(): Promise<void> {
     if (!(await this.branchExists())) return;
 
-    await this.doUpdate(this.branch);
+    await this.doUpdate(
+      this.branch,
+      this.draftMessage(`Merge ${this.defaultBranch} into ${this.branch}`),
+    );
     this.invalidate();
   }
 
@@ -985,5 +1068,27 @@ export abstract class BranchedStorage extends StorageBase {
     }
 
     return status;
+  }
+
+  // Without asking whether the branch exists first: the admin polls this on its
+  // own, so the lookup would cost a round trip every time, and a missing branch
+  // answers not found anyway.
+  async getDeployment(target: DeploymentTarget): Promise<Deployment | null> {
+    const preview = target === "preview";
+    const read = await found(this.readChecks(preview ? this.branch : this.defaultBranch));
+
+    if (!read) return null;
+
+    // Only the draft branch is built on request, see `buildBranch`.
+    const head = { onRequest: preview && isMarked(read.head), date: read.head.date };
+
+    return deploymentOf(head, read.checks, this.deploymentStatus);
+  }
+
+  // A head without the marker builds already, so nothing is added on top of it.
+  async buildBranch(): Promise<void> {
+    const head = await found(this.readHead(this.branch));
+
+    if (head && isMarked(head)) await head.commitEmpty(BUILD_MESSAGE);
   }
 }

@@ -49,6 +49,9 @@ export const collections = {
     description: "The people shown on the about page.",
     icon: Users,
   }),
+  posts: defineCollection({
+    preview: "/blog/{id}/",
+  }),
 };
 ```
 
@@ -56,6 +59,7 @@ A name that is not a collection of the content config fails the build.
 See [Entry order](/astronaut-cms/guides/content-collections/#entry-order) for the `sort` values.
 The `label` (default: the name, title-cased), `description` and `icon` are what the admin shows for the collection in its navigation and pages.
 Agents read the `label` and `description` to learn what the collection is for.
+The `preview` path names an entry's page on the site, with `{id}` standing for the entry's id, see [Branch Previews](/astronaut-cms/guides/branch-previews/).
 
 ## Links
 
