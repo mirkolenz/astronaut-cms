@@ -129,6 +129,7 @@
     "scule": "^1",
     "shiki": "^4",
     "sonner": "^2",
+    "spdx-license-list": "^6",
     "streamdown": "^2",
     "tailwindcss": "^4",
     "tw-animate-css": "^1",

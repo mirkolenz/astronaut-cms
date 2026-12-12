@@ -41,15 +41,19 @@ export default defineConfig({
       "@tailwindcss/typography",
       "tailwindcss",
       "tw-animate-css",
-      // The PDF worker, with the pdf.js build and image decoders unpdf bundles.
+      // The PDF worker, with the pdf.js build unpdf bundles,
+      // its image decoders, color management and brotli decoder.
       {
         name: "unpdf",
         notices: [
           "LICENSE_PDFJS",
           "LICENSE_PDFJS_JBIG2",
           "LICENSE_PDFJS_OPENJPEG",
+          "LICENSE_PDFJS_QCMS",
           "LICENSE_JBIG2",
           "LICENSE_OPENJPEG",
+          "LICENSE_QCMS",
+          "LICENSE_BROTLI",
         ].map((file) => `dist/licenses/${file}`),
       },
       // The Word worker, mammoth and the dependencies its browser build bundles,

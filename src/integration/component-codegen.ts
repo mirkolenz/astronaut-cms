@@ -84,7 +84,7 @@ export function componentTypes(
 ): string {
   const config = configPath && relative(typesDir, configPath);
   const components = config
-    ? `typeof import(${quote(config.startsWith(".") ? config : `./${config}`)}).components`
+    ? `typeof import(${quote(config.startsWith("../") ? config : `./${config}`)}).components`
     : "{}";
 
   return `declare module "${COMPONENTS_MODULE}" {

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { findPackageJSON } from "node:module";
 import { dirname, join } from "node:path";
+import spdx from "spdx-license-list/full.js";
 import type { Plugin } from "vite";
 import { LICENSES_FILE, packageLicense, type License } from "./src/integration/licenses.ts";
 
@@ -18,6 +19,28 @@ async function licenseOf(pkg: LicensedPackage): Promise<License> {
   const texts = await Promise.all(notices.map((file) => readFile(join(dir, file), "utf8")));
 
   return { ...license, text: [license.text, ...texts].filter(Boolean).join("\n\n") };
+}
+
+// The year and holder of the copyright line, as the permissive SPDX templates spell them.
+const HOLDER_PLACEHOLDER = /<year> <(?:copyright holders?|owner)>/g;
+
+/**
+ * The entry with the text its package ships, else the standard text of the license it names,
+ * with its author as the copyright holder.
+ */
+async function withText(license: License): Promise<License> {
+  const template = license.identifier && spdx[license.identifier]?.licenseText;
+
+  if (license.text || !template) return license;
+
+  const manifest = findPackageJSON(license.name, import.meta.url);
+  const { author } = manifest
+    ? (JSON.parse(await readFile(manifest, "utf8")) as { author?: string | { name: string } })
+    : {};
+  const holder = typeof author === "string" ? author : author?.name;
+  const text = holder ? template.replaceAll(HOLDER_PLACEHOLDER, () => holder) : template;
+
+  return { ...license, text };
 }
 
 /**
@@ -41,11 +64,13 @@ export function licenses(packages: LicensedPackage[]): Plugin {
 
         const extra = await Promise.all(packages.map(licenseOf));
         const found = JSON.parse(asset.source) as License[];
-        const all = [...found, ...extra];
+        const all = await Promise.all([...found, ...extra].map(withText));
         const missing = all.filter(({ text }) => !text).map(({ name }) => name);
 
         if (missing.length > 0) {
-          this.warn(`No license text found for ${missing.join(", ")}: their packages ship none.`);
+          this.error(
+            `No license text found for ${missing.join(", ")}: their packages ship none and name no SPDX license.`,
+          );
         }
 
         asset.source = JSON.stringify(all);

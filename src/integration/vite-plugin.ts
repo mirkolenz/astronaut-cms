@@ -176,7 +176,7 @@ function generateLocalStorageModule(options: CmsVitePluginOptions, devApi: boole
 const FILE_QUERY = "?url&no-inline";
 
 /** A path as a glob that matches it literally, as a directory may hold glob syntax. */
-const escapeGlob = (path: string): string => path.replace(/[()[\]{}*?!+@|]/g, "\\$&");
+const escapeGlob = (path: string): string => path.replace(/[\\()[\]{}*?!+@|]/g, "\\$&");
 
 // Emits the lazy loader maps that back `astronaut-cms/assets`, keyed by
 // `libraryFile`, as the resolver looks a file up. A build maps exactly the
