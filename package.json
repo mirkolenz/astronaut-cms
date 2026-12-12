@@ -36,7 +36,8 @@
       "astronaut-cms-admin": "./dist/admin/config.js",
       "default": "./dist/server/config.js"
     },
-    "./assets": "./dist/server/assets.js",
+    "./images": "./dist/server/images.js",
+    "./files": "./dist/server/files.js",
     "./content": "./dist/server/content.js",
     "./editor": "./dist/admin/editor.js",
     "./admin": "./dist/admin/admin.js",

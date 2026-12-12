@@ -12,7 +12,7 @@ export interface ResolvableLeaf {
   kind: "reference" | "image" | "file" | "link" | "anchor";
   /** Target collection, present only for references. */
   collection?: string;
-  /** An image field astro types as imported, which only a repository file satisfies. */
+  /** The image field accepts only repository files. */
   repoOnly?: true;
   value: string;
   path: DiagnosticPath;

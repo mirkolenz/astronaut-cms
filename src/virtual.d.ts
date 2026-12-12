@@ -22,14 +22,22 @@ declare module "virtual:astronaut-cms/local-storage" {
   export const LocalStorage: typeof LocalStorageClass | null;
 }
 
-declare module "virtual:astronaut-cms/assets" {
-  import type { ImageMetadata } from "astro";
+declare module "virtual:astronaut-cms/media" {
   import type { MediaRefConfig } from "@/shared/media";
 
   export const media: MediaRefConfig;
-  /** Lazy asset loader maps, keyed by `libraryFile`. */
-  export const images: Record<string, () => Promise<{ default: ImageMetadata }>>;
-  export const files: Record<string, () => Promise<{ default: string }>>;
+}
+
+declare module "virtual:astronaut-cms/images" {
+  import type { ImageMetadata } from "astro";
+
+  const images: Record<string, () => Promise<{ default: ImageMetadata }>>;
+  export default images;
+}
+
+declare module "virtual:astronaut-cms/files" {
+  const files: Record<string, () => Promise<{ default: string }>>;
+  export default files;
 }
 
 /** What `astronaut-cms/content` reads off the site's content config. */

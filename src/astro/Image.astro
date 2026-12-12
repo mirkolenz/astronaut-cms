@@ -1,6 +1,6 @@
 ---
 import { Image as AstroImage } from "astro:assets";
-import { resolveImage } from "astronaut-cms/assets";
+import { resolveImage } from "astronaut-cms/images";
 import type { ImageMetadata, LocalImageProps } from "astro";
 
 type Props = Omit<LocalImageProps, "src"> & {
@@ -10,7 +10,7 @@ type Props = Omit<LocalImageProps, "src"> & {
 };
 
 const { src, base, ...rest } = Astro.props;
-const resolved = typeof src === "string" ? await resolveImage(src, base) : src;
+const resolved = await resolveImage(src, base);
 
 // A resolved string means the media library lives in an object store, so this is
 // a remote image and astro needs its dimensions. `inferSize` reads them from the

@@ -365,19 +365,10 @@ defineComponent({
 });
 ```
 
-A component prop is the one asset reference Astro has no mechanism for, so the CMS resolves it.
-These props are stored as root-absolute path strings (e.g. `/src/assets/photo.png`) or object-store
-URLs, and turned into optimized assets at render time. Render them with `astronaut-cms/Image.astro` or the
-`resolveImage()`/`resolveFile()` helpers from `astronaut-cms/assets`, see
-[Asset Handling](/astronaut-cms/guides/asset-handling/).
-
-<Aside type="note">
-  Each schema function is handed the helpers that work where it is: astro's `image()` in a
-  collection schema, the CMS's `image()`/`file()` in a component's props. Nothing has to be
-  imported, so no helper can be used in the file where it would not resolve. The one exception is
-  `file()`, which *is* importable from `astronaut-cms/config` for a collection field, since astro's
-  schema has no counterpart for it.
-</Aside>
+Render an `image()` prop with `astronaut-cms/Image.astro`.
+Use `imagePath()` in a collection or component to keep a repository image as a path until you render it.
+Resolve paths with `resolveImage()` from `astronaut-cms/images` or `resolveFile()` from `astronaut-cms/files`.
+See [Asset Handling](/astronaut-cms/guides/asset-handling/).
 
 ## Operations
 
@@ -400,12 +391,12 @@ The scan remembers what each entry references by its contents, so it reads only 
 The labels stay current as content is edited in the admin, and the page scans anew whenever it is opened again after a few minutes.
 
 Deleting a referenced file is refused, and the dialog names every entry that still uses it.
-Renaming one updates every reference in the same commit as the rename: `image()` and `file()` fields, component props and markdown images.
+Renaming a file updates `image()`, `imagePath()` and `file()` fields, component props and Markdown images in the same commit.
 A mention only the textual pass below finds, such as a path in raw HTML, cannot be updated safely, so the dialog lists it as one the rename breaks.
 An object-store file moves at once, outside the changeset, so the published content is checked as well: a file the live site still uses is neither renamed nor deleted until content without the reference is published.
 The assistant is held to the same rules.
 
-References are read from your content the way a build reads it: an `image()` or `file()` value is an asset because its schema says so.
+The CMS reads asset references from your content using the same schema as the build.
 A textual pass over bodies adds the rest, so an image used only in markdown prose or in a Markdoc tag still counts as referenced.
 
 The same scan reports the opposite problem: **references pointing at files the library no longer

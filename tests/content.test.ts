@@ -1,6 +1,12 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import { team } from "@tests/fixtures/astro-content";
-import { cacheKey, getLocalizedEntry, localizeEntries, pickLocale, sortEntries } from "@/content";
+import {
+  cacheKey,
+  getLocalizedEntry,
+  localizeEntries,
+  pickLocale,
+  sortEntries,
+} from "@/site/content";
 
 const ids = (collection: string, ...list: string[]) =>
   sortEntries(list.map((id) => ({ id, collection, data: {} }))).map((entry) => entry.id);

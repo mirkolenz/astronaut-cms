@@ -4,7 +4,7 @@ import { relative, resolve } from "pathe";
 import { createRunnableDevEnvironment, resolveConfig, type Alias } from "vite";
 import { zodToFieldSchema } from "@/shared/zod-to-field";
 import { objectShape, type FieldSchema } from "@/shared/field-schema";
-import { repoImageMarker } from "@/shared/cms-markers";
+import { imagePathMarker } from "@/shared/cms-markers";
 import {
   processUserConfig,
   type CmsConfigModule,
@@ -126,7 +126,7 @@ async function withConfigImport<T>(
 // marker in for it is what lets the admin read the field as a repository image
 // picker while astro's real build does the importing; `libraryImage` wraps either. Offering more than astro does would only
 // let a config lower cleanly here and then fail the actual build.
-const SCHEMA_HELPERS = { image: repoImageMarker };
+const SCHEMA_HELPERS = { image: imagePathMarker };
 
 // Nothing at runtime would notice astro's bag growing a second helper: a config
 // using it would lower cleanly here and throw in the real build, leaving the admin

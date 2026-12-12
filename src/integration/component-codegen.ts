@@ -42,7 +42,7 @@ export function componentModules(
 
   modules["props.ts"] = `\
 import { components } from ${quote(configPath)};
-import { resolveImage } from "astronaut-cms/assets";
+import { resolveImage } from "astronaut-cms/images";
 import { propsResolver } from "astronaut-cms/internal";
 
 export const resolveProps = propsResolver(components, resolveImage);

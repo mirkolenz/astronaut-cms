@@ -160,9 +160,9 @@ export function libraryIssue(library: ClientLibrary, name: string, size: number)
   return isLibraryFile(name, library.extensions) ? sizeIssue(size, library) : "type";
 }
 
-/** Why a field astro types as an imported image refuses an object-store file. */
+/** Why a repository-only image field refuses an object-store file. */
 export const repoOnlyRefusal = (value: string): string =>
-  `"${value}" is an object-store file, but this field only takes repository files. Declare it with libraryImage(image) to accept both.`;
+  `"${value}" is an object-store file, but this field only takes repository files. Use libraryImage(image) for a collection or image() for a component to accept both.`;
 
 /** A segment starting with a dot, other than a `.` or `..` a relative path walks. */
 const isHidden = (segment: string): boolean =>
@@ -243,8 +243,8 @@ export function mediaPath(ref: string, media: MediaRefConfig, base?: string): Me
 
 /**
  * The root-absolute project path of a library file whose bytes are in the
- * project, which keys the asset maps of `astronaut-cms/assets`, or null for a
- * store's. NFC, since macOS may report a name decomposed that content spells composed.
+ * project, which keys the asset maps, or null for a store's.
+ * NFC, since macOS may report a name decomposed that content spells composed.
  */
 export function libraryFile(
   { library, path }: MediaLocation,

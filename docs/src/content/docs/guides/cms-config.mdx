@@ -393,10 +393,8 @@ A `file()` prop arrives as its path, as a collection's `file()` field does, and 
 See [Asset Handling](/astronaut-cms/guides/asset-handling/) for how the matching component renders them.
 
 <Aside type="note">
-  There is no importable `image()`. A collection field takes astro's `({image})` and a component
-  prop takes the one its props function is handed, so no spelling can resolve in one place and
-  silently fail in the other. `file()` *is* importable, for the one case astro has no helper for: a
-  non-image asset in a collection field.
+  Use the `imagePath()` prop helper to receive the repository path and resolve it in the component.
+  Collection schemas can import `imagePath()` and `file()` from `astronaut-cms/config`.
 </Aside>
 
 ## Allowed Body Content
@@ -406,9 +404,9 @@ Entries are held to a small subset of their format, so neither an editor nor the
 - **MDX** may use registered components by name, pass them literal props, and use `<div>` and `<span>` with a literal `class` as wrappers. Any other element, attribute, directive, expression, spread, import or export is refused. `{/* comments */}` are allowed.
 - **Markdown and Markdoc** may not contain raw HTML, apart from a comment such as `<!-- more -->`, which the editor shows as written and keeps. Edit one in the source view.
 - **Links and images** may only point to relative, `http`, `https`, `mailto` or `tel` URLs.
-- **URLs in fields** may only be stored in a [`link()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-file-link-anchor-inlinemarkdown-localized-reference) or `z.url()` field, with the same schemes. Any other string field, in frontmatter, data or component props, refuses a value that would act as a link.
+- **URLs in fields** may only be stored in a [`link()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-imagepath-file-link-anchor-inlinemarkdown-localized-reference) or `z.url()` field, with the same schemes. Any other string field, in frontmatter, data or component props, refuses a value that would act as a link.
   Prose that names a scheme followed by a space, such as `Data: what we collect`, is no link, but `javascript:` always is.
-- **Links to `#id`** have to name an [`anchor()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-file-link-anchor-inlinemarkdown-localized-reference) or a Markdown heading of the same entry.
+- **Links to `#id`** have to name an [`anchor()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-imagepath-file-link-anchor-inlinemarkdown-localized-reference) or a Markdown heading of the same entry.
 
 Anything beyond that belongs in a registered component.
 `astro build` fails on committed content outside the subset or its collection schema, and `astro dev` warns about it, so editors never open an entry they cannot save.

@@ -14,16 +14,16 @@ export type ComponentIcon = (props: { className?: string }) => ReactNode;
 
 /**
  * `file()` names an asset in either media library that is bundled as the file
- * itself, for a collection field astro has no helper for. Its `image()`
- * counterpart is deliberately absent: a collection field takes astro's own
- * `({ image })`, wrapped in `libraryImage(image)` to take object-store files
- * too, and a component prop takes the one its props function is handed, so
- * there is no spelling that resolves in one place and not the other.
+ * itself. `imagePath()` keeps a repository image as a path until a page
+ * resolves it, so reading the field on the server does not import the image.
+ * Use Astro's `image()` for imported metadata or `libraryImage(image)` to
+ * accept object-store URLs too.
  */
 export {
   anchorMarker as anchor,
   fileMarker as file,
   inlineMarkdownMarker as inlineMarkdown,
+  imagePathMarker as imagePath,
   libraryImage,
   linkMarker as link,
   localizedMarker as localized,

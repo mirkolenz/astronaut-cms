@@ -90,7 +90,9 @@ export const handlers = ${lazyImports(files((page) => page.handler))};`,
     ),
     // The media config comes along so the resolver reads no config module, which
     // would take the whole admin config into a site island that resolves an asset.
-    "virtual:astronaut-cms/assets": `export const media = ${JSON.stringify(assetsMedia(clientConfig.media))};\n${generateAssetsModule(clientConfig.media, options.rootDir, options.referenced)}`,
+    "virtual:astronaut-cms/media": `export const media = ${JSON.stringify(assetsMedia(clientConfig.media))};`,
+    "virtual:astronaut-cms/images": () => generateAssetsModule("image", options),
+    "virtual:astronaut-cms/files": () => generateAssetsModule("file", options),
   };
 
   const virtualModulesPlugin: Plugin = {
@@ -120,7 +122,9 @@ export const handlers = ${lazyImports(files((page) => page.handler))};`,
     onLog(_level, log) {
       return !(
         log.code === "INEFFECTIVE_DYNAMIC_IMPORT" &&
-        log.ids?.includes("\0virtual:astronaut-cms/assets")
+        log.ids?.some(
+          (id) => id === "\0virtual:astronaut-cms/images" || id === "\0virtual:astronaut-cms/files",
+        )
       );
     },
   };
@@ -140,7 +144,8 @@ export const handlers = ${lazyImports(files((page) => page.handler))};`,
           ? {
               optimizeDeps: {
                 include: [
-                  "astronaut-cms/assets",
+                  "astronaut-cms/images",
+                  "astronaut-cms/files",
                   "astronaut-cms/endpoint",
                   "astronaut-cms/internal",
                 ],
@@ -178,48 +183,29 @@ const FILE_QUERY = "?url&no-inline";
 /** A path as a glob that matches it literally, as a directory may hold glob syntax. */
 const escapeGlob = (path: string): string => path.replace(/[\\()[\]{}*?!+@|]/g, "\\$&");
 
-// Emits the lazy loader maps that back `astronaut-cms/assets`, keyed by
-// `libraryFile`, as the resolver looks a file up. A build maps exactly the
-// library files content references, which the content check found, so it emits
-// no other. Dev globs every library directory in the project instead, so a
-// fresh upload resolves without a restart.
-//
-// The object store has nothing to bundle: its files are never in the project, so
-// the resolver hands back their URL and astro treats it as a remote image. Only a
-// dev run standing in for the store with the working tree globs its directory
-// too, exactly as it does the repository library's.
+/** Bundle exactly the referenced files of this kind. Dev globs the library so new uploads resolve immediately. */
 function generateAssetsModule(
-  media: ClientMediaConfig,
-  rootDir: string,
-  referenced: ContentCheck["referenced"] | null,
+  kind: "image" | "file",
+  { clientConfig: { media }, rootDir, referenced }: CmsVitePluginOptions,
 ): string {
+  const query = kind === "file" ? FILE_QUERY : undefined;
+
   if (referenced) {
-    const imports = (kind: "image" | "file", query: string) =>
-      lazyImports(
-        Object.fromEntries(
-          referenced.flatMap((ref) => {
-            const key = ref.kind === kind && libraryFile(ref.location, media);
+    const files = Object.fromEntries(
+      referenced.flatMap((ref) => {
+        const key = ref.kind === kind && libraryFile(ref.location, media);
 
-            return key ? [[key, join(rootDir, key) + query]] : [];
-          }),
-        ),
-      );
+        return key ? [[key, join(rootDir, key) + (query ?? "")]] : [];
+      }),
+    );
 
-    return `\
-export const images = ${imports("image", "")};
-export const files = ${imports("file", FILE_QUERY)};`;
+    return `export default ${lazyImports(files)};`;
   }
 
-  // join normalizes any leading/trailing slashes into a single root-absolute base.
-  const bases = libraryDirectories(media).map((dir) => escapeGlob(join("/", dir)));
-  // The glob arguments have to be static literals, which is why these live here
-  // rather than in the (type-checked) resolver in src/assets/index.ts.
-  const glob = (pattern: string, query = "") =>
-    `import.meta.glob(${JSON.stringify(bases.map((base) => `${base}/${pattern}`))}, { caseSensitive: false${query && `, query: ${JSON.stringify(query)}`} })`;
+  const pattern = kind === "image" ? `**/*.{${ASTRO_IMAGE_FORMATS.join(",")}}` : "**/*";
+  const paths = libraryDirectories(media).map((dir) => `${escapeGlob(join("/", dir))}/${pattern}`);
 
-  return `\
-export const images = ${glob(`**/*.{${ASTRO_IMAGE_FORMATS.join(",")}}`)};
-export const files = ${glob("**/*", FILE_QUERY)};`;
+  return `export default import.meta.glob(${JSON.stringify(paths)}, ${JSON.stringify({ caseSensitive: false, query })});`;
 }
 
 // What `astronaut-cms/content` reads: the order behind `sortEntries`, the

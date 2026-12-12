@@ -41,7 +41,14 @@ export type {
   SupportedLocale,
 } from "@/integration/config-schema";
 export type { ContentI18n } from "@/shared/i18n";
-export { defineCollection, defineComponent, file, libraryImage, localized } from "@/config";
+export {
+  defineCollection,
+  defineComponent,
+  file,
+  imagePath,
+  libraryImage,
+  localized,
+} from "@/config";
 export type {
   CollectionOptions,
   CollectionSort,
@@ -79,7 +86,7 @@ const typeUnion = (names: string[]) =>
  * and names the collections `cms.config` may point to.
  */
 function registryTypes(s3: boolean, collections: string[]): string {
-  return `declare module "astronaut-cms/assets" {
+  return `declare module "astronaut-cms/images" {
   interface MediaRegistry {
     s3: ${s3};
   }

@@ -93,11 +93,18 @@ it("pre-bundles the package only where a server environment discovers dependenci
   expect(environments.worker?.optimizeDeps.include).toContain("astronaut-cms/endpoint");
 });
 
-/** The asset maps as a server build of `root` emits them. */
+/** The files Vite emits when the site uses a single resolver. */
 async function assetMaps(root: string, options: Parameters<typeof plugin>[2]) {
   const result = await build({
     root,
     logLevel: "silent",
+    resolve: {
+      alias: {
+        "@": join(import.meta.dirname, "../src"),
+        "astronaut-cms/images": join(import.meta.dirname, "../src/site/images.ts"),
+        "astronaut-cms/files": join(import.meta.dirname, "../src/site/files.ts"),
+      },
+    },
     plugins: [plugin(root, null, options)],
     build: { rolldownOptions: { input: "src/entry.ts" }, assetsInlineLimit: 0, write: false },
   });
@@ -108,7 +115,7 @@ async function assetMaps(root: string, options: Parameters<typeof plugin>[2]) {
 
 it("globs every library file in dev, whatever the case of its extension or its directory's name", async () => {
   const root = project({
-    "src/entry.ts": 'export { images } from "virtual:astronaut-cms/assets";',
+    "src/entry.ts": 'export { resolveImage } from "astronaut-cms/images";',
     "src/assets (new)/IMG_1.JPG": "jpeg",
   });
 
@@ -121,7 +128,7 @@ it("globs every library file in dev, whatever the case of its extension or its d
 
 it("bundles only the library files content references in a build", async () => {
   const root = project({
-    "src/entry.ts": 'export { images, files } from "virtual:astronaut-cms/assets";',
+    "src/entry.ts": 'export { resolveImage } from "astronaut-cms/images";',
     "src/assets/used.png": "png",
     "src/assets/unused.png": "png",
     "src/assets/doc.pdf": "pdf",
@@ -134,6 +141,23 @@ it("bundles only the library files content references in a build", async () => {
   });
 
   expect(outputs).toContainEqual(expect.stringMatching(/^assets\/used-/));
-  expect(outputs).toContainEqual(expect.stringMatching(/^assets\/doc-/));
+  expect(outputs).not.toContainEqual(expect.stringMatching(/^assets\/doc-/));
   expect(outputs).not.toContainEqual(expect.stringMatching(/unused/));
+});
+
+it("keeps image imports out of a build that only resolves files", async () => {
+  const root = project({
+    "src/entry.ts": 'export { resolveFile } from "astronaut-cms/files";',
+    "src/assets/photo.jpg": "jpeg",
+    "src/assets/doc.pdf": "pdf",
+  });
+  const outputs = await assetMaps(root, {
+    referenced: [
+      { kind: "image", location: { library: "repo", path: "photo.jpg" } },
+      { kind: "file", location: { library: "repo", path: "doc.pdf" } },
+    ],
+  });
+
+  expect(outputs).toContainEqual(expect.stringMatching(/^assets\/doc-/));
+  expect(outputs).not.toContainEqual(expect.stringMatching(/^assets\/photo-/));
 });

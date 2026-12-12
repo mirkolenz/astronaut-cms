@@ -1,7 +1,7 @@
 /**
  * `astro dev` keeps the object store in its dev directory and never reaches the
  * bucket. Components and `Image.astro` resolve a reference there through
- * `astronaut-cms/assets`, but a markdown image or link belongs to the markdown
+ * the asset resolvers, but a markdown image or link belongs to the markdown
  * processor, so this rewrites one under `publicUrl` before astro collects it:
  * an image into a path relative to the entry, which astro then imports and
  * optimizes like any local image, and a link into the URL the dev server

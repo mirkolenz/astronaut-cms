@@ -6,7 +6,7 @@ import {
   inlineMarkdownMarker,
   libraryImage,
   localizedMarker,
-  repoImageMarker,
+  imagePathMarker,
 } from "@/shared/cms-markers";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
 import type { FieldSchema } from "@/shared/field-schema";
@@ -106,8 +106,8 @@ describe("zodToFieldSchema lowering", () => {
   // Astro's own collection image() only ever imports a repository file, while
   // libraryImage wraps it to take an object-store URL as well.
   it("tells a repository image field from one that takes either library", () => {
-    expect(zodToFieldSchema(repoImageMarker())).toEqual({ type: "image", repoOnly: true });
-    expect(zodToFieldSchema(libraryImage(repoImageMarker).optional())).toEqual({
+    expect(zodToFieldSchema(imagePathMarker())).toEqual({ type: "image", repoOnly: true });
+    expect(zodToFieldSchema(libraryImage(imagePathMarker).optional())).toEqual({
       type: "image",
       optional: true,
     });

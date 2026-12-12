@@ -5,7 +5,7 @@ description: API reference for defineCollection, definePage, defineHandler, page
 
 These functions and types are exported from `astronaut-cms/config`, except for the generated [`astronaut-cms:components`](#astronaut-cmscomponents) module.
 
-The other entry points are `astronaut-cms` (the integration), `astronaut-cms/assets`, `astronaut-cms/content`, `astronaut-cms/admin`, `astronaut-cms/editor`, `astronaut-cms/ui/*`, the `Image.astro` and `Video.astro` components, and the `styles.css` and `theme.css` stylesheets.
+The other entry points are `astronaut-cms` (the integration), `astronaut-cms/images`, `astronaut-cms/files`, `astronaut-cms/content`, `astronaut-cms/admin`, `astronaut-cms/editor`, `astronaut-cms/ui/*`, the `Image.astro` and `Video.astro` components, and the `styles.css` and `theme.css` stylesheets.
 `astronaut-cms/internal`, `astronaut-cms/endpoint`, `astronaut-cms/server-local` and `astronaut-cms/bootstrap` are imported by the code the integration generates, they are no API of their own and change without notice.
 
 ## `defineCollection()`
@@ -130,13 +130,14 @@ const Alert = defineComponent({
 });
 ```
 
-## Schema helpers (`image`, `file`, `link`, `anchor`, `inlineMarkdown`, `localized`, `reference`)
+## Schema helpers (`image`, `imagePath`, `file`, `link`, `anchor`, `inlineMarkdown`, `localized`, `reference`)
 
 A component's `props` may be written as a function, which receives the asset, link, anchor, inline Markdown, localized and reference helpers:
 
 ```ts
 type SchemaHelpers = {
   image: () => z.ZodType<ResolvedImage, string>; // written as a path, rendered resolved
+  imagePath: () => z.ZodString;
   file: () => z.ZodString;
   link: () => z.ZodString;
   anchor: () => z.ZodString;
@@ -148,10 +149,10 @@ type SchemaHelpers = {
 props: T | ((helpers: SchemaHelpers) => T);
 ```
 
-`image()` and `file()` create Zod strings tagged with `x-cms-image` / `x-cms-file` metadata, which
-the admin renders as pickers connected to the media library. The stored value is a root-absolute
-path string. The component wrapper resolves an `image()` prop before the component renders, and a
-`file()` prop is resolved with `resolveFile()` (see [Asset Handling](/astronaut-cms/guides/asset-handling/)).
+The admin renders `image()`, `imagePath()` and `file()` as media library pickers.
+The component wrapper resolves an `image()` prop before rendering.
+An `imagePath()` prop keeps the repository path for `resolveImage()`, and a `file()` prop keeps the value for `resolveFile()`.
+See [Asset Handling](/astronaut-cms/guides/asset-handling/).
 
 ### Usage
 
@@ -222,23 +223,22 @@ const TeamMember = defineComponent({
 `cms.config.ts` is bundled into the browser admin and loaded by the component wrappers on the server, so it cannot import `content.config.ts` or anything from `astro:content`.
 Keep values both configs use, such as a shared `z.enum()` of colours, in a module of their own that each imports.
 
-`image` is deliberately not importable. A collection field takes astro's own `({ image })` and a
-component prop takes the one its props function is handed, so there is no spelling that resolves in
-one place and silently fails in the other.
+`image` is not importable. A collection field takes astro's own `({ image })` and a component prop takes the one its props function is handed.
+Use `imagePath()` below to keep a repository image as a path instead.
 
-## `file()`, `link()`, `anchor()`, `inlineMarkdown()` and `localized()`
+## `imagePath()`, `file()`, `link()`, `anchor()`, `inlineMarkdown()` and `localized()`
 
-The helpers that _are_ exported, because astro's collection schema has no counterpart for them.
-Use them for a non-image asset, a URL, an element id, inline Markdown or a value per language in a `content.config.ts` field:
+Import these helpers from `astronaut-cms/config` to use them in collection fields.
 
 ```ts title="src/content.config.ts"
-import { file, inlineMarkdown, link, localized } from "astronaut-cms/config";
+import { file, imagePath, inlineMarkdown, link, localized } from "astronaut-cms/config";
 
 const pages = defineCollection({
   loader: glob({ pattern: "**/*.mdx", base: "src/content/pages" }),
   schema: ({ image }) =>
     z.object({
       cover: image(), // astro's helper: resolved into entry.data
+      preview: imagePath(), // repository path for resolveImage()
       brief: file().optional(), // the CMS's: a path string, resolved with resolveFile()
       website: link().optional(), // the only kind of field that may hold a URL
       tagline: localized(z.string()), // { de: "…", en: "…" }, read with pickLocale()

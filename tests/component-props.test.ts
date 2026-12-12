@@ -19,9 +19,9 @@ const components = {
     },
   }),
   Gallery: defineComponent({
-    props: ({ image }) =>
+    props: ({ image, imagePath }) =>
       z.object({
-        cover: image().optional(),
+        cover: imagePath().optional(),
         images: z.array(z.object({ src: image(), alt: z.string() })),
       }),
     component: "@/components/Gallery.astro",
@@ -40,8 +40,11 @@ describe("propsResolver", () => {
     expect(await resolveProps("Step", {})).toEqual({ href: "/" });
   });
 
-  it("resolves every image, however deeply it is nested", async () => {
-    expect(await resolveProps("Gallery", { images: [{ src: "/a.png", alt: "A" }] })).toEqual({
+  it("resolves nested images and leaves image paths for the component", async () => {
+    const gallery = { cover: "/cover.png", images: [{ src: "/a.png", alt: "A" }] };
+
+    expect(await resolveProps("Gallery", gallery)).toEqual({
+      cover: gallery.cover,
       images: [{ src: "https://cdn.test/a.png", alt: "A" }],
     });
   });
@@ -64,7 +67,7 @@ describe("propsResolver", () => {
     }>();
     expectTypeOf<Input["Gallery"]["images"][number]["src"]>().toEqualTypeOf<string>();
     expectTypeOf<Output["Gallery"]>().toEqualTypeOf<{
-      cover?: ImageMetadata | string | undefined;
+      cover?: string | undefined;
       images: { src: ImageMetadata | string; alt: string }[];
     }>();
   });

@@ -1,13 +1,14 @@
 ---
 import { getImage } from "astro:assets";
-import { resolveFile, resolveImage } from "astronaut-cms/assets";
+import { resolveFile } from "astronaut-cms/files";
+import { resolveImage } from "astronaut-cms/images";
 import type { ImageMetadata, ImageOutputFormat } from "astro";
 import type { HTMLAttributes } from "astro/types";
 
 type Props = Omit<HTMLAttributes<"video">, "src" | "poster"> & {
   /** A `file()` value naming the video. */
   src: string;
-  /** An `image()` value or an imported image, shown until the video plays. */
+  /** A library path, imported image or object-store URL, shown until the video plays. */
   poster?: string | ImageMetadata;
   /** Width the poster is optimized to, its own when unset. */
   posterWidth?: number;
@@ -20,7 +21,7 @@ type Props = Omit<HTMLAttributes<"video">, "src" | "poster"> & {
 const { src, poster, posterWidth, posterFormat = "webp", base, ...rest } = Astro.props;
 const [url, image] = await Promise.all([
   resolveFile(src, base),
-  typeof poster === "string" ? resolveImage(poster, base) : poster,
+  poster === undefined ? undefined : resolveImage(poster, base),
 ]);
 
 // The poster is the only part of a video astro can optimize, and it carries the

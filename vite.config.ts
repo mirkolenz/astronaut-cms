@@ -111,8 +111,9 @@ export default defineConfig({
           entry: {
             integration: src("integration/index.ts"),
             config: src("config.ts"),
-            assets: src("assets/index.ts"),
-            content: src("content/index.ts"),
+            images: src("site/images.ts"),
+            files: src("site/files.ts"),
+            content: src("site/content.ts"),
             internal: src("internal/index.ts"),
             endpoint: src("server/endpoint.ts"),
             "server-local": src("server/storage/local.ts"),

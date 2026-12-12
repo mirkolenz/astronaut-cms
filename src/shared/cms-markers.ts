@@ -6,14 +6,11 @@
  * Used by the public `astronaut-cms/config` helpers (`file`/`link`/`anchor`), the
  * `astro:content` stub (`reference`), and the content-config schema helper bag.
  *
- * In a `content.config.ts` `repoImageMarker` stands in for astro's own schema
- * helper while the integration reads the config in Node: astro's `image()` is
- * what the real build runs, and the marker is only how the admin learns the field
- * takes a repository image. In a `cms.config.ts` the markers are the real thing,
- * since astro has no say over an MDX component's props.
+ * The admin uses the same repository picker for `imagePath()` and Astro's
+ * collection `image()`. Only the latter imports the image at collection load.
  */
 import { z } from "astro/zod";
-import type { ResolvedImage } from "@/assets";
+import type { ResolvedImage } from "@/site/images";
 import {
   CMS_IMAGE,
   CMS_FILE,
@@ -30,8 +27,8 @@ import { inlineMarkdown, inlineMarkdownToHtml } from "@/shared/inline-markdown";
 /** What a component's `image()` prop is resolved with, `resolveImage` on the site. */
 export type ImageResolver = (path: string) => Promise<ResolvedImage>;
 
-/** Astro's collection `image()` as the admin reads it: an image in the repository library alone. */
-export const repoImageMarker = () => z.string().meta({ [CMS_IMAGE]: "repo" });
+/** A repository image path, also how the admin recognizes Astro's collection `image()`. */
+export const imagePathMarker = () => z.string().meta({ [CMS_IMAGE]: "repo" });
 
 /**
  * A collection image field that takes a file from either media library: an
@@ -106,10 +103,11 @@ export function schemaHelpers(resolveImage: ImageResolver) {
     // props are parsed. The marker sits on the transform, the side of the pipe
     // that `zodToFieldSchema` lowers. A lambda, since a transform also hands
     // over its context, which `resolveImage` would take for its `base`.
-    image: () =>
+    image: (): z.ZodPipe<z.ZodString, z.ZodTransform<ResolvedImage, string>> =>
       z
         .string()
         .pipe(z.transform((path: string) => resolveImage(path)).meta({ [CMS_IMAGE]: true })),
+    imagePath: imagePathMarker,
     file: fileMarker,
     link: linkMarker,
     anchor: anchorMarker,

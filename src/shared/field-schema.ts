@@ -76,11 +76,7 @@ export type FieldSchema = FieldMods &
     | { type: "literal"; value: string | number | boolean | null }
     | {
         type: "image";
-        /**
-         * Only repository files: astro's own collection `image()`, which types its
-         * value as imported `ImageMetadata`. `libraryImage(image)` and a
-         * component's `image()` take either library.
-         */
+        /** Astro's collection `image()` and the CMS's `imagePath()` take repository files only. */
         repoOnly?: true;
       }
     | { type: "file" }
