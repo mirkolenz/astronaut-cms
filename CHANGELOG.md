@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/mirkolenz/astronaut-cms/compare/v1.2.0...v1.2.1) (2026-12-12)
+
+### Bug Fixes
+
+* **assets:** optionally reject original images in build output ([a4f43ba](https://github.com/mirkolenz/astronaut-cms/commit/a4f43ba9f4a75bbaa63c22dd1b6a18ce4ce2c3e0))
+* **assets:** split image and file exports and support deferred image imports ([f9dbdea](https://github.com/mirkolenz/astronaut-cms/commit/f9dbdea4196641dfc8f7923930dcfab432dd986b))
+
 ## [1.2.0](https://github.com/mirkolenz/astronaut-cms/compare/v1.1.0...v1.2.0) (2026-12-12)
 
 ### Features
