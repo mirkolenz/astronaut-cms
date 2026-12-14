@@ -6,10 +6,12 @@ declare module "virtual:astronaut-cms/server" {
   import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
   import type { ComponentSchemaMap } from "@/shared/field-schema";
   import type { PageHandlerModule } from "@/config";
+  import type { RawCollection } from "@/internal/loader-stubs";
 
   export const client: CmsClientConfig;
   export const server: CmsServerConfig;
   export const components: ComponentSchemaMap;
+  export const loadCollections: () => Promise<{ collections: Record<string, RawCollection> }>;
   /** The `handler` module of each page of `sidebar` that has one, by key, imported on first use. */
   export const handlers: Record<string, PageHandlerModule>;
 }

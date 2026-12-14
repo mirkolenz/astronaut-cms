@@ -1,4 +1,9 @@
-import { client, components, server as serverConfig } from "virtual:astronaut-cms/server";
+import {
+  client,
+  components,
+  loadCollections,
+  server as serverConfig,
+} from "virtual:astronaut-cms/server";
 import { LocalStorage } from "virtual:astronaut-cms/local-storage";
 import { GitHubStorage } from "@/server/storage/github";
 import { GitLabStorage } from "@/server/storage/gitlab";
@@ -24,6 +29,7 @@ export function createStorage(
   const { storage } = serverConfig;
   const options: StorageOptions = {
     collections: client.collections,
+    loadCollections,
     media: client.media,
     library: workingTreeLibrary(library),
     components,

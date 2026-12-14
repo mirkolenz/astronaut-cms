@@ -319,7 +319,7 @@ const entryId = (item: unknown): string | undefined =>
  * The entries of an array layout, and why an item is none: astro skips an item
  * without an id and keeps the last of a duplicate one, which a rewrite would drop.
  */
-function arrayEntries(items: unknown[]): { entries: FileEntries; invalid: Diagnostic[] } {
+export function arrayEntries(items: unknown[]): { entries: FileEntries; invalid: Diagnostic[] } {
   // A Map keeps the array's order even for integer-like ids, which an object
   // would move to the front.
   const entries: FileEntries = new Map();

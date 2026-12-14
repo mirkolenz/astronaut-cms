@@ -7,7 +7,7 @@ import {
 } from "@/shared/types";
 import type { FieldSchema } from "@/shared/field-schema";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
-import { diagnostic, diagnosticPath, type Diagnostic } from "@/shared/diagnostics";
+import { zodDiagnostics, type Diagnostic } from "@/shared/diagnostics";
 import { weakMemo } from "@/shared/memo";
 
 /**
@@ -138,7 +138,5 @@ export function validateAgainstSchema(
 ): Diagnostic[] {
   const result = fieldSchemaToZod(col.schema ?? UNTYPED_DATA).safeParse(normalizeDates(data));
 
-  if (result.success) return [];
-
-  return result.error.issues.map((issue) => diagnostic(issue.message, diagnosticPath(issue.path)));
+  return result.success ? [] : zodDiagnostics(result.error.issues);
 }

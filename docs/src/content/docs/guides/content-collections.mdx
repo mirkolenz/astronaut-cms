@@ -90,11 +90,14 @@ export const collections = { publications };
 ```
 
 The admin opens the whole file as plain text and saves it whole, so a save joins the pending changes like any other edit.
-The CMS neither parses the file nor checks it against the schema, the site's own parser and schema do that when it builds.
+When the loader supplies a parser, the server runs it and checks the resulting entries against the collection schema before saving.
+The server also runs the original Zod rules for structured edits, including checks that depend on several fields.
+Keep parsers and schemas compatible with the runtime that hosts the admin.
+Image and reference fields receive source paths and ids during validation, and schema transforms never overwrite the editor's input.
 A file that does not exist yet starts empty.
 A save is refused when the file changed since it was opened, and the editor offers to reload it.
 
-A source collection cannot be sorted by file or localized, since the CMS knows none of its entries.
+A source collection cannot be sorted by file or localized because the editor treats it as one document.
 A field order still sorts its entries on the site with `sortEntries()`.
 A `reference()` to a source collection is typed in as an id rather than picked from a list, and the site's build resolves it.
 

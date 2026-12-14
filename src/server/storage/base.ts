@@ -52,6 +52,7 @@ import {
 import {
   assertEntryDeletable,
   assertEntryWritable,
+  assertSourceWritable,
   type ContentSource,
   type MediaSource,
 } from "@/server/validation";
@@ -267,8 +268,19 @@ interface FileCollection extends MultiEntryFile {
   version?: string;
 }
 
+/** Rewrite a snapshot, preserving the original data until the write succeeds. */
+function editFileCollection(
+  file: FileCollection,
+  mutate: (entries: FileEntries) => FileEntries | void,
+): string {
+  const entries = new Map(file.entries);
+
+  return serializeMultiEntryFile({ ...file, entries: mutate(entries) ?? entries }, file.format);
+}
+
 /** Everything a backend needs that is not the provider credential itself. */
 export interface StorageOptions {
+  loadCollections: ContentSource["loadCollections"];
   collections: CollectionManifest;
   /** Both libraries, which decide how an entry spells an asset. */
   media: ClientMediaConfig;
@@ -505,33 +517,45 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     const col = this.schema(collection);
     // An existing entry keeps its file, whose name astro may have slugged into
     // the id, so a new one also has to be absent from the listing.
-    const stored = this.isFileCollection(collection)
-      ? undefined
-      : await this.storedEntry(collection, id);
+    const container = this.isFileCollection(collection)
+      ? await this.readFileCollection(collection)
+      : undefined;
+    const stored = container ? undefined : await this.storedEntry(collection, id);
+    const replace = stored && !data.createOnly;
+    const format = container?.format ?? data.format;
 
-    // Another format is another file, which would leave the stored one beside it.
-    if (stored && !data.createOnly && stored.format !== data.format) {
+    if (replace && stored.format !== format) {
       throw new ContentValidationError([
         diagnostic(`The entry is stored as ${stored.format}, which a save cannot change.`),
       ]);
     }
 
-    const path = stored && !data.createOnly ? stored.path : entryFilePath(col, id, data.format);
+    const path = container?.path || (replace ? stored.path : entryFilePath(col, id, format));
 
-    await assertEntryWritable(this.contentSource, { col, id, path, ...data });
+    if (data.createOnly && (container?.entries.has(id) || (stored && stored.path !== path))) {
+      throw entryExists(collection, id);
+    }
 
-    if (data.createOnly && stored && stored.path !== path) throw entryExists(collection, id);
+    const source = replace ? (await found(this.readFile(path)))?.content : undefined;
+    const values = storedData(
+      format,
+      data.data,
+      () => (container ? container.entries.get(id) : source && parseContent(source, format).data),
+      col.schema,
+    );
 
-    const edited = this.isFileCollection(collection)
-      ? await this.editFileCollection(collection, (entries, format) => {
-          if (data.createOnly && entries.has(id)) throw entryExists(collection, id);
+    await assertEntryWritable(this.contentSource, {
+      col,
+      id,
+      path,
+      format,
+      data: values,
+      body: data.body,
+    });
 
-          entries.set(
-            id,
-            storedData(format, data.data, () => entries.get(id), col.schema),
-          );
-        })
-      : await this.editEntryFile(path, data, col.schema, !data.createOnly && stored !== undefined);
+    const content = container
+      ? editFileCollection(container, (entries) => entries.set(id, values))
+      : serializeContent(values, data.body, format, source);
 
     // A new entry claims its path by requiring it to be absent. In a file
     // collection the path is the container, which may well exist already.
@@ -541,13 +565,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     // That version is only ever adopted for a new entry: an ordinary save of a
     // file collection carries the version the editor was given or none at all,
     // and none means last-write-wins, as it does everywhere else.
-    const version = data.createOnly
-      ? (data.expectedVersion ?? edited.version)
-      : data.expectedVersion;
+    const version = data.expectedVersion ?? (data.createOnly ? container?.version : undefined);
     const precondition: Precondition | undefined =
       version !== undefined ? { version } : data.createOnly ? { absent: true } : undefined;
 
-    return this.persist(edited.path, edited.content, `Update ${collection}/${id}`, precondition);
+    return this.persist(path, content, `Update ${collection}/${id}`, precondition);
   }
 
   async deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void> {
@@ -556,11 +578,12 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     assertEntryDeletable(this.schema(collection), id);
 
     if (this.isFileCollection(collection)) {
-      const { path, content } = await this.editFileCollection(collection, (entries) => {
+      const file = await this.readFileCollection(collection);
+      const content = editFileCollection(file, (entries) => {
         entries.delete(id);
       });
 
-      await this.persist(path, content, message, versioned(expectedVersion));
+      await this.persist(file.path, content, message, versioned(expectedVersion));
 
       return;
     }
@@ -582,8 +605,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       throw new Error(`Collection is not sorted by file order: ${collection}`);
     }
 
-    const { path, content } = await this.editFileCollection(
-      collection,
+    const file = await this.readFileCollection(collection);
+    const content = editFileCollection(
+      file,
       (entries) =>
         new Map(
           new Set(ids)
@@ -594,7 +618,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
         ),
     );
 
-    await this.persist(path, content, `Reorder ${collection}`, versioned(expectedVersion));
+    await this.persist(file.path, content, `Reorder ${collection}`, versioned(expectedVersion));
   }
 
   async getEntry(collection: string, id: string): Promise<EntryContent> {
@@ -745,13 +769,14 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
         }),
       ...inContainers.entries().map(async ([collection, group]) => {
         const own = container?.collection === collection ? container : undefined;
-        const { path, content, version } = await this.editFileCollection(collection, (entries) => {
+        const file = await this.readFileCollection(collection);
+        const content = editFileCollection(file, (entries) => {
           for (const edit of group) entries.set(edit.id, edit.data);
 
           return own?.mutate(entries);
         });
 
-        return { path, content, version: own?.version ?? version };
+        return { path: file.path, content, version: own?.version ?? file.version };
       }),
     ]);
 
@@ -787,6 +812,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       listEntries: (collection) =>
         this.schemas[collection]?.loaderType === "source" ? null : this.listEntries(collection),
       existingMedia: (library, paths) => this.libraryOf(library).existingMedia(paths),
+      loadCollections: this.options.loadCollections,
       media: this.options.media,
       components: this.options.components,
     };
@@ -951,6 +977,8 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   ): Promise<string | undefined> {
     const path = this.sourcePath(collection);
 
+    await assertSourceWritable(this.contentSource, collection, content);
+
     return this.persist(path, content, `Update ${collection}`, versioned(expectedVersion));
   }
 
@@ -1009,50 +1037,6 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       .keys()
       .map((id) => ({ id, collection, format, path, ...(version && { blob: version }) }))
       .toArray();
-  }
-
-  /**
-   * An entry's own file written with `entry`. When it `replaces` the stored
-   * file, the content is that file edited, so the save changes nothing else.
-   */
-  private async editEntryFile(
-    path: string,
-    entry: SaveEntryRequest,
-    schema: FieldSchema | null,
-    replaces: boolean,
-  ): Promise<{ path: string; content: string; version?: string }> {
-    const source = replaces ? (await found(this.readFile(path)))?.content : undefined;
-
-    const data = storedData(
-      entry.format,
-      entry.data,
-      () => source && parseContent(source, entry.format).data,
-      schema,
-    );
-
-    return { path, content: serializeContent(data, entry.body, entry.format, source) };
-  }
-
-  /**
-   * A file collection rewritten by `mutate`, as the path and content to write.
-   * All three ways to change one (upsert, remove, reorder) are the same
-   * read-modify-serialize, so they differ only in the mutation.
-   */
-  protected async editFileCollection(
-    collection: string,
-    mutate: (entries: FileEntries, format: DataFormat) => FileEntries | void,
-  ): Promise<{ path: string; content: string; version?: string }> {
-    const { path, format, version, ...file } = await this.readFileCollection(collection);
-    const edited = new Map(file.entries);
-
-    return {
-      path,
-      content: serializeMultiEntryFile(
-        { ...file, entries: mutate(edited, format) ?? edited },
-        format,
-      ),
-      version,
-    };
   }
 }
 

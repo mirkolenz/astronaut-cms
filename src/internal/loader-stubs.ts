@@ -1,22 +1,11 @@
 /**
- * Node-only stand-ins for `astro:content` and `astro/loaders`, aliased in via
- * Vite when the integration loads the user's `content.config.ts` to extract
- * collection metadata (see `load-config.ts`).
- *
- * `astro:content` is a build-time virtual module that cannot be resolved
- * outside an Astro build, so it must be aliased to something. `defineCollection`
- * is the identity function and the loader helpers return marker objects that
- * capture their arguments, letting us recover the glob pattern / base / file
- * name without running a real loader. Schemas (including third-party ones such
- * as Starlight's `docsSchema()`) run for real here, since this executes in Node.
- *
- * Everything a real config can reach through these two modules is mirrored here,
- * and the assertions at the bottom fail the build if astro's side of that mirror
- * moves. All astro imports are types, so nothing is pulled into the bundle.
+ * The integration and the save endpoint read the site's schemas and parsers
+ * without running Astro's filesystem loaders.
  */
 import { z } from "astro/zod";
 import type * as AstroContentConfig from "astro/content/config";
 import type * as AstroLoaders from "astro/loaders";
+import { imagePathMarker } from "@/shared/cms-markers";
 import type { AssertNever } from "@/shared/types";
 
 export { z };
@@ -34,8 +23,31 @@ export interface LoaderMarker {
   __cmsPattern?: string | string[] | null;
   __cmsBase?: string | URL | null;
   __cmsFileName?: string | null;
-  __cmsCustomParser?: true;
+  __cmsCustomParser?: NonNullable<Parameters<typeof AstroLoaders.file>[1]>["parser"];
   __cmsCustomId?: true;
+}
+
+const schemaHelpers = { image: imagePathMarker };
+
+export type SchemaHelpersMirrorAstro = AssertNever<
+  Exclude<keyof AstroContentConfig.SchemaContext, keyof typeof schemaHelpers>
+>;
+
+export interface RawCollection {
+  type?: string;
+  schema?: z.ZodType | ((helpers: typeof schemaHelpers) => z.ZodType);
+  loader?: LoaderMarker & { schema?: z.ZodType };
+}
+
+export function resolveSchema({ schema, loader }: RawCollection): z.ZodType | undefined {
+  const resolved =
+    typeof schema === "function" ? schema(schemaHelpers) : (schema ?? loader?.schema);
+
+  if (resolved !== undefined && typeof resolved.safeParseAsync !== "function") {
+    throw new Error("Expected a Zod schema for the content collection.");
+  }
+
+  return resolved;
 }
 
 export function defineCollection<T>(config: T): T {
@@ -59,7 +71,7 @@ export function file(
 ): LoaderMarker {
   return {
     __cmsFileName: fileName ?? null,
-    ...(options?.parser && { __cmsCustomParser: true }),
+    __cmsCustomParser: options?.parser,
   };
 }
 

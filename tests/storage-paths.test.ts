@@ -6,6 +6,7 @@ import { LocalStorage } from "@/server/storage/local";
 import type { FileWrite } from "@/server/storage/base";
 import type { MediaUpload } from "@/server/storage/types";
 import type { CollectionManifest } from "@/shared/types";
+import { authorsCollection, blogCollection } from "@tests/fixtures/collections";
 import { storageOptions } from "@tests/fixtures/storage";
 
 class TestLocalStorage extends LocalStorage {
@@ -175,30 +176,8 @@ describe("LocalStorage paths", () => {
   it("renames an entry with the edits of its referrers", async () => {
     await inProject(async (parent) => {
       const collections: CollectionManifest = {
-        posts: {
-          name: "posts",
-          type: "content",
-          loaderType: "glob",
-          loaderPattern: "**/*.md",
-          loaderBase: "src/content/blog",
-          loaderFileName: null,
-          sort: { by: "id" },
-          i18n: null,
-          singleton: null,
-          schema: null,
-        },
-        authors: {
-          name: "authors",
-          type: "data",
-          loaderType: "file",
-          loaderPattern: null,
-          loaderBase: null,
-          loaderFileName: "src/data/authors.json",
-          sort: { by: "file" },
-          i18n: null,
-          singleton: null,
-          schema: null,
-        },
+        posts: { ...blogCollection, schema: null },
+        authors: { ...authorsCollection, schema: null },
       };
       const blog = join(parent, "src/content/blog");
       const authors = join(parent, "src/data/authors.json");

@@ -22,8 +22,8 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
 export class HttpError extends Error {
   readonly code: ErrorCode;
 
-  constructor(message: string, code: ErrorCode) {
-    super(message);
+  constructor(message: string, code: ErrorCode, options?: ErrorOptions) {
+    super(message, options);
     this.name = "HttpError";
     this.code = code;
   }

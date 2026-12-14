@@ -32,6 +32,7 @@ const plugin = (
     userConfigPath,
     components: {},
     componentsEntry: join(root, "components.ts"),
+    collectionsEntry: join(root, "collections.js"),
     pages: {},
     rootDir: root,
     referenced,

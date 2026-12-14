@@ -1,5 +1,7 @@
+import { z } from "astro/zod";
+import { file } from "@/internal/loader-stubs";
 import { describe, expect, it } from "vitest";
-import { assertEntryWritable, type ContentSource } from "@/server/validation";
+import { assertEntryWritable, assertSourceWritable, type ContentSource } from "@/server/validation";
 import {
   collectionEnum,
   collectionPatchSchema,
@@ -7,21 +9,14 @@ import {
 } from "@/shared/collection-schema";
 import { ContentValidationError } from "@/shared/diagnostics";
 import type { CollectionManifestEntry } from "@/shared/types";
+import { blogCollection } from "@tests/fixtures/collections";
 import { repoMedia, s3Media } from "@tests/fixtures/media";
 
 // An entry that does not match its collection schema is fatal to the site: Astro
 // throws while syncing content and the dev server exits. These pin the two ways
 // an agent edit used to be able to produce one.
 const posts: CollectionManifestEntry = {
-  name: "posts",
-  type: "content",
-  loaderType: "glob",
-  loaderPattern: "**/*.md",
-  loaderBase: "src/content/blog",
-  loaderFileName: null,
-  sort: { by: "id" },
-  i18n: null,
-  singleton: null,
+  ...blogCollection,
   schema: {
     type: "object",
     shape: {
@@ -73,6 +68,7 @@ describe("validateAgainstSchema", () => {
 
 // Storage refuses the write itself, so no caller can skip the check.
 const source: ContentSource = {
+  loadCollections: async () => ({ collections: { posts: {} } }),
   listEntries: () => Promise.resolve([{ id: "a" }]),
   existingMedia: async (_library, paths) => new Set(paths.filter((path) => path === "hero.svg")),
   media: repoMedia(),
@@ -88,6 +84,76 @@ const write = (data: Record<string, unknown>) => ({
   data,
   body: "",
   format: "md" as const,
+});
+
+it("runs the site's original cross-field rules on edits", async () => {
+  const schema = z
+    .object({ draft: z.boolean(), title: z.string() })
+    .refine(({ draft, title }) => draft || title.length > 1, {
+      message: "Give published posts a longer title.",
+      path: ["title"],
+    });
+  const rules = {
+    ...source,
+    loadCollections: async () => ({ collections: { posts: { schema } } }),
+  };
+
+  await expect(
+    assertEntryWritable(rules, write({ ...complete, draft: true })),
+  ).resolves.toBeUndefined();
+  await expect(assertEntryWritable(rules, write({ ...complete, draft: false }))).rejects.toThrow(
+    "Give published posts a longer title.",
+  );
+});
+
+it("keeps structural diagnostics even when site rules would throw", async () => {
+  const cause = new Error("Broken site transform");
+  let loads = 0;
+  const posts = {
+    schema: () => {
+      loads++;
+
+      return z.object({}).transform(() => {
+        throw cause;
+      });
+    },
+  };
+  const rules = { ...source, loadCollections: async () => ({ collections: { posts } }) };
+
+  await expect(assertEntryWritable(rules, write({}))).rejects.toBeInstanceOf(
+    ContentValidationError,
+  );
+  expect(loads).toBe(0);
+
+  for (const title of ["First", "Second"]) {
+    await expect(assertEntryWritable(rules, write({ ...complete, title }))).rejects.toMatchObject({
+      code: "internal",
+      cause,
+    });
+  }
+
+  expect(loads).toBe(1);
+});
+
+it("checks source files with the loader's parser and schema", async () => {
+  const loader = {
+    ...file("publications.bib", {
+      parser(text: string) {
+        if (!text) throw new Error("Missing citation");
+
+        return { paper: { title: text } };
+      },
+    }),
+    schema: z.object({ title: z.string().trim().min(1) }),
+  };
+  const rules = {
+    ...source,
+    loadCollections: async () => ({ collections: { publications: { loader } } }),
+  };
+
+  await expect(assertSourceWritable(rules, "publications", "")).rejects.toThrow("Missing citation");
+  await expect(assertSourceWritable(rules, "publications", " ")).rejects.toThrow("paper");
+  await expect(assertSourceWritable(rules, "publications", "A paper")).resolves.toBeUndefined();
 });
 
 describe("assertEntryWritable", () => {
@@ -106,6 +172,22 @@ describe("assertEntryWritable", () => {
     ).rejects.toBeInstanceOf(ContentValidationError);
   });
 
+  it("reports each missing image field alongside schema errors", async () => {
+    const cover = "/src/assets/nope.png";
+    const attempt = assertEntryWritable(source, {
+      ...write({ cover, publishDate: complete.publishDate }),
+      body: "![Photo](../../assets/nope.png)",
+    });
+
+    await expect(attempt).rejects.toMatchObject({
+      diagnostics: expect.arrayContaining([
+        expect.objectContaining({ path: ["title"] }),
+        expect.objectContaining({ path: ["cover"] }),
+        expect.objectContaining({ path: ["markdown image"] }),
+      ]),
+    });
+  });
+
   it("refuses an invented asset path", async () => {
     await expect(
       assertEntryWritable(source, write({ ...complete, cover: "/src/assets/nope.png" })),
@@ -114,6 +196,15 @@ describe("assertEntryWritable", () => {
 
   it("allows a complete entry", async () => {
     await expect(assertEntryWritable(source, write(complete))).resolves.toBeUndefined();
+  });
+
+  it("checks Markdown library images and rejects non-image files before saving", async () => {
+    await expect(
+      assertEntryWritable(source, { ...write(complete), body: "![Photo](../../assets/nope.png)" }),
+    ).rejects.toThrow(/nope.png/);
+    await expect(
+      assertEntryWritable(source, write({ ...complete, cover: "/src/assets/photo.pdf" })),
+    ).rejects.toThrow(/cannot be resolved as an image/);
   });
 
   it("refuses an id without a language in a localized collection", async () => {

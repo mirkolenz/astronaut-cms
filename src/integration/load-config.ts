@@ -1,10 +1,9 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { relative, resolve } from "pathe";
-import { createRunnableDevEnvironment, resolveConfig, type Alias } from "vite";
+import { build, createRunnableDevEnvironment, resolveConfig, type Alias } from "vite";
 import { zodToFieldSchema } from "@/shared/zod-to-field";
 import { objectShape, type FieldSchema } from "@/shared/field-schema";
-import { imagePathMarker } from "@/shared/cms-markers";
 import {
   processUserConfig,
   type CmsConfigModule,
@@ -12,13 +11,11 @@ import {
 } from "@/internal/user-config";
 import { componentEntries } from "@/shared/component-lookup";
 import type { CollectionOptions, ComponentDefinition, SidebarEntry } from "@/config";
-import type { LoaderMarker } from "@/internal/loader-stubs";
-import type { SchemaContext } from "astro/content/config";
+import { resolveSchema, type RawCollection, type LoaderMarker } from "@/internal/loader-stubs";
 import {
   DEFAULT_SORT,
   dataFormatOf,
   findSingleton,
-  type AssertNever,
   type CollectionManifest,
   type CollectionManifestEntry,
 } from "@/shared/types";
@@ -43,6 +40,30 @@ const ALIASES: Alias[] = [/^astro:content$/, /^astro\/loaders$/].map((find) => (
   find,
   replacement: "astronaut-cms/internal",
 }));
+
+/** Bundle only the site's modules with the same loader aliases used for discovery. */
+export async function serverCollections(root: string, entry: string): Promise<string> {
+  const result = await build({
+    root,
+    configFile: false,
+    envDir: false,
+    logLevel: "error",
+    resolve: { alias: ALIASES, tsconfigPaths: true },
+    ssr: { external: true },
+    build: {
+      ssr: entry,
+      write: false,
+      target: "esnext",
+      rolldownOptions: { output: { codeSplitting: false } },
+    },
+  });
+
+  const chunk = "output" in result && result.output[0];
+
+  if (!chunk || chunk.type !== "chunk") throw new Error("Cannot bundle the content schemas.");
+
+  return chunk.code;
+}
 
 /** Imports a config module, typed as the exports the caller reads. */
 type ConfigImport = <T>(path: string) => Promise<T>;
@@ -122,26 +143,6 @@ async function withConfigImport<T>(
   return { value, dependencies };
 }
 
-// Astro hands a function-style schema exactly one helper, `image`. Standing a
-// marker in for it is what lets the admin read the field as a repository image
-// picker while astro's real build does the importing; `libraryImage` wraps either. Offering more than astro does would only
-// let a config lower cleanly here and then fail the actual build.
-const SCHEMA_HELPERS = { image: imagePathMarker };
-
-// Nothing at runtime would notice astro's bag growing a second helper: a config
-// using it would lower cleanly here and throw in the real build, leaving the admin
-// with a manifest the build disagrees with. Astro gaining one
-// therefore has to fail this compile instead, on the next dependency bump.
-export type SchemaHelpersMirrorAstro = AssertNever<
-  Exclude<keyof SchemaContext, keyof typeof SCHEMA_HELPERS>
->;
-
-interface RawCollection {
-  type?: string;
-  schema?: unknown;
-  loader?: unknown;
-}
-
 /** Whether a loader is a `glob()` or `file()` stub, rather than one the CMS cannot mirror. */
 const isLoaderMarker = (loader: unknown): loader is LoaderMarker =>
   typeof loader === "object" &&
@@ -197,10 +198,7 @@ async function loadCollections(
       continue;
     }
 
-    const rawSchema =
-      typeof collection.schema === "function"
-        ? (collection.schema as (helpers: typeof SCHEMA_HELPERS) => unknown)(SCHEMA_HELPERS)
-        : collection.schema;
+    const rawSchema = resolveSchema(collection);
 
     if (loader.__cmsCustomId) {
       warn(

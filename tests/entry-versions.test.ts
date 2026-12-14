@@ -1,3 +1,4 @@
+import { z } from "astro/zod";
 import { describe, expect, it } from "vitest";
 import { ContentValidationError } from "@/shared/diagnostics";
 import {
@@ -10,6 +11,7 @@ import {
 } from "@/server/storage/types";
 import type { FileWrite } from "@/server/storage/base";
 import { occupied } from "@/server/library-path";
+import { authorsCollection, blogCollection } from "@tests/fixtures/collections";
 import { StubStorage, storageOptions } from "@tests/fixtures/storage";
 import type { CollectionManifest } from "@/shared/types";
 
@@ -146,35 +148,8 @@ class ContainerStorage extends StubStorage {
   }
 }
 
-const collections: CollectionManifest = {
-  posts: {
-    name: "posts",
-    type: "content",
-    loaderType: "glob",
-    loaderPattern: "**/*.md",
-    loaderBase: "src/content/blog",
-    loaderFileName: null,
-    sort: { by: "id" },
-    i18n: null,
-    singleton: null,
-    schema: { type: "object", shape: { title: { type: "string" } } },
-  },
-};
-
-const fileCollections: CollectionManifest = {
-  authors: {
-    name: "authors",
-    type: "data",
-    loaderType: "file",
-    loaderPattern: null,
-    loaderBase: null,
-    loaderFileName: "src/data/authors.json",
-    sort: { by: "file" },
-    i18n: null,
-    singleton: null,
-    schema: { type: "object", shape: { name: { type: "string" } } },
-  },
-};
+const collections: CollectionManifest = { posts: blogCollection };
+const fileCollections: CollectionManifest = { authors: authorsCollection };
 
 const tomlCollections: CollectionManifest = {
   events: {
@@ -367,7 +342,12 @@ describe("entry versions", () => {
 const overJson = (data: unknown): Record<string, unknown> => JSON.parse(JSON.stringify(data));
 
 it("restores a new date declared by the collection schema", async () => {
-  const store = new MemoryStorage(storageOptions(tomlCollections));
+  const store = new MemoryStorage({
+    ...storageOptions(tomlCollections),
+    loadCollections: async () => ({
+      collections: { events: { schema: z.object({ published: z.date() }) } },
+    }),
+  });
   const path = "src/data/events/launch.toml";
 
   await store.saveEntry("events", "launch", {

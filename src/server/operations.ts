@@ -17,7 +17,7 @@ import {
 import {
   ContentValidationError,
   diagnostic,
-  diagnosticPath,
+  zodDiagnostics,
   type Diagnostic,
 } from "@/shared/diagnostics";
 import {
@@ -67,9 +67,7 @@ function op<S extends z.ZodType, O>(
       // Reported as findings rather than as a Zod dump: the assistant reads
       // these back to correct itself, and the editor reads them in a dialog.
       if (!parsed.success) {
-        throw new ContentValidationError(
-          parsed.error.issues.map((issue) => diagnostic(issue.message, diagnosticPath(issue.path))),
-        );
+        throw new ContentValidationError(zodDiagnostics(parsed.error.issues));
       }
 
       return handler(ctx, parsed.data);

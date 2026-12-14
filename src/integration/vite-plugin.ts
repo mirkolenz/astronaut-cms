@@ -27,6 +27,7 @@ export interface CmsVitePluginOptions {
   components: ComponentManifest;
   /** The generated module behind `astronaut-cms:components`. */
   componentsEntry: string;
+  collectionsEntry: string;
   /** The component and handler files of each page of `sidebar`, by key. */
   pages: Record<string, PageFiles>;
   rootDir: string;
@@ -78,6 +79,7 @@ export function cmsVitePlugin(options: CmsVitePluginOptions): Plugin[] {
 export const client = ${JSON.stringify(clientConfig)};
 export const server = ${JSON.stringify(serverConfig)};
 export const components = ${JSON.stringify(options.components)};
+export const loadCollections = ${lazyImport(options.collectionsEntry)};
 export const handlers = ${lazyImports(files((page) => page.handler))};`,
     "virtual:astronaut-cms/local-storage": ({ devApi }) =>
       generateLocalStorageModule(options, devApi),

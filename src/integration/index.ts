@@ -9,7 +9,7 @@ import { parseConfig } from "@/integration/parse-config";
 import { cmsVitePlugin } from "@/integration/vite-plugin";
 import { cmsDevPlugin } from "@/integration/dev-api";
 import { licensesPlugin } from "@/integration/licenses";
-import { loadConfigs } from "@/integration/load-config";
+import { loadConfigs, serverCollections } from "@/integration/load-config";
 import { findConfig } from "@/integration/config-files";
 import { secretsSchema } from "@/integration/env-schema";
 import { checkContent, missingSingletons, type ContentCheck } from "@/integration/check-content";
@@ -200,12 +200,18 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         }
 
         // Read once, for the check below and the components the server validates against.
-        const { collections, components, componentFiles, pages, dependencies } = await loadConfigs(
-          rootDir,
-          { content: contentConfigPath, cms: userConfigPath },
-          resolveContentI18n(options, astroConfig.i18n),
-          (message) => logger.warn(message),
-        );
+        const [manifest, serverModule] = await Promise.all([
+          loadConfigs(
+            rootDir,
+            { content: contentConfigPath, cms: userConfigPath },
+            resolveContentI18n(options, astroConfig.i18n),
+            (message) => logger.warn(message),
+          ),
+          contentConfigPath && (dev || (command === "build" && admin))
+            ? serverCollections(rootDir, contentConfigPath)
+            : "export const collections = {};",
+        ]);
+        const { collections, components, componentFiles, pages, dependencies } = manifest;
 
         // A wrapper per component applies its schema defaults, which MDX would
         // otherwise hand it as written, and `astronaut-cms:components` maps them all.
@@ -220,6 +226,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         // run the API. This route imports it by name, and so prebundled.
         writeModules(join(codegenDir, "routes"), {
           "endpoint.ts": 'export { GET, POST, PUT } from "astronaut-cms/endpoint";\n',
+          "collections.js": serverModule,
         });
 
         // The integration reads both configs and what they import at startup, so an
@@ -350,6 +357,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
                 userConfigPath,
                 components,
                 componentsEntry: join(codegenDir, "components/index.ts"),
+                collectionsEntry: join(codegenDir, "routes/collections.js"),
                 pages,
                 rootDir,
                 referenced,

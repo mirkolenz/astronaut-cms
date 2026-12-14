@@ -1,5 +1,6 @@
 import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
 import type { PageHandlerModule } from "@/config";
+import { blogCollection } from "@tests/fixtures/collections";
 import { repoMedia } from "@tests/fixtures/media";
 
 // Stand-in for the build-time `virtual:astronaut-cms/server` module. Local
@@ -13,20 +14,7 @@ export const client: CmsClientConfig = {
   contentI18n: { locales: ["en", "de"], defaultLocale: "en" },
   deployments: { preview: null, site: null },
   capabilities: { publish: null, update: false },
-  collections: {
-    posts: {
-      name: "posts",
-      type: "content",
-      loaderType: "glob",
-      loaderPattern: "**/*.md",
-      loaderBase: "src/content/blog",
-      loaderFileName: null,
-      sort: { by: "id" },
-      i18n: null,
-      singleton: null,
-      schema: { type: "object", shape: { title: { type: "string" } } },
-    },
-  },
+  collections: { posts: blogCollection },
 };
 
 export const server: CmsServerConfig = {
@@ -40,6 +28,8 @@ export const server: CmsServerConfig = {
 };
 
 export { components } from "@tests/fixtures/user-config";
+
+export const loadCollections = async () => ({ collections: { posts: {} } });
 
 /** The page handlers, as `virtual:astronaut-cms/server` imports them: one that echoes what it was asked. */
 export const handlers: Record<string, PageHandlerModule> = {

@@ -22,6 +22,10 @@ export const diagnostic = (message: string, path?: DiagnosticPath): Diagnostic =
 export const diagnosticPath = (keys: readonly PropertyKey[]): DiagnosticPath =>
   keys.map((key) => (typeof key === "symbol" ? String(key) : key));
 
+export const zodDiagnostics = (
+  issues: readonly { message: string; path: readonly PropertyKey[] }[],
+): Diagnostic[] => issues.map(({ message, path }) => diagnostic(message, diagnosticPath(path)));
+
 /** A path as it reads, such as "items[0].title". */
 export const formatPath = (path: DiagnosticPath): string =>
   path.reduce<string>(

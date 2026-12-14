@@ -1,17 +1,16 @@
 import { join } from "pathe";
 import { expect, it } from "vitest";
-import { file } from "@/internal/loader-stubs";
 import { loadConfigs } from "@/integration/load-config";
 import { project } from "@tests/fixtures/project";
 
 const warn = () => {};
 
 it("lowers a file collection with a parser or format of its own to a source collection", async () => {
-  const custom = file("src/data.json", { parser: JSON.parse });
-
-  for (const loader of [{ __cmsFileName: "src/publications.bib" }, custom]) {
+  for (const path of ["src/publications.bib", "src/data.json"]) {
     const root = project({
-      "src/content.config.ts": `export const collections = { records: { loader: ${JSON.stringify(loader)} } };`,
+      "src/content.config.ts": `export const collections = { records: {
+        loader: { __cmsFileName: "${path}", __cmsCustomParser: ${path.endsWith(".json") ? "JSON.parse" : "undefined"} },
+      } };`,
     });
     const { collections } = await loadConfigs(
       root,
@@ -22,7 +21,7 @@ it("lowers a file collection with a parser or format of its own to a source coll
 
     expect(collections.records).toMatchObject({
       loaderType: "source",
-      loaderFileName: loader.__cmsFileName,
+      loaderFileName: path,
     });
   }
 });
