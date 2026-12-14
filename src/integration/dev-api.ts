@@ -7,22 +7,28 @@
  * own and answers before the adapter's handler sees the request. Every adapter
  * takes this path, so the demo exercises the one a Workers site runs.
  */
-import type { IncomingMessage } from "node:http";
 import { createRequestFromNodeRequest, writeResponse } from "astro/app/node";
+import { join } from "pathe";
 import {
   createRunnableDevEnvironment,
   type EnvironmentOptions,
+  type HotPayload,
+  type Plugin,
   type RunnableDevEnvironment,
   type ViteDevServer,
 } from "vite";
+import { API_BASE, API_PAGES, API_RPC, API_UPLOAD } from "@/shared/auth";
+import { WRITE_HEADER } from "@/shared/http";
 import { isWithinPath } from "@/shared/url";
 
 /** The Vite environment the dev API runs in. */
 export const DEV_API_ENVIRONMENT = "astronaut_cms";
 
+const localPeers = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
 type Endpoint = typeof import("@/server/endpoint");
 
-export const devApiEnvironment: EnvironmentOptions = {
+const devApiEnvironment: EnvironmentOptions = {
   consumer: "server",
   // The package imports the virtual modules, so Vite has to transform it rather
   // than hand it to Node.
@@ -30,20 +36,65 @@ export const devApiEnvironment: EnvironmentOptions = {
   dev: { createEnvironment: (name, config) => createRunnableDevEnvironment(name, config) },
 };
 
-/** Whether a request is for `path` or anything below it, whatever its query. */
-export const requestsPath = (req: IncomingMessage, path: string): boolean =>
-  isWithinPath(req.url?.split("?")[0] ?? "/", path);
+export function cmsDevPlugin(root: string): Plugin {
+  return {
+    name: "astronaut-cms:dev",
+    enforce: "post",
+    config: () => ({ environments: { [DEV_API_ENVIRONMENT]: devApiEnvironment } }),
+    configureServer: (server) => serveDevApi(server, root),
+  };
+}
 
-/**
- * Answers every request below `apiPath` from the dev API environment, except
- * those below `pagesPath`, whose handlers are the site's and run where the
- * adapter renders, as they do once deployed.
- */
-export function serveDevApi(server: ViteDevServer, apiPath: string, pagesPath: string): void {
+/** Route local CMS requests through Vite's Node environment before the site's adapter. */
+function serveDevApi(server: ViteDevServer, root: string): void {
+  const apiPath = join(root, API_BASE);
+  const pagesPath = join(root, API_PAGES);
+  const rpc = join(root, API_RPC);
+  const upload = join(root, API_UPLOAD);
   const environment = server.environments[DEV_API_ENVIRONMENT] as RunnableDevEnvironment;
+  let writing = 0;
+  let suppressUntil = 0;
+
+  // Astro sends full reloads outside Vite's hotUpdate hook during content sync.
+  // Keep the editor open after local writes while still invalidating modules.
+  for (const { hot } of Object.values(server.environments)) {
+    const send = hot.send.bind(hot);
+
+    hot.send = (event: HotPayload | string, data?: unknown) => {
+      if (typeof event === "string") return send(event, data);
+
+      if (event.type === "full-reload" && (writing || Date.now() < suppressUntil)) return;
+
+      send(event);
+    };
+  }
 
   server.middlewares.use((req, res, next) => {
-    if (!requestsPath(req, apiPath) || requestsPath(req, pagesPath)) return next();
+    const path = req.url?.split("?")[0] ?? "/";
+
+    if (!isWithinPath(path, apiPath)) return next();
+
+    // The host header alone does not establish that the caller is local.
+    if (!localPeers.has(req.socket.remoteAddress ?? "")) {
+      res
+        .writeHead(403, { "Content-Type": "text/plain" })
+        .end("The local CMS API only accepts loopback connections.");
+      return;
+    }
+
+    // Custom page handlers run in the site's own adapter.
+    if (isWithinPath(path, pagesPath)) return next();
+
+    if (
+      (req.method === "PUT" && isWithinPath(path, upload)) ||
+      (req.method === "POST" && isWithinPath(path, rpc) && req.headers[WRITE_HEADER] === "1")
+    ) {
+      writing++;
+      res.once("close", () => {
+        writing--;
+        if (res.statusCode < 400) suppressUntil = Date.now() + 5000;
+      });
+    }
 
     // Astro's own bridge, the one its Node adapter serves production with, so
     // a browser that goes away aborts `request.signal` and cancels the body.

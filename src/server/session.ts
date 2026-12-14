@@ -218,8 +218,7 @@ const SAFE_METHODS = new Set(["GET", "HEAD"]);
  * Cookie authentication is ambient: the browser attaches the cookie to any
  * request to this origin, whoever caused it, and `SameSite=Lax` still sends it
  * with a cross-site top-level `GET`. So every CMS request is held to this, not
- * only the ones that change something, which leaves no route, a site's page
- * handler included, that has to stay free of side effects to be safe.
+ * only the ones that change something. A direct navigation may only read.
  */
 export function isSameOrigin(request: Request, url: URL): boolean {
   const site = request.headers.get("sec-fetch-site");
@@ -230,5 +229,5 @@ export function isSameOrigin(request: Request, url: URL): boolean {
 
   const origin = request.headers.get("origin");
 
-  return origin == null || origin === url.origin;
+  return origin === url.origin || (origin == null && SAFE_METHODS.has(request.method));
 }

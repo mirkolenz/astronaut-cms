@@ -24,14 +24,17 @@ const proxyKey = await generateKeyPair("ES256");
 const strangerKey = await generateKeyPair("ES256");
 const jwks = { keys: [{ ...(await exportJWK(proxyKey.publicKey)), kid: "k", alg: "ES256" }] };
 
-const token = (claims: { aud?: string }, key = proxyKey.privateKey) =>
-  new SignJWT({})
+const token = (claims: { aud?: string; noExpiry?: boolean }, key = proxyKey.privateKey) => {
+  const jwt = new SignJWT({})
     .setProtectedHeader({ alg: "ES256", kid: "k" })
     .setIssuer(ACCESS.issuer)
     .setAudience(claims.aud ?? ACCESS.audience)
-    .setSubject("alice-id")
-    .setExpirationTime("1h")
-    .sign(key);
+    .setSubject("alice-id");
+
+  if (!claims.noExpiry) jwt.setExpirationTime("1h");
+
+  return jwt.sign(key);
+};
 
 const request = (assertion?: string) =>
   new Request("https://site.test/cms/api/rpc", {
@@ -47,6 +50,9 @@ describe("access proxy", () => {
     await expect(proxySubject(request(await token({})))).resolves.toBe("alice-id");
     // Around the proxy, a token for another of its applications, and a forged one.
     await expect(proxySubject(request())).rejects.toMatchObject({ code: "forbidden" });
+    await expect(proxySubject(request(await token({ noExpiry: true })))).rejects.toMatchObject({
+      code: "forbidden",
+    });
     await expect(proxySubject(request(await token({ aud: "other" })))).rejects.toMatchObject({
       code: "forbidden",
     });

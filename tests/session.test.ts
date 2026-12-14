@@ -160,6 +160,7 @@ describe("same-origin gate", () => {
   });
 
   it("refuses one another site caused", () => {
+    expect(withHeaders({})).toBe(false);
     expect(withHeaders({ "sec-fetch-site": "cross-site" })).toBe(false);
     expect(withHeaders({ origin: "https://evil.test" })).toBe(false);
     // A direct navigation is never a mutating CMS request.

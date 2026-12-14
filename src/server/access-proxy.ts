@@ -38,9 +38,10 @@ export async function proxySubject(request: Request): Promise<string | null> {
     const { payload } = await jwtVerify(token, proxy.keys, {
       issuer: proxy.issuer,
       audience: proxy.audience,
+      requiredClaims: ["exp", "sub"],
     });
 
-    if (payload.sub) return payload.sub;
+    if (typeof payload.sub === "string" && payload.sub.trim()) return payload.sub;
   } catch (err) {
     // The operator's to see, a wrong audience say, never the caller's.
     console.warn("[astronaut-cms] Refused an access proxy token:", errorMessage(err, "invalid"));

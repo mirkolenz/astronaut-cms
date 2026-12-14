@@ -43,12 +43,16 @@ Cookie authentication is ambient: the browser attaches the cookie to any request
 `SameSite=Lax` blocks a cross-site `POST` but still sends the cookie with a cross-site top-level `GET`.
 So every CMS request, reads included, is checked against `Sec-Fetch-Site` (falling back to `Origin`), and only the provider's redirect back to the callback is exempt, since the sign-in cookie vouches for it.
 A typed URL or a bookmark still works for a read.
-No route, a site's own page handler included, has to stay free of side effects to be safe.
+Writes need a same-origin request as indicated by Fetch Metadata or a matching `Origin` header.
+Keep reads free of side effects.
 
 ### Local development
 
-`astro dev` against the working tree has no sign-in, so the editor is whoever reaches the dev server.
-It therefore only answers on `localhost`, `127.0.0.1` and `[::1]`, since any other name may have been rebound to your machine by a page you have open.
+`astro dev` against the working tree has no sign-in.
+The local API checks both the loopback host and the socket peer.
+Docker port forwarding can present the bridge address as the peer and receive a 403.
+Run the dev server on the same host as the browser for local editing.
+Keep the dev server private, since a local reverse proxy can make remote requests appear local.
 Opening the admin under another name or a LAN address shows an error instead.
 
 ### Why the cookie is a JWT

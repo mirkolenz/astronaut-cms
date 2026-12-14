@@ -7,7 +7,7 @@ import { ADMIN_PATTERN, API_CALLBACK, API_PATTERN, LICENSES_PATH } from "@/share
 import { conformPath, trimSlashes } from "@/shared/url";
 import { parseConfig } from "@/integration/parse-config";
 import { cmsVitePlugin } from "@/integration/vite-plugin";
-import { cmsDevPlugin } from "@/integration/dev-middleware";
+import { cmsDevPlugin } from "@/integration/dev-api";
 import { licensesPlugin } from "@/integration/licenses";
 import { loadConfigs } from "@/integration/load-config";
 import { findConfig } from "@/integration/config-files";
@@ -356,9 +356,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
               }),
               // A deployed admin distributes the packages it bundles, so their notices travel with it.
               licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
-              // The admin writes files the dev server watches, without this every
-              // save reloads the page and wipes its state.
-              ...(dev ? [cmsDevPlugin(root, devApi)] : []),
+              ...(devApi ? [cmsDevPlugin(root)] : []),
             ],
             // Every entry ships bundled already, and a site's editors import the
             // admin's primitives, which have to be its own module instances.
