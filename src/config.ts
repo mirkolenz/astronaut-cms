@@ -22,11 +22,11 @@ export type ComponentIcon = (props: { className?: string }) => ReactNode;
 export {
   anchorMarker as anchor,
   fileMarker as file,
-  inlineMarkdownMarker as inlineMarkdown,
   imagePathMarker as imagePath,
   libraryImage,
   linkMarker as link,
   localizedMarker as localized,
+  richTextMarker as richText,
 } from "@/shared/cms-markers";
 
 /**
@@ -43,7 +43,7 @@ export type CollectionName = CollectionRegistry extends { name: infer N extends 
 type Helpers = ReturnType<typeof schemaHelpers>;
 
 /**
- * The asset, link, anchor, inline Markdown and reference helpers
+ * The asset, link, anchor, rich text and reference helpers
  * a component's props function receives. An `image()` prop is written as a path
  * and rendered as the image it resolves to, as a collection's `image()` field arrives.
  */

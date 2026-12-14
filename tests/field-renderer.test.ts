@@ -1,6 +1,7 @@
 import { Children, type ReactElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { FieldSchema } from "@/shared/field-schema";
+import { RichTextSource } from "@/client/components/editors/rich-text-editor";
 import { FieldRenderer } from "@/client/components/editors/field-renderer";
 import {
   editedText,
@@ -88,6 +89,22 @@ describe("FieldRenderer dispatch", () => {
       "FallbackField",
     );
   });
+});
+
+it("retries the visual editor without replacing the repaired Markdown", () => {
+  const setFailedValue = vi.fn();
+  const onChange = vi.fn();
+  const source = RichTextSource({ value: "<broken>", setFailedValue, onChange });
+  const [input, retry] = source.props.children as [
+    ReactElement<{ onChange: (event: { target: { value: string } }) => void }>,
+    ReactElement<{ onClick: () => void }>,
+  ];
+
+  input.props.onChange({ target: { value: "**fixed**" } });
+  expect(setFailedValue).toHaveBeenLastCalledWith("**fixed**");
+  retry.props.onClick();
+  expect(setFailedValue).toHaveBeenLastCalledWith(undefined);
+  expect(onChange).toHaveBeenCalledExactlyOnceWith("**fixed**");
 });
 
 it("asks to set a required value its control cannot show as missing", () => {

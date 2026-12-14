@@ -18,11 +18,12 @@ import {
   CMS_LINK,
   CMS_ANCHOR,
   CMS_LOCALIZED,
-  CMS_MARKDOWN,
+  CMS_RICH_TEXT,
+  type RichTextMode,
 } from "@/shared/field-schema";
 import { allowedLinks } from "@/shared/links";
 import { anchorIds } from "@/shared/anchors";
-import { inlineMarkdown, inlineMarkdownToHtml } from "@/shared/inline-markdown";
+import { parseRichText, richTextToHtml } from "@/shared/rich-text";
 
 /** What a component's `image()` prop is resolved with, `resolveImage` on the site. */
 export type ImageResolver = (path: string) => Promise<ResolvedImage>;
@@ -65,16 +66,16 @@ export const linkMarker = () => allowedLinks(z.string()).meta({ [CMS_LINK]: true
  */
 export const anchorMarker = () => anchorIds(z.string()).meta({ [CMS_ANCHOR]: true });
 
-/**
- * A Zod string holding one paragraph of Markdown, parsed into the HTML of its
- * inline content, such as a list of ingredients with the allergens in bold.
- * Render it with `set:html`, which is safe: blocks, images, raw HTML and unsafe
- * links are refused, and the text is escaped. The marker sits on the transform,
- * the side of the pipe that `zodToFieldSchema` lowers.
- */
-export const inlineMarkdownMarker = () =>
-  inlineMarkdown(z.string()).pipe(
-    z.transform((text: string) => inlineMarkdownToHtml(text)).meta({ [CMS_MARKDOWN]: true }),
+/** Markdown in Git, validated HTML on the site. Inline mode omits the wrapping paragraph. */
+export const richTextMarker = ({ mode = "block" }: { mode?: RichTextMode } = {}) =>
+  z.string().pipe(
+    z
+      .transform((text: string, ctx) => {
+        const tree = parseRichText(text, mode, ctx);
+
+        return tree ? richTextToHtml(tree, mode) : z.NEVER;
+      })
+      .meta({ [CMS_RICH_TEXT]: mode }),
   );
 
 /**
@@ -111,7 +112,7 @@ export function schemaHelpers(resolveImage: ImageResolver) {
     file: fileMarker,
     link: linkMarker,
     anchor: anchorMarker,
-    inlineMarkdown: inlineMarkdownMarker,
+    richText: richTextMarker,
     localized: localizedMarker,
     reference: referenceMarker,
   };

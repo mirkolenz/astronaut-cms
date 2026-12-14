@@ -11,7 +11,7 @@ import {
   type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
-import i18n from "i18next";
+import { useMarkdownEditor } from "@/client/hooks/use-markdown-editor";
 import type { Heading, Paragraph, Root } from "mdast";
 import { defaultHandlers } from "mdast-util-to-markdown";
 import {
@@ -37,8 +37,6 @@ import {
 } from "lexical";
 import {
   MDXEditor,
-  type MDXEditorMethods,
-  type MDXEditorProps,
   type Realm,
   NESTED_EDITOR_UPDATED_COMMAND,
   activeEditor$,
@@ -72,7 +70,6 @@ import {
   BlockTypeSelect,
   CreateLink,
   DiffSourceToggleWrapper,
-  type Translation,
 } from "@mdxeditor/editor";
 import { components } from "virtual:astronaut-cms/user-config";
 import { toJsxDescriptors } from "@/client/lib/component-descriptors";
@@ -102,15 +99,6 @@ import { useAssetResolver } from "@/client/queries/use-media";
 import { InsertButton, InsertMenu, insertEditor$ } from "@/client/components/editors/insert-menu";
 import { htmlCommentPlugin } from "@/client/components/editors/html-comment";
 
-// The style edited blocks are written in. The others keep their source text.
-const MARKDOWN_STYLE: MDXEditorProps["toMarkdownOptions"] = {
-  bullet: "-",
-  emphasis: "_",
-  strong: "*",
-  rule: "-",
-  listItemIndent: "one",
-};
-
 /**
  * The preview of an image no media library lists. Loading its own source would
  * reach whatever host the content names, before anyone reviewed it.
@@ -118,19 +106,6 @@ const MARKDOWN_STYLE: MDXEditorProps["toMarkdownOptions"] = {
 const UNLISTED_IMAGE = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect x="1" y="1" width="94" height="94" fill="none" stroke="gray" stroke-dasharray="4"/></svg>',
 )}`;
-
-/** MDXEditor's labels in the admin's language, by its own keys. */
-const translation: Translation = (key, defaultValue, interpolations = {}) => {
-  const language = i18n.resolvedLanguage ?? "en";
-  const label: unknown = i18n.getResource(language, "translation", `mdxEditor.${key}`);
-
-  return i18n.services.interpolator.interpolate(
-    typeof label === "string" ? label : defaultValue,
-    interpolations,
-    language,
-    {},
-  );
-};
 
 // Whether the caret is in a list item, which Tab indents.
 function $inListItem(): boolean {
@@ -167,10 +142,9 @@ interface MdxEditorProps {
 
 export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEditorProps) {
   const { t } = useTranslation();
-  const editorRef = useRef<MDXEditorMethods>(null);
+  const markdownEditor = useMarkdownEditor(markdown, onChange);
   const realmRef = useRef<Realm | null>(null);
   const onDirtyRef = useRef(onDirty);
-  const prevMarkdownRef = useRef(markdown);
   // The markdown the editor content was last loaded from.
   const sourceRef = useRef(markdown);
   const resolveAsset = useAssetResolver();
@@ -185,13 +159,6 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
     return () => setBodyRealm(null);
   }, []);
 
-  useEffect(() => {
-    if (markdown !== prevMarkdownRef.current) {
-      prevMarkdownRef.current = markdown;
-      editorRef.current?.setMarkdown(markdown);
-    }
-  }, [markdown]);
-
   useImperativeHandle(
     ref,
     () => ({
@@ -200,19 +167,11 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
           ?.getValue(activeEditor$)
           ?.dispatchCommand(NESTED_EDITOR_UPDATED_COMMAND, undefined);
 
-        return editorRef.current?.getMarkdown() ?? prevMarkdownRef.current;
+        return markdownEditor.ref.current?.getMarkdown() ?? markdown;
       },
     }),
-    [],
+    [markdownEditor.ref, markdown],
   );
-
-  // Normalizing the initial markdown is not an edit.
-  const handleChange = (value: string, initialMarkdownNormalize: boolean) => {
-    if (initialMarkdownNormalize) return;
-
-    prevMarkdownRef.current = value;
-    onChange(value);
-  };
 
   // A click in the text outside every component leaves nothing selected.
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -510,12 +469,8 @@ export function MdxEditor({ markdown, onChange, onDirty, format, ref }: MdxEdito
       style={{ "--cms-empty-line": JSON.stringify(t(($) => $.editors.emptyLine)) } as CSSProperties}
     >
       <MDXEditor
-        ref={editorRef}
-        markdown={markdown}
-        onChange={handleChange}
+        {...markdownEditor}
         plugins={plugins}
-        toMarkdownOptions={MARKDOWN_STYLE}
-        translation={translation}
         // Markdown has no JSX, so `<3` or an autolink is text and a link, not a broken tag.
         suppressHtmlProcessing={!isMdx}
         // No ligatures, so `-->` shows the characters it is rather than an arrow.

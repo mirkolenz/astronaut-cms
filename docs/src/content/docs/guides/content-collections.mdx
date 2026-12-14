@@ -266,6 +266,23 @@ z.object({
 
 The same keys work for the props of a component.
 
+### Rich text fields
+
+Use [`richText()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-imagepath-file-link-anchor-richtext-localized-reference) for formatted text inside a structured entry.
+The CMS edits the field visually and stores Markdown in the file.
+The schema returns HTML for Astro's `set:html`.
+
+```ts
+import { z } from "astro/zod";
+import { richText } from "astronaut-cms/config";
+
+const apartment = z.object({
+  name: z.string(),
+  caption: richText({ mode: "inline" }),
+  overview: richText(),
+});
+```
+
 <Aside type="tip">
   Astro's `image()` imports the image and returns `ImageMetadata`. To keep a repository image or
   file as a path, import `imagePath()` or `file()` from `astronaut-cms/config`. See [Asset

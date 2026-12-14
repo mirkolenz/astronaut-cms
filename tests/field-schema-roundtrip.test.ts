@@ -3,7 +3,7 @@ import { z } from "astro/zod";
 import { zodToFieldSchema } from "@/shared/zod-to-field";
 import { CMS_IMAGE, CMS_REFERENCE } from "@/shared/field-schema";
 import {
-  inlineMarkdownMarker,
+  richTextMarker,
   libraryImage,
   localizedMarker,
   imagePathMarker,
@@ -376,23 +376,53 @@ describe("tool JSON Schema stays simple", () => {
   });
 });
 
-describe("inlineMarkdown", () => {
-  const schema = inlineMarkdownMarker();
-  const refused = ["- a list", "<b>raw</b>", "![image](/a.png)", "[link](javascript:alert(1))"];
+describe("richText", () => {
+  const block = richTextMarker();
+  const inline = richTextMarker({ mode: "inline" });
 
-  it("lowers to a markdown string and parses to inline HTML", () => {
-    expect(zodToFieldSchema(schema)).toEqual({ type: "string", format: "markdown" });
-    expect(schema.parse("Wine with **sulfites** & [more](/info)")).toBe(
-      'Wine with <strong>sulfites</strong> &#x26; <a href="/info">more</a>',
-    );
+  it("keeps Markdown in the CMS and renders the selected mode on the site", () => {
+    const source = "Wine with **sulfites** & [more](/info)";
+    const html = 'Wine with <strong>sulfites</strong> &#x26; <a href="/info">more</a>';
+
+    expect(inline.parse(source)).toBe(html);
+    expect(block.parse(source)).toBe(`<p>${html}</p>`);
+
+    for (const [mode, schema] of [
+      ["inline", inline],
+      ["block", block],
+    ] as const) {
+      const field = zodToFieldSchema(schema);
+
+      expect(field).toEqual({ type: "string", richText: mode });
+      expect(fieldSchemaToZod(field).parse(source)).toBe(source);
+    }
   });
 
-  it("refuses blocks, images, raw HTML and unsafe links in both directions", () => {
-    const rebuilt = fieldSchemaToZod({ type: "string", format: "markdown" });
+  it("only allows block structure in block mode", () => {
+    const source = "## Heading\n\n> Quote\n\n- One\n- Two";
 
-    for (const text of refused) {
-      expect(schema.safeParse(text).success).toBe(false);
-      expect(rebuilt.safeParse(text).success).toBe(false);
+    expect(block.parse(source)).toContain("<blockquote>");
+    expect(block.parse(source)).toContain("<h2>Heading</h2>");
+    expect(block.parse(source)).toContain("<ul>");
+    expect(inline.safeParse(source).success).toBe(false);
+    expect(fieldSchemaToZod(zodToFieldSchema(inline)).safeParse(source).success).toBe(false);
+    expect(inline.safeParse("One\n\nTwo").success).toBe(false);
+  });
+
+  it("refuses unsupported markup and unsafe links at every depth on save and build", () => {
+    for (const schema of [block, inline]) {
+      const rebuilt = fieldSchemaToZod(zodToFieldSchema(schema));
+
+      for (const text of [
+        "<b>raw</b>",
+        "![image](/a.png)",
+        "[link](javascript:alert(1))",
+        "> - <img>",
+        "~~~\ncode\n~~~",
+      ]) {
+        expect(schema.safeParse(text).success).toBe(false);
+        expect(rebuilt.safeParse(text).success).toBe(false);
+      }
     }
   });
 });

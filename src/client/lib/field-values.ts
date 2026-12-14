@@ -192,18 +192,24 @@ export function textSummary(
   const text = (key: string) => {
     const value = values[key];
 
-    return typeof value === "string" && value.trim() ? value.trim() : undefined;
+    return typeof value === "string" ? value.trim() || undefined : undefined;
   };
 
   if (preferred) return text(preferred);
 
-  const keys = Object.entries(shape)
-    .filter(([, field]) => field.type === "string" && !field.format)
-    .map(([key, field]) => ({ key, required: isRequired(field) }));
+  let first: string | undefined;
 
-  return [...keys.filter(({ required }) => required), ...keys]
-    .map(({ key }) => text(key))
-    .find(Boolean);
+  for (const [key, field] of Object.entries(shape)) {
+    if (field.type !== "string" || field.format || field.richText) continue;
+
+    const value = text(key);
+
+    if (value && isRequired(field)) return value;
+
+    first ??= value;
+  }
+
+  return first;
 }
 
 /** What a field is called in the form: its `title`, else its key in words. */

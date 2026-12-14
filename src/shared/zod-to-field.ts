@@ -19,7 +19,7 @@ import {
   CMS_LINK,
   CMS_ANCHOR,
   CMS_LOCALIZED,
-  CMS_MARKDOWN,
+  CMS_RICH_TEXT,
   CMS_MARKERS,
   type FieldMeta,
   type FieldMods,
@@ -148,7 +148,9 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
   if (meta?.[CMS_IMAGE]) return { type: "image" };
   if (meta?.[CMS_FILE]) return { type: "file" };
   if (meta?.[CMS_LINK]) return { type: "string", format: "link" };
-  if (meta?.[CMS_MARKDOWN]) return { type: "string", format: "markdown" };
+
+  const richText = meta?.[CMS_RICH_TEXT];
+  if (richText === "block" || richText === "inline") return { type: "string", richText };
 
   const ref = meta?.[CMS_REFERENCE];
   if (typeof ref === "string") return { type: "reference", collection: ref };

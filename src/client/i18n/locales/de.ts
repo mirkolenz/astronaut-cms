@@ -249,6 +249,7 @@ const de: TranslationShape<typeof en> = {
     notFoundMessage: "Diese Seite existiert nicht.",
   },
   editors: {
+    retryVisual: "Visuellen Editor erneut öffnen",
     duplicate: "Duplizieren",
     fragment: "Fragment",
     inspector: "Inspektor",
@@ -257,7 +258,6 @@ const de: TranslationShape<typeof en> = {
     noChildren: "Noch keine Inhalte.",
     searchEntries: "Einträge durchsuchen...",
     browse: "Durchsuchen",
-    markdownHint: "Markdown: **fett**, *kursiv*, [Link](https://example.com).",
     clear: "Leeren",
     clearNamed: "{{label}} leeren",
     browseNamed: "Durchsuchen nach {{label}}",

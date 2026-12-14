@@ -240,6 +240,7 @@ const en = {
     notFoundMessage: "This page does not exist.",
   },
   editors: {
+    retryVisual: "Retry visual editor",
     duplicate: "Duplicate",
     fragment: "Fragment",
     inspector: "Inspector",
@@ -248,7 +249,6 @@ const en = {
     noChildren: "No contents yet.",
     searchEntries: "Search entries...",
     browse: "Browse",
-    markdownHint: "Markdown: **bold**, *italic*, [link](https://example.com).",
     clear: "Clear",
     clearNamed: "Clear {{label}}",
     browseNamed: "Browse for {{label}}",

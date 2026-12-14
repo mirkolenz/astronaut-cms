@@ -40,6 +40,8 @@ export interface FieldMeta {
   labels?: Record<string, string>;
 }
 
+export type RichTextMode = "inline" | "block";
+
 // Declarative Zod checks that lower losslessly (a serializable number / string /
 // regex source). Capturing them keeps the browser-reconstructed validator as
 // faithful as possible without shipping the original schema. Arbitrary
@@ -52,10 +54,10 @@ export type FieldSchema = FieldMods &
         type: "string";
         /**
          * `url` is `z.url()`, `link` the CMS `link()` helper, which also takes a
-         * relative URL, `anchor` its `anchor()`, an element id a link may target,
-         * and `markdown` its `inlineMarkdown()`, rendered to HTML when parsed.
+         * relative URL, and `anchor` its `anchor()`, an element id a link may target.
          */
-        format?: "email" | "url" | "link" | "anchor" | "markdown";
+        format?: "email" | "url" | "link" | "anchor";
+        richText?: RichTextMode;
         minLength?: number;
         maxLength?: number;
         /** Every regex the string has to match, as `RegExp` source and flags. */
@@ -153,7 +155,7 @@ export const CMS_FILE = "x-cms-file";
 export const CMS_REFERENCE = "x-cms-reference";
 export const CMS_LINK = "x-cms-link";
 export const CMS_ANCHOR = "x-cms-anchor";
-export const CMS_MARKDOWN = "x-cms-markdown";
+export const CMS_RICH_TEXT = "x-cms-rich-text";
 /** Tags a record as one value per content language, see `localized()`. */
 export const CMS_LOCALIZED = "x-cms-localized";
 
@@ -163,6 +165,6 @@ export const CMS_MARKERS = [
   CMS_REFERENCE,
   CMS_LINK,
   CMS_ANCHOR,
-  CMS_MARKDOWN,
+  CMS_RICH_TEXT,
   CMS_LOCALIZED,
 ] as const;

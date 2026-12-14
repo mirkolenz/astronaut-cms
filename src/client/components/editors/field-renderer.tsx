@@ -57,6 +57,7 @@ import { DisclosureChevron } from "@/client/components/disclosure-chevron";
 import { AssetThumbnail } from "@/client/components/editors/asset-thumbnail";
 import { BlockRowButton, MissingProps } from "@/client/components/editors/block-controls";
 import { Input } from "@/client/components/ui/input";
+import { RichTextEditor } from "@/client/components/editors/rich-text-editor";
 import { Textarea } from "@/client/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/client/components/ui/toggle-group";
 import { Switch } from "@/client/components/ui/switch";
@@ -204,8 +205,18 @@ export function FieldRenderer({
         return <StringField {...common} value={asString(resolved)} format={schema.format} />;
       }
 
-      if (schema.format === "markdown") {
-        return <MarkdownField {...common} value={asString(resolved)} />;
+      if (schema.richText) {
+        return (
+          <FieldShell {...shell}>
+            <RichTextEditor
+              key={schema.richText}
+              mode={schema.richText}
+              label={label}
+              value={asString(resolved)}
+              onChange={common.onChange}
+            />
+          </FieldShell>
+        );
       }
 
       return <StringField {...common} value={asString(resolved)} multiline={schema.multiline} />;
@@ -495,19 +506,6 @@ function StringField({
         )
       }
     </FieldShell>
-  );
-}
-
-// Says how to write Markdown below its label, unless its schema describes it.
-function MarkdownField({ description, ...props }: FieldProps<string>) {
-  const { t } = useTranslation();
-
-  return (
-    <StringField
-      {...props}
-      multiline
-      description={description ?? t(($) => $.editors.markdownHint)}
-    />
   );
 }
 
