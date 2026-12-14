@@ -113,7 +113,12 @@ const deploymentsSchema = z.strictObject({
    * - Cloudflare: `https://{slug}-my-worker.my-account.workers.dev`
    * - Vercel: `https://my-site-git-{slug}-team.vercel.app`
    */
-  preview: z.string().optional(),
+  preview: z
+    .union([
+      z.literal("").transform(() => undefined),
+      httpUrl("Expected an HTTP or HTTPS preview URL"),
+    ])
+    .optional(),
   /**
    * Name of the commit status or check run that reports a deployment, or its
    * start up to a separator such as `/` or `:`, e.g. `"netlify/my-site"` or

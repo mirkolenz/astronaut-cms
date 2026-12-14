@@ -48,6 +48,21 @@ export const collections = {
 ```
 
 The **Changes** page then links each changed entry's page on the preview once the preview shows the latest changes.
+For a localized entry such as `de/welcome`, use `/{locale}/blog/{slug}/` to open `/de/blog/welcome/`.
+Use `/{locale}/` for a localized homepage.
+
+When one entry holds all languages, include `{locale}` in its preview path to show a link for each content language.
+For example, `/{locale}/shop/{id}/` links to both `/de/shop/riesling/` and `/en/shop/riesling/` for the shared entry `riesling`.
+The entry ID stays intact.
+
+## Static previews
+
+A preview can run entirely on a static host.
+Set `admin: false` in the preview build's `cms()` options to omit the admin and API while keeping content checks and Git LFS downloads.
+The admin on the main site links to the preview and reads build status from the Git provider.
+
+Publish only the generated static files to the branch URL.
+Make sure each collection's preview path is prerendered, disable forms that require a server, and protect the preview host if drafts are private.
 
 ## Build status
 

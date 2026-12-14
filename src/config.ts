@@ -106,8 +106,9 @@ export interface CollectionOptions {
   description?: string;
   icon?: ComponentIcon;
   /**
-   * Path of an entry's page on the site, where `{id}` stands for the entry's id,
-   * such as `"/blog/{id}/"`. The admin opens it on the branch preview.
+   * Preview path such as `"/blog/{id}/"`. For localized entries, `{locale}`
+   * and `{slug}` split the id, as in `"/{locale}/blog/{slug}/"`.
+   * On shared entries, `{locale}` opens one preview per content language.
    */
   preview?: string;
   /**

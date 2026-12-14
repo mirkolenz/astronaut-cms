@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import config from "@/client/lib/config";
-import { entryPreviewUrl } from "@/client/lib/preview-url";
+import { localeLabel } from "@/shared/i18n";
+import { entryPreviewLinks } from "@/client/lib/preview-url";
 import { Button } from "@/client/components/ui/button";
 
 /** Jumps to an entry's editor, from a change row or from a tool call in the chat. */
@@ -28,15 +29,24 @@ export function EntryPreviewLink({
   entryId: string;
 }) {
   const { t } = useTranslation();
-  const path = config.collections[collection]?.preview;
+  const col = config.collections[collection];
 
-  if (!path) return null;
+  if (!col?.preview) return null;
 
-  return (
-    <Button asChild variant="link" size="xs" className="shrink-0">
-      <a href={entryPreviewUrl(base, path, entryId)} target="_blank" rel="noopener noreferrer">
+  const links = entryPreviewLinks({
+    base,
+    path: col.preview,
+    id: entryId,
+    entryLocales: col.i18n?.locales,
+    siteLocales: config.contentI18n?.locales,
+  });
+
+  return links.map(({ href, locale }) => (
+    <Button key={href} asChild variant="link" size="xs" className="shrink-0">
+      <a href={href} target="_blank" rel="noopener noreferrer">
         {t(($) => $.publish.preview)}
+        {locale && ` (${localeLabel(locale)})`}
       </a>
     </Button>
-  );
+  ));
 }

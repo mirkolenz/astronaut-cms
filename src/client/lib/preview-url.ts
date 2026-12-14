@@ -1,3 +1,4 @@
+import { splitLocale } from "@/shared/i18n";
 import { encodeKeyPath } from "@/shared/media";
 import { joinUrl } from "@/shared/url";
 
@@ -16,10 +17,34 @@ export function buildPreviewUrl(pattern: string, branch: string): string {
   return pattern.replaceAll("{branch}", () => branch).replaceAll("{slug}", () => slugify(branch));
 }
 
-/** An entry's page on the deployment at `base`, at its collection's preview `path`. */
-export function entryPreviewUrl(base: string, path: string, id: string): string {
-  return joinUrl(
-    base,
-    path.replaceAll("{id}", () => encodeKeyPath(id)),
-  );
+/** A translated file has one preview. A shared file may have one per language. */
+export function entryPreviewLinks({
+  base,
+  path,
+  id,
+  entryLocales,
+  siteLocales,
+}: {
+  base: string;
+  path: string;
+  id: string;
+  entryLocales?: string[];
+  siteLocales?: string[];
+}) {
+  const { locale, slug } = splitLocale(id, entryLocales ?? []);
+  const languages =
+    !entryLocales && path.includes("{locale}") && siteLocales ? siteLocales : [locale];
+
+  if (path.includes("{locale}") && languages.some((language) => !language)) return [];
+
+  return languages.map((language) => ({
+    locale: languages.length > 1 ? language : null,
+    href: joinUrl(
+      base,
+      path
+        .replaceAll("{id}", () => encodeKeyPath(id))
+        .replaceAll("{locale}", () => encodeURIComponent(language ?? ""))
+        .replaceAll("{slug}", () => encodeKeyPath(slug)),
+    ),
+  }));
 }
