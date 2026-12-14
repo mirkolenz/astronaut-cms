@@ -341,6 +341,12 @@ describe("GitHub requests", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("distinguishes a missing file list from an empty changeset", async () => {
+    stubFetch([{ body: {} }, { body: { behind_by: 0 } }]);
+
+    await expect(storage().getChanges()).rejects.toMatchObject({ code: "upstream" });
+  });
+
   // The compare API stops at its file limit, so the trees are told apart instead, which writes nothing.
   it("diffs the trees of a changeset past the compare limit", async () => {
     const files = Array.from({ length: 300 }, (_, index) => ({
@@ -431,6 +437,7 @@ describe("GitHub requests", () => {
     await storage().publish(digest);
 
     expect(calls[1]?.url).toBe("https://api.github.com/repos/acme/site/compare/main...head");
+    expect(new URL(calls[2]!.url).searchParams.get("base")).toBe("main");
     expect(calls[4]?.url).toBe("https://api.github.com/repos/acme/site/pulls/7/merge");
     expect(JSON.parse(calls[4]?.body ?? "")).toMatchObject({
       merge_method: "squash",
@@ -566,6 +573,31 @@ describe("GitLab requests", () => {
     ]);
 
     await expect(storage().listEntries("posts")).resolves.toEqual([]);
+  });
+
+  it("refuses partial changesets before review", async () => {
+    stubFetch([{ body: {} }, { body: { compare_timeout: true, diffs: [] } }]);
+
+    await expect(storage().getChanges()).rejects.toMatchObject({ code: "upstream" });
+  });
+
+  it("leaves merge requests from forks or to other targets alone on discard", async () => {
+    const mr = { source_branch: "cms/alice", target_branch: "main", target_project_id: 1 };
+    stubFetch([
+      { body: {} },
+      {
+        body: [
+          { ...mr, source_project_id: 2 },
+          { ...mr, source_project_id: 1, target_branch: "other" },
+        ],
+      },
+      { body: {} },
+    ]);
+
+    await storage().discard();
+
+    expect(new URL(calls[1]!.url).searchParams.get("target_branch")).toBe("main");
+    expect(calls.map(({ method }) => method)).toEqual(["GET", "GET", "DELETE"]);
   });
 
   // Closing is what any member may do, deleting is the owner's alone.

@@ -5,6 +5,7 @@ import { libraryPathError } from "@/shared/validation";
 import {
   BranchedStorage,
   changedAfterReview,
+  incompleteComparison,
   fromBase64,
   type BranchHead,
   type BranchOptions,
@@ -103,6 +104,10 @@ interface CommitAction {
 
 interface MergeRequest {
   iid: number;
+  source_project_id: number | null;
+  target_project_id: number;
+  source_branch: string;
+  target_branch: string;
   title: string;
   web_url: string;
   detailed_merge_status?: string;
@@ -411,8 +416,8 @@ export class GitLabStorage extends BranchedStorage {
         "Auto-merge from Astronaut CMS update.",
       );
     } catch (err) {
-      const [open] =
-        getErrorStatus(err) === 409 ? await this.openMergeRequests(this.config.branch, branch) : [];
+      const open =
+        getErrorStatus(err) === 409 && (await this.openMergeRequest(this.defaultBranch, branch));
 
       if (open) return open;
 
@@ -422,6 +427,7 @@ export class GitLabStorage extends BranchedStorage {
 
   private async compare(from: string, to: string) {
     return this.api.json<{
+      compare_timeout: boolean;
       commits?: unknown[];
       commit?: { id: string } | null;
       diffs?: Array<{
@@ -438,7 +444,9 @@ export class GitLabStorage extends BranchedStorage {
   protected async diffAgainstDefault(ref: string): Promise<FileChange[]> {
     const cmp = await this.compare(this.config.branch, ref);
 
-    return (cmp.diffs ?? []).map((diff) => ({
+    if (cmp.compare_timeout || !Array.isArray(cmp.diffs)) throw incompleteComparison();
+
+    return cmp.diffs.map((diff) => ({
       path: diff.new_path,
       kind: diff.new_file
         ? "added"
@@ -456,7 +464,11 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   protected async computeBehind(branch: string): Promise<number> {
-    return (await this.compare(branch, this.config.branch)).commits?.length ?? 0;
+    const { commits } = await this.compare(branch, this.config.branch);
+
+    if (!Array.isArray(commits)) throw incompleteComparison();
+
+    return commits.length;
   }
 
   // An empty commit needs GitLab 18.8, which added `allow_empty`.
@@ -500,16 +512,27 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   protected async findOpenChangeRequest(branch: string): Promise<ChangeRequestSummary | null> {
-    const [first] = await this.openMergeRequests(branch);
+    const first = await this.openMergeRequest(branch, this.defaultBranch);
 
     return first ? summarize(first) : null;
   }
 
-  private openMergeRequests(source: string, target?: string): Promise<MergeRequest[]> {
-    return this.api.json<MergeRequest[]>({
+  private async openMergeRequest(
+    source: string,
+    target: string,
+  ): Promise<MergeRequest | undefined> {
+    const requests = await this.api.json<MergeRequest[]>({
       path: `${this.project}/merge_requests`,
       query: { source_branch: source, target_branch: target, state: "opened" },
     });
+
+    return requests.find(
+      (mr) =>
+        mr.source_branch === source &&
+        mr.target_branch === target &&
+        mr.source_project_id != null &&
+        mr.source_project_id === mr.target_project_id,
+    );
   }
 
   private async createMergeRequest(

@@ -201,6 +201,12 @@ async function assertReviewed(changes: readonly FileChange[], digest: string): P
 export const changedAfterReview = (): HttpError =>
   new HttpError("The changes were updated after your review. Review them again.", "staleChangeset");
 
+export const incompleteComparison = (): HttpError =>
+  new HttpError(
+    "The Git provider returned an incomplete comparison. Retry the review.",
+    "upstream",
+  );
+
 /**
  * What `load` answers for `key`, loaded at most once into `cache` and shared by
  * every caller. A failure is dropped rather than kept, so the next caller

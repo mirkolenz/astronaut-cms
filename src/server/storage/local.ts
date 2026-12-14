@@ -39,12 +39,16 @@ import {
   isNotFound,
   type Precondition,
 } from "@/server/storage/types";
-import { discardChanges, managedPaths, readChanges } from "@/server/storage/git-changes";
+import {
+  discardChanges,
+  managedPaths,
+  readChanges,
+  type ManagedPaths,
+} from "@/server/storage/git-changes";
 import { assertWithinBase, isWithin } from "@/server/storage/paths";
 import { claim, listFiles, writeAtomic } from "@/server/storage/files";
 import { partialContent, type ByteRange } from "@/shared/http";
 import { sha256 } from "@/shared/digest";
-import { libraryDirectories } from "@/shared/media";
 import { occupied } from "@/server/library-path";
 
 export interface LocalConfig {
@@ -54,7 +58,7 @@ export interface LocalConfig {
 
 export class LocalStorage extends StorageBase {
   private readonly rootDir: string;
-  private readonly managed: string[];
+  private readonly managed: ManagedPaths;
   /** The roots as the filesystem actually names them. Fixed, so resolved once. */
   private canonicalRoots?: Promise<{
     root: string;
@@ -64,12 +68,7 @@ export class LocalStorage extends StorageBase {
   constructor(config: LocalConfig, options: StorageOptions) {
     super(options);
     this.rootDir = config.rootDir;
-    this.managed = managedPaths({
-      // Both libraries, whichever this instance serves: a discard restores the
-      // object store's dev stand-in along with everything else.
-      mediaDirs: libraryDirectories(options.media),
-      collections: options.collections,
-    });
+    this.managed = managedPaths(options);
   }
 
   private roots(): Promise<{ root: string; managed: Map<string, string> }> {
@@ -77,7 +76,7 @@ export class LocalStorage extends StorageBase {
       const [root, managed] = await Promise.all([
         canonical(this.rootDir),
         Promise.all(
-          this.managed.map(async (dir): Promise<[string, string]> => {
+          this.managed.paths.map(async (dir): Promise<[string, string]> => {
             const absolute = join(this.rootDir, dir);
 
             return [absolute, await canonical(absolute)];

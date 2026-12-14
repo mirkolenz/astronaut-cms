@@ -15,11 +15,15 @@ import { promisify } from "node:util";
 import { rm } from "node:fs/promises";
 import { join } from "pathe";
 import {
+  globEntry,
   globRoots,
   type ChangeKind,
   type CollectionManifest,
   type FileChange,
 } from "@/shared/types";
+import { mediaLibraries, mediaLibrary, type ClientMediaConfig } from "@/shared/media";
+import { stripMediaPrefix } from "@/shared/paths";
+import { libraryPathIssue } from "@/shared/validation";
 import { inParallel } from "@/server/parallel";
 import { assertWithinBase } from "@/server/storage/paths";
 import { isErrnoCode } from "@/server/storage/types";
@@ -131,7 +135,7 @@ function parseStatus(stdout: string, prefix: string): StatusEntry[] {
 
 async function readStatus(
   rootDir: string,
-  paths: string[],
+  { paths, includes }: ManagedPaths,
   prefix: string,
 ): Promise<StatusEntry[]> {
   if (paths.length === 0) return [];
@@ -142,11 +146,11 @@ async function readStatus(
   return parseStatus(
     await git(rootDir, ["status", "--porcelain=v1", "-z", "-uall", "--", ...paths]),
     prefix,
-  );
+  ).filter(({ path }) => includes(path));
 }
 
 /** Unstaged changes to the managed paths, in the shape the git backends report. */
-export async function readChanges(rootDir: string, paths: string[]): Promise<FileChange[]> {
+export async function readChanges(rootDir: string, paths: ManagedPaths): Promise<FileChange[]> {
   const prefix = await repositoryPrefix(rootDir);
 
   // Outside a repository there is no committed state to compare against, so
@@ -163,7 +167,7 @@ export async function readChanges(rootDir: string, paths: string[]): Promise<Fil
 }
 
 /** Restores every managed path to its staged state, deleting files that were newly added. */
-export async function discardChanges(rootDir: string, paths: string[]): Promise<void> {
+export async function discardChanges(rootDir: string, paths: ManagedPaths): Promise<void> {
   const prefix = await repositoryPrefix(rootDir);
 
   if (prefix === null) return;
@@ -188,33 +192,48 @@ export async function discardChanges(rootDir: string, paths: string[]): Promise<
   );
 }
 
-/**
- * The project-relative paths the CMS owns: every collection's storage location
- * plus the media directories. Anything outside this set is the developer's, and
- * no CMS command may read or write it.
- */
+export interface ManagedPaths {
+  paths: string[];
+  includes: (path: string) => boolean;
+}
+
+/** Git scans literal roots. Only files the CMS actually manages may be discarded. */
 export function managedPaths(options: {
-  mediaDirs: string[];
+  media: ClientMediaConfig;
   collections: CollectionManifest;
-}): string[] {
-  const { mediaDirs, collections } = options;
-  const paths = new Set([
-    ...mediaDirs,
-    ...Object.values(collections).flatMap((collection) =>
-      collection.loaderFileName
-        ? [collection.loaderFileName]
-        : globRoots(collection).map((root) => {
-            // The project root would hand the developer's every file to the CMS, a discard among them.
-            if (root.path === "") {
-              throw new Error(
-                `astronaut-cms: collection "${collection.name}" reads from the project root, which local storage cannot edit. Give its glob() loader a base directory.`,
-              );
-            }
+}): ManagedPaths {
+  const { media, collections } = options;
+  const libraries = mediaLibraries(media).map((id) => mediaLibrary(media, id));
+  const paths = new Set(libraries.flatMap(({ directory }) => directory || []));
+  const entries = Object.values(collections);
 
-            return root.path;
-          }),
-    ),
-  ]);
+  for (const col of entries) {
+    if (col.loaderFileName) {
+      paths.add(col.loaderFileName);
+      continue;
+    }
 
-  return [...paths].filter((path) => path !== "");
+    for (const { path } of globRoots(col)) {
+      if (!path) {
+        throw new Error(
+          `astronaut-cms: collection "${col.name}" reads from the project root, which local storage cannot edit. Give its glob() loader a base directory.`,
+        );
+      }
+
+      paths.add(path);
+    }
+  }
+
+  return {
+    paths: [...paths],
+    includes: (path) =>
+      entries.some((col) =>
+        col.loaderFileName ? path === col.loaderFileName : globEntry(col, path) !== null,
+      ) ||
+      libraries.some(({ directory, extensions }) => {
+        const file = directory && stripMediaPrefix(path, directory);
+
+        return !!file && libraryPathIssue(file, extensions) === null;
+      }),
+  };
 }

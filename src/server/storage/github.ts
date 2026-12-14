@@ -2,6 +2,7 @@ import type { ChangeKind, CommitCheck, FileChange, MediaFile } from "@/shared/ty
 import {
   BranchedStorage,
   changedAfterReview,
+  incompleteComparison,
   base64Text,
   fromBase64,
   type BranchHead,
@@ -149,6 +150,8 @@ interface PullRequest {
   number: number;
   title: string;
   html_url: string;
+  head: { ref: string; repo: { id: number } | null };
+  base: { ref: string; repo: { id: number } };
 }
 
 export class GitHubStorage extends BranchedStorage {
@@ -373,7 +376,11 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   protected async computeBehind(branch: string): Promise<number> {
-    return (await this.compare(branch)).behind_by;
+    const { behind_by: behind } = await this.compare(branch);
+
+    if (!Number.isSafeInteger(behind) || behind < 0) throw incompleteComparison();
+
+    return behind;
   }
 
   /**
@@ -381,7 +388,9 @@ export class GitHubStorage extends BranchedStorage {
    * compared blob by blob, with the patches of the files it did list.
    */
   protected async diffAgainstDefault(ref: string): Promise<FileChange[]> {
-    const { merge_base_commit, files = [] } = await this.compare(ref);
+    const { merge_base_commit, files } = await this.compare(ref);
+
+    if (!Array.isArray(files)) throw incompleteComparison();
 
     if (files.length < COMPARE_FILE_LIMIT) return files.map(toFileChange);
 
@@ -479,10 +488,14 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   protected async findOpenChangeRequest(branch: string): Promise<ChangeRequestSummary | null> {
-    const [first] = await this.api.json<PullRequest[]>({
+    const pulls = await this.api.json<PullRequest[]>({
       path: `${this.repo}/pulls`,
-      query: { state: "open", head: `${this.config.owner}:${branch}` },
+      query: { state: "open", head: `${this.config.owner}:${branch}`, base: this.defaultBranch },
     });
+    const first = pulls.find(
+      ({ head, base }) =>
+        head.ref === branch && base.ref === this.defaultBranch && head.repo?.id === base.repo.id,
+    );
 
     return first ? summarize(first) : null;
   }

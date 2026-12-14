@@ -3,14 +3,18 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "pathe";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { discardChanges, readChanges } from "@/server/storage/git-changes";
+import { discardChanges, managedPaths, readChanges } from "@/server/storage/git-changes";
+import { client } from "virtual:astronaut-cms/server";
 
 // The local backend derives its changeset from `git status`, which collapses a
 // directory git has never seen into a single `dir/` record. That record names no
 // file, so it can neither be shown nor deleted, which is what these pin down:
 // every pending file is listed by name, and discarding restores all of them.
 
-const managed = ["src/content", "src/assets"];
+const managed = managedPaths({
+  media: client.media,
+  collections: { posts: { ...client.collections.posts!, loaderBase: "src/content" } },
+});
 
 let rootDir: string;
 
@@ -63,6 +67,8 @@ describe("git-backed changeset", () => {
   it("restores a deleted file and leaves unmanaged paths alone", async () => {
     rmSync(join(rootDir, "src/content/post.md"));
     write("src/other.md", "not the CMS's\n");
+    write("src/content/notes.txt", "private notes\n");
+    write("src/assets/logo.ts", "source\n");
 
     expect(await readChanges(rootDir, managed)).toMatchObject([
       { path: "src/content/post.md", kind: "deleted" },
@@ -72,6 +78,8 @@ describe("git-backed changeset", () => {
 
     expect(existsSync(join(rootDir, "src/content/post.md"))).toBe(true);
     expect(existsSync(join(rootDir, "src/other.md"))).toBe(true);
+    expect(existsSync(join(rootDir, "src/content/notes.txt"))).toBe(true);
+    expect(existsSync(join(rootDir, "src/assets/logo.ts"))).toBe(true);
   });
 
   it("keeps what the developer staged", async () => {
