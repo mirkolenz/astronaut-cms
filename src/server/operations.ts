@@ -11,7 +11,6 @@ import {
   ALL_FORMATS,
   DEFAULT_SORT,
   DEPLOYMENT_TARGETS,
-  entryFilePath,
   orderEntries,
   type EntryMeta,
 } from "@/shared/types";
@@ -32,7 +31,7 @@ import {
   type Target,
 } from "@/shared/references";
 import { referenceIndex, scanEntries } from "@/server/references";
-import { rebased, renamed, rewriteEntry } from "@/server/rewrite";
+import { renamed, rewriteEntry } from "@/server/rewrite";
 import { inParallel } from "@/server/parallel";
 import { validateReorder } from "@/server/validation";
 import type { RequestContext } from "@/server/context";
@@ -199,31 +198,6 @@ async function renameEdits(ctx: RequestContext, from: Target, to: string): Promi
   return edits.filter((edit) => edit !== null);
 }
 
-/**
- * `edits` with the renamed entry's relative library references re-based onto the
- * file it moves to, which they would otherwise miss from another directory.
- */
-async function withMovedEntry(
-  ctx: RequestContext,
-  { collection, id }: { collection: string; id: string },
-  newId: string,
-  edits: EntryEdit[],
-): Promise<EntryEdit[]> {
-  const col = client.collections[collection];
-
-  if (!col) return edits;
-
-  const own = edits.find((edit) => edit.collection === collection && edit.id === id);
-  const entry = own ?? (await ctx.storage.getEntry(collection, id));
-  const moved = rewriteEntry(
-    col,
-    entry,
-    rebased(entry.path, entryFilePath(col, newId, entry.format)),
-  );
-
-  return moved ? [...edits.filter((edit) => edit !== own), moved] : edits;
-}
-
 function assertValid(diagnostics: Diagnostic[]): void {
   if (diagnostics.length > 0) throw new ContentValidationError(diagnostics);
 }
@@ -306,8 +280,7 @@ export const operations = {
   renameEntry: op(
     rename.extend({ expectedVersion }),
     async (ctx, { collection, id, newId, expectedVersion }) => {
-      const entry = { collection, id };
-      const edits = await withMovedEntry(ctx, entry, newId, await renameEdits(ctx, entry, newId));
+      const edits = await renameEdits(ctx, { collection, id }, newId);
 
       await ctx.storage.renameEntry(collection, id, newId, expectedVersion, edits);
 

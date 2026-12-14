@@ -249,6 +249,22 @@ const entry = (version?: string) => ({
 });
 
 describe("entry versions", () => {
+  it("keeps relative images valid when copying and moving to another folder", async () => {
+    const store = storage();
+
+    store.seed(PATH, "---\ntitle: Hello\n---\n\n![Photo](../../assets/hero.png)\n");
+    store.useMediaLibraries(() => ({
+      existingMedia: async (paths) => new Set(paths.filter((path) => path === "hero.png")),
+    }));
+
+    await store.duplicateEntry("posts", "hello", "de/copy");
+    await store.renameEntry("posts", "hello", "de/hello");
+
+    for (const id of ["de/copy", "de/hello"]) {
+      expect((await store.getEntry("posts", id)).body).toContain("../../../assets/hero.png");
+    }
+  });
+
   it("hands out the version of the file the entry lives in", async () => {
     const read = await storage().getEntry("posts", "hello");
 

@@ -1,4 +1,5 @@
 import { dirname, join } from "pathe";
+import { rebased, rewriteEntry } from "@/server/rewrite";
 import { TomlDate } from "smol-toml";
 import type {
   BranchStatus,
@@ -622,7 +623,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
   /** A copy under a new id, which works uniformly because saveEntry branches on layout. */
   async duplicateEntry(collection: string, sourceId: string, targetId: string): Promise<void> {
-    const source = await this.getEntry(collection, sourceId);
+    const col = this.schema(collection);
+
+    const entry = await this.getEntry(collection, sourceId);
+    const target = entryFilePath(col, targetId, entry.format);
+    const source = rewriteEntry(col, entry, rebased(entry.path, target)) ?? entry;
 
     await this.saveEntry(collection, targetId, {
       data: source.data,
@@ -655,7 +660,15 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     // The container stays where it is, a glob entry's file takes the new id's name.
     const target = inContainer ? entry.path : entryFilePath(col, newId, entry.format);
 
-    await assertEntryWritable(this.contentSource, { ...entry, col, id: newId, path: target });
+    const own = edits.find((edit) => edit.collection === collection && edit.id === oldId);
+    const moved = rewriteEntry(col, own ?? entry, rebased(entry.path, target));
+
+    await assertEntryWritable(this.contentSource, {
+      ...(moved ?? own ?? entry),
+      col,
+      id: newId,
+      path: target,
+    });
 
     const message = `Rename ${collection}/${oldId} to ${newId}`;
 
@@ -681,7 +694,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     if (taken) throw entryExists(collection, newId);
 
-    await this.commitEdits(edits, message, {
+    const changes = moved ? [...edits.filter((edit) => edit !== own), moved] : edits;
+
+    await this.commitEdits(changes, message, {
       move: { path: target, from: entry.path, version: expectedVersion },
     });
   }
