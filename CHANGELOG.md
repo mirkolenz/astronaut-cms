@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.3.0](https://github.com/mirkolenz/astronaut-cms/compare/v1.2.1...v1.3.0) (2026-12-14)
+
+### Features
+
+* **collections:** protect required entries declared by exact filenames ([e16b51c](https://github.com/mirkolenz/astronaut-cms/commit/e16b51c69e1f1ec2d9c86d7229ea8ec5485aba66))
+* **editor:** replace inlineMarkdown with visual inline and block richText fields ([601511a](https://github.com/mirkolenz/astronaut-cms/commit/601511a53ab096d2d053a1d88180f5abbbb0fb1b))
+* **i18n:** switch languages across fields and resolve fallback locales ([fec6a93](https://github.com/mirkolenz/astronaut-cms/commit/fec6a93eaad0a3d628eed66007818531b599ded6))
+* **media:** recognize files used directly by site templates ([15dd0d0](https://github.com/mirkolenz/astronaut-cms/commit/15dd0d0998c2b3e7c27d9bf8d594630445bb8d00))
+* **previews:** support localized links for shared and translated entries ([568cf2e](https://github.com/mirkolenz/astronaut-cms/commit/568cf2ee1afb3074d29346e832cb74694079b2fb))
+* **validation:** check saves against site schemas, source parsers and referenced assets ([ce818ca](https://github.com/mirkolenz/astronaut-cms/commit/ce818ca3be0af899d47a12560e44807eeac0db17))
+
+### Bug Fixes
+
+* **auth:** require trusted write origins, valid access claims and local dev peers ([ab1a949](https://github.com/mirkolenz/astronaut-cms/commit/ab1a9491ec63ac94c81006434b8297eaaf23ef86))
+* **storage:** preserve relative media links when moving or copying entries ([6e55bd7](https://github.com/mirkolenz/astronaut-cms/commit/6e55bd75c84fbc8d3687a2713a83ca9572294f2b))
+* **storage:** reject incomplete Git comparisons and restrict local discards to managed files ([325cb60](https://github.com/mirkolenz/astronaut-cms/commit/325cb60a4ea78026e3887d93ef33d5df81b8c40c))
+
 ## [1.2.1](https://github.com/mirkolenz/astronaut-cms/compare/v1.2.0...v1.2.1) (2026-12-12)
 
 ### Bug Fixes
