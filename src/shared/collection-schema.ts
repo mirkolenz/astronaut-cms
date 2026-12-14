@@ -8,6 +8,7 @@ import {
 import type { FieldSchema } from "@/shared/field-schema";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
 import { diagnostic, diagnosticPath, type Diagnostic } from "@/shared/diagnostics";
+import { weakMemo } from "@/shared/memo";
 
 /**
  * Collection-shaped Zod schemas, built on the shared {@link fieldSchemaToZod}
@@ -48,20 +49,9 @@ type DataSchema = z.ZodType<Record<string, unknown>>;
 function perSchema(
   build: (schema: FieldSchema) => DataSchema,
 ): (col: CollectionManifestEntry) => DataSchema {
-  const cache = new WeakMap<FieldSchema, DataSchema>();
+  const derive = weakMemo(build);
 
-  return (col) => {
-    const schema = col.schema ?? UNTYPED_DATA;
-    const cached = cache.get(schema);
-
-    if (cached) return cached;
-
-    const built = build(schema);
-
-    cache.set(schema, built);
-
-    return built;
-  };
+  return (col) => derive(col.schema ?? UNTYPED_DATA);
 }
 
 /**

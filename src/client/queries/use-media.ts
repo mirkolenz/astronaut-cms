@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { queryOptions, useMutation, useQuery } from "@tanstack/react-query";
 import config from "@/client/lib/config";
 import { mediaPath, type MediaLibraryId, type MediaLocation } from "@/shared/media";
+import { weakMemo } from "@/shared/memo";
 import { call } from "@/client/lib/api";
 import { cmsKeys } from "@/client/lib/query-keys";
 import { queryClient } from "@/client/lib/query-client";
@@ -137,18 +138,11 @@ export function useAssetResolver(): (ref: string) => Promise<string | undefined>
 }
 
 /** Each listing by path, built once per fetched listing however many references look it up. */
-const byPath = new WeakMap<MediaFile[], Map<string, MediaFile>>();
+const byPath = weakMemo((files: MediaFile[]) => new Map(files.map((file) => [file.path, file])));
 
 /** The URL of a library file as its listing names it, undefined for a file it does not have. */
 function listedUrl(files: MediaFile[], { library, path }: MediaLocation): string | undefined {
-  let index = byPath.get(files);
-
-  if (!index) {
-    index = new Map(files.map((file) => [file.path, file]));
-    byPath.set(files, index);
-  }
-
-  const file = index.get(path);
+  const file = byPath(files).get(path);
 
   return file && mediaUrl(library, file);
 }

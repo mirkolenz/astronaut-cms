@@ -37,9 +37,9 @@ import {
   entryFilePath,
   globEntry,
   globRoots,
-  weakMemo,
   type EntryFormat,
 } from "@/shared/types";
+import { weakMemo } from "@/shared/memo";
 import {
   parseContent,
   parseMultiEntryFile,

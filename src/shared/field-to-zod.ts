@@ -9,6 +9,7 @@ import {
 } from "@/shared/links";
 import { ANCHOR_DESCRIPTION, anchorIds } from "@/shared/anchors";
 import { INLINE_MARKDOWN_DESCRIPTION, inlineMarkdown } from "@/shared/inline-markdown";
+import { weakMemo } from "@/shared/memo";
 
 // Hoisted out of the refinement below so the check reuses one validator instead
 // of building a fresh one per value.
@@ -192,14 +193,8 @@ function withMeta(schema: z.ZodType, { label, description }: FieldSchema): z.Zod
 // reusable for as long as it is reachable. That matters because reconstruction
 // costs orders of magnitude more than the parse it enables, and the build walks
 // the same handful of prop schemas once per component occurrence in every entry.
-const cache = new WeakMap<FieldSchema, z.ZodType>();
-
 /** Reconstructs a Zod schema for a single field, applying its modifier flags. */
-export function fieldSchemaToZod(field: FieldSchema): z.ZodType {
-  const cached = cache.get(field);
-
-  if (cached) return cached;
-
+export const fieldSchemaToZod = weakMemo((field: FieldSchema): z.ZodType => {
   let schema = withMeta(base(field), field);
 
   if (field.nullable) schema = schema.nullable();
@@ -211,34 +206,25 @@ export function fieldSchemaToZod(field: FieldSchema): z.ZodType {
   // since every caller reads the issues, not the output.
   if (field.catch) schema = schema.catch(undefined as never);
 
-  cache.set(field, schema);
-
   return schema;
-}
+});
 
 type UnionField = Extract<FieldSchema, { type: "union" }>;
 
 // The variants of a discriminated union by the literal values of their tag.
-const variantIndexes = new WeakMap<UnionField, Map<unknown, FieldSchema>>();
-
-function variantIndex(schema: UnionField, discriminator: string): Map<unknown, FieldSchema> {
-  const cached = variantIndexes.get(schema);
-
-  if (cached) return cached;
-
+const variantIndex = weakMemo(({ discriminator, variants }: UnionField) => {
   const index = new Map<unknown, FieldSchema>();
 
-  for (const variant of schema.variants) {
-    const tag = variant.type === "object" ? variant.shape[discriminator] : undefined;
+  for (const variant of variants) {
+    const tag =
+      discriminator && variant.type === "object" ? variant.shape[discriminator] : undefined;
     const values = tag?.type === "literal" ? [tag.value] : tag?.type === "enum" ? tag.options : [];
 
     for (const value of values) if (!index.has(value)) index.set(value, variant);
   }
 
-  variantIndexes.set(schema, index);
-
   return index;
-}
+});
 
 /**
  * The variant of `schema` that `value` belongs to.
@@ -254,7 +240,7 @@ export function activeVariant(schema: UnionField, value: unknown): FieldSchema |
     const tag = value[discriminator];
 
     return (
-      variantIndex(schema, discriminator).get(tag) ??
+      variantIndex(schema).get(tag) ??
       variants.find((variant) => {
         const field = variant.type === "object" ? variant.shape[discriminator] : undefined;
 

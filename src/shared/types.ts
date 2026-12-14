@@ -3,6 +3,7 @@ import { extname, join, relative } from "pathe";
 import picomatch from "picomatch/posix.js";
 import type { FieldSchema } from "@/shared/field-schema";
 import { joinLocale, type ContentI18n } from "@/shared/i18n";
+import { weakMemo } from "@/shared/memo";
 import { getFileExtension, isWithinDir, projectPath } from "@/shared/paths";
 import { slugId } from "@/shared/validation";
 
@@ -160,23 +161,6 @@ interface GlobRoot {
   path: string;
   /** Whether this is the one file a literal pattern names rather than a directory. */
   file: boolean;
-}
-
-/** `derive` cached per object, such as a manifest entry, which never changes once loaded. */
-export function weakMemo<C extends object, R extends object>(derive: (col: C) => R): (col: C) => R {
-  const cache = new WeakMap<C, R>();
-
-  return (col) => {
-    const cached = cache.get(col);
-
-    if (cached !== undefined) return cached;
-
-    const value = derive(col);
-
-    cache.set(col, value);
-
-    return value;
-  };
 }
 
 /**
