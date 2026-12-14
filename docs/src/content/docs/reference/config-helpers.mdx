@@ -80,6 +80,7 @@ function defineHooks(hooks: HooksOptions): HooksOptions;
 
 interface HooksOptions {
   uploadPath?: UploadPathHook; // names each new upload
+  isSiteMedia?: (file: { library: "repo" | "s3"; path: string }) => boolean;
 }
 
 type UploadPathHook = (upload: UploadPathRequest) => string | Promise<string>;

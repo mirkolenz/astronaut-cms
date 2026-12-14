@@ -407,14 +407,6 @@ function EntryEditor() {
 
         <ReferenceConfirmDialog
           check={deleteCheck}
-          title={t(($) => $.entry.deleteEntry)}
-          message={t(
-            ($) =>
-              config.capabilities.publish
-                ? $.entry.deleteEntryOnPublish
-                : $.entry.deleteEntryMessage,
-            { id: entryId },
-          )}
           isPending={deleteMutation.isPending}
           onConfirm={handleDelete}
           onCancel={() => setShowDeleteConfirm(false)}

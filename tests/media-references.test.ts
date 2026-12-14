@@ -4,6 +4,7 @@ import { rebased, renamed, rewriteEntry } from "@/server/rewrite";
 import {
   blockingReferences,
   isMedia,
+  mediaUsage,
   referencesTo,
   staleReferences,
   type Target,
@@ -69,6 +70,24 @@ describe("references", () => {
     expect(referencesTo(index, { collection: "team", id: "priya" })).toEqual([
       expect.objectContaining({ entryId: "hello", where: "author", declared: true }),
     ]);
+  });
+
+  it("counts site media separately without blocking removal or hiding unused files", () => {
+    const index = referenceIndex([scanned(hello)], [], isMedia);
+    const paths = ["cover.png", "gallery/photo.jpg", "unused.jpg"];
+    const used = mediaUsage(
+      index,
+      "repo",
+      paths,
+      ({ library, path }) => library === "repo" && path.startsWith("gallery/"),
+    );
+
+    expect([...used]).toEqual([
+      ["cover.png", { count: 2, site: false }],
+      ["gallery/photo.jpg", { count: 0, site: true }],
+    ]);
+    expect(referencesTo(index, { library: "repo", path: "gallery/photo.jpg" })).toEqual([]);
+    expect(mediaUsage(index, "repo", paths).has("gallery/photo.jpg")).toBe(false);
   });
 
   // Prose is enough to keep a file, never enough to call an entry broken.

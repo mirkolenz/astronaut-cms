@@ -200,6 +200,22 @@ The returned path stays in the same library and has to keep the file's type, sin
 The server checks it like the path of any other upload.
 It runs for uploads in the media view, the media picker and the assistant's attachments, not for replacing a file, which keeps its path, and not for `astronaut-cms media push`, which mirrors paths content already references.
 
+### `isSiteMedia`
+
+Use this hook when the site reads files directly, for example when it builds a gallery from a folder.
+The media library labels matching files as used by the site and excludes them from **Unused only**.
+
+```ts title="src/cms.config.ts"
+import { defineHooks } from "astronaut-cms/config";
+
+export const hooks = defineHooks({
+  isSiteMedia: ({ library, path }) => library === "repo" && path.startsWith("gallery/"),
+});
+```
+
+This only affects the media list.
+The site still imports the files itself, and editors can rename or delete them subject to the usual content reference checks.
+
 ## Component Definition
 
 Each component is defined using `defineComponent()` with the following options.

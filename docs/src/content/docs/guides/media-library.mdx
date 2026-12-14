@@ -385,7 +385,7 @@ The media picker in the entry editor shows one tab per library.
 
 ## Usage and unused files
 
-The media page labels every file with how many entries use it, or marks it unused.
+The media page counts content references and also marks files used directly by the site through [`isSiteMedia`](/astronaut-cms/guides/cms-config/#issitemedia).
 **Unused only** narrows the library to those, which is how an object-store library is tidied up: uploads there are immediate, so a discarded draft leaves its uploads behind.
 The scan remembers what each entry references by its contents, so it reads only the entries that changed since the last one.
 The labels stay current as content is edited in the admin, and the page scans anew whenever it is opened again after a few minutes.

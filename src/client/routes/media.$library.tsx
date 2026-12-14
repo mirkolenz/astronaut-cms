@@ -12,13 +12,14 @@ import {
   useTrash,
 } from "@/client/queries/use-media";
 import config from "@/client/lib/config";
+import { hooks } from "virtual:astronaut-cms/user-config";
 import { preload } from "@/client/lib/query-client";
 import { listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
 import { formatSize, libraryLabel, mediaPathTaken, uploadAccept } from "@/client/lib/media";
 import { useOperation } from "@/client/hooks/use-operation";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
-import { describeReference, isMedia, staleReferences } from "@/shared/references";
+import { describeReference, mediaUsage, staleReferences } from "@/shared/references";
 import {
   isTransactionalMedia,
   mediaKind,
@@ -125,30 +126,26 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   };
 
   // Scans are memoized by content, so the usage of every file is loaded up front.
-  const { data: index, error: scanError } = useQuery(referencesQuery);
+  const { data: index, error: indexError } = useQuery(referencesQuery);
   const deleteCheck = useReferenceCheck(deleteTarget, "delete");
   const renameCheck = useReferenceCheck(renameTarget, "rename");
 
-  // Library-wide, so it survives folder navigation and filter toggles. `used`
-  // counts the references of each file that has any.
-  const { used, stale, unusedCount } = useMemo(() => {
+  const { used, stale, hookError } = useMemo(() => {
     const paths = files?.map((file) => file.path) ?? [];
-    const used =
-      index &&
-      new Map(
-        Object.values(index).flatMap((target) =>
-          isMedia(target) && target.library === library
-            ? [[target.path, target.references.length] as const]
-            : [],
-        ),
-      );
+    const stale = index ? staleReferences(index, library, paths) : [];
 
-    return {
-      used,
-      stale: index ? staleReferences(index, library, paths) : [],
-      unusedCount: used ? paths.filter((path) => !used.has(path)).length : 0,
-    };
+    try {
+      return { used: mediaUsage(index, library, paths, hooks.isSiteMedia), stale, hookError: null };
+    } catch (error) {
+      return {
+        used: mediaUsage(index, library, paths),
+        stale,
+        hookError: error instanceof Error ? error : new Error(String(error)),
+      };
+    }
   }, [library, files, index]);
+  const complete = !!index && !indexError && !hookError;
+  const unusedCount = (files?.length ?? 0) - used.size;
 
   // Everything in this folder, before the unused filter narrows it to what is on screen.
   const { folders, files: dirFiles } = useMemo(
@@ -157,12 +154,23 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   );
 
   const currentFiles = useMemo(
-    () => (unusedOnly && used ? dirFiles.filter((file) => !used.has(file.path)) : dirFiles),
-    [dirFiles, unusedOnly, used],
+    () => (unusedOnly && complete ? dirFiles.filter((file) => !used.has(file.path)) : dirFiles),
+    [dirFiles, unusedOnly, complete, used],
   );
 
-  const usageLabel = (count = 0): string =>
-    count === 0 ? t(($) => $.media.unused) : t(($) => $.media.uses, { count });
+  const usageLabel = (path: string) => {
+    const usage = used.get(path);
+
+    if (!usage) return t(($) => $.media.unused);
+
+    return (
+      <>
+        {usage.site && t(($) => $.media.siteMedia)}
+        {usage.site && usage.count > 0 && <MiddleDot />}
+        {usage.count > 0 && t(($) => $.media.uses, { count: usage.count })}
+      </>
+    );
+  };
 
   const handleDelete = (target: MediaLocation) => {
     run(deleteMutation, target, {
@@ -206,7 +214,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
         description={!isTransactionalMedia(config.media, library) && t(($) => $.media.immediate)}
         actions={
           <>
-            {used && (
+            {complete && (
               <>
                 <span className="text-xs text-muted-foreground">
                   {t(($) => $.media.unusedCount, { count: unusedCount, total: files.length })}
@@ -252,9 +260,15 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
         </div>
       )}
 
-      {scanError && (
+      {indexError && (
         <ErrorBanner>
-          {t(($) => $.media.referencesUnavailable, { message: scanError.message })}
+          {t(($) => $.media.referencesUnavailable, { message: indexError.message })}
+        </ErrorBanner>
+      )}
+
+      {hookError && (
+        <ErrorBanner>
+          {t(($) => $.media.siteUsageUnavailable, { message: hookError.message })}
         </ErrorBanner>
       )}
 
@@ -265,7 +279,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
               <ImageOff />
             </EmptyMedia>
             <EmptyTitle>
-              {unusedOnly ? t(($) => $.media.noUnused) : t(($) => $.media.noFiles)}
+              {unusedOnly && complete ? t(($) => $.media.noUnused) : t(($) => $.media.noFiles)}
             </EmptyTitle>
           </EmptyHeader>
         </Empty>
@@ -312,10 +326,10 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
           >
             <span className="block text-muted-foreground">
               {formatSize(file.size)}
-              {used && (
+              {(complete || used.has(file.path)) && (
                 <>
                   <MiddleDot />
-                  {usageLabel(used.get(file.path))}
+                  {usageLabel(file.path)}
                 </>
               )}
             </span>
@@ -329,8 +343,6 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
 
       <ReferenceConfirmDialog
         check={deleteCheck}
-        title={t(($) => $.media.deleteFile)}
-        message={t(($) => $.media.deleteFileMessage, { name: basename(deleteTarget?.path ?? "") })}
         isPending={deleteMutation.isPending}
         onConfirm={handleDelete}
         onCancel={() => setDeleteTarget(null)}

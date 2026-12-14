@@ -116,11 +116,14 @@ const en = {
     immediate: "Uploads and deletions take effect immediately.",
     unusedOnly: "Unused only",
     unused: "Unused",
+    siteMedia: "Used by site",
     uses: "Uses: {{count}}",
     unusedCount: "Unused: {{count}} / {{total}}",
     staleTitle: "References to missing files: {{count}}",
     scanningReferences: "Checking what content references...",
-    noUnused: "Every file is referenced by content.",
+    noUnused: "All files are in use.",
+    siteUsageUnavailable:
+      "Could not check which files the site uses directly. The unused filter is unavailable. {{message}}",
     referencesUnavailable: "Could not check references: {{message}}",
     trash: "Trash",
     trashHint:

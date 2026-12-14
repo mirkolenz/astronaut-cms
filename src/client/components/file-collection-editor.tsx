@@ -227,14 +227,6 @@ export function FileCollectionEditor({
 
           <ReferenceConfirmDialog
             check={deleteCheck}
-            title={t(($) => $.entry.deleteEntry)}
-            message={t(
-              ($) =>
-                config.capabilities.publish
-                  ? $.entry.deleteEntryOnPublish
-                  : $.entry.deleteEntryMessage,
-              { id: deleteTarget?.id ?? "" },
-            )}
             isPending={deleteMutation.isPending}
             onConfirm={handleDelete}
             onCancel={() => setDeleteTarget(null)}

@@ -120,11 +120,14 @@ const de: TranslationShape<typeof en> = {
     immediate: "Uploads und Löschungen wirken sofort.",
     unusedOnly: "Nur unbenutzte",
     unused: "Unbenutzt",
+    siteMedia: "Auf der Website verwendet",
     uses: "Verwendungen: {{count}}",
     unusedCount: "Unbenutzt: {{count}} / {{total}}",
     staleTitle: "Referenzen auf fehlende Dateien: {{count}}",
     scanningReferences: "Verweise aus Inhalten werden geprüft...",
-    noUnused: "Jede Datei wird von Inhalten referenziert.",
+    noUnused: "Alle Dateien werden verwendet.",
+    siteUsageUnavailable:
+      "Direkt auf der Website verwendete Dateien konnten nicht ermittelt werden. Der Filter für unbenutzte Dateien ist deaktiviert. {{message}}",
     referencesUnavailable: "Referenzen konnten nicht geprüft werden: {{message}}",
     trash: "Papierkorb",
     trashHint:

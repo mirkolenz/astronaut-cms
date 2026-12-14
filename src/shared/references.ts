@@ -63,6 +63,26 @@ export function blockingReferences(
   );
 }
 
+/** Site usage affects the media list without creating a reference that blocks deletion. */
+export function mediaUsage(
+  index: ReferenceIndex | undefined,
+  library: MediaLibraryId,
+  paths: string[],
+  isSiteMedia?: (file: MediaLocation) => boolean,
+) {
+  const used = new Map<string, { count: number; site: boolean }>();
+
+  for (const path of paths) {
+    const file = { library, path };
+    const count = index ? referencesTo(index, file).length : 0;
+    const site = isSiteMedia?.(file) ?? false;
+
+    if (count || site) used.set(path, { count, site });
+  }
+
+  return used;
+}
+
 /** A reference to a file the library does not hold. */
 interface StaleReference extends Reference {
   path: string;

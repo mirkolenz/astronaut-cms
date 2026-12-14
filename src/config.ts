@@ -3,7 +3,7 @@ import type { JsxEditor, JsxEditorProps } from "@/shared/jsx-editor";
 import type { z } from "astro/zod";
 import type { schemaHelpers } from "@/shared/cms-markers";
 import type { CollectionSort } from "@/shared/types";
-import type { MediaLibraryId } from "@/shared/media";
+import type { MediaLibraryId, MediaLocation } from "@/shared/media";
 
 export type { JsxEditor, JsxEditorProps };
 
@@ -204,6 +204,8 @@ export type PageHandlerModule = () => Promise<{ default: PageHandler }>;
 export interface HooksOptions {
   /** Names each new upload. */
   uploadPath?: UploadPathHook;
+  /** Flag files the site uses directly, such as automatically listed gallery photos. */
+  isSiteMedia?: (file: MediaLocation) => boolean;
 }
 
 /** The `hooks` export of `cms.config`. */
