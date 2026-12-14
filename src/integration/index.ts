@@ -12,7 +12,7 @@ import { licensesPlugin } from "@/integration/licenses";
 import { loadConfigs, serverCollections } from "@/integration/load-config";
 import { findConfig } from "@/integration/config-files";
 import { secretsSchema } from "@/integration/env-schema";
-import { checkContent, missingSingletons, type ContentCheck } from "@/integration/check-content";
+import { checkContent, missingFixedEntries, type ContentCheck } from "@/integration/check-content";
 import { checkImageOutput } from "@/integration/check-image-output";
 import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
 import { contentEntries } from "@/integration/content-files";
@@ -255,7 +255,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
             collections,
             components,
           );
-          const missing = missingSingletons(collections, entries);
+          const missing = missingFixedEntries(collections, entries);
           const list = (lines: string[]) => lines.map((line) => `- ${line}`).join("\n");
           const check = await checkContent(entries, rootDir, clientConfig.media);
 

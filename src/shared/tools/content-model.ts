@@ -5,7 +5,7 @@
  * WebMCP has no prompt of ours at all, so it gets the same answer from a tool,
  * built here, once, so the two can never describe different sites.
  */
-import { collectionFormats, singletonIds, type EntryFormat } from "@/shared/types";
+import { collectionFormats, fixedIds, type EntryFormat } from "@/shared/types";
 import { describeMediaRef } from "@/shared/media";
 import { collectionLabel } from "@/shared/labels";
 import { componentOverview, type ComponentOverview } from "@/shared/tools/components";
@@ -15,9 +15,7 @@ interface ContentModel {
   /**
    * `reorderable` marks a collection sorted by file order, the only one
    * reorderEntries changes. `localized` marks one whose every entry id starts
-   * with a language of `i18n`. `singleton` names the entries of a collection that
-   * can neither gain nor rename one: its only entry, or one per language for a
-   * localized singleton, the default language's first, which cannot be deleted.
+   * with a language of `i18n`. `fixedEntries` lists the only allowed ids.
    * It is empty for any other collection. `source` marks a collection that is
    * one file in a format of the site's own, read and written whole with
    * readSource, writeSource and editSource rather than as entries.
@@ -31,7 +29,7 @@ interface ContentModel {
       formats: EntryFormat[];
       reorderable: boolean;
       localized: boolean;
-      singleton: string[];
+      fixedEntries: string[];
       source: boolean;
     }
   >;
@@ -55,7 +53,7 @@ export function contentModel(config: ToolConfig): ContentModel {
           formats: col.loaderType === "source" ? [] : collectionFormats(col),
           reorderable: col.sort.by === "file",
           localized: col.i18n !== null,
-          singleton: singletonIds(col),
+          fixedEntries: fixedIds(col),
           source: col.loaderType === "source",
         },
       ]),

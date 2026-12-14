@@ -14,7 +14,7 @@ import { checkEntry } from "@/shared/entry-checks";
 import { inParallel } from "@/server/parallel";
 import { upstreamFetch } from "@/server/upstream";
 import type { ContentEntry } from "@/integration/content-files";
-import type { CollectionManifest, GlobEntry } from "@/shared/types";
+import type { CollectionManifest } from "@/shared/types";
 
 /** What {@link checkContent} finds. */
 export interface ContentCheck {
@@ -117,26 +117,22 @@ function isRegularFile(path: string): boolean {
   }
 }
 
-/**
- * The missing files of every singleton. `required` holds its main file, which
- * the site reads by its id, so a build without it would fail there instead, less
- * legibly. `translations` holds the other languages', which fall back to it.
- */
-export function missingSingletons(
+export function missingFixedEntries(
   collections: CollectionManifest,
   entries: ContentEntry[],
 ): { required: string[]; translations: string[] } {
   const present = new Set(entries.map((entry) => entry.file));
-  const singletons = Object.values(collections).flatMap(({ name, singleton }) =>
-    singleton ? [{ name, ...singleton }] : [],
-  );
-  const missing = (files: GlobEntry[], name: string) =>
-    files
-      .filter(({ path }) => !present.has(path))
-      .map(({ path }) => `${path}: the singleton collection "${name}" needs this file.`);
+  const required: string[] = [];
+  const translations: string[] = [];
 
-  return {
-    required: singletons.flatMap(({ name, main }) => missing([main], name)),
-    translations: singletons.flatMap(({ name, translations }) => missing(translations, name)),
-  };
+  for (const { name, fixedEntries } of Object.values(collections)) {
+    for (const file of fixedEntries ?? []) {
+      if (present.has(file.path)) continue;
+
+      const missing = file.required ? required : translations;
+      missing.push(`${file.path}: missing from collection "${name}".`);
+    }
+  }
+
+  return { required, translations };
 }

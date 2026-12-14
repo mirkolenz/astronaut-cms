@@ -49,7 +49,7 @@ const team = defineCollection({
 // The studio's contact details, a singleton: its glob names one file, so the
 // admin opens that entry directly and offers no way to add another.
 const studio = defineCollection({
-  loader: glob({ pattern: "studio.yml", base: "src/content" }),
+  loader: glob({ pattern: "studio.yaml", base: "src/content" }),
   schema: z.object({
     name: z.string(),
     email: z.string().email(),

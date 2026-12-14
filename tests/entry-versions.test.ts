@@ -161,7 +161,7 @@ const tomlCollections: CollectionManifest = {
     loaderFileName: null,
     sort: { by: "id" },
     i18n: null,
-    singleton: null,
+    fixedEntries: null,
     schema: { type: "object", shape: { published: { type: "date" } } },
   },
 };
@@ -457,7 +457,7 @@ const sourceCollections: CollectionManifest = {
     loaderFileName: BIB,
     sort: { by: "id" },
     i18n: null,
-    singleton: null,
+    fixedEntries: null,
     schema: null,
   },
 };

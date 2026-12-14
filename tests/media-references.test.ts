@@ -23,7 +23,7 @@ const posts: CollectionManifestEntry = {
   loaderFileName: null,
   sort: { by: "id" },
   i18n: null,
-  singleton: null,
+  fixedEntries: null,
   schema: {
     type: "object",
     shape: { cover: { type: "image" }, author: { type: "reference", collection: "team" } },

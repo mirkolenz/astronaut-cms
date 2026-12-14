@@ -38,7 +38,7 @@ import { SaveActions } from "@/client/components/save-actions";
 import { LocaleTabs } from "@/client/components/locale-tabs";
 import { DATA_FORMATS, entryFilePath } from "@/shared/types";
 import { EntryContext } from "@/client/lib/entry-context";
-import { splitLocale, translationsOf } from "@/shared/i18n";
+import { splitLocale } from "@/shared/i18n";
 import { useCollectionI18n } from "@/client/lib/content-i18n";
 import { useEntryForm } from "@/client/hooks/use-entry-form";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
@@ -276,13 +276,30 @@ function EntryEditor() {
     );
   };
 
-  // Seeding a translation is the same move as a duplicate, only the target id is
-  // the sibling locale rather than a name the user types.
   const duplicateTo = (newId: string, success: string) => {
     run(
       duplicateMutation,
       { sourceId: entryId, newId },
       { success, onSuccess: () => openMoved(newId) },
+    );
+  };
+
+  const createTranslation = (id: string) => {
+    const file = meta?.fixedEntries?.find((entry) => entry.id === id);
+
+    if (file?.required) {
+      void navigate({
+        to: "/collections/$collection/$entry",
+        params: { collection, entry: id },
+        search: { new: file.format },
+      });
+
+      return;
+    }
+
+    duplicateTo(
+      id,
+      t(($) => $.i18n.translationCreated),
     );
   };
 
@@ -325,7 +342,7 @@ function EntryEditor() {
                 onSave={handleSave}
                 shortcut="page"
               />
-              {!isNew && !singleton && (
+              {!isNew && !meta?.fixedEntries && (
                 <ActionsMenu>
                   <DropdownMenuItem
                     onSelect={() => setShowRename(true)}
@@ -355,19 +372,14 @@ function EntryEditor() {
           {i18n && entryLocale && (
             <LocaleTabs
               collection={collection}
-              tabs={translationsOf(i18n.ids, slug, i18n.locales).map(({ locale, id, exists }) => ({
+              tabs={i18n.translations(slug).map(({ locale, id, exists }) => ({
                 locale,
                 entry: id,
                 exists,
               }))}
               active={entryLocale}
               canCreate={!isNew && !isDirty && !duplicateMutation.isPending}
-              onCreate={(id) =>
-                duplicateTo(
-                  id,
-                  t(($) => $.i18n.translationCreated),
-                )
-              }
+              onCreate={createTranslation}
             />
           )}
         </PageHeader>

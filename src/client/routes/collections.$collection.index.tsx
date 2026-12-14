@@ -23,6 +23,7 @@ import {
   compareIds,
   DEFAULT_SORT,
   collectionFormats,
+  singletonEntry,
   type EntryFormat,
   type EntryMeta,
 } from "@/shared/types";
@@ -75,7 +76,7 @@ function CollectionPage() {
   const { collection } = Route.useParams();
   const { data: entries, error } = useEntries(collection);
   // A localized singleton opens the default language.
-  const singleton = config.collections[collection]?.singleton?.main;
+  const singleton = singletonEntry(config.collections[collection]);
 
   const failure = error && (
     <ErrorBanner className="mb-4 shrink-0">
@@ -122,10 +123,11 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
   const { activeLocale, subDir, browseDir } = browseLocation(i18n, dir);
 
   const sort = collectionInfo?.sort ?? DEFAULT_SORT;
-  const { folders, files } = useMemo(
-    () => listDirectory(entries, browseDir, (entry) => entry.id, compareIds(sort)),
-    [entries, browseDir, sort],
-  );
+  const { folders, files } = useMemo(() => {
+    const listed: Pick<EntryMeta, "id" | "format">[] = collectionInfo?.fixedEntries ?? entries;
+
+    return listDirectory(listed, browseDir, (entry) => entry.id, compareIds(sort));
+  }, [collectionInfo, entries, browseDir, sort]);
   // Entries outside every language folder, listed at the root to be moved or deleted.
   const stray = useMemo(
     () =>
@@ -163,9 +165,11 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
                 active={activeLocale}
               />
             )}
-            <Button onClick={() => setShowNewDialog(true)}>
-              {t(($) => $.collection.newEntry)}
-            </Button>
+            {!collectionInfo?.fixedEntries && (
+              <Button onClick={() => setShowNewDialog(true)}>
+                {t(($) => $.collection.newEntry)}
+              </Button>
+            )}
           </>
         }
       />
@@ -209,6 +213,9 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
               key={entry.id}
               collection={collection}
               entry={entry}
+              draft={Boolean(
+                collectionInfo?.fixedEntries && !entries.some((e) => e.id === entry.id),
+              )}
               title={basename(entry.id)}
             >
               {i18n && <TranslationStatus i18n={i18n} slug={splitLocale(entry.id, locales).slug} />}
@@ -244,16 +251,22 @@ function EntryItem({
   collection,
   entry,
   title,
+  draft,
   children,
 }: {
   collection: string;
-  entry: EntryMeta;
+  entry: Pick<EntryMeta, "id" | "format">;
+  draft?: boolean;
   title: string;
   children?: ReactNode;
 }) {
   return (
     <Item asChild variant="outline" size="sm">
-      <Link to="/collections/$collection/$entry" params={{ collection, entry: entry.id }}>
+      <Link
+        to="/collections/$collection/$entry"
+        params={{ collection, entry: entry.id }}
+        search={draft ? { new: entry.format } : {}}
+      >
         <ItemMedia variant="icon" className="text-muted-foreground">
           <File />
         </ItemMedia>

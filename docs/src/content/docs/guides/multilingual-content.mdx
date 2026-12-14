@@ -76,7 +76,7 @@ Its pattern is a language folder followed by one literal file, and `cms.config.t
 
 ```ts title="src/content.config.ts"
 const texts = defineCollection({
-  loader: glob({ pattern: "*/site.yml", base: "src/content/texts" }),
+  loader: glob({ pattern: "*/site.yaml", base: "src/content/texts" }),
   schema: z.object({ tagline: z.string(), openingHours: z.string() }),
 });
 ```
@@ -94,7 +94,7 @@ Declare them with `localized()`, which takes the schema of one language's value:
 import { localized } from "astronaut-cms/config";
 
 const company = defineCollection({
-  loader: glob({ pattern: "company.yml", base: "src/content" }),
+  loader: glob({ pattern: "company.yaml", base: "src/content" }),
   schema: ({ image }) =>
     z.object({
       name: z.string(),
@@ -105,7 +105,7 @@ const company = defineCollection({
 });
 ```
 
-```yaml title="src/content/company.yml"
+```yaml title="src/content/company.yaml"
 slogan:
   de: Wein und Wohnen an der Mosel
   en: Wine and holidays on the Moselle

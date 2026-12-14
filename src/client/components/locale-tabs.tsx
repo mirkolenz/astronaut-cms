@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { cn } from "cn";
-import { localeLabel, translationsOf } from "@/shared/i18n";
+import { localeLabel } from "@/shared/i18n";
 import type { CollectionI18n } from "@/client/lib/content-i18n";
 import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
@@ -24,11 +24,7 @@ interface LocaleTabsProps {
   canCreate?: boolean;
 }
 
-/**
- * Moves between the languages of a collection or of an entry.
- * A missing translation is offered for creation instead, as a copy of the entry on screen,
- * so the translator starts from real text rather than an empty form.
- */
+/** Switches languages and offers to create missing translations. */
 export function LocaleTabs({ collection, tabs, active, onCreate, canCreate }: LocaleTabsProps) {
   const { t } = useTranslation();
   // A disabled button shows no tooltip, so why it is disabled is said below the tabs.
@@ -113,7 +109,7 @@ export function TranslationStatus({ i18n, slug }: { i18n: CollectionI18n; slug: 
 
   return (
     <span className="flex items-center gap-1">
-      {translationsOf(i18n.ids, slug, i18n.locales).map(({ locale, exists }) => {
+      {i18n.translations(slug).map(({ locale, exists }) => {
         const language = localeLabel(locale);
 
         return (

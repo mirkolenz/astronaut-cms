@@ -40,7 +40,7 @@ export function describeChange(change: FileChange): DescribedChange {
         collection: name,
         entryId: entry.id,
         // The one entry of a plain singleton is the collection itself.
-        label: col.singleton?.translations.length === 0 ? label : `${label} / ${entry.id}`,
+        label: col.fixedEntries?.length === 1 ? label : `${label} / ${entry.id}`,
       };
     }
   }

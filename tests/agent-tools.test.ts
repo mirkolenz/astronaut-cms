@@ -30,7 +30,7 @@ const config: ToolConfig = {
       loaderFileName: "src/assets/publications.bib",
       sort: { by: "id" },
       i18n: null,
-      singleton: null,
+      fixedEntries: null,
       schema: null,
     },
   },

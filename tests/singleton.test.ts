@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { z } from "astro/zod";
 import { ContentValidationError } from "@/shared/diagnostics";
 import {
-  findSingleton,
+  findFixedEntries,
+  singletonEntry,
   type CollectionManifest,
   type CollectionManifestEntry,
 } from "@/shared/types";
 import { createCmsTools } from "@/shared/tools/catalog";
 import { contentModel } from "@/shared/tools/content-model";
-import { missingSingletons } from "@/integration/check-content";
+import { missingFixedEntries } from "@/integration/check-content";
 import { client } from "virtual:astronaut-cms/server";
 import { TreeStorage, storageOptions } from "@tests/fixtures/storage";
 
@@ -21,10 +22,7 @@ const firma: CollectionManifestEntry = {
   loaderFileName: null,
   sort: { by: "id" },
   i18n: null,
-  singleton: {
-    main: { id: "firma", format: "yml", path: "src/content/firma.yml" },
-    translations: [],
-  },
+  fixedEntries: [{ id: "firma", format: "yml", path: "src/content/firma.yml", required: true }],
   schema: { type: "object", shape: { name: { type: "string" } } },
   label: "Company",
   description: "Master data of the company.",
@@ -40,20 +38,23 @@ const textsSource = {
   i18n,
 };
 
-describe("singleton collections", () => {
-  it("are the glob collections naming one literal file", () => {
+describe("fixed collections", () => {
+  it("recognizes literal filenames and leaves open patterns alone", () => {
     const main = (loaderPattern: string | string[] | null) =>
-      findSingleton({ loaderType: "glob", loaderPattern, loaderBase: "", i18n: null })?.main ??
+      findFixedEntries({ loaderType: "glob", loaderPattern, loaderBase: "", i18n: null })?.[0] ??
       null;
 
-    expect(findSingleton(firma)).toEqual(firma.singleton);
+    expect(findFixedEntries(firma)).toEqual(firma.fixedEntries);
+    expect(() => main(["about.md", "about.mdx"])).toThrow("same entry id");
     expect(main(["./site/About Us.md"])).toEqual({
       id: "site/about-us",
+      required: true,
       format: "md",
       path: "site/About Us.md",
     });
     expect(main("team\\[2026\\].json")).toEqual({
       id: "team2026",
+      required: true,
       format: "json",
       path: "team[2026].json",
     });
@@ -63,18 +64,21 @@ describe("singleton collections", () => {
     }
 
     expect(
-      findSingleton({ loaderType: "file", loaderPattern: null, loaderBase: null, i18n: null }),
+      findFixedEntries({ loaderType: "file", loaderPattern: null, loaderBase: null, i18n: null }),
     ).toBeNull();
   });
 
   it("are localized with one file per language, the default language's the main one", () => {
-    expect(findSingleton(textsSource)).toEqual({
-      main: { id: "de/site", format: "yaml", path: "src/content/texts/de/site.yaml" },
-      translations: [{ id: "en/site", format: "yaml", path: "src/content/texts/en/site.yaml" }],
-    });
-    expect(findSingleton({ ...textsSource, loaderPattern: "{de,en}/site.yaml" })).not.toBeNull();
-    expect(findSingleton({ ...textsSource, loaderPattern: "*/*.yaml" })).toBeNull();
-    expect(findSingleton({ ...textsSource, i18n: null })).toBeNull();
+    const fixedEntries = findFixedEntries(textsSource);
+
+    expect(fixedEntries).toMatchObject([
+      { id: "en/site", required: false },
+      { id: "de/site", required: true },
+    ]);
+    expect(singletonEntry({ ...firma, i18n, fixedEntries })?.id).toBe("de/site");
+    expect(findFixedEntries({ ...textsSource, loaderPattern: "{de,en}/site.yaml" })).not.toBeNull();
+    expect(findFixedEntries({ ...textsSource, loaderPattern: "*/*.yaml" })).toBeNull();
+    expect(findFixedEntries({ ...textsSource, i18n: null })).toBeNull();
   });
 
   it("list, write and delete only their one entry", async () => {
@@ -107,7 +111,7 @@ describe("singleton collections", () => {
     expect(contentModel(config).collections.firma).toMatchObject({
       label: "Company",
       description: "Master data of the company.",
-      singleton: ["firma"],
+      fixedEntries: ["firma"],
     });
   });
 
@@ -116,7 +120,7 @@ describe("singleton collections", () => {
       ...firma,
       ...textsSource,
       name: "texts",
-      singleton: findSingleton(textsSource),
+      fixedEntries: findFixedEntries(textsSource),
     };
     const store = new TreeStorage(storageOptions({ texts }));
     const entry = { data: { name: "Wolf" }, body: "", format: "yaml" as const };
@@ -126,19 +130,62 @@ describe("singleton collections", () => {
       ContentValidationError,
     );
     await expect(store.deleteEntry("texts", "de/site")).rejects.toThrow(ContentValidationError);
-    expect(missingSingletons({ texts }, [])).toEqual({
-      required: [
-        'src/content/texts/de/site.yaml: the singleton collection "texts" needs this file.',
-      ],
-      translations: [
-        'src/content/texts/en/site.yaml: the singleton collection "texts" needs this file.',
-      ],
+    expect(missingFixedEntries({ texts }, [])).toEqual({
+      required: ['src/content/texts/de/site.yaml: missing from collection "texts".'],
+      translations: ['src/content/texts/en/site.yaml: missing from collection "texts".'],
+    });
+  });
+
+  it("requires every literal file, including translations, and protects their ids", async () => {
+    const source = { ...textsSource, loaderPattern: ["de/a.md", "en/a.md", "de/b.md"] };
+    const legal: CollectionManifestEntry = {
+      ...firma,
+      ...source,
+      type: "content",
+      name: "legal",
+      fixedEntries: findFixedEntries(source),
+    };
+    const store = new TreeStorage(storageOptions({ legal }));
+    const entry = { data: { name: "Privacy" }, body: "", format: "md" as const };
+
+    expect(singletonEntry(legal)).toBeUndefined();
+    expect(missingFixedEntries({ legal }, [])).toMatchObject({
+      required: source.loaderPattern.map(
+        (path) => `src/content/texts/${path}: missing from collection "legal".`,
+      ),
+      translations: [],
+    });
+
+    await store.saveEntry("legal", "en/a", entry);
+    expect(store.written).toEqual(["src/content/texts/en/a.md"]);
+    await expect(store.saveEntry("legal", "en/b", entry)).rejects.toThrow(ContentValidationError);
+    await expect(store.renameEntry("legal", "de/a", "de/b")).rejects.toThrow(
+      ContentValidationError,
+    );
+    await expect(store.duplicateEntry("legal", "de/a", "de/b")).rejects.toThrow(
+      ContentValidationError,
+    );
+    await expect(store.duplicateEntry("legal", "de/a", "en/a")).rejects.toThrow(
+      ContentValidationError,
+    );
+    await expect(store.deleteEntry("legal", "en/a")).rejects.toThrow(ContentValidationError);
+
+    const config = {
+      media: client.media,
+      contentI18n: i18n,
+      collections: { legal },
+      components: {},
+    };
+    const tools = createCmsTools({ call: () => Promise.reject(new Error("unreachable")), config });
+
+    expect(z.toJSONSchema(tools.writeEntry_legal!.inputSchema, { io: "input" })).toMatchObject({
+      properties: { id: { enum: ["de/a", "en/a", "de/b"] } },
     });
   });
 
   it("fail the build without their file", () => {
-    expect(missingSingletons(collections, [])).toEqual({
-      required: ['src/content/firma.yml: the singleton collection "firma" needs this file.'],
+    expect(missingFixedEntries(collections, [])).toEqual({
+      required: ['src/content/firma.yml: missing from collection "firma".'],
       translations: [],
     });
   });

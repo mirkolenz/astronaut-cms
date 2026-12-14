@@ -29,7 +29,7 @@ const posts = (
   loaderFileName: null,
   sort: { by: "id" },
   i18n: null,
-  singleton: null,
+  fixedEntries: null,
 });
 
 // What astro's glob() loader loads and skips for each pattern, checked against its tinyglobby walk.

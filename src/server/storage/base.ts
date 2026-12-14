@@ -50,7 +50,7 @@ import {
   type MultiEntryFile,
 } from "@/shared/content-parser";
 import {
-  assertEntryDeletable,
+  assertEntryOptional,
   assertEntryWritable,
   assertSourceWritable,
   type ContentSource,
@@ -575,7 +575,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   async deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void> {
     const message = `Delete ${collection}/${id}`;
 
-    assertEntryDeletable(this.schema(collection), id);
+    assertEntryOptional(this.schema(collection), id);
 
     if (this.isFileCollection(collection)) {
       const file = await this.readFileCollection(collection);
@@ -649,6 +649,8 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   async duplicateEntry(collection: string, sourceId: string, targetId: string): Promise<void> {
     const col = this.schema(collection);
 
+    assertEntryOptional(col, targetId);
+
     const entry = await this.getEntry(collection, sourceId);
     const target = entryFilePath(col, targetId, entry.format);
     const source = rewriteEntry(col, entry, rebased(entry.path, target)) ?? entry;
@@ -676,6 +678,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     if (oldId === newId) return;
 
     const col = this.schema(collection);
+
+    assertEntryOptional(col, oldId);
+
     const inContainer = this.isFileCollection(collection);
     const [entry, taken] = await Promise.all([
       this.getEntry(collection, oldId),
@@ -713,8 +718,6 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
       return;
     }
-
-    assertEntryDeletable(col, oldId);
 
     if (taken) throw entryExists(collection, newId);
 

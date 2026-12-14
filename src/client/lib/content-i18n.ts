@@ -1,11 +1,12 @@
 import { useMemo } from "react";
 import type { EntryMeta } from "@/shared/types";
-import { type ContentI18n, joinLocale, localeOf, splitLocale } from "@/shared/i18n";
+import { type ContentI18n, joinLocale, localeOf, splitLocale, translationsOf } from "@/shared/i18n";
 import config from "@/client/lib/config";
 
 export interface CollectionI18n extends ContentI18n {
   /** Every entry id, prepared once so translations can be paired per row. */
   ids: ReadonlySet<string>;
+  translations: (slug: string) => ReturnType<typeof translationsOf>;
 }
 
 /** The content languages of a localized collection, null for any other. */
@@ -20,7 +21,19 @@ export function useCollectionI18n(
   return useMemo(() => {
     const i18n = collectionI18n(collection);
 
-    return i18n && entries ? { ...i18n, ids: new Set(entries.map((e) => e.id)) } : null;
+    if (!i18n || !entries) return null;
+
+    const ids = new Set(entries.map((e) => e.id));
+    const fixed = config.collections[collection]?.fixedEntries;
+
+    return {
+      ...i18n,
+      ids,
+      translations: (slug: string) =>
+        translationsOf(ids, slug, i18n.locales).filter(
+          ({ id }) => !fixed || fixed.some((entry) => entry.id === id),
+        ),
+    };
   }, [collection, entries]);
 }
 

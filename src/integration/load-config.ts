@@ -15,7 +15,7 @@ import { resolveSchema, type RawCollection, type LoaderMarker } from "@/internal
 import {
   DEFAULT_SORT,
   dataFormatOf,
-  findSingleton,
+  findFixedEntries,
   type CollectionManifest,
   type CollectionManifestEntry,
 } from "@/shared/types";
@@ -171,7 +171,7 @@ function loaderType(loader: LoaderMarker): CollectionManifestEntry["loaderType"]
 }
 
 /** A collection as the content config declares it, before `cms.config` adds its options. */
-type DeclaredCollection = Omit<CollectionManifestEntry, "i18n" | "singleton">;
+type DeclaredCollection = Omit<CollectionManifestEntry, "i18n" | "fixedEntries">;
 
 /**
  * Loads the user's content config and lowers every collection into a fully
@@ -297,7 +297,7 @@ function withOptions(
       i18n: localized ? i18n : null,
     };
 
-    return [name, { ...resolved, singleton: findSingleton(resolved) }] as const;
+    return [name, { ...resolved, fixedEntries: findFixedEntries(resolved) }] as const;
   });
 
   return Object.fromEntries(manifest);

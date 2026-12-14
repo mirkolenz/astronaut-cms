@@ -15,7 +15,7 @@ import { componentEntries } from "@/shared/component-lookup";
 import { ContentValidationError } from "@/shared/diagnostics";
 import { mediaLibraries, mediaRef } from "@/shared/media";
 import { unexposable } from "@/shared/tools/exposable";
-import { singletonIds, type CollectionManifestEntry, type SaveEntryRequest } from "@/shared/types";
+import { fixedIds, type CollectionManifestEntry, type SaveEntryRequest } from "@/shared/types";
 import { errorCode, errorMessage, type ErrorCode } from "@/shared/errors";
 import { componentDetails } from "@/shared/tools/components";
 import { contentModel } from "@/shared/tools/content-model";
@@ -252,14 +252,12 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     .enum(libraries)
     .describe("Media library holding the file, as listMedia reports it.");
 
-  // The one id a singleton's tools take, so an agent cannot even ask for another.
+  // Constrain writes to the files named by the loader.
   const entryIdOf = (col: CollectionManifestEntry) => {
-    const [first, ...rest] = singletonIds(col);
+    const [first, ...rest] = fixedIds(col);
 
     return first
-      ? z
-          .enum([first, ...rest])
-          .describe("Id of the collection's entry, one per language when localized.")
+      ? z.enum([first, ...rest]).describe("Id of an entry named by the loader.")
       : entryId;
   };
 
@@ -467,7 +465,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     renameEntry: defineTool({
       title: "Rename an entry",
       description:
-        "Rename an entry (change its id) while keeping its content. Every reference to it in other entries is updated in the same change. Fails if an entry with the new id already exists, and in a singleton collection.",
+        "Rename an entry (change its id) while keeping its content. Every reference to it in other entries is updated in the same change. Fails if an entry with the new id already exists, or the source is required.",
       inputSchema: z.object({
         collection,
         id: entryId,
@@ -480,7 +478,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     duplicateEntry: defineTool({
       title: "Duplicate an entry",
       description:
-        "Duplicate an entry under a new id, copying its data and body. Fails if an entry with the new id already exists, and in a singleton collection.",
+        "Duplicate an entry under a new id, copying its data and body. The target must be an allowed, unused id. A required file cannot be created by duplicating another entry.",
       inputSchema: z.object({
         collection,
         id: entryId.describe("Id of the entry to copy."),
@@ -493,7 +491,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     deleteEntry: defineTool({
       title: "Delete an entry",
       description:
-        "Delete an entry. The deletion joins the pending changeset, so a human still reviews it before it is published. Refused while another entry still references it, which names those entries so they can be updated first. Fails in a singleton collection.",
+        "Delete an entry. The deletion joins the pending changeset, so a human still reviews it before it is published. Refused while another entry still references it, which names those entries so they can be updated first. Required entries cannot be deleted.",
       inputSchema: z.object({ collection, id: entryId }),
       annotations: { destructive: true },
       execute: ({ collection: name, id }) => call("deleteEntry", { collection: name, id }),

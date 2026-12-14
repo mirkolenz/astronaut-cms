@@ -9,7 +9,7 @@ export const blogCollection: CollectionManifestEntry = {
   loaderFileName: null,
   sort: { by: "id" },
   i18n: null,
-  singleton: null,
+  fixedEntries: null,
   schema: { type: "object", shape: { title: { type: "string" } } },
 };
 
@@ -22,6 +22,6 @@ export const authorsCollection: CollectionManifestEntry = {
   loaderFileName: "src/data/authors.json",
   sort: { by: "file" },
   i18n: null,
-  singleton: null,
+  fixedEntries: null,
   schema: { type: "object", shape: { name: { type: "string" } } },
 };

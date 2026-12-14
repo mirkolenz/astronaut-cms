@@ -1,6 +1,7 @@
 import { BarChart3, FileCode, FileText, NotebookPen } from "lucide-react";
 import i18n from "i18next";
 import { collectionIcons } from "virtual:astronaut-cms/user-config";
+import { singletonEntry } from "@/shared/types";
 import config from "@/client/lib/config";
 import type { ComponentIcon } from "@/config";
 import { collectionLabel as labelOf } from "@/shared/labels";
@@ -53,5 +54,5 @@ export function collectionIcon(name: string): ComponentIcon {
 
 /** Whether a collection is a singleton, whose entries the admin edits in its place. */
 export function isSingleton(name: string): boolean {
-  return Boolean(config.collections[name]?.singleton);
+  return Boolean(singletonEntry(config.collections[name]));
 }

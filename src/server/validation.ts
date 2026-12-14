@@ -4,9 +4,9 @@ import { HttpError } from "@/server/errors";
 import { arrayEntries } from "@/shared/content-parser";
 import { errorMessage } from "@/shared/errors";
 import { idError } from "@/shared/validation";
-import { singletonIds, type CollectionManifestEntry, type EntryFormat } from "@/shared/types";
 import type { ClientMediaConfig, MediaLibraryId } from "@/shared/media";
 import { checkedAssets } from "@/shared/entry-assets";
+import { fixedIds, type CollectionManifestEntry, type EntryFormat } from "@/shared/types";
 import { weakMemo } from "@/shared/memo";
 import type { ResolvableLeaf } from "@/shared/resolvable-leaves";
 import { validateBody } from "@/shared/body-validation";
@@ -217,7 +217,7 @@ async function validateEntryWrite(source: ContentSource, write: EntryWrite): Pro
   const { col, id, path, data, body, format } = write;
   const parsed = validateBody(body, format, source.components);
   const { diagnostics, leaves } = checkEntry(col, { id, path, data, body: parsed });
-  const invalidId = [...validateEntryId(id), ...singletonIdProblems(col, id)];
+  const invalidId = [...validateEntryId(id), ...fixedIdProblems(col, id)];
 
   if (invalidId.length) return [...diagnostics, ...invalidId];
 
@@ -240,15 +240,13 @@ async function validateEntryWrite(source: ContentSource, write: EntryWrite): Pro
 }
 
 // A localized singleton's pattern also matches a folder that names no language.
-function singletonIdProblems(col: CollectionManifestEntry, id: string): Diagnostic[] {
-  const ids = singletonIds(col);
+function fixedIdProblems(col: CollectionManifestEntry, id: string): Diagnostic[] {
+  const ids = fixedIds(col);
 
   if (ids.length === 0 || ids.includes(id)) return [];
 
   return [
-    diagnostic(
-      `"${col.name}" is a singleton collection, whose only entries are ${ids.map((i) => `"${i}"`).join(", ")}.`,
-    ),
+    diagnostic(`"${col.name}" only allows these entries: ${ids.map((i) => `"${i}"`).join(", ")}.`),
   ];
 }
 
@@ -259,14 +257,10 @@ export async function assertEntryWritable(source: ContentSource, write: EntryWri
   if (diagnostics.length > 0) throw new ContentValidationError(diagnostics);
 }
 
-/**
- * Throws {@link ContentValidationError} for a singleton's main entry, which the
- * site cannot do without. A translation of it may go.
- */
-export function assertEntryDeletable(col: CollectionManifestEntry, id: string): void {
-  if (col.singleton?.main.id === id) {
+export function assertEntryOptional(col: CollectionManifestEntry, id: string): void {
+  if (col.fixedEntries?.some((entry) => entry.id === id && entry.required)) {
     throw new ContentValidationError([
-      diagnostic(`"${col.name}" is a singleton collection, whose entry "${id}" cannot be deleted.`),
+      diagnostic(`"${col.name}" requires "${id}". Edit this entry in place.`),
     ]);
   }
 }

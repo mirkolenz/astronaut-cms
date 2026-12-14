@@ -71,6 +71,13 @@ export const collections = { authors };
 
 File collections support both array and object layouts, which the admin panel detects automatically.
 
+Use one file for a list editors arrange by hand, such as a gallery.
+With `sort: { by: "file" }`, editors can drag entries into order and edit each card separately.
+The entries share a file version, so saving one can require another editor to reload a different entry.
+
+Use `glob()` with one file per entry when entries change independently and can be sorted by a field or ID.
+Use an exact filename for a singleton such as the homepage.
+
 ## Source Collections
 
 A `file()` collection whose loader has a parser of its own, or whose file is not JSON, YAML or TOML, is a source collection, such as a BibTeX bibliography.
@@ -101,13 +108,30 @@ A source collection cannot be sorted by file or localized because the editor tre
 A field order still sorts its entries on the site with `sortEntries()`.
 A `reference()` to a source collection is typed in as an id rather than picked from a list, and the site's build resolves it.
 
+## Fixed entries
+
+List exact filenames to let editors update a fixed set of pages.
+
+```ts title="src/content.config.ts"
+const legal = defineCollection({
+  loader: glob({ pattern: ["imprint.md", "privacy.md"], base: "src/content/legal" }),
+  schema: z.object({ title: z.string() }),
+});
+```
+
+Every listed file is required at build time, including explicitly listed translations such as `de/privacy.md` and `en/privacy.md`.
+Editors and agents can update those files and restore missing ones.
+They cannot add other pages, rename or delete required entries, or duplicate one page into another.
+Missing required translations open as empty drafts.
+The admin opens a single page directly, even when it has multiple translations.
+
 ## Singletons
 
 A glob collection whose pattern names one literal file is a singleton, such as the master data of a company.
 
 ```ts title="src/content.config.ts"
 const company = defineCollection({
-  loader: glob({ pattern: "company.yml", base: "src/content" }),
+  loader: glob({ pattern: "company.yaml", base: "src/content" }),
   schema: z.object({ name: z.string(), phone: z.string() }),
 });
 ```
@@ -117,7 +141,7 @@ The admin opens its entry form directly from the navigation and offers no way to
 The server refuses those operations too, for editors and agents alike.
 A build fails while the file is missing.
 
-With [content languages](/astronaut-cms/guides/multilingual-content/), a singleton can hold one file per language: a pattern of a language folder followed by one literal file, such as `*/site.yml`.
+With [content languages](/astronaut-cms/guides/multilingual-content/), a singleton can hold one file per language: a pattern of a language folder followed by one literal file, such as `*/site.yaml`.
 See [Localized singletons](/astronaut-cms/guides/multilingual-content/#localized-singletons).
 
 ## Entry order

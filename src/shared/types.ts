@@ -2,7 +2,7 @@ import { extname, join, relative } from "pathe";
 // The `.js` extension, since picomatch has no exports map for node to resolve the subpath with.
 import picomatch from "picomatch/posix.js";
 import type { FieldSchema } from "@/shared/field-schema";
-import { joinLocale, type ContentI18n } from "@/shared/i18n";
+import { joinLocale, splitLocale, type ContentI18n } from "@/shared/i18n";
 import { weakMemo } from "@/shared/memo";
 import { getFileExtension, isWithinDir, projectPath } from "@/shared/paths";
 import { slugId } from "@/shared/validation";
@@ -129,8 +129,8 @@ export interface CollectionManifestEntry {
   sort: CollectionSort;
   /** The content languages of a localized collection, see `CollectionOptions.localized`, null for any other. */
   i18n: ContentI18n | null;
-  /** The files of a singleton, see {@link findSingleton}, null for any other collection. */
-  singleton: Singleton | null;
+  /** Files named by the loader, null for open collections. */
+  fixedEntries: FixedEntry[] | null;
   label?: string;
   description?: string;
   /** Path of an entry's page on the site, see `CollectionOptions.preview`. */
@@ -147,12 +147,8 @@ export interface GlobEntry {
   path: string;
 }
 
-/** The files of a singleton collection, see {@link findSingleton}. */
-interface Singleton {
-  /** Its one file, or the default language's, which the site cannot do without. */
-  main: GlobEntry;
-  /** The other languages' files of a localized singleton, which fall back to `main`. */
-  translations: GlobEntry[];
+interface FixedEntry extends GlobEntry {
+  required: boolean;
 }
 
 /** Where a walk for a glob collection's files has to look, see {@link globRoots}. */
@@ -163,48 +159,63 @@ interface GlobRoot {
   file: boolean;
 }
 
-/**
- * The files of a singleton, whose loader can only ever load the files it names,
- * so the admin edits them directly and nothing may add, rename or remove one,
- * which would only write a file the site never reads. That is the one file a
- * literal pattern names, or, for a localized collection, one file per language for
- * a pattern that is a language folder followed by a literal file, such as
- * `*\/site.yaml`. Null for any other collection. Resolved once into the
- * manifest, as {@link CollectionManifestEntry.singleton}.
- */
-export function findSingleton(
+/** Literal files are required. A language wildcard allows missing translations. */
+export function findFixedEntries(
   col: Pick<CollectionManifestEntry, "loaderType" | "loaderPattern" | "loaderBase" | "i18n">,
-): Singleton | null {
+): FixedEntry[] | null {
   const patterns = loaderPatterns(col);
   const [pattern] = patterns;
 
-  if (col.loaderType !== "glob" || patterns.length !== 1 || !pattern) return null;
+  if (col.loaderType !== "glob" || !pattern || patterns.some((p) => p.startsWith("!"))) return null;
 
-  const [root] = globRoots(col);
+  const roots = globRoots(col);
 
-  if (root?.file) {
-    const main = globEntry(col, root.path);
+  if (roots.every((root) => root.file)) {
+    const files = roots.map(({ path }) => globEntry(col, path));
 
-    return main && { main, translations: [] };
+    if (!files.every((file) => file !== null)) return null;
+
+    if (new Set(files.map((file) => file.id)).size !== files.length) {
+      throw new Error(`Multiple files resolve to the same entry id: ${patterns.join(", ")}`);
+    }
+
+    return files.map((file) => ({ ...file, required: true }));
   }
 
   const slash = pattern.indexOf("/");
   const file = pattern.slice(slash + 1);
   const { i18n } = col;
 
-  if (!i18n || slash < 0 || picomatch.scan(file, { unescape: true }).isGlob) return null;
+  if (!i18n || patterns.length !== 1 || slash < 0 || picomatch.scan(file).isGlob) return null;
 
-  const entryIn = (locale: string) =>
-    globEntry(col, projectPath(collectionBase(col), joinLocale(locale, file)));
-  const main = entryIn(i18n.defaultLocale);
-  const translations = i18n.locales.filter((locale) => locale !== i18n.defaultLocale).map(entryIn);
+  const entries = i18n.locales.map((locale) => {
+    const entry = globEntry(col, projectPath(collectionBase(col), joinLocale(locale, file)));
 
-  return main && translations.every((entry) => entry !== null) ? { main, translations } : null;
+    return entry && { ...entry, required: locale === i18n.defaultLocale };
+  });
+
+  return entries.every((entry) => entry !== null) ? entries : null;
 }
 
-/** The ids of a singleton's entries, the main one first, none for any other collection. */
-export const singletonIds = ({ singleton }: Pick<CollectionManifestEntry, "singleton">): string[] =>
-  singleton ? [singleton.main, ...singleton.translations].map((entry) => entry.id) : [];
+/** Open one logical entry directly, preferring its default language. */
+export function singletonEntry(col: CollectionManifestEntry | undefined): GlobEntry | undefined {
+  if (!col?.fixedEntries) return;
+
+  const { fixedEntries, i18n } = col;
+  const [first] = fixedEntries;
+
+  if (fixedEntries.length === 1) return first;
+  if (!first || !i18n) return;
+
+  const { slug } = splitLocale(first.id, i18n.locales);
+
+  if (fixedEntries.some(({ id }) => splitLocale(id, i18n.locales).slug !== slug)) return;
+
+  return fixedEntries.find(({ id }) => id === joinLocale(i18n.defaultLocale, slug)) ?? first;
+}
+
+export const fixedIds = (col: CollectionManifestEntry): string[] =>
+  col.fixedEntries?.map((entry) => entry.id) ?? [];
 
 // Astro's glob loader skips its legacy content config wherever a pattern matches it.
 const ASTRO_CONFIG_FILES = new Set(["js", "ts", "mjs"].map((ext) => `src/content/config.${ext}`));

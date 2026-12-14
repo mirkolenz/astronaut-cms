@@ -36,7 +36,7 @@ demo/
 │   ├── content.config.ts     # collections → drives the admin forms
 │   ├── cms.config.ts         # block components → drives the block editor
 │   ├── components/           # .astro renderers for each block
-│   ├── content/              # pages/, blog/ and studio.yml (edited via the CMS)
+│   ├── content/              # pages/, blog/ and studio.yaml (edited via the CMS)
 │   ├── data/team.json        # the team file collection
 │   ├── assets/               # images referenced by content
 │   ├── layouts/ + pages/     # the public site
