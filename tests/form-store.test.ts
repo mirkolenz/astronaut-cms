@@ -6,6 +6,7 @@ import {
   redo,
   resetForms,
   setField,
+  setFormLocale,
   showErrors,
   undo,
 } from "@/client/stores/form-store";
@@ -68,11 +69,39 @@ it("shows a refused save's findings at their fields until each is edited", () =>
     { path: ["items", 0, "title"], message: "Required." },
     { path: ["Markdown link"], message: "Bad link." },
   ]);
-  expect(getForm("posts/a")?.errors).toEqual({
-    author: "Not found.",
-    items: "items[0].title: Required.",
-  });
+  expect(getForm("posts/a")?.errors).toEqual([
+    { key: "author", message: "Not found." },
+    { key: "items", message: "items[0].title: Required." },
+  ]);
 
   setField("posts/a", "author", "elena");
-  expect(getForm("posts/a")?.errors).toEqual({ items: "items[0].title: Required." });
+  expect(getForm("posts/a")?.errors).toEqual([
+    { key: "items", message: "items[0].title: Required." },
+  ]);
+});
+
+it("selects the first invalid translation and keeps other languages' errors until edited", () => {
+  resetForms();
+  const shape = { de: { type: "string" }, en: { type: "string" } } as const;
+
+  openForm("a", {
+    values: { titles: [{}] },
+    shape: {
+      shared: { type: "object", shape },
+      titles: { type: "array", element: { type: "object", localized: true, shape } },
+    },
+    label: "a",
+  });
+  setFormLocale("a", "de");
+  expect(getForm("a")?.values).toBe(getForm("a")?.saved);
+  showErrors("a", [
+    { path: ["shared", "de"], message: "Required" },
+    { path: ["titles", 0, "en"], message: "Too short" },
+    { path: ["titles", 0, "de"], message: "Required" },
+  ]);
+  expect(getForm("a")?.locale).toBe("en");
+  setField("a", "titles", [{ en: "Title" }]);
+  setFormLocale("a", "de");
+  expect(getForm("a")?.errors?.map((error) => error.locale)).toEqual([undefined, "de"]);
+  expect(getForm("a")?.values).toEqual({ titles: [{ en: "Title" }] });
 });

@@ -90,7 +90,7 @@ export type FieldSchema = FieldMods &
         shape: Record<string, FieldSchema>;
         /** Whether a key outside `shape` is refused, as by `z.strictObject`. */
         strict?: true;
-        /** A `localized()` value, one field per content language, edited in tabs. */
+        /** A `localized()` value, one field per content language. */
         localized?: true;
       }
     | { type: "record"; value: FieldSchema }

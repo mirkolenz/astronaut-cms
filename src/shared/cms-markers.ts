@@ -81,9 +81,8 @@ export const richTextMarker = ({ mode = "block" }: { mode?: RichTextMode } = {})
 /**
  * One value per content language, such as a translated title in an otherwise
  * language-neutral entry. Stored as `{ de: "…", en: "…" }` and read with
- * `pickLocale` from `astronaut-cms/content`. The admin edits it in a tab per
- * language, and the default language is required, which the build and every
- * save check, since only the CMS knows the site's languages.
+ * `pickLocale` from `astronaut-cms/content`. The admin switches all localized
+ * fields of an entry together. Saves and builds require the default language.
  */
 export const localizedMarker = <T extends z.ZodType>(schema: T) =>
   z.record(z.string(), schema).meta({ [CMS_LOCALIZED]: true });

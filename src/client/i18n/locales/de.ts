@@ -209,6 +209,7 @@ const de: TranslationShape<typeof en> = {
   },
   i18n: {
     language: "Sprache",
+    copyFrom: "{{language}} übernehmen",
     translated: "Übersetzt nach {{language}}",
     missingTranslation: "Nicht übersetzt nach {{language}}",
     createTranslation: "Übersetzung nach {{language}} aus diesem Eintrag erstellen",
@@ -262,6 +263,7 @@ const de: TranslationShape<typeof en> = {
     searchEntries: "Einträge durchsuchen...",
     browse: "Durchsuchen",
     clear: "Leeren",
+    clearTranslations: "Alle Sprachen leeren",
     clearNamed: "{{label}} leeren",
     browseNamed: "Durchsuchen nach {{label}}",
     removeNamed: "{{label}} entfernen",

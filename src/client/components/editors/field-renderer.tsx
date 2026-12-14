@@ -1,4 +1,4 @@
-import { createContext, use, useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, use, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import {
@@ -13,9 +13,9 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { isRequired, type FieldSchema } from "@/shared/field-schema";
+import { isRecord, isRequired, type FieldSchema } from "@/shared/field-schema";
 import { localeLabel } from "@/shared/i18n";
-import { MISSING } from "@/client/components/locale-tabs";
+import type { Form } from "@/client/stores/form-store";
 import { mediaRef, type MediaLocation } from "@/shared/media";
 import config from "@/client/lib/config";
 import { arrayMove } from "@/client/lib/arrays";
@@ -108,6 +108,7 @@ function asBoolean(value: unknown): boolean {
 /** How a form opens one of its values in the inspector, and which one the inspector shows. */
 export const FieldNavContext = createContext<{
   selected: ValuePath;
+  locale?: string;
   open: (path: ValuePath) => void;
 }>({
   selected: [],
@@ -123,6 +124,7 @@ interface ShellProps {
   description?: string;
   /** Clears a field that may do without a value, while it has one. */
   onClear?: () => void;
+  clearLabel?: string;
   /** Why the last save refused the value, shown until it is edited. */
   error?: string;
 }
@@ -299,6 +301,20 @@ export function FieldRenderer({
   }
 }
 
+function FieldSection({ invalid, children }: { invalid: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (invalid) setOpen(true);
+  }, [invalid]);
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="rounded-md border border-border">
+      {children}
+    </Collapsible>
+  );
+}
+
 /**
  * The fields of an object, those without a `group` first and each group after
  * them as a section that opens on demand. Wide enough, the labels are a column
@@ -316,7 +332,7 @@ export function FieldList({
   onChange: (key: string, value: unknown) => void;
   path?: ValuePath;
   /** Why the last save refused a field, by its key. */
-  errors?: Record<string, string>;
+  errors?: Form["errors"];
 }) {
   const groups = Map.groupBy(Object.entries(shape), ([, field]) => field.group ?? "");
   const render = ([key, field]: [string, FieldSchema]) => (
@@ -328,7 +344,7 @@ export function FieldList({
       label={fieldLabel(key, field)}
       required={isRequired(field)}
       path={[...path, key]}
-      error={errors?.[key]}
+      error={errors?.find((error) => error.key === key)?.message}
     />
   );
 
@@ -338,7 +354,10 @@ export function FieldList({
       {[...groups].flatMap(([group, fields]) =>
         group
           ? [
-              <Collapsible key={group} className="rounded-md border border-border">
+              <FieldSection
+                key={group}
+                invalid={fields.some(([key]) => errors?.some((error) => error.key === key))}
+              >
                 <CollapsibleTrigger className="group/disclosure flex w-full items-center gap-1 px-3 py-2 text-sm font-medium">
                   <DisclosureChevron className="size-4 text-muted-foreground" />
                   {group}
@@ -356,7 +375,7 @@ export function FieldList({
                     {fields.map(render)}
                   </FieldGroup>
                 </CollapsibleContent>
-              </Collapsible>,
+              </FieldSection>,
             ]
           : [],
       )}
@@ -386,6 +405,7 @@ function FieldShell({
   description,
   invalid,
   onClear,
+  clearLabel,
   error,
   children,
 }: ShellProps & {
@@ -412,7 +432,10 @@ function FieldShell({
         </div>
         {onClear && (
           <IconButton
-            label={label ? t(($) => $.editors.clearNamed, { label }) : t(($) => $.editors.clear)}
+            label={
+              clearLabel ??
+              (label ? t(($) => $.editors.clearNamed, { label }) : t(($) => $.editors.clear))
+            }
             className="mt-1.5"
             onClick={onClear}
           >
@@ -940,10 +963,51 @@ function ObjectField({
   );
 }
 
-/**
- * A `localized()` value, one field per content language, shown one language at
- * a time. A language without a value is dashed, and its field offers to add one.
- */
+export function FieldLanguages({
+  locales,
+  active,
+  onChange,
+  errors,
+}: {
+  locales: string[];
+  active: string;
+  onChange: (locale: string) => void;
+  errors?: Form["errors"];
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      spacing={0}
+      aria-label={t(($) => $.i18n.language)}
+      value={active}
+      onValueChange={(locale) => locale && onChange(locale)}
+    >
+      {locales.map((locale) => (
+        <ToggleGroupItem
+          key={locale}
+          value={locale}
+          aria-invalid={errors?.some((error) => error.locale === locale)}
+          className="aria-invalid:text-destructive"
+        >
+          {localeLabel(locale)}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+}
+
+function referenceText(value: unknown): string {
+  if (Array.isArray(value) || isRecord(value)) {
+    return Object.values(value).map(referenceText).filter(Boolean).join("\n\n");
+  }
+
+  return typeof value === "number" || typeof value === "boolean" ? String(value) : asString(value);
+}
+
 function LocalizedField({
   shape,
   value,
@@ -951,34 +1015,48 @@ function LocalizedField({
   path,
   ...shell
 }: FieldProps<Record<string, unknown>> & { shape: Record<string, FieldSchema>; path: ValuePath }) {
+  const { t } = useTranslation();
+  const { locale } = use(FieldNavContext);
   const locales = Object.keys(shape);
-  const [active, setActive] = useState(locales[0] ?? "");
+  const source = config.contentI18n?.defaultLocale ?? locales[0] ?? "";
+  const [local, setLocal] = useState(source);
+  const active = locale ?? local;
   const field = shape[active];
+  const original = value[source];
 
   return (
-    <FieldShell {...shell}>
+    <FieldShell
+      {...shell}
+      onClear={active === source ? shell.onClear : undefined}
+      clearLabel={t(($) => $.editors.clearTranslations)}
+    >
       <div className="space-y-2">
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          spacing={0}
-          value={active}
-          onValueChange={(locale) => locale && setActive(locale)}
-        >
-          {locales.map((locale) => (
-            <ToggleGroupItem
-              key={locale}
-              value={locale}
-              className={cn(isBlank(value[locale]) && MISSING)}
-            >
-              {localeLabel(locale)}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        {!locale && <FieldLanguages locales={locales} active={active} onChange={setLocal} />}
+        {active !== source && !isBlank(original) && (
+          <div className="flex items-start gap-2">
+            <details className="min-w-0 flex-1 text-sm text-muted-foreground">
+              <summary className="cursor-pointer">{localeLabel(source)}</summary>
+              <p lang={source} className="whitespace-pre-wrap">
+                {referenceText(original)}
+              </p>
+            </details>
+            {isBlank(value[active]) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => onChange({ ...value, [active]: structuredClone(original) })}
+              >
+                {t(($) => $.i18n.copyFrom, { language: localeLabel(source) })}
+              </Button>
+            )}
+          </div>
+        )}
         {field && (
           <FieldRenderer
             key={active}
+            label={shell.label}
+            hideLabel
             schema={field}
             value={value[active]}
             onChange={(v) => onChange({ ...value, [active]: v })}

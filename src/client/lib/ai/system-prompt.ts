@@ -17,13 +17,11 @@ const componentSection = Object.keys(model.components).length
     ]
   : [];
 
-// Multilingual sites store each entry under a leading locale segment, so the
-// assistant needs the language list to read the ids it sees and to place a new
-// translation. Omitted entirely for a single-language site.
 const i18nGuidelines = config.contentI18n
   ? [
       `- The site is multilingual: locales ${config.contentI18n.locales.join(", ")}, default ${config.contentI18n.defaultLocale}. In a collection marked \`localized\` every entry id starts with its locale ("${config.contentI18n.defaultLocale}/about"), and the rest of the id is the same across all translations of one entry. That is how translations are paired, so never rename a translation's slug on its own.`,
-      "- To translate an entry, getEntry the source and writeEntry the same slug under the target locale, translating the `body` and every human-readable `data` field. Keep the structure identical: component names and non-text props, media paths, references, dates and ids stay exactly as they are.",
+      "- In a localized collection, getEntry the source and writeEntry the same slug under the target locale, translating the `body` and every human-readable `data` field. Keep the structure identical: component names and non-text props, media paths, references, dates and ids stay exactly as they are.",
+      "- For localized fields in a shared entry, keep the same entry id. Update only the target language inside each language map. Preserve every other language and all shared fields.",
     ]
   : [];
 

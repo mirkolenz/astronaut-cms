@@ -18,7 +18,13 @@ import {
 } from "lexical";
 import { registerHistory, type HistoryStateEntry } from "@lexical/history";
 import { isRecord, type FieldSchema } from "@/shared/field-schema";
-import { asRecord, editedText } from "@/client/lib/field-values";
+import {
+  asRecord,
+  collectionOf,
+  editedText,
+  fieldLocale,
+  fieldsAlong,
+} from "@/client/lib/field-values";
 import { sameJson } from "@/shared/json";
 import { formatDiagnostic, type Diagnostic } from "@/shared/diagnostics";
 import {
@@ -40,8 +46,9 @@ export interface Form {
   shape: Record<string, FieldSchema>;
   /** What the form is called, as the way back to it from a value it opens. */
   label: string;
+  locale?: string;
   /** Why the last save refused a field, by its key, until the field is edited or saved. */
-  errors?: Record<string, string>;
+  errors?: { key: string; locale?: string; message: string }[];
 }
 
 const NO_STEPS = { undo: false, redo: false };
@@ -175,7 +182,10 @@ export function openForm(id: string, { values, shape, label }: Omit<Form, "saved
   const loaded = same ? current.values : values;
 
   useFormStore.setState(({ forms }) => ({
-    forms: { ...forms, [id]: { values: loaded, saved: loaded, shape, label } },
+    forms: {
+      ...forms,
+      [id]: { values: loaded, saved: loaded, shape, label, locale: current?.locale },
+    },
   }));
 
   if (same) return;
@@ -183,6 +193,14 @@ export function openForm(id: string, { values, shape, label }: Omit<Form, "saved
   if (current) rebaseHistory(id, loaded);
 
   setBase(id, loaded);
+}
+
+export function setFormLocale(id: string, locale: string): void {
+  const form = getForm(id);
+
+  if (!form) return;
+
+  useFormStore.setState(({ forms }) => ({ forms: { ...forms, [id]: { ...form, locale } } }));
 }
 
 export function closeForm(id: string): void {
@@ -221,24 +239,40 @@ export function markSaved(id: string, values: FormValues): void {
 
 /** Shows the findings of a refused save at the fields of a form they are about. */
 export function showErrors(id: string, diagnostics: readonly Diagnostic[]): void {
-  useFormStore.setState(({ forms }) => {
-    const form = forms[id];
+  const form = getForm(id);
 
-    if (!form) return {};
+  if (!form) return;
 
-    const errors: Record<string, string> = {};
+  const errors: NonNullable<Form["errors"]> = [];
+  let first: string | undefined;
 
-    for (const diagnostic of diagnostics) {
-      const { path = [], message } = diagnostic;
-      const [key] = path;
+  for (const diagnostic of diagnostics) {
+    const { path = [], message } = diagnostic;
+    const [key] = path;
 
-      if (typeof key === "string" && Object.hasOwn(form.shape, key)) {
-        errors[key] ??= path.length === 1 ? message : formatDiagnostic(diagnostic);
-      }
+    if (typeof key !== "string" || !Object.hasOwn(form.shape, key)) continue;
+
+    const steps = fieldsAlong(form.shape, form.values, path) ?? [];
+    const locale = fieldLocale(steps);
+
+    if (locale && !first) {
+      first = locale;
+      const item = steps.findLastIndex(({ parent }) => collectionOf(parent));
+
+      if (item >= 0) select({ form: id }, { field: path.slice(0, item + 1) });
+      else deselect((selected) => selected === id);
     }
 
-    return { forms: { ...forms, [id]: { ...form, errors } } };
-  });
+    errors.push({
+      key,
+      locale,
+      message: path.length === 1 ? message : formatDiagnostic(diagnostic),
+    });
+  }
+
+  useFormStore.setState(({ forms }) => ({
+    forms: { ...forms, [id]: { ...form, errors, locale: first ?? form.locale } },
+  }));
 }
 
 export const getForm = (id: string): Form | undefined => useFormStore.getState().forms[id];
@@ -277,7 +311,9 @@ export function setField(id: string, key: string, value: unknown): void {
 
   const values = { ...form.values, [key]: value };
   const typed = editedText(form.values[key], value);
-  const errors = form.errors && omit(form.errors, key);
+  const errors = form.errors?.filter(
+    (error) => error.key !== key || (error.locale && error.locale !== form.locale),
+  );
 
   useFormStore.setState(({ forms }) => ({
     forms: { ...forms, [id]: { ...form, values, errors } },

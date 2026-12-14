@@ -172,8 +172,17 @@ export async function getLocalizedEntry<C extends CollectionKey>(
  * const title = pickLocale(settings.data.imagefilm.title, Astro.currentLocale);
  */
 export function pickLocale<T>(value: Partial<Record<string, T>>, locale: string): T {
+  return resolveLocale(value, locale).value;
+}
+
+/** The localized value and the language it came from. */
+export function resolveLocale<T>(
+  value: Partial<Record<string, T>>,
+  locale: string,
+): { value: T; locale: string; isFallback: boolean } {
   const { defaultLocale } = languages();
-  const picked = value[locale] ?? value[defaultLocale];
+  const source = Object.hasOwn(value, locale) && value[locale] != null ? locale : defaultLocale;
+  const picked = value[source];
 
   if (picked === undefined) {
     throw new Error(
@@ -181,5 +190,5 @@ export function pickLocale<T>(value: Partial<Record<string, T>>, locale: string)
     );
   }
 
-  return picked;
+  return { value: picked, locale: source, isFallback: source !== locale };
 }

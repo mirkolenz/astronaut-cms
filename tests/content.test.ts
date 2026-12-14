@@ -5,6 +5,7 @@ import {
   getLocalizedEntry,
   localizeEntries,
   pickLocale,
+  resolveLocale,
   sortEntries,
 } from "@/site/content";
 
@@ -66,7 +67,17 @@ describe("localized content", () => {
 
   it("picks a localized value, falling back to the default language", () => {
     expect(pickLocale({ de: "Hallo", en: "Hello" }, "en")).toBe("Hello");
-    expect(pickLocale({ de: "Hallo" }, "en")).toBe("Hallo");
+    expect(resolveLocale({ de: "Hallo" }, "en")).toEqual({
+      value: "Hallo",
+      locale: "de",
+      isFallback: true,
+    });
+    expect(resolveLocale({ de: true, en: false }, "en")).toEqual({
+      value: false,
+      locale: "en",
+      isFallback: false,
+    });
+    expect(() => pickLocale({}, "en")).toThrow("neither");
   });
 });
 

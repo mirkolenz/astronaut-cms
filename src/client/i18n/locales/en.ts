@@ -201,6 +201,7 @@ const en = {
   },
   i18n: {
     language: "Language",
+    copyFrom: "Copy from {{language}}",
     translated: "Translated into {{language}}",
     missingTranslation: "Not translated into {{language}}",
     createTranslation: "Create the {{language}} translation from this entry",
@@ -253,6 +254,7 @@ const en = {
     searchEntries: "Search entries...",
     browse: "Browse",
     clear: "Clear",
+    clearTranslations: "Clear all languages",
     clearNamed: "Clear {{label}}",
     browseNamed: "Browse for {{label}}",
     removeNamed: "Remove {{label}}",

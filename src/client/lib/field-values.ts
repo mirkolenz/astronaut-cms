@@ -248,6 +248,22 @@ export function missingValues(field: FieldSchema, value: unknown): string[] {
     : [];
 }
 
+export function hasLocalizedFields(field: FieldSchema): boolean {
+  switch (field.type) {
+    case "object":
+      return field.localized || Object.values(field.shape).some(hasLocalizedFields);
+    case "array":
+    case "record":
+      return hasLocalizedFields(itemField(field));
+    case "tuple":
+      return field.items.some(hasLocalizedFields);
+    case "union":
+      return field.variants.some(hasLocalizedFields);
+    default:
+      return false;
+  }
+}
+
 // Whether a field holds other fields, as opposed to a single value.
 function isStructured(field: FieldSchema): boolean {
   switch (field.type) {
@@ -385,6 +401,12 @@ export interface FieldStep {
   value: unknown;
   /** The field holding this one. */
   parent: FieldSchema;
+}
+
+export function fieldLocale(steps: FieldStep[]): string | undefined {
+  const language = steps.find(({ parent }) => parent.type === "object" && parent.localized)?.key;
+
+  return typeof language === "string" ? language : undefined;
 }
 
 function childField(

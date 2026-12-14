@@ -8,6 +8,7 @@ import { use, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { FieldSchema } from "@/shared/field-schema";
 import type { ButtonCrumb } from "@/client/components/button-breadcrumbs";
+import config from "@/client/lib/config";
 import { arrayMove } from "@/client/lib/arrays";
 import { clipboardActions, movesWithin, type BlockActions } from "@/client/lib/block-editing";
 import { pasteClipboard, pastedItems } from "@/client/lib/editor-content";
@@ -18,10 +19,12 @@ import {
   collectionSummary,
   contentKeys,
   fieldLabel,
+  fieldLocale,
   fieldsAlong,
   freeKey,
   fromItems,
   getDefaultValue,
+  hasLocalizedFields,
   itemField,
   itemLabel,
   missingValues,
@@ -33,8 +36,9 @@ import {
   type ValuePath,
 } from "@/client/lib/field-values";
 import { select, useFormField } from "@/client/stores/inspector-store";
-import { setField, useForm, useForms, type Form } from "@/client/stores/form-store";
+import { setField, setFormLocale, useForm, useForms, type Form } from "@/client/stores/form-store";
 import {
+  FieldLanguages,
   FieldList,
   FieldNavContext,
   FieldRenderer,
@@ -58,22 +62,39 @@ interface FormProps {
 const openField = (id: string, field: ValuePath) =>
   select(field.length > 0 ? { form: id } : null, { field });
 
-const useFormNav = (id: string, selected: ValuePath) =>
-  useMemo(() => ({ selected, open: (field: ValuePath) => openField(id, field) }), [id, selected]);
+const useFormNav = (id: string, selected: ValuePath, locale = config.contentI18n?.defaultLocale) =>
+  useMemo(
+    () => ({ selected, locale, open: (field: ValuePath) => openField(id, field) }),
+    [id, selected, locale],
+  );
 
 /** The fields of a form on the page, such as those of an entry. */
 export function EntryFields({ form: id }: { form: string }) {
   const form = useForm(id);
-  const nav = useFormNav(id, useFormField(id));
+  const nav = useFormNav(id, useFormField(id), form?.locale);
 
   return (
     form && (
       <FieldNavContext value={nav}>
+        {nav.locale && config.contentI18n && Object.values(form.shape).some(hasLocalizedFields) && (
+          <FieldLanguages
+            locales={config.contentI18n.locales}
+            active={nav.locale}
+            onChange={(locale) => {
+              const steps = fieldsAlong(form.shape, form.values, nav.selected);
+
+              if (steps && fieldLocale(steps)) select(null);
+
+              setFormLocale(id, locale);
+            }}
+            errors={form.errors}
+          />
+        )}
         <FieldList
           shape={form.shape}
           values={form.values}
           onChange={(key, value) => setField(id, key, value)}
-          errors={form.errors}
+          errors={form.errors?.filter((error) => !error.locale || error.locale === nav.locale)}
         />
       </FieldNavContext>
     )
@@ -131,7 +152,7 @@ export function FormOutline() {
 /** A value of a form on the page that its fields have opened. */
 export function FormInspector({ form: id, field }: { form: string; field: ValuePath }) {
   const form = useForm(id);
-  const nav = useFormNav(id, field);
+  const nav = useFormNav(id, field, form?.locale);
 
   return (
     form && (

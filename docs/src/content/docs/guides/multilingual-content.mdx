@@ -111,9 +111,13 @@ slogan:
   en: Wine and holidays on the Moselle
 ```
 
-The admin edits the field with a tab per language, a missing translation dashed.
-The default language is required: saving refuses an entry without it, and the build fails on one.
-In a component's props, take `localized` from the helpers its props function is handed.
+Choose a language once for the entry to edit all its localized fields together.
+Shared fields such as the logo stay the same in every language.
+When translating, expand the default language to read the original or copy it into an empty translation.
+The default language is required on save and at build time.
+If a save fails on a translation, the editor selects the first affected language and highlights any others.
+Component props have their own language controls.
+Use `localized` from the helpers passed to the props function.
 
 ## Reading localized content
 
@@ -134,6 +138,9 @@ const company = await getEntry("company", "company");
 const slogan = pickLocale(company.data.slogan, lang);
 ---
 ```
+
+Use `resolveLocale(company.data.slogan, lang)` when the page also needs to know which language it displays.
+It returns `{ value, locale, isFallback }`, so you can set a `lang` attribute or show a translation notice.
 
 Each localized entry comes with its `slug`, the id without the language, which is the path a site usually routes it under.
 
