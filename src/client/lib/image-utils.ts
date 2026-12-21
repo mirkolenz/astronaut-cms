@@ -22,12 +22,27 @@ type OptimizableExtension = keyof typeof OPTIMIZABLE_FORMATS;
 
 const mimeType = (ext: OptimizableExtension): string => mediaContentType(`.${ext}`);
 
-function getExtension(fileName: string): string {
-  return extname(fileName).slice(1).toLowerCase();
-}
-
 function isOptimizableExtension(ext: string): ext is OptimizableExtension {
   return Object.hasOwn(OPTIMIZABLE_FORMATS, ext);
+}
+
+/** The optimizable formats by content type, `jpeg` for both of its extensions. */
+const FORMAT_OF_TYPE = new Map(
+  Object.keys(OPTIMIZABLE_FORMATS)
+    .filter(isOptimizableExtension)
+    .map((ext) => [mimeType(ext), ext] as const),
+);
+
+/**
+ * The format a file is in as the browser declares it, by its name only where it
+ * declares none, so a `.jfif` JPEG or a pasted image without a name counts too.
+ */
+function sourceFormat(file: File): OptimizableExtension | undefined {
+  if (file.type) return FORMAT_OF_TYPE.get(file.type);
+
+  const ext = extname(file.name).slice(1).toLowerCase();
+
+  return isOptimizableExtension(ext) ? ext : undefined;
 }
 
 /**
@@ -48,11 +63,11 @@ export async function optimizeImage(
 ): Promise<File> {
   if (!settings) return file;
 
-  const ext = getExtension(file.name);
+  const source = sourceFormat(file);
 
-  if (!isOptimizableExtension(ext)) return file;
+  if (!source) return file;
 
-  const target = mimeType(settings.format ?? ext);
+  const target = mimeType(settings.format ?? source);
   const img = await createImageBitmap(file).catch((cause: unknown) => {
     throw new Error(`Failed to load image: ${file.name}`, { cause });
   });
@@ -60,7 +75,7 @@ export async function optimizeImage(
   const unchanged =
     width === img.width &&
     height === img.height &&
-    target === mimeType(ext) &&
+    target === mimeType(source) &&
     file.size <= settings.maxFileSize;
 
   if (unchanged) {
