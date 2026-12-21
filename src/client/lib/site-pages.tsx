@@ -4,7 +4,7 @@
  * `astronaut-cms/admin` exports. Each addresses the page that renders it, so a
  * page never names its own key, the admin's routes or the CMS API.
  */
-import { createContext, lazy, use, type ReactNode } from "react";
+import { createContext, lazy, use, type ComponentProps } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
 import type { z } from "astro/zod";
@@ -108,20 +108,14 @@ export function usePageMutation<I, O>({
   return { send: mutateAsync, isPending };
 }
 
-interface PageLinkProps {
+interface PageLinkProps extends Omit<ComponentProps<"a">, "href"> {
   /** The path below the page, such as `["orders", "42"]`, its start when empty. */
   to: readonly string[];
-  className?: string;
-  children?: ReactNode;
 }
 
-/** A link to a path of the page that renders it. */
-export function PageLink({ to, className, children }: PageLinkProps) {
+/** A link to a path of the page that renders it, also as the `render` of a button. */
+export function PageLink({ to, ...props }: PageLinkProps) {
   const page = usePageKey();
 
-  return (
-    <Link to="/pages/$page/$" params={{ page, _splat: to.join("/") }} className={className}>
-      {children}
-    </Link>
-  );
+  return <Link to="/pages/$page/$" params={{ page, _splat: to.join("/") }} {...props} />;
 }

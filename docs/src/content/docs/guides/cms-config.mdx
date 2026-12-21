@@ -134,7 +134,7 @@ Printing a page prints its content without the admin's sidebar and bars, so `tw:
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `usePageQuery({ segments, output })`           | Fetches a `GET` of the handler and validates the answer with a zod schema. The page suspends until the answer arrives, and a failure shows in its place |
 | `usePageMutation({ segments, input, output })` | Sends a `POST` of a JSON body, then fetches every query of the page again                                                                               |
-| `PageLink`                                     | Links a path below the page                                                                                                                             |
+| `PageLink`                                     | Links a path below the page, and styles it as a button as `<Button nativeButton={false} render={<PageLink to={…} />}>`                                  |
 | `PageHeader`, `ErrorBanner`                    | The admin's page title and error alert                                                                                                                  |
 | `toast.add({ title, type })`                   | Shows a notification, `type` being `success`, `info`, `warning`, `error` or `loading`. Adding one with the `id` of another updates it                   |
 
