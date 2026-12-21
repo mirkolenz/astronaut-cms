@@ -199,10 +199,11 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
           </EmptyHeader>
         </Empty>
       ) : (
-        <ItemGroup className="gap-1">
+        <ItemGroup className="gap-2">
           {folders.map((folder) => (
             <Item
               key={folder.path}
+              variant="outline"
               render={
                 <Link
                   to="/collections/$collection"
@@ -273,6 +274,7 @@ function EntryItem({
 }) {
   return (
     <Item
+      variant="outline"
       render={
         <Link
           to="/collections/$collection/$entry"

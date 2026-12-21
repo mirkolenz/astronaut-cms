@@ -168,7 +168,7 @@ export function FormOutline() {
     return (
       collections.length > 0 && (
         <InspectorSection key={id} title={form.label}>
-          <ul className="space-y-0.5">
+          <ul className="space-y-1.5">
             {collections.map(({ key, collection }) => {
               const items = collectionItems(collection, form.values[key]);
 
@@ -354,7 +354,7 @@ export function FieldInspector({
           }
           label={(entry) => itemLabel(collection, entry)}
           onMove={(from, to) => set(arrayMove(items, from, to))}
-          className="space-y-0.5"
+          className="space-y-1.5"
         >
           {([itemKey, value], _, handle) => (
             <div className="flex items-center gap-1">

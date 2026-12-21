@@ -66,7 +66,7 @@ export const Body = memo(function Body({
         format={format}
         label={t(($) => $.editors.body)}
         // No ligatures, so `-->` shows the characters it is rather than an arrow.
-        className="prose min-h-48 max-w-none py-1 ps-8 pe-8 outline-none [font-variant-ligatures:none] has-[~[data-source-view]]:hidden sm:ps-14 dark:prose-invert"
+        className="prose min-h-48 max-w-none rounded-md border border-input py-3 ps-8 pe-8 shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [font-variant-ligatures:none] has-[~[data-source-view]]:hidden sm:ps-14 dark:prose-invert"
       >
         {/* Discarding edits detaches pending insertions while library uploads finish. */}
         <ImageDrop key={dropSession} />
@@ -138,7 +138,7 @@ function BodyView({ ref }: { ref: Ref<BodyHandle> }) {
 
   return (
     <>
-      <ActionsMenu variant="ghost" size="icon-sm" className="absolute end-0 top-0 z-10">
+      <ActionsMenu variant="ghost" size="icon-sm" className="absolute end-1 top-1 z-10">
         <DropdownMenuItem
           // An image on its way has its place among the blocks.
           disabled={isUploading}

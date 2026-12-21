@@ -56,10 +56,10 @@ export function LocaleTabs({ collection, tabs, active, onCreate, canCreate }: Lo
                 to={link.to}
                 params={link.params}
                 search={link.search ?? {}}
-                className={cn(
-                  buttonVariants({ variant: "outline", size: "sm" }),
-                  "aria-[current=page]:bg-muted dark:aria-[current=page]:bg-muted",
-                )}
+                className={buttonVariants({
+                  variant: tab.locale === active ? "default" : "outline",
+                  size: "sm",
+                })}
               >
                 {language}
               </Link>

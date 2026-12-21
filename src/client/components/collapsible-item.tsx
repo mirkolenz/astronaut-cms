@@ -36,6 +36,7 @@ export function CollapsibleItem({
 }: CollapsibleItemProps) {
   return (
     <Item
+      variant="outline"
       className={cn("gap-y-0 not-data-open:hover:bg-muted data-open:border-border", className)}
       render={<Collapsible open={open} onOpenChange={onOpenChange} />}
       {...props}

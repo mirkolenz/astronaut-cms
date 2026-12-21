@@ -135,7 +135,7 @@ export function ChangeList({ changes }: { changes: FileChange[] }) {
           {t(($) => $.changes.reviewProgress, { reviewed, count: changes.length })}
         </p>
       )}
-      <ItemGroup className="gap-1!">
+      <ItemGroup className="gap-2!">
         {changes.map((change) => (
           <ChangeRow
             key={`${change.kind}:${change.path}`}

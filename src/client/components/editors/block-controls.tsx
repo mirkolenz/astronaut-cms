@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -283,7 +283,6 @@ export function ItemButton({
   count,
   missing,
   onOpen,
-  variant,
 }: {
   label: string;
   summary?: string;
@@ -292,14 +291,14 @@ export function ItemButton({
   /** The labels of the required fields without a value. */
   missing: readonly string[];
   onOpen: () => void;
-} & Pick<ComponentProps<typeof Item>, "variant">) {
+}) {
   const { t } = useTranslation();
 
   return (
     <Item
       render={<button type="button" onClick={onOpen} />}
       size="xs"
-      variant={variant}
+      variant="outline"
       className="min-w-0 flex-1 text-left hover:bg-muted"
     >
       <ItemContent className="min-w-0">

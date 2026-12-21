@@ -124,7 +124,7 @@ const BlockRow = memo(function BlockRow({
           ref={row}
           className={cn(
             "flex min-w-0 flex-1 scroll-my-5 items-center gap-1 rounded-xl pr-2 group-hover/row:bg-muted",
-            isCurrent && "bg-muted",
+            isCurrent && "bg-accent",
             place === "inside" && "bg-brand/10 ring-2 ring-brand ring-inset",
           )}
         >

@@ -46,7 +46,7 @@ export function PublishBar() {
           {count === 0 ? (
             <span className="truncate text-muted-foreground">{t(($) => $.changes.none)}</span>
           ) : (
-            <Link to="/changes" className="truncate font-medium underline-offset-4 hover:underline">
+            <Link to="/changes" className="truncate font-medium underline underline-offset-4">
               {t(($) => $.changes.pending, { count })}
             </Link>
           )}

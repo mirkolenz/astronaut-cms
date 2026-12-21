@@ -4,6 +4,7 @@ import { ImageOff } from "lucide-react";
 import { useMedia } from "@/client/queries/use-media";
 import { listDirectory } from "@/client/lib/entry-tree";
 import { ErrorBanner } from "@/client/components/error-banner";
+import { PressedCheck } from "@/client/components/pressed-check";
 import { FormDialog } from "@/client/components/form-dialog";
 import {
   FolderTile,
@@ -102,6 +103,7 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
         >
           {libraries.map((id) => (
             <ToggleGroupItem key={id} value={id}>
+              <PressedCheck />
               {libraryLabel(id)}
             </ToggleGroupItem>
           ))}

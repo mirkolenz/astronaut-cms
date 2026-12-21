@@ -53,7 +53,7 @@ function Dashboard() {
           return (
             <Item
               key={name}
-              variant="muted"
+              variant="outline"
               render={<Link to="/collections/$collection" params={{ collection: name }} />}
             >
               <ItemMedia variant="icon">

@@ -176,7 +176,7 @@ export function FileCollectionEditor({
             label={(entry) => entry.id}
             onMove={isOrderable ? handleMove : undefined}
             disabled={reorderMutation.isPending}
-            className="space-y-1"
+            className="space-y-2"
           >
             {(entry, _, handle) => (
               <FileEntryCard

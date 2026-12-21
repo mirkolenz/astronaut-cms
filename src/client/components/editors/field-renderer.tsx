@@ -61,6 +61,7 @@ import { useEntries } from "@/client/queries/use-entries";
 import { MediaPickerDialog } from "@/client/components/media-picker-dialog";
 import { SortableList } from "@/client/components/sortable-list";
 import { IconButton } from "@/client/components/icon-button";
+import { PressedCheck } from "@/client/components/pressed-check";
 import { OptionSelect } from "@/client/components/option-select";
 import { CollapsiblePanel } from "@/client/components/collapsible-panel";
 import { DisclosureChevron } from "@/client/components/disclosure-chevron";
@@ -388,7 +389,12 @@ export function FieldList({
       label={fieldLabel(key, field)}
       required={isRequired(field)}
       path={[...path, key]}
-      error={byKey?.get(key)?.flatMap(({ message }) => message || []).join(" ") || undefined}
+      error={
+        byKey
+          ?.get(key)
+          ?.flatMap(({ message }) => message || [])
+          .join(" ") || undefined
+      }
     />
   );
 
@@ -946,7 +952,6 @@ function CollectionRow({
           count={items.length}
           missing={collectionMissing(schema, items)}
           onOpen={() => open(path)}
-          variant="outline"
         />
       </div>
     </FieldShell>
@@ -1010,6 +1015,7 @@ export function FieldLanguages({
           aria-invalid={errors?.some((error) => error.locale === locale)}
           className="aria-invalid:text-destructive"
         >
+          <PressedCheck />
           {localeLabel(locale)}
         </ToggleGroupItem>
       ))}

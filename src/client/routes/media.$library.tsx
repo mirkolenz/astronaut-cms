@@ -38,6 +38,7 @@ import {
 } from "@/shared/media";
 import type { MediaFile } from "@/shared/types";
 import { ErrorBanner } from "@/client/components/error-banner";
+import { PressedCheck } from "@/client/components/pressed-check";
 import { useReferenceCheck } from "@/client/hooks/use-reference-check";
 import { ReferenceConfirmDialog, ReferenceSummary } from "@/client/components/reference-summary";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
@@ -298,6 +299,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
                   {t(($) => $.media.unusedCount, { count: unusedCount, total: files.length })}
                 </span>
                 <Toggle variant="outline" pressed={unusedOnly} onPressedChange={setUnusedOnly}>
+                  <PressedCheck />
                   {t(($) => $.media.unusedOnly)}
                 </Toggle>
               </>
@@ -435,7 +437,6 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
   return (
     <div className="mt-8">
       <CollapsibleItem
-        className="data-closed:bg-muted/50"
         icon={<Trash2 />}
         label={
           <ItemTitle>
@@ -449,7 +450,7 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
 
           <ItemGroup>
             {trashed.map((file) => (
-              <Item key={file.id} variant="muted" size="xs" role="listitem">
+              <Item key={file.id} variant="outline" size="xs" role="listitem">
                 <ItemContent className="min-w-0">
                   <FileName path={file.path} />
                   <ItemDescription>
