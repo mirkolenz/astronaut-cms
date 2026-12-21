@@ -46,6 +46,7 @@ import type { MediaFile } from "@/shared/types";
 import { ErrorBanner } from "@/client/components/error-banner";
 import { PressedCheck } from "@/client/components/pressed-check";
 import { useReferenceCheck } from "@/client/hooks/use-reference-check";
+import { useRetained } from "@/client/hooks/use-retained";
 import { ReferenceConfirmDialog, ReferenceSummary } from "@/client/components/reference-summary";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { CollapsibleItem } from "@/client/components/collapsible-item";
@@ -220,7 +221,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const [filter, setFilter] = useState("");
   // The toggle answers at once, the tiles follow.
   const hidesUsed = useDeferredValue(unusedOnly);
-  const query = useDeferredValue(filter.trim().toLowerCase());
+  const query = useDeferredValue(filter.trim());
 
   const setDir = (next: string): void => {
     void navigate({ search: next ? { dir: next } : {} });
@@ -229,7 +230,9 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   // Scans are memoized by content, so the usage of every file is loaded up front.
   const { data: index, error: indexError } = useQuery(referencesQuery);
   const deleteCheck = useReferenceCheck(deleteTarget, "delete");
-  const renameCheck = useReferenceCheck(renameTarget, "rename");
+  // The last target, so its dialog keeps its content while it closes.
+  const renaming = useRetained(renameTarget);
+  const renameCheck = useReferenceCheck(renaming, "rename");
 
   const { used, stale, hookError } = useMemo(() => {
     const paths = files?.map((file) => file.path) ?? [];
@@ -246,6 +249,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     }
   }, [library, files, index]);
   const complete = !!index && !indexError && !hookError;
+  const taken = useMemo(() => takenPaths(files ?? []), [files]);
   const unusedCount = (files?.length ?? 0) - used.size;
 
   // Everything in this folder, before the unused filter narrows it to what is on screen.
@@ -271,7 +275,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   });
 
   const handleDelete = (target: MediaLocation) => {
-    run(deleteMutation, target, {
+    void run(deleteMutation, target, {
       messages: { loading: t(($) => $.common.deleting), success: t(($) => $.media.deleted) },
       onSuccess: () => setDeleteTarget(null),
     });
@@ -280,7 +284,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const handleRename = (name: string) => {
     if (!renameTarget || !renameCheck.ready) return;
 
-    run(
+    void run(
       renameMutation,
       { library, from: renameTarget.path, to: join(dirname(renameTarget.path), name) },
       {
@@ -295,8 +299,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
       name,
       mediaLibrary(config.media, library).extensions,
       library === "repo",
-      (value) =>
-        !!renameTarget && takenPaths(files ?? []).has(join(dirname(renameTarget.path), value)),
+      (value) => !!renameTarget && taken.has(join(dirname(renameTarget.path), value)),
     );
 
   const failure = error && (
@@ -427,8 +430,8 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
       <PathDialog
         open={renameTarget !== null}
         title={t(($) => $.media.renameFile)}
-        description={t(($) => $.media.current, { name: basename(renameTarget?.path ?? "") })}
-        initialValue={basename(renameTarget?.path ?? "")}
+        description={t(($) => $.media.current, { name: basename(renaming?.path ?? "") })}
+        initialValue={basename(renaming?.path ?? "")}
         confirmLabel={t(($) => $.common.rename)}
         pendingLabel={t(($) => $.common.renaming)}
         isPending={renameMutation.isPending}
@@ -460,10 +463,11 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
   const restore = useOperation("restoreMedia");
   const purge = useOperation("purgeTrash");
   const [purgeTarget, setPurgeTarget] = useState<string | null>(null);
+  const target = trashed?.find((file) => file.id === purgeTarget) ?? null;
+  const purging = useRetained(target);
 
   if (!trashed?.length) return null;
 
-  const target = trashed.find((file) => file.id === purgeTarget);
   const restoringId = restore.isPending ? restore.variables.id : null;
 
   return (
@@ -531,9 +535,9 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
       </CollapsibleItem>
 
       <ConfirmDialog
-        open={target !== undefined}
+        open={target !== null}
         title={t(($) => $.media.purgeTitle)}
-        description={t(($) => $.media.purgeMessage, { name: target?.path ?? "" })}
+        description={t(($) => $.media.purgeMessage, { name: purging?.path ?? "" })}
         confirmLabel={t(($) => $.media.purge)}
         pendingLabel={t(($) => $.common.deleting)}
         isPending={purge.isPending}
@@ -541,7 +545,7 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
         onConfirm={() => {
           if (!target) return;
 
-          run(
+          void run(
             purge,
             { library, id: target.id },
             {

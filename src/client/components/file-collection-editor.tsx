@@ -5,12 +5,8 @@ import { FileText, Trash2 } from "lucide-react";
 import { ItemTitle } from "@/client/components/ui/item";
 import { CollapsibleItem } from "@/client/components/collapsible-item";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/ui/empty";
-import {
-  useEntry,
-  useDeleteEntry,
-  useReorderEntries,
-  useFileLayout,
-} from "@/client/queries/use-entries";
+import { useEntry, useReorderEntries, useFileLayout } from "@/client/queries/use-entries";
+import { useOperation } from "@/client/hooks/use-operation";
 import { EntryFields } from "@/client/components/editors/field-inspector";
 import { InspectorPanel } from "@/client/components/editors/component-inspector";
 import { HistoryControls } from "@/client/components/editors/history-controls";
@@ -36,7 +32,6 @@ import { arrayMove } from "@/client/lib/arrays";
 import { NO_FIELDS, useEntryForm } from "@/client/hooks/use-entry-form";
 import { sameJson } from "@/shared/json";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
-import { useWriteError } from "@/client/hooks/use-write-error";
 import {
   collectionDescription,
   collectionLabel,
@@ -48,7 +43,6 @@ import { Button } from "@/client/components/ui/button";
 import { Badge } from "@/client/components/ui/badge";
 import config from "@/client/lib/config";
 import { Skeleton } from "@/client/components/ui/skeleton";
-import { toastError } from "@/client/components/toast";
 import { ErrorBanner } from "@/client/components/error-banner";
 
 /** An entry to delete, with the version of the file it was read from. */
@@ -67,7 +61,6 @@ export function FileCollectionEditor({
 }) {
   const { t } = useTranslation();
   const run = useRunMutation("entry");
-  const writeError = useWriteError("entry");
   const meta = config.collections[collection];
   const shape = objectShape(meta?.schema) ?? NO_FIELDS;
   const { data: file } = useFileLayout(collection);
@@ -79,7 +72,7 @@ export function FileCollectionEditor({
   const [search, setSearch] = useState("");
   const isOrderable = meta?.sort.by === "file";
 
-  const deleteMutation = useDeleteEntry(collection);
+  const deleteMutation = useOperation("deleteEntry");
   const reorderMutation = useReorderEntries(collection);
   const [expandedEntries, setExpandedEntries] = useState<ReadonlySet<string>>(new Set());
   const [showAddDialog, setShowAddDialog] = useState(false);
@@ -124,17 +117,14 @@ export function FileCollectionEditor({
       to,
     );
 
-    try {
-      await reorderMutation.mutateAsync({ ids, expectedVersion: file?.version });
-    } catch (error) {
-      toastError(writeError(error));
-    }
+    // A stale version refreshes the order and version the next move is based on.
+    await run(reorderMutation, { ids, expectedVersion: file?.version });
   };
 
   const handleDelete = ({ id, expectedVersion = file?.version }: DeleteTarget) => {
-    run(
+    void run(
       deleteMutation,
-      { id, expectedVersion },
+      { collection, id, expectedVersion },
       {
         messages: {
           loading: t(($) => $.common.deleting),

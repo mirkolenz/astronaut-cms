@@ -1,15 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
-import {
-  entriesQuery,
-  entryQuery,
-  useEntries,
-  useEntry,
-  useDeleteEntry,
-  useRenameEntry,
-  useDuplicateEntry,
-} from "@/client/queries/use-entries";
+import { entriesQuery, entryQuery, useEntries, useEntry } from "@/client/queries/use-entries";
+import { useOperation } from "@/client/hooks/use-operation";
 import { EntryFields } from "@/client/components/editors/field-inspector";
 import { objectShape } from "@/shared/field-schema";
 import { BlockDragProvider } from "@/client/editor/drag";
@@ -105,9 +98,9 @@ function EntryEditor() {
   const navigate = useNavigate();
   const { data: entry, error } = useEntry(collection, isNew ? undefined : entryId);
   const { data: entries } = useEntries(collection);
-  const deleteMutation = useDeleteEntry(collection);
-  const renameMutation = useRenameEntry(collection);
-  const duplicateMutation = useDuplicateEntry(collection);
+  const deleteMutation = useOperation("deleteEntry");
+  const renameMutation = useOperation("renameEntry");
+  const duplicateMutation = useOperation("duplicateEntry");
 
   const meta = config.collections[collection];
   const singleton = isSingleton(collection);
@@ -169,7 +162,7 @@ function EntryEditor() {
         body?.commit();
         afterSave?.();
 
-        if (isNew)
+        if (isNew) {
           void navigate({
             to: "/collections/$collection/$entry",
             params: { collection, entry: entryId },
@@ -177,6 +170,7 @@ function EntryEditor() {
             replace: true,
             ignoreBlocker: true,
           });
+        }
       },
     });
   };
@@ -202,9 +196,9 @@ function EntryEditor() {
   };
 
   const handleDelete = () => {
-    run(
+    void run(
       deleteMutation,
-      { id: entryId, expectedVersion: baselineVersion.current },
+      { collection, id: entryId, expectedVersion: baselineVersion.current },
       {
         messages: {
           loading: t(($) => $.common.deleting),
@@ -230,9 +224,9 @@ function EntryEditor() {
   };
 
   const handleRename = (newId: string) => {
-    run(
+    void run(
       renameMutation,
-      { oldId: entryId, newId, expectedVersion: baselineVersion.current },
+      { collection, id: entryId, newId, expectedVersion: baselineVersion.current },
       {
         messages: {
           loading: t(($) => $.common.renaming),
@@ -244,9 +238,9 @@ function EntryEditor() {
   };
 
   const duplicateTo = (newId: string, success: string) => {
-    run(
+    void run(
       duplicateMutation,
-      { sourceId: entryId, newId },
+      { collection, id: entryId, newId },
       {
         messages: { loading: t(($) => $.common.duplicating), success },
         onSuccess: () => openMoved(newId),

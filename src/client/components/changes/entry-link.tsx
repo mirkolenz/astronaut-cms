@@ -4,6 +4,7 @@ import config from "@/client/lib/config";
 import { localeLabel } from "@/shared/i18n";
 import { entryPreviewLinks } from "@/client/lib/preview-url";
 import { buttonVariants } from "@/client/components/ui/button";
+import { ExternalLink } from "@/client/components/external-link";
 
 const LINK_CLASS = buttonVariants({ variant: "link", size: "xs" });
 
@@ -49,9 +50,9 @@ export function EntryPreviewLink({
   const previews = fallback && links.length === 0 ? [{ href: base, locale: null }] : links;
 
   return previews.map(({ href, locale }) => (
-    <a key={href} href={href} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
+    <ExternalLink key={href} href={href} className={LINK_CLASS}>
       {t(($) => $.publish.preview)}
       {locale && ` (${localeLabel(locale)})`}
-    </a>
+    </ExternalLink>
   ));
 }

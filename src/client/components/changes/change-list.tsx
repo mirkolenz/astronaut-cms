@@ -18,6 +18,7 @@ import {
 } from "@/client/components/ui/collapsible";
 import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
+import { ExternalLink } from "@/client/components/external-link";
 import { EntryLink, EntryPreviewLink } from "@/client/components/changes/entry-link";
 import { useDeployment } from "@/client/queries/use-entries";
 import { errorCode } from "@/shared/errors";
@@ -38,15 +39,15 @@ function changedSpan(before: string, after: string) {
     const b = Array.from(words.segment(after), ({ segment }) => segment);
     const count = Math.min(a.length, b.length);
     let prefix = 0;
+    let suffix = 0;
 
-    while (prefix < count && a[prefix] === b[prefix]) {
-      span.start += a[prefix++]!.length;
-    }
+    while (prefix < count && a[prefix] === b[prefix]) prefix++;
 
-    for (let i = 1; i <= count - prefix && a.at(-i) === b.at(-i); i++) {
-      span.beforeEnd -= a.at(-i)!.length;
-      span.afterEnd -= b.at(-i)!.length;
-    }
+    while (suffix < count - prefix && a.at(-1 - suffix) === b.at(-1 - suffix)) suffix++;
+
+    span.start = a.slice(0, prefix).join("").length;
+    span.beforeEnd -= a.slice(a.length - suffix).join("").length;
+    span.afterEnd -= b.slice(b.length - suffix).join("").length;
   }
 
   return span;
@@ -77,9 +78,9 @@ function Versions({ before, after, exact = false }: ChangeDetail & { exact?: boo
                 <span className="text-muted-foreground">{formatSize(size)}</span>
               )}
               {url && (
-                <a className="underline" href={url} target="_blank" rel="noopener noreferrer">
+                <ExternalLink className="underline" href={url}>
                   {t(($) => $.changes.openFile, { version: label })}
-                </a>
+                </ExternalLink>
               )}
             </div>
             {image && <img className="max-h-48 object-contain" src={image} alt={label} />}
@@ -120,6 +121,8 @@ function ComparisonDetails({ change: { path, previousPath }, digest }: Compariso
     queryKey: [...cmsKeys.comparisons(digest), path],
     queryFn: () => call("getChangeDetail", { path, digest }),
     staleTime: Infinity,
+    // The review gate counts these results, so they outlive the row that is closed.
+    gcTime: Infinity,
   });
 
   if (error) {

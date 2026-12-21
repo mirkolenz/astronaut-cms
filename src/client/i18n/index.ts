@@ -13,11 +13,26 @@ const resources = {
 export const uiLocales = Object.keys(resources);
 
 const STORAGE_KEY = "astronaut-cms:ui-locale";
-const stored = localStorage.getItem(STORAGE_KEY);
+
+// Storage is blocked in some browser settings, where the choice is simply not remembered.
+function storedLocale(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+const stored = storedLocale();
 
 /** Switches the admin UI language and remembers the choice for the next visit. */
 export function setUiLocale(locale: string): void {
-  localStorage.setItem(STORAGE_KEY, locale);
+  try {
+    localStorage.setItem(STORAGE_KEY, locale);
+  } catch {
+    // Not remembered, the language still changes.
+  }
+
   void i18n.changeLanguage(locale);
 }
 

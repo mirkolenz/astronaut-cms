@@ -169,30 +169,26 @@ export function ChatMessages({ chat, className }: { chat: CmsChat; className?: s
               </MessageScrollerItem>
             )}
 
-            {messages.map((m, index) => (
-              <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor={index === anchor}>
-                <Message align={m.role === "user" ? "end" : "start"}>
-                  <MessageContent>
-                    {m.parts.map((part, i) => (
-                      <MessagePart
-                        key={i}
-                        part={part}
-                        role={m.role}
-                        active={index === messages.length - 1 && chat.status === "ready"}
+            {messages.map((m, index) => {
+              // The last message of a chat that waits for the user.
+              const awaiting = index === messages.length - 1 && chat.status === "ready";
+
+              return (
+                <MessageScrollerItem key={m.id} messageId={m.id} scrollAnchor={index === anchor}>
+                  <Message align={m.role === "user" ? "end" : "start"}>
+                    <MessageContent>
+                      {m.parts.map((part, i) => (
+                        <MessagePart key={i} part={part} role={m.role} active={awaiting} />
+                      ))}
+                      <StopNotice
+                        message={m}
+                        onContinue={awaiting ? () => void resume(chat) : undefined}
                       />
-                    ))}
-                    <StopNotice
-                      message={m}
-                      onContinue={
-                        index === messages.length - 1 && chat.status === "ready"
-                          ? () => void resume(chat)
-                          : undefined
-                      }
-                    />
-                  </MessageContent>
-                </Message>
-              </MessageScrollerItem>
-            ))}
+                    </MessageContent>
+                  </Message>
+                </MessageScrollerItem>
+              );
+            })}
 
             {isWorkingSilently(chat) && (
               <MessageScrollerItem>

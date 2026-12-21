@@ -51,7 +51,9 @@ export function entryLabel(id: string, title?: string): string {
 }
 
 export function matchesEntry(entry: { id: string; title?: string }, search: string): boolean {
+  const term = search.trim().toLocaleLowerCase();
+
   return [entry.id, entry.title, toLabel(entry.id)].some((value) =>
-    value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+    value?.toLocaleLowerCase().includes(term),
   );
 }

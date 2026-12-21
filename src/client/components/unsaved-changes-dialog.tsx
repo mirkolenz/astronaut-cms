@@ -18,20 +18,39 @@ export function useUnsavedChangesBlocker(isDirty: boolean) {
   return blocker;
 }
 
-export function UnsavedChangesDialog({
-  blocker,
+/** Asks before unsaved edits are thrown away. */
+export function DiscardDialog({
+  open,
+  onConfirm,
+  onCancel,
 }: {
-  blocker: ReturnType<typeof useUnsavedChangesBlocker>;
+  open: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
 }) {
   const { t } = useTranslation();
 
   return (
     <ConfirmDialog
-      open={blocker.status === "blocked"}
+      open={open}
       title={t(($) => $.entry.unsavedChanges)}
       description={t(($) => $.entry.unsavedChangesMessage)}
       confirmLabel={t(($) => $.common.discard)}
       variant="destructive"
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
+  );
+}
+
+export function UnsavedChangesDialog({
+  blocker,
+}: {
+  blocker: ReturnType<typeof useUnsavedChangesBlocker>;
+}) {
+  return (
+    <DiscardDialog
+      open={blocker.status === "blocked"}
       onConfirm={() => blocker.status === "blocked" && blocker.proceed()}
       onCancel={() => blocker.status === "blocked" && blocker.reset()}
     />

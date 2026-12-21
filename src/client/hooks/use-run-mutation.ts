@@ -26,7 +26,7 @@ export type RunMutation = <TData, TVariables, TContext>(
   mutation: UseMutationResult<TData, Error, TVariables, TContext>,
   variables: TVariables,
   options?: RunOptions<TData>,
-) => void;
+) => Promise<void>;
 
 /**
  * Runs a write the way every action does, one toast following it from start to outcome.
@@ -52,7 +52,7 @@ export function useRunMutation(subject?: WriteSubject): RunMutation {
     };
   }, []);
 
-  return (mutation, variables, { messages, onSuccess, onValidation, concurrent } = {}) => {
+  return async (mutation, variables, { messages, onSuccess, onValidation, concurrent } = {}) => {
     const { mutateAsync } = mutation;
 
     if (!concurrent && running.current.has(mutateAsync)) return;
@@ -67,7 +67,7 @@ export function useRunMutation(subject?: WriteSubject): RunMutation {
     // The callbacks of `mutateAsync` run for the latest write alone, and others may still be on their way.
     // Added under the same id rather than through `toast.promise`,
     // which drops the outcome of a toast that was closed while loading.
-    mutateAsync(variables).then(
+    await mutateAsync(variables).then(
       (data) => {
         running.current.delete(mutateAsync);
 

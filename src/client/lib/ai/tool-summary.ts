@@ -53,13 +53,9 @@ export function describeToolCall(part: CmsToolUIPart, t: TFunction): ToolSummary
 
   const name = getToolName(part);
   const input = isRecord(part.input) ? part.input : {};
-  const id = text(input.id);
-  const collection = text(input.collection);
-  const newId = text(input.newId);
-  const oldPath = text(input.oldPath);
-  const newPath = text(input.newPath);
-  const path = text(input.path);
-
+  const arg = (key: string) => text(input[key]);
+  const id = arg("id");
+  const collection = arg("collection");
   const entry = cmsToolCatalog[name]?.entry;
 
   if (entry && id) {
@@ -71,14 +67,13 @@ export function describeToolCall(part: CmsToolUIPart, t: TFunction): ToolSummary
   }
 
   // Both id-to-id tools read the same way and land the user on the new entry.
-  const copied = (message: Message): ToolSummary | null =>
-    collection && id && newId
-      ? {
-          description: t(message, { collection, id, newId }),
-          collection,
-          entryId: newId,
-        }
+  const copied = (message: Message): ToolSummary | null => {
+    const newId = arg("newId");
+
+    return collection && id && newId
+      ? { description: t(message, { collection, id, newId }), collection, entryId: newId }
       : null;
+  };
 
   switch (name) {
     case "deleteEntry":
@@ -99,13 +94,20 @@ export function describeToolCall(part: CmsToolUIPart, t: TFunction): ToolSummary
     case "editSource":
       return collection ? { description: t(($) => $.ai.tools.editedSource, { collection }) } : null;
 
-    case "renameMedia":
+    case "renameMedia": {
+      const oldPath = arg("oldPath");
+      const newPath = arg("newPath");
+
       return oldPath && newPath
         ? { description: t(($) => $.ai.tools.renamedMedia, { oldPath, newPath }) }
         : null;
+    }
 
-    case "deleteMedia":
+    case "deleteMedia": {
+      const path = arg("path");
+
       return path ? { description: t(($) => $.ai.tools.deletedMedia, { path }) } : null;
+    }
 
     default:
       return null;

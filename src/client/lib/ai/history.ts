@@ -1,5 +1,6 @@
 /** Keeps what a step sends within what the relay forwards, the chat itself keeping everything. */
 import { pruneMessages, type ModelMessage } from "ai";
+import i18n from "i18next";
 import config from "@/client/lib/config";
 import { isDocumentText } from "@/client/lib/ai/messages";
 
@@ -8,8 +9,7 @@ export const requestBudget = (fraction: number): number =>
   (config.ai?.limits.maxRequestBytes ?? 0) * fraction;
 
 /** The bytes a value takes as JSON, which is how it travels. */
-export const jsonBytes = (value: unknown): number =>
-  new TextEncoder().encode(JSON.stringify(value)).length;
+export const jsonBytes = (value: unknown): number => new Blob([JSON.stringify(value)]).size;
 
 /** The head and the tail of a text, with a note on what was cut, fitting `limit` so it is cut only once. */
 export function truncate(text: string, limit: number, hint = ""): string {
@@ -50,7 +50,37 @@ const CUTS: ((messages: ModelMessage[]) => ModelMessage[])[] = [
   withoutEarlierFiles,
 ];
 
-/** The messages unchanged when they fit `budget` bytes, otherwise cut until they do or nothing is left to cut. */
+/** The turn being answered does not fit a request on its own, which only the user can shorten. */
+export class TurnTooLargeError extends Error {
+  constructor() {
+    super(i18n.t(($) => $.ai.turnTooLarge));
+  }
+}
+
+/**
+ * Drops the oldest turns, each running from a user message up to the next one,
+ * so a tool call is never kept without its result. The last turn always stays.
+ */
+function withoutOldestTurns(messages: ModelMessage[], budget: number): ModelMessage[] {
+  const starts = messages.flatMap(({ role }, index) => (role === "user" ? [index] : []));
+  // The JSON bytes of each tail of the messages, each message measured once: brackets, messages and commas.
+  const tails: number[] = [];
+  let bytes = 1;
+
+  for (let index = messages.length - 1; index >= 0; index--) {
+    bytes += jsonBytes(messages[index]) + 1;
+    tails[index] = bytes;
+  }
+
+  const start = starts.slice(1).find((index) => (tails[index] ?? 0) <= budget);
+
+  return messages.slice(start ?? starts.at(-1) ?? 0);
+}
+
+/**
+ * The messages unchanged when they fit `budget` bytes, otherwise cut until they do.
+ * Throws when the turn being answered does not fit on its own.
+ */
 export function boundHistory(messages: ModelMessage[], budget: number): ModelMessage[] {
   let bounded = messages;
 
@@ -59,6 +89,12 @@ export function boundHistory(messages: ModelMessage[], budget: number): ModelMes
 
     bounded = cut(bounded);
   }
+
+  if (jsonBytes(bounded) <= budget) return bounded;
+
+  bounded = withoutOldestTurns(bounded, budget);
+
+  if (jsonBytes(bounded) > budget) throw new TurnTooLargeError();
 
   return bounded;
 }

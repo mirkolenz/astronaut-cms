@@ -69,8 +69,11 @@ export function mediaUrl(
 export const takenPaths = (files: readonly MediaFile[]): Set<string> =>
   new Set(files.flatMap((file) => dirSegments(file.path).map(({ path }) => path)));
 
-export const searchMedia = (files: readonly MediaFile[], query: string): MediaFile[] =>
-  files.filter(({ path }) => path.toLowerCase().includes(query));
+export function searchMedia(files: readonly MediaFile[], query: string): MediaFile[] {
+  const term = query.trim().toLocaleLowerCase();
+
+  return files.filter(({ path }) => path.toLocaleLowerCase().includes(term));
+}
 
 /**
  * What an upload control offers to pick: the library's own extensions where it

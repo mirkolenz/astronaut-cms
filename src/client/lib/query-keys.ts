@@ -2,13 +2,12 @@
  * Every CMS query key, and what each operation ages. Stated per operation, so
  * every caller of `call` inherits it, whoever made the write.
  */
+import type { QueryKey } from "@tanstack/react-query";
 import type { OperationInput, OperationName } from "@/server/operations";
 import config from "@/client/lib/config";
 import { queryClient } from "@/client/lib/query-client";
 import { isTransactionalMedia, type MediaLibraryId } from "@/shared/media";
 import type { DeploymentTarget } from "@/shared/types";
-
-export type QueryKey = readonly unknown[];
 
 const root = ["cms"] as const;
 
@@ -24,7 +23,9 @@ export const cmsKeys = {
   deployment: (target: DeploymentTarget, revision?: string) =>
     revision ? [...root, "deployment", target, revision] : [...root, "deployment", target],
   changes: [...root, "changes"],
-  comparisons: (digest: string) => [...root, "comparison", digest],
+  /** Without a digest: those of every changeset. */
+  comparisons: (digest?: string) =>
+    digest === undefined ? [...root, "comparison"] : [...root, "comparison", digest],
   media: (library: MediaLibraryId) => [...root, "media", library],
   trash: (library: MediaLibraryId) => [...root, "trash", library],
   references: [...root, "references"],

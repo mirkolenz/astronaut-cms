@@ -16,6 +16,7 @@ import { LICENSES_PATH } from "@/shared/auth";
 import { UiLocaleMenu } from "@/client/components/layout/ui-locale-menu";
 import { LabelTooltip } from "@/client/components/icon-button";
 import { buttonVariants } from "@/client/components/ui/button";
+import { ExternalLink } from "@/client/components/external-link";
 import { SidebarTrigger } from "@/client/components/ui/sidebar";
 import {
   Breadcrumb,
@@ -133,15 +134,13 @@ export function Header() {
       </Breadcrumb>
       <div className="ml-auto flex items-center gap-1">
         <LabelTooltip label={t(($) => $.layout.licenses)}>
-          <a
+          <ExternalLink
             href={fileUrl(LICENSES_PATH)}
-            target="_blank"
-            rel="noopener noreferrer"
             aria-label={t(($) => $.layout.licenses)}
             className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
           >
             <Scale />
-          </a>
+          </ExternalLink>
         </LabelTooltip>
         <UiLocaleMenu />
       </div>

@@ -95,7 +95,7 @@ export function useEntryForm({
 
     const data = getForm(form)?.values ?? {};
 
-    run(
+    void run(
       mutation,
       { data, body, format, createOnly: draft, expectedVersion: baselineVersion.current },
       {

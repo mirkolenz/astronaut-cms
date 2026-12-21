@@ -10,7 +10,7 @@ const componentSection = Object.keys(model.components).length
   ? [
       "",
       "Available MDX components (call getComponents for their props before writing one):",
-      JSON.stringify(model.components, null, 2),
+      JSON.stringify(model.components),
     ]
   : [];
 
@@ -54,7 +54,7 @@ export const SYSTEM_PROMPT = [
   "- You cannot publish or discard. Explain your edits and leave those decisions to the user. Local edits affect the working tree immediately. Use getChanges to see pending changes.",
   "",
   "Available collections:",
-  JSON.stringify(model.collections, null, 2),
+  JSON.stringify(model.collections),
   ...componentSection,
   // The site's own guidance last, so it reads as the most specific.
   ...(config.ai?.instructions ? ["", "Site instructions:", config.ai.instructions] : []),

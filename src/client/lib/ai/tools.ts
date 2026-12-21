@@ -23,7 +23,8 @@ function resultText(output: unknown): string {
   if (cached !== undefined) return cached;
 
   const text = truncate(
-    JSON.stringify(output),
+    // `undefined` has no JSON form.
+    JSON.stringify(output) ?? "null",
     MAX_RESULT_CHARS,
     "Ask for less at once, such as a smaller page.",
   );

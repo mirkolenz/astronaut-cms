@@ -9,7 +9,7 @@ import type { Nodes, RootContent } from "mdast";
 import type { Extension } from "mdast-util-from-markdown";
 import type { MdxJsxFlowElement } from "mdast-util-mdx";
 import type { ClientComponentDef, ComponentManifest } from "@/internal/user-config";
-import { childComponents, componentEntries } from "@/shared/component-lookup";
+import { childComponents, componentLookup } from "@/shared/component-lookup";
 import { objectShape } from "@/shared/field-schema";
 import {
   attributeValue,
@@ -138,7 +138,7 @@ export function structuredBlocks<T extends RootContent>(
 }
 
 export function structuredChildrenExtension(components: ComponentManifest): Extension {
-  const defs = new Map(componentEntries(components));
+  const defs = componentLookup(components);
   const visit = (node: Nodes): void => {
     if (!("children" in node)) return;
 

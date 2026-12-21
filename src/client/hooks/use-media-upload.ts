@@ -12,6 +12,7 @@ import { toastError } from "@/client/components/toast";
 import {
   mediaContentType,
   mediaLibrary,
+  repoAssetName,
   uniqueMediaPath,
   type MediaLibraryId,
   type MediaLocation,
@@ -80,7 +81,7 @@ export function useMediaUpload(
 
     setUploading((count) => count + 1);
 
-    run(
+    void run(
       mutation,
       { writes, overwrite },
       {
@@ -170,12 +171,7 @@ export function useMediaUpload(
             // A repository file is served by the site, whose build cannot address `#` or `?`.
             path: await uploadPath({
               library,
-              path: join(
-                dir,
-                library === "repo"
-                  ? file.name.replaceAll(/[#?]/g, "-").normalize("NFC")
-                  : file.name,
-              ),
+              path: join(dir, library === "repo" ? repoAssetName(file.name) : file.name),
             }),
             file,
             replacing: false,
@@ -201,7 +197,8 @@ export function useMediaUpload(
     });
   };
 
-  const next = () => setConflicts((queue) => queue.slice(1));
+  // By identity, as the queue may have moved on by the time an upload ends or is cancelled.
+  const settle = (write: PendingWrite) => setConflicts((queue) => queue.filter((w) => w !== write));
   const conflict = conflicts[0] ?? null;
 
   const status: UploadStatus = uploading > 0 ? "uploading" : preparing > 0 ? "preparing" : "idle";
@@ -217,9 +214,11 @@ export function useMediaUpload(
       write: conflict,
       isPending: uploading > 0,
       onConfirm: () => {
-        if (conflict) send([conflict], true, next);
+        if (conflict) send([conflict], true, () => settle(conflict));
       },
-      onCancel: next,
+      onCancel: () => {
+        if (conflict) settle(conflict);
+      },
     },
   };
 }

@@ -62,10 +62,13 @@ function effortLabel(t: TFunction, effort: Effort): string {
 
 function AttachmentChip({
   attachment,
+  disabled,
   onRemove,
   onToggleSave,
 }: {
   attachment: ComposerAttachment;
+  /** While the message is prepared, so what it takes is not changed under it. */
+  disabled: boolean;
   onRemove: (id: string) => void;
   onToggleSave: (id: string) => void;
 }) {
@@ -98,12 +101,17 @@ function AttachmentChip({
             label={t(($) => $.ai.saveToLibrary)}
             variant={save ? "default" : "ghost"}
             aria-pressed={save}
+            disabled={disabled}
             onClick={() => onToggleSave(id)}
           >
             <Library />
           </IconButton>
         )}
-        <IconButton label={t(($) => $.common.remove)} onClick={() => onRemove(id)}>
+        <IconButton
+          label={t(($) => $.common.remove)}
+          disabled={disabled}
+          onClick={() => onRemove(id)}
+        >
           <X />
         </IconButton>
       </AttachmentActions>
@@ -157,6 +165,8 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
 
   // Refused here rather than when sending, so nothing is attached that could not be sent.
   const addFiles = (list: FileList | File[]) => {
+    if (preparing) return;
+
     const files = [...list];
     const refusals = files.map(attachmentRefusal);
     const refusal = refusals.find((reason) => reason !== null);
@@ -169,11 +179,12 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
       toastError(t(($) => $.ai.attachTooMany, { count: MAX_ATTACHMENTS }));
     }
 
-    const incoming = accepted
-      .slice(0, room)
-      .map((file) => ({ id: crypto.randomUUID(), file, save: false }));
+    const incoming = accepted.map((file) => ({ id: crypto.randomUUID(), file, save: false }));
 
-    if (incoming.length > 0) setAttachments((prev) => [...prev, ...incoming]);
+    // Capped on the latest state, as two quick pastes both see the same one here.
+    if (incoming.length > 0) {
+      setAttachments((prev) => [...prev, ...incoming].slice(0, MAX_ATTACHMENTS));
+    }
   };
 
   const removeAttachment = (id: string) =>
@@ -258,6 +269,7 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
                 <AttachmentChip
                   key={attachment.id}
                   attachment={attachment}
+                  disabled={preparing}
                   onRemove={removeAttachment}
                   onToggleSave={toggleSave}
                 />
@@ -269,6 +281,7 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
         <InputGroupTextarea
           ref={promptRef}
           value={text}
+          readOnly={preparing}
           placeholder={t(($) => $.ai.placeholder)}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={handleKeyDown}

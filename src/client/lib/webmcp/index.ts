@@ -33,7 +33,7 @@ import type {
 } from "@/client/lib/webmcp/types";
 
 const asResult = (value: unknown): WebmcpToolResult => ({
-  content: [{ type: "text", text: JSON.stringify(value) }],
+  content: [{ type: "text", text: JSON.stringify(value) ?? "null" }],
 });
 
 /**

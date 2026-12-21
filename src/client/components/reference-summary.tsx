@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { ReferenceCheck } from "@/client/hooks/use-reference-check";
 import config from "@/client/lib/config";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
+import { useRetained } from "@/client/hooks/use-retained";
 import { describeReference, isMedia, type Reference, type Target } from "@/shared/references";
 import { isTransactionalMedia } from "@/shared/media";
 
@@ -77,7 +78,9 @@ export function ReferenceConfirmDialog<T extends Target>({
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const { target } = check;
+  // The last check, so the dialog keeps its content while it closes.
+  const shown = useRetained(check.target && check) ?? check;
+  const { target } = shown;
   const media = target && isMedia(target);
   const { data: entries } = useEntries(target && !media ? target.collection : "");
   const name = target && !media && entries?.find(({ id }) => id === target.id)?.title;
@@ -94,7 +97,7 @@ export function ReferenceConfirmDialog<T extends Target>({
 
   return (
     <ConfirmDialog
-      open={target !== null}
+      open={check.target !== null}
       title={title}
       description={
         <div className="grid gap-2">
@@ -102,7 +105,7 @@ export function ReferenceConfirmDialog<T extends Target>({
           {media && !isTransactionalMedia(config.media, target.library) && (
             <p>{t(($) => $.media.deleteLive)}</p>
           )}
-          <ReferenceSummary check={check} />
+          <ReferenceSummary check={shown} />
         </div>
       }
       confirmLabel={t(($) => $.common.delete)}

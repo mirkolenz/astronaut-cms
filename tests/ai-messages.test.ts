@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { ModelMessage } from "ai";
-import { boundHistory, jsonBytes } from "@/client/lib/ai/history";
+import { boundHistory, jsonBytes, TurnTooLargeError } from "@/client/lib/ai/history";
+import { errorReport } from "@/client/lib/ai/errors";
 import { dataPartText, resume, settleToolCalls, type CmsUIMessage } from "@/client/lib/ai/messages";
 import { NOT_ANSWERED, questionsAnswered } from "@/client/lib/ai/ask";
 
@@ -37,6 +38,29 @@ it("leaves an earlier document out once nothing else fits", () => {
     { type: "text", text: "Summarize" },
     { type: "text", text: expect.stringContaining("removed") },
   ]);
+});
+
+it("drops the oldest turns of plain text until the history fits", () => {
+  const text = (role: "user" | "assistant", size: number): ModelMessage => ({
+    role,
+    content: "x".repeat(size),
+  });
+  const messages = [
+    text("user", 400),
+    text("assistant", 400),
+    text("user", 400),
+    text("user", 100),
+  ];
+
+  expect(boundHistory(messages, 1_100)).toEqual(messages.slice(2));
+  expect(boundHistory(messages, 400)).toEqual(messages.slice(3));
+});
+
+it("refuses a turn that does not fit on its own", () => {
+  const turn: ModelMessage[] = [{ role: "user", content: "x".repeat(5_000) }];
+
+  expect(() => boundHistory(turn, 1_000)).toThrow(TurnTooLargeError);
+  expect(errorReport(new TurnTooLargeError()).kind).toBe("tooLarge");
 });
 
 // A reply waits on its questions, continues once they are answered, and the model learns when they were not.

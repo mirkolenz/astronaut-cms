@@ -1,8 +1,8 @@
 import type { FileUIPart } from "ai";
-import i18n from "@/client/i18n";
+import i18n from "i18next";
 import config from "@/client/lib/config";
 import type { ResolvedImageOptimization } from "@/integration/types";
-import { hasAllowedExtension, mediaRef, uniqueMediaPath } from "@/shared/media";
+import { hasAllowedExtension, mediaRef, repoAssetName, uniqueMediaPath } from "@/shared/media";
 import { formatSize, refusalOf, takenPaths, uploadMedia, uploadPath } from "@/client/lib/media";
 import { queryClient } from "@/client/lib/query-client";
 import { mediaQuery } from "@/client/queries/use-media";
@@ -116,7 +116,12 @@ async function imageToFilePart(file: File): Promise<FileUIPart> {
 }
 
 async function placeAttachment(file: File): Promise<File> {
-  const optimized = await optimizeImage(file, config.media.repo.imageOptimization);
+  const scaled = await optimizeImage(file, config.media.repo.imageOptimization);
+  // As the media library names an upload, so `#` and `?` do not refuse it.
+  const optimized = new File([scaled], repoAssetName(scaled.name), {
+    type: scaled.type,
+    lastModified: scaled.lastModified,
+  });
   const refusal = refusalOf("repo", optimized);
 
   if (refusal) throw new Error(refusal);

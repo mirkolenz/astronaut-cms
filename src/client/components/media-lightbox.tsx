@@ -4,6 +4,7 @@ import { basename } from "pathe";
 import { DialogClose, DialogTitle } from "@/client/components/ui/dialog";
 import { FormDialog } from "@/client/components/form-dialog";
 import { IconButton } from "@/client/components/icon-button";
+import { useRetained } from "@/client/hooks/use-retained";
 import { mediaUrl } from "@/client/lib/media";
 import { mediaKind, type MediaLibraryId } from "@/shared/media";
 import type { MediaFile } from "@/shared/types";
@@ -17,6 +18,7 @@ interface MediaLightboxProps {
 /** A library image, video or audio file at full size, playable where it plays. */
 export function MediaLightbox({ library, file, onCancel }: MediaLightboxProps) {
   const { t } = useTranslation();
+  const shown = useRetained(file);
 
   return (
     <FormDialog
@@ -25,12 +27,12 @@ export function MediaLightbox({ library, file, onCancel }: MediaLightboxProps) {
       className="w-fit border-none bg-transparent p-0 ring-0 shadow-none sm:max-w-[90vw]"
       onCancel={onCancel}
     >
-      {file && (
+      {shown && (
         <>
           <DialogTitle className="sr-only">
-            {t(($) => $.media.preview, { name: basename(file.path) })}
+            {t(($) => $.media.preview, { name: basename(shown.path) })}
           </DialogTitle>
-          <Preview library={library} file={file} />
+          <Preview library={library} file={shown} />
           {/* Filled, so it shows on any image. */}
           <DialogClose
             render={

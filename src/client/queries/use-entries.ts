@@ -91,34 +91,6 @@ export function useReorderEntries(collection: string) {
   });
 }
 
-export function useDeleteEntry(collection: string) {
-  return useMutation({
-    mutationFn: ({ id, expectedVersion }: { id: string; expectedVersion?: string }) =>
-      call("deleteEntry", { collection, id, expectedVersion }),
-  });
-}
-
-export function useRenameEntry(collection: string) {
-  return useMutation({
-    mutationFn: ({
-      oldId,
-      newId,
-      expectedVersion,
-    }: {
-      oldId: string;
-      newId: string;
-      expectedVersion?: string;
-    }) => call("renameEntry", { collection, id: oldId, newId, expectedVersion }),
-  });
-}
-
-export function useDuplicateEntry(collection: string) {
-  return useMutation({
-    mutationFn: ({ sourceId, newId }: { sourceId: string; newId: string }) =>
-      call("duplicateEntry", { collection, id: sourceId, newId }),
-  });
-}
-
 export function useSource(collection: string) {
   return useQuery(sourceQuery(collection));
 }
@@ -178,7 +150,8 @@ export function useDeployment(target: DeploymentTarget) {
   const current = !draft || (revision != null && query.data?.revision === revision);
   const deployment = current ? query.data : undefined;
   const unavailable = query.isError || (draft && changes.isError);
-  const checking = query.isFetching || (draft && changes.isFetching);
+  // A refetch keeps showing what is known, so a poll does not flicker to a spinner.
+  const checking = !deployment && (query.isFetching || (draft && changes.isFetching));
   const phase = unavailable
     ? "unverified"
     : checking

@@ -135,7 +135,7 @@ function scaledDimensions(
 
   // An extreme aspect ratio would round one side to nothing, which cannot be encoded.
   return {
-    width: Math.round(width * ratio),
-    height: Math.round(height * ratio),
+    width: Math.max(1, Math.round(width * ratio)),
+    height: Math.max(1, Math.round(height * ratio)),
   };
 }

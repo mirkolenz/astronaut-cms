@@ -5,6 +5,7 @@
  * Calls made in the same tick travel together, as the server runs a batch against
  * a single context, which saves cold starts and repository reads.
  */
+import type { QueryKey } from "@tanstack/react-query";
 import type {
   OperationInput,
   OperationName,
@@ -17,7 +18,7 @@ import { readFailure, type Failure } from "@/shared/errors";
 import { WRITE_HEADER } from "@/shared/http";
 import { isWriteOperation } from "@/shared/operations";
 import { CmsError } from "@/client/lib/errors";
-import { invalidate, keysFor, type QueryKey } from "@/client/lib/query-keys";
+import { invalidate, keysFor } from "@/client/lib/query-keys";
 import { announceSignedOut, waitForSignIn } from "@/client/lib/reauth";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
 
@@ -89,13 +90,9 @@ async function send(batch: Queued[]): Promise<void> {
     if (!response.ok) throw await refusal(response);
 
     const results = (await response.json()) as OperationResult[];
-    // Collected across the batch rather than applied per call, so twenty writes
-    // to one collection age its keys once. Here rather than at the call sites,
-    // so a write ages what it changed whoever made it: a mutation hook, the
-    // assistant, or an agent reaching the same tools over WebMCP.
-    const aged: (readonly unknown[])[] = [];
-    // Calls the provider refused for want of a session, which did not run and
-    // can be sent again once the editor signed in.
+    // Collected across the batch, so twenty writes to one collection age its keys once.
+    const aged: QueryKey[] = [];
+    // Refused for want of a session, so not run and sent again once the editor signed in.
     const lapsed: Queued[] = [];
 
     batch.forEach((call, index) => {
@@ -162,8 +159,9 @@ export async function signOut(): Promise<void> {
     redirect: "manual",
   });
 
-  if (!response.ok || response.headers.get(ANSWER_HEADER) !== ANSWERED)
+  if (!response.ok || response.headers.get(ANSWER_HEADER) !== ANSWERED) {
     throw await refusal(response);
+  }
 
   announceSignedOut();
 }

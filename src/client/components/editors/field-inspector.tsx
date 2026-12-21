@@ -4,7 +4,7 @@
  * own. It works the same for the fields of an entry and the props of a
  * component, with breadcrumbs leading back to the fields.
  */
-import { memo, use, useEffect, useMemo, useRef } from "react";
+import { memo, use, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { FieldSchema } from "@/shared/field-schema";
 import type { ButtonCrumb } from "@/client/components/button-breadcrumbs";
@@ -275,6 +275,12 @@ export function FieldInspector({
   const steps = fieldsAlong(shape, values, path);
   const step = steps?.at(-1);
   const gone = !step;
+  // What an async paste reads, as the values it was started with may be edited meanwhile.
+  const latest = useRef(values);
+
+  useLayoutEffect(() => {
+    latest.current = values;
+  });
 
   // The value is gone, such as with the changes discarded.
   useEffect(() => {
@@ -286,7 +292,7 @@ export function FieldInspector({
   const setAtPath = (target: ValuePath, value: unknown) => {
     const [key, ...rest] = target;
 
-    if (typeof key === "string") onChange(key, setAt(values[key], rest, value));
+    if (typeof key === "string") onChange(key, setAt(latest.current[key], rest, value));
   };
   const back = [
     ...crumbs,
@@ -325,18 +331,26 @@ export function FieldInspector({
   const keys = contentKeys(items.map(([, value]) => value));
   const set = (next: readonly CollectionItem[]) => setAtPath(path, fromItems(collection, next));
   // New items open right away, the first of them, so it can be filled in.
-  const append = (added: readonly CollectionItem[]) => {
-    const [first] = added;
+  const append = (make: (items: readonly CollectionItem[]) => CollectionItem[] | undefined) => {
+    const current = collectionItems(
+      collection,
+      fieldsAlong(shape, latest.current, path)?.at(-1)?.value,
+    );
+    const added = make(current);
+    const [first] = added ?? [];
 
-    if (!first) return;
+    if (!added || !first) return;
 
     keepFocus(() => {
-      set([...items, ...added]);
+      set([...current, ...added]);
       open([...path, first[0]]);
     });
   };
-  const paste = async () =>
-    append((await pasteClipboard((text) => pastedItems(collection, items, text))) ?? []);
+  const paste = async () => {
+    const text = await pasteClipboard((clipboard) => clipboard);
+
+    if (text) append((current) => pastedItems(collection, current, text));
+  };
 
   return (
     <InspectorView
@@ -374,16 +388,18 @@ export function FieldInspector({
             <AddMenu
               options={addOptions(item)}
               onAdd={(option) =>
-                append([
+                append((current) => [
                   [
-                    items.length,
+                    current.length,
                     item.type === "union" ? newVariant(item, Number(option)) : newItem(item),
                   ],
                 ])
               }
             />
           ) : (
-            <NewKeyInput onAdd={(name) => append([[freeKey(items, name), newItem(item)]])} />
+            <NewKeyInput
+              onAdd={(name) => append((current) => [[freeKey(current, name), newItem(item)]])}
+            />
           )}
         </ListControls>
       </div>

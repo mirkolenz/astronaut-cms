@@ -5,6 +5,7 @@
 import { APICallError, RetryError } from "ai";
 import { z } from "astro/zod";
 import { errorMessage } from "@/shared/errors";
+import { TurnTooLargeError } from "@/client/lib/ai/history";
 
 const ERROR_KINDS = [
   "unreachable",
@@ -46,6 +47,8 @@ function causes(error: unknown): unknown[] {
 
 function kindOf(call: APICallError | undefined, chain: unknown[]): ErrorKind {
   const status = call?.statusCode;
+
+  if (chain.some((cause) => cause instanceof TurnTooLargeError)) return "tooLarge";
 
   // fetch rejects with a TypeError when the connection fails or breaks, wrapped by the SDK or not.
   if (chain.some((cause) => cause instanceof TypeError)) {

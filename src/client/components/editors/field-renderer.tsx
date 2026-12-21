@@ -103,10 +103,6 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" ? value : undefined;
 }
 
-function asBoolean(value: unknown): boolean {
-  return typeof value === "boolean" ? value : false;
-}
-
 /** How a form opens one of its values in the inspector, and which one the inspector shows. */
 export const FieldNavContext = createContext<{
   /** The form the values are of, unless they are the props of a component. */
@@ -232,7 +228,7 @@ export function FieldRenderer({
       return <ImageField {...common} value={asString(resolved)} repoOnly={schema.repoOnly} />;
 
     case "file":
-      return <FileField {...common} value={asString(resolved)} />;
+      return <AssetField {...common} value={asString(resolved)} assetType="file" />;
 
     case "reference":
       return (
@@ -275,7 +271,7 @@ export function FieldRenderer({
       );
 
     case "boolean":
-      return <BooleanField {...common} value={asBoolean(resolved)} />;
+      return <BooleanField {...common} value={resolved === true} />;
 
     case "date":
       return <DateField {...common} value={asString(resolved)} />;
@@ -602,11 +598,10 @@ function NumberField({
           type="number"
           value={value ?? ""}
           placeholder={placeholder?.toString()}
-          onChange={(e) => {
-            const v = e.target.value;
-
-            onChange(v === "" ? "" : integer ? parseInt(v, 10) : parseFloat(v));
-          }}
+          onChange={({ target }) =>
+            // Left to the validator to refuse a fraction where an integer is wanted.
+            onChange(Number.isNaN(target.valueAsNumber) ? "" : target.valueAsNumber)
+          }
           step={integer ? 1 : "any"}
         />
       )}
@@ -770,10 +765,6 @@ function ImageField(props: AssetFieldProps) {
   );
 }
 
-function FileField(props: FieldProps<string>) {
-  return <AssetField {...props} assetType="file" />;
-}
-
 type ReferenceProps = FieldProps<string> & { collection: string };
 
 /** An entry of a collection, typed in for a source collection, whose ids only the site's parser knows. */
@@ -789,12 +780,13 @@ function ReferenceField(props: ReferenceProps) {
 function PickedReferenceField({ value, onChange, collection, ...shell }: ReferenceProps) {
   const { t } = useTranslation();
   const { data: entries, isLoading, error, refetch } = useEntries(collection);
-  const titles = new Map(entries?.map(({ id, title }) => [id, title]));
+  const titles = useMemo(() => new Map(entries?.map(({ id, title }) => [id, title])), [entries]);
+  const ids = useMemo(() => [...titles.keys()], [titles]);
   const label = (id: string) => (titles.get(id) ? `${titles.get(id)} (${id})` : id);
   const name = collectionLabel(collection);
   const select = t(($) => $.editors.selectFrom, { collection: name });
 
-  if (error) {
+  if (error && !entries) {
     return (
       <FieldShell {...shell} error={t(($) => $.collection.unavailable, { collection: name })}>
         <Button type="button" variant="outline" onClick={() => void refetch()}>
@@ -808,7 +800,7 @@ function PickedReferenceField({ value, onChange, collection, ...shell }: Referen
     <FieldShell {...shell} hint={{ icon: LinkIcon, text: name }}>
       {(control) => (
         <Combobox
-          items={[...titles.keys()]}
+          items={ids}
           itemToStringLabel={label}
           value={value || null}
           onValueChange={(id) => onChange(id ?? "")}
@@ -855,7 +847,12 @@ function TupleField({
   ...shell
 }: FieldProps<unknown[]> & { items: FieldSchema[]; path: ValuePath }) {
   const updateItem = (index: number, newValue: unknown) => {
-    onChange(items.map((item, i) => (i === index ? newValue : (value[i] ?? newItem(item)))));
+    // Only a missing position is seeded, an explicit null stays.
+    onChange(
+      items.map((item, i) =>
+        i === index ? newValue : value[i] === undefined ? newItem(item) : value[i],
+      ),
+    );
   };
 
   return (

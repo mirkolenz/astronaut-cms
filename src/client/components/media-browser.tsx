@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Folder } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +15,7 @@ import { ActionsMenu } from "@/client/components/actions-menu";
 import { Skeleton } from "@/client/components/ui/skeleton";
 import { ButtonBreadcrumbs } from "@/client/components/button-breadcrumbs";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
+import { useRetained } from "@/client/hooks/use-retained";
 import { LabelTooltip } from "@/client/components/icon-button";
 import { MediaThumbnail } from "@/client/components/media-thumbnail";
 import { PathDialog } from "@/client/components/path-dialog";
@@ -170,6 +171,7 @@ export function NewFolderButton({
   const { t } = useTranslation();
   const refusal = usePathRefusal();
   const [open, setOpen] = useState(false);
+  const taken = useMemo(() => takenPaths(files ?? []), [files]);
 
   return (
     <>
@@ -180,9 +182,7 @@ export function NewFolderButton({
         open={open}
         title={t(($) => $.media.newFolder)}
         confirmLabel={t(($) => $.common.create)}
-        validate={(name) =>
-          refusal.media(name, (value) => takenPaths(files ?? []).has(join(dir, value)))
-        }
+        validate={(name) => refusal.media(name, (value) => taken.has(join(dir, value)))}
         onSubmit={(name) => {
           onCreate(join(dir, name));
           setOpen(false);
@@ -206,18 +206,19 @@ export function OverwriteDialog({
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const name = write ? basename(write.path) : "";
+  const shown = useRetained(write);
+  const name = shown ? basename(shown.path) : "";
 
   return (
     <ConfirmDialog
       open={write !== null}
-      title={write?.replacing ? t(($) => $.media.replaceFile) : t(($) => $.media.fileExists)}
+      title={shown?.replacing ? t(($) => $.media.replaceFile) : t(($) => $.media.fileExists)}
       description={
-        write?.replacing
-          ? t(($) => $.media.replaceFileMessage, { name, file: write.file.name })
+        shown?.replacing
+          ? t(($) => $.media.replaceFileMessage, { name, file: shown.file.name })
           : t(($) => $.media.fileExistsMessage, { name })
       }
-      confirmLabel={write?.replacing ? t(($) => $.common.replace) : t(($) => $.common.overwrite)}
+      confirmLabel={shown?.replacing ? t(($) => $.common.replace) : t(($) => $.common.overwrite)}
       pendingLabel={t(($) => $.common.uploading)}
       isPending={isPending}
       variant="destructive"

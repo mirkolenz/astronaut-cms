@@ -11,7 +11,7 @@ import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { collectionLabel } from "@/client/lib/collections";
 import config from "@/client/lib/config";
 import { localeLabel } from "@/shared/i18n";
-import { entryFormats, type EntryFormat } from "@/shared/types";
+import { entryFormats, type CollectionManifestEntry, type EntryFormat } from "@/shared/types";
 import { FormDialog } from "@/client/components/form-dialog";
 import { OptionSelect } from "@/client/components/option-select";
 import { PathForm } from "@/client/components/path-dialog";
@@ -33,9 +33,13 @@ interface NewEntryDialogProps {
 }
 
 export function NewEntryDialog({ open, ...props }: NewEntryDialogProps) {
+  const col = config.collections[props.collection];
+
+  if (!col) return null;
+
   return (
     <FormDialog open={open} onCancel={props.onCancel}>
-      <NewEntryForm {...props} />
+      <NewEntryForm {...props} col={col} />
     </FormDialog>
   );
 }
@@ -48,11 +52,11 @@ function NewEntryForm({
   locale,
   onSubmit,
   onCancel,
-}: Omit<NewEntryDialogProps, "open">) {
+  col,
+}: Omit<NewEntryDialogProps, "open"> & { col: CollectionManifestEntry }) {
   const { t } = useTranslation();
   const refusal = usePathRefusal();
   const taken = new Set(existingIds);
-  const col = config.collections[collection]!;
   const nested = col.loaderType === "glob";
   const [entryLocale, setEntryLocale] = useState(locale ?? "");
   const [title, setTitle] = useState("");

@@ -38,7 +38,7 @@ const dispatch = (schema: FieldSchema) => rendered(schema, getDefaultValue(schem
 describe("FieldRenderer dispatch", () => {
   const cases: [string, FieldSchema, string][] = [
     ["image", { type: "image" }, "ImageField"],
-    ["file", { type: "file" }, "FileField"],
+    ["file", { type: "file" }, "AssetField"],
     ["reference", { type: "reference", collection: "posts" }, "ReferenceField"],
     ["string", { type: "string" }, "StringField"],
     ["string (email)", { type: "string", format: "email" }, "StringField"],
@@ -93,6 +93,52 @@ describe("FieldRenderer dispatch", () => {
       "FallbackField",
     );
   });
+});
+
+type Props = { onChange: (value: unknown) => void; children: unknown };
+type Part = ReactElement<Props, (props: Props) => ReactElement<Props>>;
+
+/** Runs one function component of an editor, to reach the handlers it gives its controls. */
+const expand = (element: unknown): ReactElement<Props> => {
+  const { type, props } = element as Part;
+
+  return type(props);
+};
+
+it("reads a number input as the browser parses it, and an unparsable one as empty", () => {
+  const changes: unknown[] = [];
+  const field = FieldRenderer({
+    schema: { type: "number" },
+    value: undefined,
+    onChange: (value) => changes.push(value),
+    label: "Field",
+  });
+  const control = (expand(field).props.children as (control: object) => ReactElement<Props>)({});
+  const edit = control.props.onChange as unknown as (event: { target: object }) => void;
+
+  edit({ target: { valueAsNumber: 1000 } });
+  edit({ target: { valueAsNumber: 1.9 } });
+  edit({ target: { valueAsNumber: Number.NaN } });
+
+  expect(changes).toEqual([1000, 1.9, undefined]);
+});
+
+it("keeps an explicit null in another slot of a tuple", () => {
+  const changes: unknown[] = [];
+  const field = FieldRenderer({
+    schema: {
+      type: "tuple",
+      items: [{ type: "boolean", nullable: true, default: true }, { type: "string" }],
+    },
+    value: [null, "old"],
+    onChange: (value) => changes.push(value),
+    label: "Field",
+  });
+  const slots = (expand(field).props.children as ReactElement<{ children: Part[] }>).props.children;
+
+  slots[1]?.props.onChange("new");
+
+  expect(changes).toEqual([[null, "new"]]);
 });
 
 it.each(["2026-01-03 04:05:06 +02:00", "2026-01-03T04:05:06+0200", "2026-01-03 04:05:06 +02"])(

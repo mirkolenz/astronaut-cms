@@ -49,7 +49,7 @@ export function SourceCollectionEditor({ collection }: { collection: string }) {
 
     const content = text;
 
-    run(
+    void run(
       saveMutation,
       { content, expectedVersion: base.version },
       {

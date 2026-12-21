@@ -6,6 +6,7 @@ import { useOperation } from "@/client/hooks/use-operation";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { Spinner } from "@/client/components/ui/spinner";
 import { Button, buttonVariants } from "@/client/components/ui/button";
+import { ExternalLink } from "@/client/components/external-link";
 import type { DeploymentTarget } from "@/shared/types";
 
 export function DeploymentButton({ target }: { target: DeploymentTarget }) {
@@ -28,14 +29,9 @@ export function DeploymentButton({ target }: { target: DeploymentTarget }) {
         fallback
       />
     ) : (
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className={buttonVariants({ variant: "outline", size: "sm" })}
-      >
-        {draft ? t(($) => $.publish.preview) : t(($) => $.publish.site)}
-      </a>
+      <ExternalLink href={url} className={buttonVariants({ variant: "outline", size: "sm" })}>
+        {t(($) => $.publish.preview)}
+      </ExternalLink>
     );
   }
 
@@ -66,9 +62,9 @@ export function DeploymentButton({ target }: { target: DeploymentTarget }) {
         </span>
       )}
       {failed && details && (
-        <a className="text-sm underline" href={details} target="_blank" rel="noopener noreferrer">
+        <ExternalLink className="text-sm underline" href={details}>
           {t(($) => $.publish.details)}
-        </a>
+        </ExternalLink>
       )}
       {canBuild && (
         <Button variant="outline" size="sm" onClick={() => run(build, { retry: !idle })}>

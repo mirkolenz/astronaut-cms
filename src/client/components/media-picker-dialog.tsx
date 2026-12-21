@@ -76,7 +76,7 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
   );
 
   // A filter searches the whole library, since what it names may sit in any folder.
-  const query = filter.trim().toLowerCase();
+  const query = filter.trim();
   const { folders, files } = useMemo(
     () =>
       query

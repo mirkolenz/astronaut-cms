@@ -8,7 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/client/components/ui/
 import config from "@/client/lib/config";
 import { useOperation } from "@/client/hooks/use-operation";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
-import { ConfirmDialog } from "@/client/components/confirm-dialog";
+import { DiscardDialog } from "@/client/components/unsaved-changes-dialog";
 
 const SAVE = ["mod", "S"];
 
@@ -73,12 +73,8 @@ export function SaveActions({
       >
         {t(($) => $.common.cancel)}
       </Button>
-      <ConfirmDialog
+      <DiscardDialog
         open={confirming}
-        title={t(($) => $.entry.unsavedChanges)}
-        description={t(($) => $.entry.unsavedChangesMessage)}
-        confirmLabel={t(($) => $.common.discard)}
-        variant="destructive"
         onCancel={() => setConfirming(false)}
         onConfirm={() => {
           setConfirming(false);

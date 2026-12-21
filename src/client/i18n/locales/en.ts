@@ -408,6 +408,8 @@ const en = {
     attachTooMany: "Attach at most {{count}} files to one message.",
     attachTotalTooLarge:
       "The attachments are too large to send together. Remove some and try again.",
+    turnTooLarge:
+      "This turn is too large for the model, even without the earlier conversation. Shorten the message or attach less.",
     savedMedia: "Saved to the media library: {{refs}}",
     thinking: "Thinking...",
     thoughtBriefly: "Thought for a few seconds",

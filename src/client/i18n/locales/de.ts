@@ -417,6 +417,8 @@ const de: TranslationShape<typeof en> = {
     attachTooMany: "Hängen Sie höchstens {{count}} Dateien an eine Nachricht an.",
     attachTotalTooLarge:
       "Die Anhänge sind zusammen zu groß zum Senden. Entfernen Sie einige und versuchen Sie es erneut.",
+    turnTooLarge:
+      "Diese Runde ist auch ohne die frühere Unterhaltung zu groß für das Modell. Kürzen Sie die Nachricht oder hängen Sie weniger an.",
     savedMedia: "In der Medienbibliothek gespeichert: {{refs}}",
     thinking: "Denkt nach...",
     thoughtBriefly: "Hat einige Sekunden nachgedacht",

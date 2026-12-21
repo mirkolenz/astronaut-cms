@@ -4,6 +4,7 @@ import { diagnosticPath } from "@/shared/diagnostics";
 import { isRecord, isRequired, type FieldSchema } from "@/shared/field-schema";
 import { contentDate } from "@/shared/validation";
 import { activeVariant, fieldSchemaToZod } from "@/shared/field-to-zod";
+import { weakMemo } from "@/shared/memo";
 import { uniqueName } from "@/shared/paths";
 import { toLabel } from "@/shared/labels";
 
@@ -104,9 +105,15 @@ export function editedText(before: unknown, after: unknown): ValuePath | undefin
   return only && inner && [only[0], ...inner];
 }
 
+// One schema object per field, so what is derived from it by identity is derived once.
+const required = weakMemo((field: FieldSchema): FieldSchema => ({
+  ...field,
+  optional: false,
+  nullable: false,
+}));
+
 /** The value a field that may do without one gets once it is set, as if it had to have one. */
-export const seedValue = (field: FieldSchema): unknown =>
-  getDefaultValue({ ...field, optional: false, nullable: false });
+export const seedValue = (field: FieldSchema): unknown => getDefaultValue(required(field));
 
 /** A date input edits only the date or the wall time up to minutes. */
 export function dateInput(value: string) {

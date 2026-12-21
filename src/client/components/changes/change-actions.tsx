@@ -1,5 +1,5 @@
-import { useState, useSyncExternalStore } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { matchQuery, useMutation } from "@tanstack/react-query";
 import { Link, useMatch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { call } from "@/client/lib/api";
@@ -12,6 +12,7 @@ import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { ActionsMenu } from "@/client/components/actions-menu";
 import { DeploymentButton } from "@/client/components/changes/deployment-button";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
+import { ExternalLink } from "@/client/components/external-link";
 import { Button, buttonVariants } from "@/client/components/ui/button";
 import { DropdownMenuItem } from "@/client/components/ui/dropdown-menu";
 import { useUnsavedChanges } from "@/client/stores/page-store";
@@ -54,6 +55,17 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
       : 0,
   );
   const ready = count > 0 && reviewed === count;
+
+  // A new changeset starts the review over, so the comparisons of earlier ones go.
+  useEffect(() => {
+    if (!digest) return;
+
+    queryClient.removeQueries({
+      queryKey: cmsKeys.comparisons(),
+      predicate: (query) => !matchQuery({ queryKey: cmsKeys.comparisons(digest) }, query),
+    });
+  }, [digest]);
+
   const busy = submit.isPending || update.isPending || changes.isFetching;
   const blocked = busy || unsaved || !!changes.error;
   const canDiscard = !!reviewing && count > 0 && !blocked;
@@ -69,24 +81,29 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
         messages: { loading: t(($) => $.publish.updating), success: t(($) => $.publish.updated) },
       },
     );
-  const menu = [...extra];
+  const menu: BarAction[] = [
+    ...(reviewing && behind
+      ? [{ label: t(($) => $.publish.update), onSelect: updateDraft, disabled: blocked }]
+      : []),
+    ...(reviewing && count
+      ? [
+          {
+            label: t(($) => $.changes.discardAll),
+            onSelect: () => setDialog({ action: "discard", digest }),
+            disabled: !canDiscard,
+          },
+        ]
+      : []),
+    ...extra,
+  ];
 
-  if (reviewing && count) {
-    menu.unshift({
-      label: t(($) => $.changes.discardAll),
-      onSelect: () => setDialog({ action: "discard", digest }),
-      disabled: !canDiscard,
-    });
-  }
-
-  if (reviewing && behind) {
-    menu.unshift({ label: t(($) => $.publish.update), onSelect: updateDraft, disabled: blocked });
-  }
+  // A dialog left open when the review was left would be there again on coming back.
+  if (!reviewing && dialog) setDialog(undefined);
 
   const confirm = () => {
     if (!dialog || !canConfirm) return;
 
-    run(submit, dialog, {
+    void run(submit, dialog, {
       messages: publishing
         ? { loading: t(($) => $.publish.publishing), success: t(($) => $.publish.published) }
         : { loading: t(($) => $.publish.discarding), success: t(($) => $.changes.discarded) },
@@ -105,6 +122,12 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
         !unsaved &&
         changes.data && <DeploymentButton target={count ? "preview" : "production"} />
       )}
+      <ExternalLink
+        href={config.deployments.site ?? config.home}
+        className={buttonVariants({ variant: "outline", size: "sm" })}
+      >
+        {t(($) => $.publish.site)}
+      </ExternalLink>
       {count > 0 && !reviewing && (
         <Link to="/changes" className={buttonVariants({ size: "sm" })}>
           {t(($) => $.publish.review)}
@@ -134,7 +157,7 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
         </ActionsMenu>
       )}
       <ConfirmDialog
-        open={!!dialog && !!reviewing}
+        open={!!dialog}
         title={publishing ? t(($) => $.publish.confirmTitle) : t(($) => $.changes.discardAll)}
         description={
           stale ? (

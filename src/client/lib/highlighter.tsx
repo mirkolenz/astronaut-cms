@@ -1,13 +1,13 @@
-import * as React from "react"
+import * as React from "react";
 import {
   createHighlighterCore,
   type GrammarState,
   type HighlighterCore,
-} from "shiki/core"
-import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
-import { bundledLanguagesInfo } from "@/client/bundle/shiki"
+} from "shiki/core";
+import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
+import { bundledLanguagesInfo } from "@/client/bundle/shiki";
 
-let highlighter: Promise<HighlighterCore> | undefined
+let highlighter: Promise<HighlighterCore> | undefined;
 
 function getHighlighter() {
   highlighter ??= createHighlighterCore({
@@ -17,28 +17,33 @@ function getHighlighter() {
     ],
     langs: [],
     engine: createJavaScriptRegexEngine({ forgiving: true }),
-  })
+  }).catch((error: unknown) => {
+    // A failed load is tried again by the next call.
+    highlighter = undefined;
 
-  return highlighter
+    throw error;
+  });
+
+  return highlighter;
 }
 
 // Loads a language and returns a highlighter for it, or null for a language
 // that is not listed.
 export async function loadHighlighter(language: string) {
-  const name = language.toLowerCase()
+  const name = language.toLowerCase();
   const grammar = bundledLanguagesInfo.find(
-    ({ id, aliases }) => id === name || aliases?.includes(name)
-  )
+    ({ id, aliases }) => id === name || aliases?.includes(name),
+  );
 
   if (!grammar && name !== "ansi") {
-    return null
+    return null;
   }
 
-  const lang = grammar?.id ?? "ansi"
-  const shiki = await getHighlighter()
+  const lang = grammar?.id ?? "ansi";
+  const shiki = await getHighlighter();
 
   if (grammar && !shiki.getLoadedLanguages().includes(lang)) {
-    await shiki.loadLanguage(grammar.import())
+    await shiki.loadLanguage(grammar.import());
   }
 
   return {
@@ -51,14 +56,14 @@ export async function loadHighlighter(language: string) {
           themes: { light: "github-light", dark: "github-dark" },
           defaultColor: false,
           grammarState: state,
-        }).tokens
+        }).tokens;
 
       // ANSI has no grammar state, so each line is tokenized on its own and
       // gets the same colors whether it arrives in one piece or streams.
       const tokens =
         lang === "ansi"
           ? code.split("\n").flatMap((line) => tokenize(line))
-          : tokenize(code)
+          : tokenize(code);
 
       return {
         lines: tokens.map((line) =>
@@ -70,10 +75,10 @@ export async function loadHighlighter(language: string) {
             >
               {token.content}
             </span>
-          ))
+          )),
         ),
         state: shiki.getLastGrammarState(tokens),
-      }
+      };
     },
-  }
+  };
 }
