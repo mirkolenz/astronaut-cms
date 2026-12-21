@@ -1,0 +1,22 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignore": [
+    "demo/src/admin/stats/*",
+    "demo/src/cms.config.ts",
+    "demo/src/components/*",
+    "src/client/bundle/disabled-plugin.ts",
+    "tests/fixtures/env.ts"
+  ],
+  "ignoreBinaries": ["shadcn"],
+  "ignoreIssues": {
+    "src/client/bundle/shiki.ts": ["exports"],
+    "tests/fixtures/astro-content.ts": ["exports"],
+    "src/client/routeTree.gen.ts": ["types"],
+    "src/astro/admin.astro": ["unlisted"]
+  },
+  "workspaces": {
+    "demo": {
+      "ignoreDependencies": ["@fontsource-variable/geist", "lucide-react"]
+    }
+  }
+}
