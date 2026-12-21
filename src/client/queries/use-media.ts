@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { queryOptions, useMutation, useQuery } from "@tanstack/react-query";
 import config from "@/client/lib/config";
-import { mediaPath, type MediaLibraryId, type MediaLocation } from "@/shared/media";
+import {
+  isTransactionalMedia,
+  mediaPath,
+  type MediaLibraryId,
+  type MediaLocation,
+} from "@/shared/media";
 import { weakMemo } from "@/shared/memo";
 import { call } from "@/client/lib/api";
 import { cmsKeys } from "@/client/lib/query-keys";
@@ -41,7 +46,9 @@ export function useTrash(library: MediaLibraryId) {
 
 /**
  * Uploads files, each into its library, one after another, since each lands as a write
- * of its own, resolving with those that failed. `overwrite` allows replacing files at their paths.
+ * of its own, resolving with where they landed and those that failed. `overwrite` allows
+ * replacing files of a repository library at their paths. An object-store file is written once,
+ * so its replacement lands beside it and the draft's references follow.
  */
 export function useUploadMedia() {
   return useMutation({
@@ -49,20 +56,27 @@ export function useUploadMedia() {
       writes,
       overwrite,
     }: {
-      writes: readonly (MediaLocation & { file: File })[];
+      writes: readonly (MediaLocation & { file: File; replacing?: boolean })[];
       overwrite: boolean;
     }) => {
+      const uploaded: MediaLocation[] = [];
       const failures: { path: string; error: unknown }[] = [];
 
-      for (const { library, path, file } of writes) {
+      for (const { library, path, file, replacing } of writes) {
         try {
-          await uploadMedia({ library, path }, file, overwrite);
+          const stored = await uploadMedia({ library, path }, file, overwrite);
+
+          if (replacing && !isTransactionalMedia(library)) {
+            await call("replaceMedia", { library, from: path, to: stored.path });
+          }
+
+          uploaded.push(stored);
         } catch (error) {
           failures.push({ path, error });
         }
       }
 
-      return failures;
+      return { uploaded, failures };
     },
   });
 }

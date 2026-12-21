@@ -34,7 +34,7 @@ import {
   readStream,
 } from "@/shared/http";
 import { fetchRange } from "@/server/ranges";
-import { OID } from "@/server/lfs";
+import { sha256Schema } from "@/server/lfs";
 import { mediaOriginError, parseMediaLibrary, servedContentType } from "@/shared/media";
 import { conformPath, isWithinPath, joinUrl, withoutTrailingSlash } from "@/shared/url";
 import { RateLimiter, limited } from "@/shared/rate-limit";
@@ -715,7 +715,7 @@ const uploadSchema = z.object({
   library: z.string(),
   size: z.coerce.number().pipe(z.int().nonnegative()),
   /** The object id, for a path Git LFS tracks, where it goes into the committed pointer. */
-  sha256: z.string().regex(OID).optional(),
+  sha256: sha256Schema.optional(),
   overwrite: z.stringbool().default(false),
 });
 

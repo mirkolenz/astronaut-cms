@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { S3Store } from "@/media/s3-store";
 
+const SHA256 = "0123456789abcdef".repeat(4);
 const credentials = { accessKeyId: "key", secretAccessKey: "secret" };
 const target = {
   endpoint: "https://objects.example.com/gateway",
@@ -33,10 +34,10 @@ describe("S3Store", () => {
     const store = new S3Store({ ...target, pathStyle: false }, credentials);
     const upload = await store.presignUpload("photo.png", {
       length: 7,
+      sha256: SHA256,
       contentType: "image/png",
       cacheControl: "public, max-age=60",
       attachment: false,
-      ifAbsent: true,
     });
     const url = new URL(upload?.url ?? "");
 
@@ -59,17 +60,22 @@ describe("S3Store", () => {
   it("signs the disposition and cache policy into the upload", async () => {
     const { url, headers } = await new S3Store(target, credentials).presignUpload("icon.svg", {
       length: 3,
+      sha256: SHA256,
       contentType: "image/svg+xml",
       cacheControl: "public, max-age=60",
       attachment: true,
-      ifAbsent: true,
     });
 
-    expect(headers).toMatchObject({ "content-disposition": "attachment", "if-none-match": "*" });
+    expect(headers).toMatchObject({
+      "content-disposition": "attachment",
+      "if-none-match": "*",
+      "x-amz-checksum-sha256": "ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8=",
+    });
     const signed = new URL(url).searchParams.get("X-Amz-SignedHeaders");
 
     expect(signed).toContain("content-disposition");
     expect(signed).toContain("cache-control");
+    expect(signed).toContain("x-amz-checksum-sha256");
   });
 
   it("infers the signing region from the endpoint when none is set", async () => {
@@ -80,10 +86,10 @@ describe("S3Store", () => {
     );
     const { url } = await store.presignUpload("photo.png", {
       length: 7,
+      sha256: SHA256,
       contentType: "image/png",
       cacheControl: "public, max-age=60",
       attachment: false,
-      ifAbsent: false,
     });
 
     expect(new URL(url).searchParams.get("X-Amz-Credential")).toMatch(

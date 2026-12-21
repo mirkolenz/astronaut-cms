@@ -191,10 +191,9 @@ export async function prepareMessage(
     const path = uniqueMediaPath(named, names);
 
     names.add(path);
-    await uploadMedia({ library, path }, optimized);
     // The model is handed the reference content stores, not the library path,
     // since the only thing it does with it is write it into a field.
-    saved.set(file, mediaRef({ library, path }, config.media));
+    saved.set(file, mediaRef(await uploadMedia({ library, path }, optimized), config.media));
   }
 
   const refs = images.flatMap(({ file, save }) => {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "astro/zod";
 import { dispatch, operations } from "@/server/operations";
-import type { RequestContext } from "@/server/context";
+import { backend, context, type Media, type Storage } from "@tests/fixtures/context";
 import type { EntryMeta } from "@/shared/types";
 import { HttpError } from "@/server/errors";
 import { READ_ONLY_OPERATIONS, isWriteOperation } from "@/shared/operations";
@@ -11,28 +11,6 @@ import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
 // anything here and nothing else. These pin the two properties that make it
 // true. Only registered names run, and every input is checked before a backend
 // sees it.
-
-type Storage = RequestContext["storage"];
-type Media = ReturnType<RequestContext["media"]>;
-
-const unreachable = () => {
-  throw new Error("the backend should not have been reached");
-};
-
-/** A backend that answers the `methods` given and fails the test on any other call. */
-function backend<T extends object>(methods: Partial<T>): T {
-  return new Proxy(methods, { get: (target, key) => Reflect.get(target, key) ?? unreachable }) as T;
-}
-
-function context(overrides: Partial<RequestContext> = {}): RequestContext {
-  return {
-    session: { id: 1, token: "", login: "test", signedInAt: 0 },
-    storage: backend<Storage>({}),
-    media: () => backend<Media>({}),
-    published: unreachable,
-    ...overrides,
-  };
-}
 
 describe("dispatch", () => {
   it("refuses a name that is not an operation", async () => {

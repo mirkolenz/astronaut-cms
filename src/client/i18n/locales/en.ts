@@ -107,7 +107,8 @@ const en = {
     selectMedia: "Select Media",
     filterPlaceholder: "Filter files...",
     failedLoad: "Failed to load media: {{message}}",
-    immediate: "Uploads and deletions take effect immediately.",
+    immediate:
+      "Deletions take effect immediately. Replaced and renamed files reach the site with the published changes.",
     fileExists: "File already exists",
     fileExistsMessage: 'A file named "{{name}}" already exists. Overwrite it?',
     trash: "Trash",
@@ -122,6 +123,13 @@ const en = {
     purgeTitle: "Delete permanently",
     purgeMessage: 'Permanently delete "{{name}}"? This cannot be undone.',
     unusedOnly: "Unused only",
+    trashUnused: "Move unused to trash",
+    trashUnusedHint:
+      "Moves every file that neither content, any draft nor the site uses and that is older than a week to the trash.",
+    trashUnusedMessage:
+      "This moves every file older than a week that neither content, any draft nor the site uses to the trash. A rollback to an older deployment that still shows one needs it restored from the trash first.",
+    trashedUnused_one: "{{count}} file moved to the trash",
+    trashedUnused_other: "{{count}} files moved to the trash",
     unused: "Unused",
     siteMedia: "Used by site",
     uses: "Uses: {{count}}",
@@ -132,12 +140,10 @@ const en = {
     siteUsageUnavailable:
       "Could not check which files the site uses directly. The unused filter is unavailable. {{message}}",
     referencesUnavailable: "Could not check references: {{message}}",
-    deleteLive: "This permanently deletes the file from the live media library.",
+    deleteLive: "This moves the file to the trash at once, outside the changeset.",
   },
   references: {
     deleteBlocked: "It cannot be deleted while the entries below reference it. Update them first.",
-    renameBlocked:
-      "The published site uses it through the entries below, so it cannot move until content without them is published.",
     renameUpdates: "Renaming updates these references along with it.",
     renameBreaks:
       "These mentions are plain text, which renaming cannot update, so they will break.",

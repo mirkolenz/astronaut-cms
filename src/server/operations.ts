@@ -27,20 +27,28 @@ import {
   isMedia,
   referencesTo,
   targetKey,
-  type ReferenceAction,
   type ReferenceIndex,
   type Target,
 } from "@/shared/references";
-import { referenceIndex, scanEntries } from "@/server/references";
+import { referenceIndex, scanEntries, type DraftScan } from "@/server/references";
 import { renamed, rewriteEntry } from "@/server/rewrite";
 import { inParallel } from "@/server/parallel";
 import { reviewChange } from "@/server/change-review";
 import { validateReorder } from "@/server/validation";
 import type { RequestContext } from "@/server/context";
 import { HttpError, parsable } from "@/server/errors";
-import type { EntryEdit } from "@/server/storage/types";
+import type { EntryEdit, MediaBackend } from "@/server/storage/types";
 import type { Failure } from "@/shared/errors";
-import { isTransactionalMedia, mediaLibraries, type MediaLocation } from "@/shared/media";
+import {
+  contentHashOf,
+  hashedMediaPath,
+  isTransactionalMedia,
+  mediaLibraries,
+  type MediaLocation,
+} from "@/shared/media";
+import { sha256Schema } from "@/server/lfs";
+import { ObjectStoreLibrary } from "@/server/media";
+import { sha256 } from "@/shared/digest";
 
 /**
  * One operation: a schema for what the caller may send and a handler that runs with the request's context.
@@ -118,49 +126,50 @@ const referable = new Set(
   }),
 );
 
+/** Every other editor's draft, scanned. */
+async function scanDrafts(ctx: RequestContext): Promise<DraftScan[]> {
+  return inParallel(await ctx.drafts(), async ({ login, reader }) => ({
+    login,
+    entries: await scanEntries(reader),
+  }));
+}
+
 /**
- * The draft's references, and the published content's where they decide an action on `target`,
- * every target without one. An entry no schema can reference needs no scan.
+ * The draft's references, and the published content's and every other draft's where they decide
+ * an action on `target`, every target without one. An entry no schema can reference needs no scan.
  */
 async function findReferences(ctx: RequestContext, target?: Target): Promise<ReferenceIndex> {
   if (target && !isMedia(target) && !referable.has(target.collection)) return {};
 
   const live = target ? isLive(target) : hasLiveLibrary;
-  const [draft, published] = await Promise.all([
+  const [draft, published, drafts] = await Promise.all([
     scanEntries(ctx.storage),
     live ? scanEntries(ctx.published()) : [],
+    live ? scanDrafts(ctx) : [],
   ]);
 
-  return referenceIndex(draft, published, isLive);
+  return referenceIndex(draft, published, isLive, drafts);
 }
 
-/** Refuses `action` on `target` while references block it, see {@link blockingReferences}. */
-function assertUnblocked(target: Target, index: ReferenceIndex, action: ReferenceAction): void {
-  const blocking = blockingReferences(target, referencesTo(index, target), action);
+/** Refuses to delete `target` while references block it, see {@link blockingReferences}. */
+async function assertUnreferenced(ctx: RequestContext, target: Target): Promise<void> {
+  const index = await findReferences(ctx, target);
+  const blocking = blockingReferences(target, referencesTo(index, target));
 
   if (blocking.length === 0) return;
 
   const name = isMedia(target) ? `"${target.path}"` : `${target.collection}/${target.id}`;
-  const list = blocking.map(describeReference).join(", ");
 
   refuse(
-    action === "delete"
-      ? `${name} is still referenced by ${list}. Update them first.`
-      : `${name} is used by the published site through ${list}. Publish content that no longer references it first.`,
+    `${name} is still referenced by ${blocking.map(describeReference).join(", ")}. Update them first.`,
   );
 }
 
-async function assertUnreferenced(ctx: RequestContext, target: Target): Promise<void> {
-  assertUnblocked(target, await findReferences(ctx, target), "delete");
-}
-
-/** The entries declaring a reference to `from`, rewritten to name `to`. A textual mention is left as it is. */
+/** The draft's entries declaring a reference to `from`, rewritten to name `to`. A textual mention is left as it is. */
 async function renameEdits(ctx: RequestContext, from: Target, to: string): Promise<EntryEdit[]> {
-  const index = await findReferences(ctx, from);
+  const index = referenceIndex(await scanEntries(ctx.storage), [], isLive);
 
-  assertUnblocked(from, index, "rename");
-
-  // Unblocked, so every reference is the draft's. One edit per entry, however often it names `from`.
+  // One edit per entry, however often it names `from`.
   const referrers = new Map(
     referencesTo(index, from)
       .filter((reference) => reference.declared)
@@ -200,6 +209,36 @@ async function assertInLibrary(
 
   refuse(`"${path}" is not in the ${library} media library. Use a path listMedia reports.`);
 }
+
+/** The SHA-256 of a library file's bytes, from the store itself, since a CDN in front may serve stale ones. */
+async function storedSha256(media: MediaBackend, path: string): Promise<string> {
+  const content =
+    media instanceof ObjectStoreLibrary
+      ? { body: await media.download(path) }
+      : await media.readMedia(path);
+
+  if (!("body" in content)) throw new Error(`The bytes of ${path} are not readable here.`);
+
+  return sha256(await new Response(content.body).arrayBuffer());
+}
+
+/** Points the draft's references to `from` at `to`, another file of the same library. */
+async function repoint(
+  ctx: RequestContext,
+  from: MediaLocation,
+  to: string,
+  message: string,
+): Promise<void> {
+  const edits = await renameEdits(ctx, from, to);
+
+  if (edits.length > 0) await ctx.storage.updateReferences(edits, message);
+}
+
+/**
+ * How long cleanup spares an object-store file since its upload, covering one whose entry is not saved yet.
+ * It is no measure of when content stopped using the file, so a rollback may need it restored from the trash.
+ */
+const UNUSED_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export async function assertSiteMediaEditable(file: MediaLocation): Promise<void> {
   const isSiteMedia = await loadSiteMediaHook();
@@ -358,21 +397,35 @@ export const operations = {
     (await ctx.media(input.library).listMedia()).toSorted((a, b) => a.path.localeCompare(b.path)),
   ),
 
+  /**
+   * Answers with the path the file lands on, which for an object store carries the content hash,
+   * so a key never comes to hold other bytes and can be served as immutable.
+   */
   beginUpload: op(
     mediaFile.extend({
       size: z.number().int().nonnegative(),
       overwrite: z.boolean().default(false),
+      sha256: sha256Schema.optional(),
     }),
-    async (ctx, { library, path, size, overwrite }) => {
-      if (overwrite) await assertSiteMediaEditable({ library, path });
+    async (ctx, { library, path, size, overwrite, sha256 }) => {
+      if (isTransactionalMedia(library)) {
+        if (overwrite) await assertSiteMediaEditable({ library, path });
 
-      return ctx.media(library).beginUpload(path, size, overwrite);
+        return { ...(await ctx.media(library).beginUpload(path, { size, overwrite })), path };
+      }
+
+      if (!sha256) refuse("An object-store upload needs the SHA-256 that names its file.");
+
+      const named = hashedMediaPath(path, sha256);
+
+      return { ...(await ctx.media(library).beginUpload(named, { size, sha256 })), path: named };
     },
   ),
 
   /**
-   * Within one library, every reference updated. The repository library moves the file in that
-   * commit, another moves it first and back again where its references cannot follow.
+   * Every reference in the draft updated. The repository library moves the file in that commit,
+   * an object store copies it under its content hash and keeps the original for whatever still uses it.
+   * Answers with the path the file has now.
    */
   renameMedia: op(
     z.object({ library, from: mediaPathSchema, to: mediaPathSchema }),
@@ -382,28 +435,45 @@ export const operations = {
       await assertSiteMediaEditable(file);
       await assertInLibrary(ctx, file);
 
-      const edits = await renameEdits(ctx, file, to);
-      const repo = isTransactionalMedia(library);
+      if (isTransactionalMedia(library)) {
+        const edits = await renameEdits(ctx, file, to);
 
-      if (!repo) await ctx.media(library).renameMedia(from, to);
+        await ctx.storage.updateReferences(edits, `Rename ${from} to ${to}`, { from, to });
 
-      try {
-        await ctx.storage.updateReferences(
-          edits,
-          `Rename ${from} to ${to}`,
-          repo ? { from, to } : undefined,
-        );
-      } catch (error) {
-        if (!repo) await ctx.media(library).renameMedia(to, from);
-
-        throw error;
+        return { ...ok, path: to };
       }
+
+      const media = ctx.media(library);
+      const target = hashedMediaPath(to, contentHashOf(from) ?? (await storedSha256(media, from)));
+
+      await media.renameMedia(from, target);
+      await repoint(ctx, file, target, `Rename ${from} to ${target}`);
+
+      return { ...ok, path: target };
+    },
+  ),
+
+  /**
+   * Points the draft's references to an object-store file at its replacement, uploaded beside it,
+   * the original staying for whatever else still uses it until cleanup trashes it.
+   */
+  replaceMedia: op(
+    z.object({ library, from: mediaPathSchema, to: mediaPathSchema }),
+    async (ctx, { library, from, to }) => {
+      if (isTransactionalMedia(library))
+        refuse("A repository file is replaced by uploading over it.");
+
+      const file = { library, path: from };
+
+      await assertSiteMediaEditable(file);
+      await Promise.all([assertInLibrary(ctx, file), assertInLibrary(ctx, { library, path: to })]);
+      await repoint(ctx, file, to, `Replace ${from} with ${to}`);
 
       return ok;
     },
   ),
 
-  /** Refused while content references the file, in the published content too for an object store. */
+  /** Refused while content references the file, in the published content and every other draft too for an object store. */
   deleteMedia: op(mediaFile, async (ctx, file) => {
     await assertSiteMediaEditable(file);
     await assertInLibrary(ctx, file);
@@ -411,6 +481,34 @@ export const operations = {
     await ctx.media(file.library).deleteMedia(file.path);
 
     return ok;
+  }),
+
+  /**
+   * Moves every object-store file past the grace period that neither content, any draft nor the site's own code
+   * uses into the trash, answering with their paths. Offered to the media view alone, like the trash itself.
+   */
+  trashUnusedMedia: op(z.object({ library }), async (ctx, { library }) => {
+    if (isTransactionalMedia(library)) refuse("A repository file is deleted in the changeset.");
+
+    const media = ctx.media(library);
+    const cutoff = Date.now() - UNUSED_GRACE_MS;
+    // A file without a write time, such as one of the dev directory, is never old enough.
+    const old = (await media.listMedia()).filter(
+      ({ modified }) => modified !== undefined && modified < cutoff,
+    );
+
+    // The scan reads every draft, so it waits for a file it could decide.
+    if (old.length === 0) return { trashed: [] };
+
+    const [index, isSiteMedia] = await Promise.all([findReferences(ctx), loadSiteMediaHook()]);
+    const unused = old.filter(
+      ({ path }) =>
+        referencesTo(index, { library, path }).length === 0 && !isSiteMedia?.({ library, path }),
+    );
+
+    await inParallel(unused, ({ path }) => media.deleteMedia(path));
+
+    return { trashed: unused.map(({ path }) => path) };
   }),
 
   /** The deletions still undoable, none for a repository library. */

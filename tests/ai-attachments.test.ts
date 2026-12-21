@@ -3,6 +3,7 @@ import config from "@/client/lib/config";
 import { prepareMessage } from "@/client/lib/ai/attachments";
 import { uploadMedia } from "@/client/lib/media";
 import type { CmsClientConfig } from "@/integration/types";
+import type { MediaLocation } from "@/shared/media";
 
 vi.mock("@/client/lib/ai/workers/docx?worker&url", () => ({ default: "" }));
 vi.mock("@/client/lib/ai/workers/pdf?worker&url", () => ({ default: "" }));
@@ -12,7 +13,7 @@ vi.mock("@/client/queries/use-media", () => ({
 vi.mock("@/client/lib/media", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/client/lib/media")>()),
   uploadPath: ({ path }: { path: string }) => Promise.resolve(path),
-  uploadMedia: vi.fn(),
+  uploadMedia: vi.fn((location: MediaLocation) => Promise.resolve(location)),
 }));
 
 vi.mock("@/client/lib/ai/history", async (importOriginal) => ({

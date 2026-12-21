@@ -276,7 +276,8 @@ The bytes go straight from the browser to the store, and the server's decisions 
    The server checks the path, the extension and the size, then signs a URL for that key, that byte
    count and that content type. The type comes from the file extension, never from the uploader: a
    store serves back whatever type it was given, so choosing the type is choosing how the bytes are
-   interpreted. Unless the editor explicitly chose to replace a file, an `If-None-Match: *` precondition is signed in too.
+   interpreted. An `If-None-Match: *` precondition is signed in too, and in an object store the file's SHA-256,
+   which names its key and which the store checks the bytes against.
 
 1. **The browser uploads directly to the store**
 
@@ -311,7 +312,7 @@ See [Reading the library](/astronaut-cms/guides/media-library/#reading-the-libra
 ### Deletion is refused while referenced
 
 The server checks what content references before every deletion and rename, and refuses to delete an entry or a file that content still points at.
-A rename updates the references in the same commit instead, and an object-store file, which moves outside the changeset, is neither renamed nor deleted while the published content uses it.
+A rename updates the references in the same commit instead, and an object-store file, which is deleted outside the changeset, is not deleted while the published content or another editor's draft uses it.
 This is a rule of the library rather than caller discipline, so the assistant cannot talk its way past it.
 
 Beyond that, deletion is undoable: the object is moved to a `.trash/` prefix inside the library rather than dropped, and the media view restores it from there.

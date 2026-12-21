@@ -165,7 +165,9 @@ export const libraryAdmits = (
 
 /** Whether a path ends in one of `extensions`, which the config has lower-cased already, so only the path is lowered. */
 export function hasAllowedExtension(path: string, extensions: readonly string[]): boolean {
-  const lower = path.toLowerCase();
+  // Without its content hash, which would split an extension such as `.tar.gz`.
+  const [stem, ext] = splitExtension(path);
+  const lower = (stem.replace(CONTENT_HASH, "") + ext).toLowerCase();
 
   return extensions.some((ext) => lower.endsWith(ext));
 }
@@ -270,9 +272,11 @@ const CONTENT_HASH_LENGTH = 16;
 
 const CONTENT_HASH = new RegExp(`\\.([0-9a-f]{${CONTENT_HASH_LENGTH}})$`);
 
-/** A path without its extension, and the extension with its dot. */
+/** A path without its extension, and the extension with its dot, which a content hash is not. */
 export function splitExtension(path: string): [stem: string, ext: string] {
-  const ext = extname(path);
+  const last = extname(path);
+  // What trails a name without an extension belongs to its stem.
+  const ext = CONTENT_HASH.test(last) ? "" : last;
 
   return [path.slice(0, path.length - ext.length), ext];
 }

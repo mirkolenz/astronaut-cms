@@ -166,24 +166,37 @@ export async function scanEntries(reader: EntryReader): Promise<ScannedEntry[]> 
   }));
 }
 
-/** The scanned entries filed under the targets they reach. The published scan adds only references to targets `isLive` admits, marked live. */
+/** Another editor's draft, scanned. */
+export interface DraftScan {
+  login: string;
+  entries: readonly ScannedEntry[];
+}
+
+/**
+ * The scanned entries filed under the targets they reach. The published scan and the other drafts
+ * add only references to targets `isLive` admits, marked by where they were found.
+ */
 export function referenceIndex(
   draft: readonly ScannedEntry[],
   published: readonly ScannedEntry[],
   isLive: (target: Target) => boolean,
+  drafts: readonly DraftScan[] = [],
 ): ReferenceIndex {
   const index: ReferenceIndex = {};
   const filed = new Map<string, Reference>();
-  const file = ({ entry, mentions }: ScannedEntry, live: boolean): void => {
+  const file = (
+    { entry, mentions }: ScannedEntry,
+    origin: Pick<Reference, "own" | "live" | "draft">,
+  ): void => {
     for (const { target, where, declared } of mentions) {
-      if (live && !isLive(target)) continue;
+      if (!origin.own && !isLive(target)) continue;
 
       const key = targetKey(target);
       const id = JSON.stringify([key, entry.collection, entry.id, where]);
       const same = filed.get(id);
 
       if (same) {
-        if (live) same.live = true;
+        if (origin.live) same.live = true;
 
         continue;
       }
@@ -193,7 +206,7 @@ export function referenceIndex(
         entryId: entry.id,
         where,
         declared,
-        ...(live && { live: true as const }),
+        ...origin,
       };
 
       filed.set(id, reference);
@@ -201,8 +214,12 @@ export function referenceIndex(
     }
   };
 
-  for (const scanned of draft) file(scanned, false);
-  for (const scanned of published) file(scanned, true);
+  for (const scanned of draft) file(scanned, { own: true });
+  for (const scanned of published) file(scanned, { live: true });
+
+  for (const { login, entries } of drafts) {
+    for (const scanned of entries) file(scanned, { draft: login });
+  }
 
   return index;
 }

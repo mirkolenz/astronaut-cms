@@ -85,11 +85,14 @@ Renaming a file to `2026/summer/hero.png` moves it into that folder.
 
 A file is stored under its own name in the open folder, unless the site's [`uploadPath` hook](/astronaut-cms/guides/cms-config/#uploadpath) names it, such as with a timestamp that sorts a gallery by upload.
 An upload onto a taken name asks before it replaces the file. An image dropped into the editor gets a numbered name instead.
+An object store adds the first 16 hex digits of the file's SHA-256 before the extension (`photos/hero.3f9a2c1b0d4e5f67.jpg`), so no name is ever taken and a key never comes to hold other bytes.
+The full SHA-256 is signed into the upload, so the store refuses bytes that do not match it.
 
 ### Image optimization on upload
 
 Images are reshaped in the browser before they are uploaded, so a 12 MP phone original never enters the library at full size.
-By default an image is scaled to fit 2048x2048 and re-encoded if it exceeds 8 MB, keeping its own format.
+By default an image is scaled down to 2560 pixels on its longest edge and re-encoded at quality 0.9, keeping its own format.
+A re-encode that neither scales nor converts the image is kept only where it saves at least 10%, so an image compressed well already is uploaded as it is.
 
 ```ts title="astro.config.ts"
 cms({
@@ -146,7 +149,7 @@ Content stores each of its files as its public URL under `publicUrl`, which astr
     });
     ```
 
-    Use an S3-compatible endpoint that enforces `If-None-Match: *` on object uploads.
+    Use an S3-compatible endpoint that enforces `If-None-Match: *` and `x-amz-checksum-sha256` on object uploads, as S3, R2 and MinIO do.
     Add `forcePathStyle: true` for a store that addresses objects as `<endpoint>/<bucket>/<key>`.
     Set `region` for a store whose endpoint does not name it and that rejects the `us-east-1` fallback.
 
@@ -205,8 +208,8 @@ Content stores each of its files as its public URL under `publicUrl`, which astr
 
 1. **Allow browser uploads in the bucket's CORS policy**
 
-   A `PUT` from your admin's origin, with `content-type`, `cache-control`, `if-none-match` and
-   `content-disposition` among the allowed request headers: the server signs those terms into the
+   A `PUT` from your admin's origin, with `content-type`, `cache-control`, `if-none-match`,
+   `x-amz-checksum-sha256` and `content-disposition` among the allowed request headers: the server signs those terms into the
    upload URL, so the browser has to send them. Uploads go straight from the browser to the store,
    which is what keeps them clear of the 4.5 MB function body limit of Vercel and Netlify.
 
@@ -276,13 +279,14 @@ The integration already registers `publicUrl` in astro's `image.remotePatterns`,
 
 ### How it differs from the repository library
 
-- **Uploads and deletions are immediate.** There is no draft branch holding them, so publishing does not include them and discarding does not undo them. A deleted file stops being served to every visitor at once, even if the entry referencing it is still a draft, though a CDN may keep a cached copy until it expires.
+- **Every key is written once.** An upload is named by its content hash, so the same bytes land on the same key and other bytes never do. Whatever a key serves can be cached as immutable, which is what `media.s3.cacheControl` defaults to (`public, max-age=31536000, immutable`).
+- **Uploads are immediate, changes to their use are drafted.** A new file is in the bucket at once, but nothing shows it until an entry referencing it is published. Replacing a file uploads the new one beside it, and renaming copies it under its new name, and either rewrites the draft's references, so the live site switches with the published changes. The original stays for the published site and the other drafts until [cleanup](#usage-and-unused-files) trashes it.
+- **Deletions are immediate.** A file is deleted only while neither the draft, the published content nor any other editor's draft references it, and it stops being served at once, though a CDN may keep a cached copy until it expires.
 - **Deletion is recoverable.** The object is moved to a `.trash/` prefix inside the library rather than dropped, and the media view restores it. See [Deleting and restoring](#deleting-and-restoring).
-- **Uploads go browser-to-store.** The server signs a URL for that key, that byte count and that content type, and the store enforces all three as the write happens (see [Security Model](/astronaut-cms/guides/security/#uploads)). An occupied destination is refused by a signed precondition, and replacing is the admin's explicit "Replace"/"Overwrite" action. The stored content type comes from the file extension rather than from the uploader, and active types get `Content-Disposition: attachment` signed in as well, so the store serves them as downloads.
+- **Uploads go browser-to-store.** The server signs a URL for that key, that byte count and that content type, and the store enforces all three as the write happens (see [Security Model](/astronaut-cms/guides/security/#uploads)). An occupied key is refused by a signed precondition, which nothing clears. The stored content type comes from the file extension rather than from the uploader, and active types get `Content-Disposition: attachment` signed in as well, so the store serves them as downloads.
 - **Content stores public URLs** (`https://cdn.example.com/photos/hero.png`) rather than project paths (`/src/assets/photos/hero.png`). Astro resolves them itself, in a `libraryImage(image)` collection field and a markdown image alike. Changing `publicUrl` later means rewriting the URLs your entries hold.
 - **Nothing is bundled.** Astro fetches and optimizes the images as remote images instead, so a prerendered page serves the optimized variants and never the originals.
 - **Files never move between the libraries.** Their references are spelled differently, so a file stays in the library it was uploaded to.
-- **Replacing a file keeps its URL.** Every upload is stored with `media.s3.cacheControl` (default `public, max-age=3600`), which bounds how long a CDN or browser serves the old bytes.
 
 ### Developing locally
 
@@ -301,8 +305,8 @@ astronaut-cms media push   # dev directory -> bucket
 
 Both copy what is missing on the other side and report a file that differs without touching it.
 A file of the same size whose contents cannot be compared, because the bucket names it by no MD5 (a multipart or SSE-KMS upload), is reported as unverified rather than taken as the same.
-`--overwrite` replaces such files, `--delete` removes what the source does not have (a push moves it to the trash), and `--dry-run` only shows the plan.
-A push uploads exactly as the admin does, with the same signed terms and size limits.
+`--overwrite` replaces such files on a pull, `--delete` removes what the source does not have (a push moves it to the trash), and `--dry-run` only shows the plan.
+A push uploads with the same signed terms and size limits as the admin, under the paths the dev directory has, and never replaces a key.
 Both read the credentials from the environment or the project's `.env` files.
 
 `astro dev` warns about a reference whose file is missing from the dev directory, and `astro build` fails on one the bucket does not serve, so a file uploaded in dev cannot ship without its `push`.
@@ -389,7 +393,7 @@ The media library supports the following operations through the admin panel:
 
 - **Upload**: drag and drop or click to upload files into the library you have open.
 - **Rename**: change the file name, or move the file into another folder.
-- **Replace**: upload a new file to replace an existing one at the same path.
+- **Replace**: upload a new file to replace an existing one, at the same path in the repository library and beside it in an object store.
 - **Delete**: remove a file from the library.
 
 Rename, replace and delete are in the actions menu of each file, except for a file the site uses directly.
@@ -400,7 +404,10 @@ Choose the cloud library before uploading if the file should be live immediately
 ## Usage and unused files
 
 The media page counts content references and also marks files used directly by the site through [`isSiteMedia`](/astronaut-cms/guides/cms-config/#issitemedia).
-**Unused only** narrows the library to those, which is how an object-store library is tidied up: uploads there are immediate, so a discarded draft leaves its uploads behind.
+**Unused only** narrows the library to those.
+An object store keeps what a discarded draft uploaded and every file a rename or replacement left behind, so its media view offers **Move unused to trash**.
+It trashes every file older than a week that neither the draft, the published content, any other editor's draft nor `isSiteMedia` uses, and the lifecycle rule on `.trash/` deletes it for good.
+The week counts from the upload and covers a file whose entry is not saved yet. A rollback to a deployment that still shows a trashed file needs it restored from the trash first, which **Restore** does.
 The scan remembers what each entry references by its contents, so it reads only the entries that changed since the last one.
 The labels stay current as content is edited in the admin, and the page scans anew whenever it is opened again after a few minutes.
 
@@ -408,7 +415,7 @@ Deleting a referenced file is refused, and the dialog names the entries found st
 Renaming a file updates `image()`, `imagePath()` and `file()` fields, component props and Markdown images in the same commit.
 A mention only the textual pass below finds, such as a path in raw HTML, cannot be updated safely, so the dialog lists it as one the rename breaks.
 A file marked as used directly by the site cannot be renamed, replaced, or deleted in the CMS.
-An object-store file moves at once, outside the changeset, so the published content is checked as well: a file the live site still uses is neither renamed nor deleted until content without the reference is published.
+An object-store file is copied rather than moved, so a rename breaks nothing, and a deletion checks the published content and every other draft as well.
 
 The CMS reads asset references from your content using the same schema as the build.
 A textual pass over bodies adds the rest, so an image used only in markdown prose or in a Markdoc tag still counts as referenced.

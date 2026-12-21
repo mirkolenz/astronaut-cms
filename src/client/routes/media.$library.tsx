@@ -211,6 +211,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const { data: files, error } = useMedia(library);
   const deleteMutation = useOperation("deleteMedia");
   const renameMutation = useOperation("renameMedia");
+  const trashUnusedMutation = useOperation("trashUnusedMedia");
   const upload = useMediaUpload(library);
   const live = !isTransactionalMedia(library);
 
@@ -218,6 +219,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const [renameTarget, setRenameTarget] = useState<MediaLocation | null>(null);
   const [lightboxFile, setLightboxFile] = useState<MediaFile | null>(null);
   const [unusedOnly, setUnusedOnly] = useState(false);
+  const [confirmingTrash, setConfirmingTrash] = useState(false);
   const [filter, setFilter] = useState("");
   // The toggle answers at once, the tiles follow.
   const hidesUsed = useDeferredValue(unusedOnly);
@@ -281,6 +283,23 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     });
   };
 
+  const handleTrashUnused = () => {
+    setConfirmingTrash(false);
+    void run(
+      trashUnusedMutation,
+      { library },
+      {
+        messages: {
+          loading: t(($) => $.common.deleting),
+          success: ({ trashed }) => ({
+            type: "success",
+            title: t(($) => $.media.trashedUnused, { count: trashed.length }),
+          }),
+        },
+      },
+    );
+  };
+
   const handleRename = (name: string) => {
     if (!renameTarget || !renameCheck.ready) return;
 
@@ -329,6 +348,17 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
                   <PressedCheck />
                   {t(($) => $.media.unusedOnly)}
                 </Toggle>
+                {live && (
+                  <Button
+                    variant="outline"
+                    title={t(($) => $.media.trashUnusedHint)}
+                    disabled={unusedCount === 0 || trashUnusedMutation.isPending}
+                    onClick={() => setConfirmingTrash(true)}
+                  >
+                    <Trash2 />
+                    {t(($) => $.media.trashUnused)}
+                  </Button>
+                )}
               </>
             )}
             <NewFolderButton dir={dir} files={files} onCreate={setDir} />
@@ -420,6 +450,17 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
 
       <OverwriteDialog {...upload.overwrite} />
 
+      <ConfirmDialog
+        open={confirmingTrash}
+        title={t(($) => $.media.trashUnused)}
+        description={t(($) => $.media.trashUnusedMessage)}
+        confirmLabel={t(($) => $.media.trashUnused)}
+        pendingLabel={t(($) => $.common.deleting)}
+        isPending={trashUnusedMutation.isPending}
+        variant="destructive"
+        onConfirm={handleTrashUnused}
+        onCancel={() => setConfirmingTrash(false)}
+      />
       <ReferenceConfirmDialog
         check={deleteCheck}
         isPending={deleteMutation.isPending}

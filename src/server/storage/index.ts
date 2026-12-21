@@ -12,11 +12,17 @@ import { unreachable } from "@/shared/unreachable";
 import { mediaLibrary, type MediaLibraryId, type WorkingTreeLibrary } from "@/shared/media";
 import type { Session } from "@/server/session";
 
-/** The backend for one request, constructed per request so no editor's token or cached listing outlives it. */
+/**
+ * The backend for one request, constructed per request so no editor's token or cached listing outlives it.
+ * `published` reads the default branch, `login` another editor's draft, both only ever read.
+ */
 export function createStorage(
   session: Session,
-  library: MediaLibraryId = "repo",
-  published = false,
+  {
+    library = "repo",
+    published = false,
+    login = session.login,
+  }: { library?: MediaLibraryId; published?: boolean; login?: string } = {},
 ): StorageBase {
   const { storage } = serverConfig;
   const options: StorageOptions = {
@@ -25,7 +31,7 @@ export function createStorage(
     media: client.media,
     library: workingTreeLibrary(library),
     components,
-    login: session.login,
+    login,
     published,
   };
 

@@ -16,6 +16,8 @@ export interface RequestContext {
   media: (library: MediaLibraryId) => MediaBackend;
   /** The default branch's entries, which the live site is built from, opened on first use. */
   published: () => EntryReader;
+  /** Every other editor's draft, which a change outside the changeset may break as well. */
+  drafts: () => Promise<{ login: string; reader: EntryReader }[]>;
 }
 
 /** The bucket in a build, and in a dev run a working-tree backend rooted at the store's dev directory. */
@@ -24,7 +26,7 @@ function openObjectStore(session: Session): MediaBackend {
 
   if (!s3) throw new HttpError("No object-store media library is configured.", "notFound");
 
-  if (s3.directory != null) return createStorage(session, "s3");
+  if (s3.directory != null) return createStorage(session, { library: "s3" });
 
   // Only a dev run leaves the server without the store, and it took the branch above.
   if (!serverConfig.media) throw new Error("The object store is not configured for this server.");
@@ -46,6 +48,11 @@ export function createContext(session: Session): RequestContext {
     session,
     storage,
     media,
-    published: () => (published ??= createStorage(session, "repo", true)),
+    published: () => (published ??= createStorage(session, { published: true })),
+    drafts: async () =>
+      (await storage.otherDrafts()).map((login) => ({
+        login,
+        reader: createStorage(session, { login }),
+      })),
   };
 }

@@ -36,22 +36,17 @@ export function ReferenceSummary({
   if (pending) return <p>{t(($) => $.media.scanningReferences)}</p>;
 
   if (blocking.length > 0) {
-    return (
-      <ReferenceList
-        title={
-          action === "delete"
-            ? t(($) => $.references.deleteBlocked)
-            : t(($) => $.references.renameBlocked)
-        }
-        references={blocking}
-      />
-    );
+    return <ReferenceList title={t(($) => $.references.deleteBlocked)} references={blocking} />;
   }
 
   if (action === "delete") return null;
 
-  const updated = references.filter((reference) => reference.declared);
-  const broken = references.filter((reference) => !reference.declared);
+  // A rename rewrites the draft's own references. An object store keeps the original for
+  // the published site and the other drafts, and for a mention in plain text as well.
+  const own = references.filter((reference) => reference.own);
+  const updated = own.filter((reference) => reference.declared);
+  const keepsOriginal = isMedia(target) && !isTransactionalMedia(target.library);
+  const broken = keepsOriginal ? [] : own.filter((reference) => !reference.declared);
 
   return (
     <>

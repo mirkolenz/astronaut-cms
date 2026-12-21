@@ -8,12 +8,12 @@
 import config from "@/client/lib/config";
 // The shared instance `@/client/i18n` initializes, without the browser storage that module reads on import.
 import i18n from "i18next";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
 import { basename } from "pathe";
 import { API_MEDIA, API_UPLOAD } from "@/shared/auth";
+import { sha256 } from "@noble/hashes/sha2.js";
 import {
   encodeKeyPath,
+  isTransactionalMedia,
   libraryIssue,
   mediaContentType,
   mediaKind,
@@ -200,7 +200,8 @@ export async function uploadPath(location: MediaLocation): Promise<string> {
 }
 
 /**
- * Uploads a file, straight to an object store or through the server into a repository library, as the server says.
+ * Uploads a file, straight to an object store or through the server into a repository library, as the server says,
+ * and answers with where it landed. An object store names the file by its content, so a key is written once.
  *
  * The direct route is the object store's: the server signs a URL for this exact file and key, and the
  * browser sends the bytes to the store, which applies the library's rules signed into it.
@@ -209,20 +210,34 @@ export async function uploadMedia(
   location: MediaLocation,
   file: File,
   overwrite = false,
-): Promise<void> {
+): Promise<MediaLocation> {
   // Refused here too, so a file outside the library's bounds is not sent before being rejected.
   const refusal = uploadRefusal(location.library, { name: location.path, size: file.size });
 
   if (refusal) throw new Error(refusal);
 
-  const ticket = await call("beginUpload", { ...location, size: file.size, overwrite });
+  const writeOnce = !isTransactionalMedia(location.library);
+  const ticket = await call("beginUpload", {
+    ...location,
+    size: file.size,
+    // An object store never replaces a key, the replacement lands beside it.
+    ...(writeOnce ? { sha256: await sha256Of(file) } : { overwrite }),
+  });
+  const stored = { library: location.library, path: ticket.path };
 
-  if (ticket.direct) await putDirect(ticket, location.path, file);
-  else await putThroughServer(location, file, overwrite, ticket.lfs);
+  try {
+    if (ticket.direct) await putDirect(ticket, stored.path, file);
+    else await putThroughServer(stored, file, overwrite, ticket.lfs);
+  } catch (error) {
+    // A key named by the content that is taken holds these very bytes already.
+    if (!writeOnce || !(error instanceof CmsError && error.code === "occupied")) throw error;
+  }
 
   // One exit, so no route can be added that forgets to age the library. The
   // ticket alone does not: the bytes only land here.
   invalidateMedia(location.library);
+
+  return stored;
 }
 
 /**
@@ -276,11 +291,13 @@ async function putThroughServer(
 /** Read in chunks, so a large file is never held whole. */
 async function sha256Of(file: File): Promise<string> {
   const hash = sha256.create();
+
+  // A reader rather than `for await`, which Safari only supports from version 27.
   const reader = file.stream().getReader();
 
   for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
     hash.update(chunk.value);
   }
 
-  return bytesToHex(hash.digest());
+  return hash.digest().toHex();
 }

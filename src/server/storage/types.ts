@@ -193,13 +193,22 @@ export interface MediaUpload {
   sha256?: string;
 }
 
+/** What an upload is to be, declared before its bytes are sent. */
+export interface UploadIntent {
+  size: number;
+  /** Replace a file already at the path, which only a repository library does. */
+  overwrite?: boolean;
+  /** Hex SHA-256 of the bytes, which an object store checks the upload against. */
+  sha256?: string;
+}
+
 /** The media library, the repository itself or an object store, under one contract. */
 export interface MediaBackend {
   listMedia(): Promise<MediaFile[]>;
   /** Which of `paths` the library holds, answered however is cheapest for it. */
   existingMedia(paths: readonly string[]): Promise<Set<string>>;
   /** Where to put the bytes for `path`. Nothing is reserved, the destination is claimed on arrival. */
-  beginUpload(path: string, size: number, overwrite: boolean): Promise<UploadTicket>;
+  beginUpload(path: string, intent: UploadIntent): Promise<UploadTicket>;
   /** Takes the bytes through this server, present only for a repository library, which hands out no URL. */
   uploadMedia?(path: string, upload: MediaUpload, overwrite: boolean): Promise<void>;
   renameMedia(from: string, to: string): Promise<void>;

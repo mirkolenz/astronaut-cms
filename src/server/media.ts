@@ -1,8 +1,15 @@
 /**
  * The media library of an object store, as a control plane.
  * Every upload decision is signed into the URL the browser sends the bytes to.
+ * A key is written once, so whatever it serves can be cached as immutable: an upload names its key
+ * by its content hash, and a rename copies rather than moves, leaving the source to whatever still uses it.
  */
-import type { MediaBackend, MediaContent, UploadTicket } from "@/server/storage/types";
+import type {
+  MediaBackend,
+  MediaContent,
+  UploadIntent,
+  UploadTicket,
+} from "@/server/storage/types";
 import type { MediaFile, TrashedFile } from "@/shared/types";
 import type { MediaServerConfig } from "@/integration/types";
 import { HttpError } from "@/server/errors";
@@ -73,31 +80,36 @@ export class ObjectStoreLibrary implements MediaBackend {
   }
 
   /** What an upload is allowed to be, settled from the path alone. */
-  private terms(path: string, length: number, overwrite: boolean): UploadTerms {
+  private terms(path: string, length: number, sha256: string): UploadTerms {
     assertSize(length, this.library);
 
     const contentType = mediaContentType(path);
 
     return {
       length,
+      sha256,
       contentType,
       attachment: isActiveContentType(contentType),
       cacheControl: this.config.cacheControl,
-      ifAbsent: !overwrite,
     };
   }
 
-  /** Moves an object onto a library key without replacing what is there, checked first since not every store honours the copy condition. */
-  private async moveInto(from: string, key: string, path: string): Promise<void> {
-    if (await this.store.head(key)) throw occupied(path);
+  /**
+   * Copies an object onto a library key unless one is there, checked first since not every store
+   * honours the copy condition. Answers whether it copied.
+   */
+  private async copyInto(from: string, key: string): Promise<boolean> {
+    if (await this.store.head(key)) return false;
 
     try {
       await this.store.copy(from, key);
     } catch (err) {
-      throw getErrorStatus(err) === 412 ? occupied(path) : err;
+      if (getErrorStatus(err) === 412) return false;
+
+      throw err;
     }
 
-    await this.store.remove(from);
+    return true;
   }
 
   /** Whether `path` is one this library could hold, without asking the store. */
@@ -121,10 +133,11 @@ export class ObjectStoreLibrary implements MediaBackend {
     const objects = await this.store.list(this.config.prefix);
 
     return objects
-      .map(({ key, size, version }) => ({
+      .map(({ key, size, version, modified }) => ({
         path: key.slice(this.config.prefix.length),
         size,
         ...(version && { version }),
+        ...(modified !== undefined && { modified }),
       }))
       .filter((file) => isLibraryFile(file.path, this.library.extensions));
   }
@@ -142,25 +155,29 @@ export class ObjectStoreLibrary implements MediaBackend {
     return this.store.get(this.toKey(path));
   }
 
+  /** Never over an existing object, whatever the caller asks, and only with the bytes `sha256` names. */
   async beginUpload(
     path: string,
-    size: number,
-    overwrite: boolean,
+    { size, sha256 }: UploadIntent,
   ): Promise<Extract<UploadTicket, { direct: true }>> {
+    if (!sha256) throw new Error("An object-store upload needs the SHA-256 of its bytes.");
+
     const key = this.toKey(path);
-    const presigned = await this.store.presignUpload(key, this.terms(path, size, overwrite));
+    const presigned = await this.store.presignUpload(key, this.terms(path, size, sha256));
 
     // No HEAD first, the signed precondition makes the store refuse an occupied key.
     return { direct: true, ...presigned };
   }
 
+  /**
+   * Copies, keeping the source for a published page or another draft that still uses it, until cleanup trashes it.
+   * The caller names `to` by the source's content hash, so an object already there holds the same bytes.
+   */
   async renameMedia(from: string, to: string): Promise<void> {
     const source = this.toKey(from);
     const target = this.toKey(to);
 
-    if (source === target) return;
-
-    await this.moveInto(source, target, to);
+    if (source !== target) await this.copyInto(source, target);
   }
 
   async deleteMedia(path: string): Promise<void> {
@@ -189,8 +206,11 @@ export class ObjectStoreLibrary implements MediaBackend {
     const { path } = this.parsed(id);
     // Through the same admission as a write, so the trash is no way around the extensions.
     const key = this.toKey(path);
+    const trashed = `${this.config.prefix}${id}`;
 
-    await this.moveInto(`${this.config.prefix}${id}`, key, path);
+    if (!(await this.copyInto(trashed, key))) throw occupied(path);
+
+    await this.store.remove(trashed);
   }
 
   async purgeTrash(id: string): Promise<void> {

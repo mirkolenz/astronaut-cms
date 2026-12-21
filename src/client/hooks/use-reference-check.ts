@@ -13,7 +13,7 @@ export interface ReferenceCheck<T extends Target = Target> {
   target: T | null;
   action: ReferenceAction;
   references: Reference[];
-  /** The references that refuse the action. */
+  /** The references that refuse the action, which only a deletion has. */
   blocking: Reference[];
   pending: boolean;
   /** A scan that never produced an answer, which must not read as "nothing references it". */
@@ -29,7 +29,7 @@ export function useReferenceCheck<T extends Target>(
 ): ReferenceCheck<T> {
   const { data: index, error } = useQuery({ ...referencesQuery, enabled: target !== null });
   const references = target && index ? referencesTo(index, target) : [];
-  const blocking = target ? blockingReferences(target, references, action) : [];
+  const blocking = target && action === "delete" ? blockingReferences(target, references) : [];
 
   return {
     target,

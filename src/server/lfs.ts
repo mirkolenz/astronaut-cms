@@ -36,6 +36,9 @@ export interface LfsObject {
 /** An object id: the SHA-256 of its bytes, in lowercase hex. */
 export const OID = /^[0-9a-f]{64}$/;
 
+/** A hex SHA-256 as a request carries it. */
+export const sha256Schema = z.string().regex(OID);
+
 /** The object a pointer file names, or null when the text is no pointer. */
 export function parsePointer(text: string): LfsObject | null {
   if (text.length >= MAX_POINTER_SIZE || !text.startsWith(`version ${POINTER_VERSION}\n`)) {

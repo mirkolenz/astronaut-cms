@@ -3,7 +3,9 @@ import { matchPattern } from "astro/assets/utils";
 import { mediaRemotePattern } from "@/integration/resolve-config";
 import {
   contentHashOf,
+  hasAllowedExtension,
   hashedMediaPath,
+  splitExtension,
   isActiveContentType,
   isLibraryFile,
   mediaContentType,
@@ -304,4 +306,13 @@ it("names an object-store file by its content hash, replacing the one it had", (
   );
   expect(contentHashOf("photos/hero.0123456789abcdef.jpg")).toBe("0123456789abcdef");
   expect(contentHashOf("photos/v1.2.jpg")).toBeNull();
+});
+
+it("takes a content hash for no extension, nor for part of one", () => {
+  const sha256 = "0123456789abcdef".repeat(4);
+  const readme = hashedMediaPath("docs/README", sha256);
+
+  expect(splitExtension(readme)).toEqual([readme, ""]);
+  expect(hashedMediaPath(readme, sha256)).toBe(readme);
+  expect(hasAllowedExtension(hashedMediaPath("a.tar.gz", sha256), [".tar.gz"])).toBe(true);
 });

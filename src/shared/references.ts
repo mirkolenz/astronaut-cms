@@ -13,8 +13,12 @@ export interface Reference {
   where: string;
   /** False when only a textual match backs it, which a rename cannot update. */
   declared: boolean;
+  /** Held by the asking editor's draft, which a rename rewrites. */
+  own?: true;
   /** Held by the published content, which a change outside the changeset breaks at once. */
   live?: true;
+  /** Held by this editor's draft, another than the one asking, which a change outside the changeset breaks as well. */
+  draft?: string;
 }
 
 /** One target and everything that reaches it. */
@@ -23,7 +27,7 @@ type IndexedTarget = Target & { references: Reference[] };
 /** Everything content reaches, in both libraries and every collection, by {@link targetKey}. */
 export type ReferenceIndex = Record<string, IndexedTarget>;
 
-/** What a reference may refuse. */
+/** What a reference check is for. */
 export type ReferenceAction = "delete" | "rename";
 
 export const isMedia = (target: Target): target is MediaLocation => "library" in target;
@@ -40,14 +44,12 @@ export const targetKey = (target: Target): string =>
 export const referencesTo = (index: ReferenceIndex, target: Target): Reference[] =>
   index[targetKey(target)]?.references ?? [];
 
-/** The references that refuse an action on their target: any for a deletion but an entry's own, only the live site's for a rename. */
-export function blockingReferences(
-  target: Target,
-  references: Reference[],
-  action: ReferenceAction,
-): Reference[] {
-  if (action === "rename") return references.filter((reference) => reference.live);
-
+/**
+ * The references that refuse deleting their target, any but an entry's own. None refuses a rename,
+ * since the repository library moves a file in the commit that rewrites its references,
+ * and an object store keeps the original for whatever still uses it.
+ */
+export function blockingReferences(target: Target, references: Reference[]): Reference[] {
   return references.filter(
     (reference) =>
       isMedia(target) ||
@@ -101,5 +103,7 @@ export function staleReferences(
 
 /** How a reference reads wherever one is shown. */
 export function describeReference(reference: Reference): string {
-  return `${reference.collection} / ${reference.entryId} (${reference.where})`;
+  const where = `${reference.collection} / ${reference.entryId} (${reference.where})`;
+
+  return reference.draft ? `${where} in the draft of ${reference.draft}` : where;
 }

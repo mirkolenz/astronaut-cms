@@ -97,7 +97,9 @@ export const INVALIDATIONS: { [K in OperationName]?: (input: OperationInput<K>) 
   update: () => [cmsKeys.all],
   discard: () => [cmsKeys.all],
   renameMedia: (input) => [...mediaWrite(input), ...RENAME],
+  replaceMedia: (input) => [...mediaWrite(input), ...RENAME],
   deleteMedia: mediaWrite,
+  trashUnusedMedia: mediaWrite,
   restoreMedia: mediaWrite,
   purgeTrash: mediaWrite,
   // The bytes land afterwards, so `uploadMedia` is what ages the library.

@@ -1,3 +1,4 @@
+import { DRAFT_PREFIX } from "@/shared/repo";
 import { dirname, join } from "pathe";
 import { rebased, rewriteEntry } from "@/server/rewrite";
 import { contentDate, repoMediaWriteError } from "@/shared/validation";
@@ -10,6 +11,7 @@ import type {
   EntryEdit,
   StorageBackend,
   StoredEntryMeta,
+  UploadIntent,
   UploadTicket,
 } from "@/server/storage/types";
 import {
@@ -517,6 +519,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   /** Repository paths at or below a glob collection's `globRoots`, of which the listing keeps the files its loader loads. */
   protected abstract globPaths(col: CollectionManifestEntry): Promise<Iterable<TreeFile>>;
   abstract listMedia(): Promise<MediaFile[]>;
+
+  /** The editors with a draft besides this one, none for a backend without branches. */
+  async otherDrafts(): Promise<string[]> {
+    return [];
+  }
   /** All three take repository paths and persist a write already checked against the library's limits. */
   protected abstract writeMedia(
     repoPath: string,
@@ -911,14 +918,16 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   /** A repository library has no URL to hand out, so the bytes arrive here, checked first so an oversized or occupied upload is refused before it is sent. */
   async beginUpload(
     path: string,
-    size: number,
-    overwrite: boolean,
+    { size, overwrite = false }: UploadIntent,
   ): Promise<Extract<UploadTicket, { direct: false }>> {
     this.assertUploadable(path, size);
 
     // Replacing a file is a different act from adding one: an upload that did
-    // not ask to replace does not get to.
-    if (!overwrite && (await this.existingMedia([path])).has(path)) throw occupied(path);
+    // not ask to replace does not get to. A taken write-once key holds these
+    // bytes already, which the upload finds and the admin takes as done.
+    if (!overwrite && !this.writeOnce && (await this.existingMedia([path])).has(path)) {
+      throw occupied(path);
+    }
 
     return { direct: false, lfs: false };
   }
@@ -930,8 +939,13 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return this.mediaRepoPath(path);
   }
 
+  /** Whether this is the object store's dev stand-in, whose keys are written once like the store's. */
+  protected get writeOnce(): boolean {
+    return this.mediaDirectory !== this.options.media.repo.directory;
+  }
+
   private assertWritableMediaPath(path: string): void {
-    if (this.mediaDirectory !== this.options.media.repo.directory) return;
+    if (this.writeOnce) return;
 
     const error = repoMediaWriteError(path, this.options.library.extensions);
 
@@ -1128,7 +1142,15 @@ export abstract class BranchedStorage extends StorageBase {
     super(options);
     this.builds = builds;
     this.deploymentChecks = deploymentChecks;
-    this.branch = `cms/${options.login}`;
+    this.branch = `${DRAFT_PREFIX}${options.login}`;
+  }
+
+  override async otherDrafts(): Promise<string[]> {
+    const branches = await this.listBranches(DRAFT_PREFIX);
+
+    return branches
+      .filter((branch) => branch !== this.branch)
+      .map((branch) => branch.slice(DRAFT_PREFIX.length));
   }
 
   /** A commit message for the draft branch, which on-demand builds mark for hosts and CI to skip. */
@@ -1144,6 +1166,8 @@ export abstract class BranchedStorage extends StorageBase {
   protected abstract compareDraft(ref: string, verify: boolean): Promise<DraftComparison>;
   protected abstract changeFile(path: string, ref: string): Promise<ReviewFile>;
   protected abstract readHead(branch: string): Promise<BranchHead>;
+  /** The names of the branches starting with `prefix`. */
+  protected abstract listBranches(prefix: string): Promise<string[]>;
   protected abstract readChecks(revision: string, branch: string): Promise<CommitCheck[]>;
   /** Whether a merged change request published the draft at exactly `sha`. */
   protected abstract isPublished(sha: string): Promise<boolean>;
@@ -1252,16 +1276,15 @@ export abstract class BranchedStorage extends StorageBase {
   /** The ticket tells the admin whether to name the file by its SHA-256, which LFS needs up front. */
   override async beginUpload(
     path: string,
-    size: number,
-    overwrite: boolean,
+    intent: UploadIntent,
   ): Promise<Extract<UploadTicket, { direct: false }>> {
     const [ticket, tracked] = await Promise.all([
-      super.beginUpload(path, size, overwrite),
+      super.beginUpload(path, intent),
       this.isLfsTracked(this.mediaRepoPath(path)),
     ]);
 
     // An empty file is the pointer of an empty file, so LFS passes it through as it is.
-    return { ...ticket, lfs: tracked && size > 0 };
+    return { ...ticket, lfs: tracked && intent.size > 0 };
   }
 
   protected async writeMedia(

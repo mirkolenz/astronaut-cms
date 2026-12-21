@@ -111,7 +111,8 @@ const de: TranslationShape<typeof en> = {
     selectMedia: "Medien auswählen",
     filterPlaceholder: "Dateien filtern...",
     failedLoad: "Medien konnten nicht geladen werden: {{message}}",
-    immediate: "Uploads und Löschungen wirken sofort.",
+    immediate:
+      "Löschungen wirken sofort. Ersetzte und umbenannte Dateien erscheinen mit den veröffentlichten Änderungen auf der Website.",
     fileExists: "Datei existiert bereits",
     fileExistsMessage: "Eine Datei mit dem Namen „{{name}}“ existiert bereits. Überschreiben?",
     trash: "Papierkorb",
@@ -126,6 +127,13 @@ const de: TranslationShape<typeof en> = {
     purgeTitle: "Endgültig löschen",
     purgeMessage: "„{{name}}“ endgültig löschen? Das kann nicht rückgängig gemacht werden.",
     unusedOnly: "Nur unbenutzte",
+    trashUnused: "Unbenutzte in den Papierkorb",
+    trashUnusedHint:
+      "Verschiebt jede Datei, die weder Inhalte noch ein Entwurf noch die Website verwendet und die älter als eine Woche ist, in den Papierkorb.",
+    trashUnusedMessage:
+      "Verschiebt jede Datei, die älter als eine Woche ist und die weder Inhalte noch ein Entwurf noch die Website verwendet, in den Papierkorb. Eine Rückkehr zu einer älteren Veröffentlichung, die eine davon noch zeigt, braucht sie zuerst aus dem Papierkorb zurück.",
+    trashedUnused_one: "{{count}} Datei in den Papierkorb verschoben",
+    trashedUnused_other: "{{count}} Dateien in den Papierkorb verschoben",
     unused: "Unbenutzt",
     siteMedia: "Auf der Website verwendet",
     uses: "Verwendungen: {{count}}",
@@ -136,13 +144,12 @@ const de: TranslationShape<typeof en> = {
     siteUsageUnavailable:
       "Direkt auf der Website verwendete Dateien konnten nicht ermittelt werden. Der Filter für unbenutzte Dateien ist deaktiviert. {{message}}",
     referencesUnavailable: "Referenzen konnten nicht geprüft werden: {{message}}",
-    deleteLive: "Die Datei wird sofort und dauerhaft aus der Medienbibliothek gelöscht.",
+    deleteLive:
+      "Die Datei wird sofort, unabhängig von den Änderungen, in den Papierkorb verschoben.",
   },
   references: {
     deleteBlocked:
       "Solange die folgenden Einträge darauf verweisen, kann es nicht gelöscht werden. Passen Sie sie zuerst an.",
-    renameBlocked:
-      "Die veröffentlichte Website verwendet es über die folgenden Einträge. Es kann erst verschoben werden, wenn Inhalte ohne diese Verweise veröffentlicht sind.",
     renameUpdates: "Das Umbenennen passt diese Verweise mit an.",
     renameBreaks:
       "Diese Erwähnungen sind reiner Text, den das Umbenennen nicht anpassen kann. Sie werden ungültig.",

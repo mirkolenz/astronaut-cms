@@ -17,3 +17,6 @@ export function parseRepo(repo: string): { owner: string; repo: string } {
 
   return { owner, repo: name };
 }
+
+/** What every draft branch is named under, the editor's login following. */
+export const DRAFT_PREFIX = "cms/";

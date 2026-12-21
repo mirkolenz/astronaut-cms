@@ -1,15 +1,15 @@
 /**
  * `astronaut-cms media pull` and `push`: moves object-store files between the bucket and the dev directory.
  * Both directions are additive unless asked otherwise, and a push deletes into the trash.
+ * A push never replaces a file, since a bucket key is written once and served as immutable.
  */
 import { openAsBlob } from "node:fs";
 import { rm, stat } from "node:fs/promises";
 import { join } from "pathe";
 import type { ObjectStoreLibrary } from "@/server/media";
-import { listFiles, md5File, writeAtomic } from "@/server/storage/files";
+import { hashFile, listFiles, writeAtomic } from "@/server/storage/files";
 import { found, isErrnoCode } from "@/server/storage/types";
-import { inParallel } from "@/server/parallel";
-import { errorMessage } from "@/shared/errors";
+import { attemptAll, inParallel } from "@/server/parallel";
 
 export type SyncDirection = "pull" | "push";
 
@@ -104,7 +104,8 @@ async function localFiles(
 
       files.set(path, {
         size,
-        md5: counterpart?.md5 && counterpart.size === size ? await md5File(file) : undefined,
+        md5:
+          counterpart?.md5 && counterpart.size === size ? await hashFile(file, "md5") : undefined,
       });
     },
   );
@@ -116,21 +117,6 @@ async function remoteFiles(library: ObjectStoreLibrary): Promise<Map<string, Syn
   const files = await library.listMedia();
 
   return new Map(files.map(({ path, size, version }) => [path, { size, md5: md5Of(version) }]));
-}
-
-/** Runs one step per path, and names each one that failed rather than stopping at the first. */
-async function each(paths: string[], step: (path: string) => Promise<void>): Promise<string[]> {
-  const failures: string[] = [];
-
-  await inParallel(paths, async (path) => {
-    try {
-      await step(path);
-    } catch (err) {
-      failures.push(`${path}: ${errorMessage(err)}`);
-    }
-  });
-
-  return failures;
 }
 
 /** Streams one file from the bucket into the dev directory, a new one never replacing a file created since planning. */
@@ -152,15 +138,15 @@ async function pullFile(
   }
 }
 
-/** Uploads one file of the dev directory as the admin would. */
+/** Uploads one file of the dev directory onto a free key, a key being written once whatever was asked. */
 async function pushFile(
   library: ObjectStoreLibrary,
   directory: string,
   path: string,
-  overwrite: boolean,
 ): Promise<void> {
-  const body = await openAsBlob(join(directory, path));
-  const ticket = await library.beginUpload(path, body.size, overwrite);
+  const file = join(directory, path);
+  const [body, sha256] = await Promise.all([openAsBlob(file), hashFile(file, "sha256")]);
+  const ticket = await library.beginUpload(path, { size: body.size, sha256 });
   const response = await fetch(ticket.url, { method: "PUT", headers: ticket.headers, body });
 
   await response.body?.cancel();
@@ -189,11 +175,11 @@ export async function syncMedia(
   const replaced = new Set(plan.replace);
   const write = pull ? pullFile : pushFile;
   const failures = [
-    ...(await each([...plan.copy, ...plan.replace], (path) =>
+    ...(await attemptAll([...plan.copy, ...plan.replace], (path) =>
       write(library, directory, path, replaced.has(path)),
     )),
     // A push deletes into the trash, as the admin does.
-    ...(await each(plan.remove, (path) =>
+    ...(await attemptAll(plan.remove, (path) =>
       pull ? rm(join(directory, path)) : library.deleteMedia(path),
     )),
   ];

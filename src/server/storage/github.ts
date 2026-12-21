@@ -453,6 +453,17 @@ export class GitHubStorage extends BranchedStorage {
     return (await found(this.readHead(this.branch)))?.sha;
   }
 
+  protected async listBranches(prefix: string): Promise<string[]> {
+    return this.api.pages<{ ref: string }[], string>(
+      { path: `${this.repo}/git/matching-refs/heads/${encodeKeyPath(prefix)}` },
+      // Filtered again, since encoding the prefix drops its trailing slash.
+      (refs) =>
+        refs
+          .map(({ ref }) => ref.slice("refs/heads/".length))
+          .filter((branch) => branch.startsWith(prefix)),
+    );
+  }
+
   // The branch rather than its commit, which would list the commit's files and patches.
   protected async readHead(branch: string): Promise<BranchHead> {
     const { commit } = await this.api.json<{

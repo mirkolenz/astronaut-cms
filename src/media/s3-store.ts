@@ -19,14 +19,14 @@ import { parseXml, xmlList } from "@/shared/xml";
 export interface UploadTerms {
   /** Exact byte count. */
   length: number;
+  /** Hex SHA-256 the store checks the bytes against, so a key named by it holds nothing else. */
+  sha256: string;
   /** Derived from the file's extension by `mediaContentType`. */
   contentType: string;
   /** Set for a type a browser would otherwise run as a document. */
   attachment: boolean;
   /** The `Cache-Control` the store serves the object with. */
   cacheControl: string;
-  /** Refuses the write if anything is already at the key. Cleared to replace deliberately. */
-  ifAbsent: boolean;
 }
 
 /** A delegated upload: where the browser may PUT, and the signed headers it has to send verbatim. */
@@ -41,13 +41,15 @@ interface StoredObject {
   size: number;
   /** The store's entity tag, so a replaced object gets a new URL. Absent when the store reports none. */
   version?: string;
+  /** When the object was written, in milliseconds since the epoch, as a listing reports it. */
+  modified?: number;
 }
 
 /** The store as the library uses it, an interface so tests can stand in for it. */
 export interface MediaStore {
   list(prefix: string): Promise<StoredObject[]>;
   head(key: string): Promise<StoredObject | null>;
-  /** A URL the browser may PUT these exact terms to, an occupied destination being refused by the store. */
+  /** A URL the browser may PUT these exact terms to once, an occupied key being refused by the store. */
   presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload>;
   /** The object's bytes from the store itself, which a CDN in front may serve stale, as they stream. */
   get(key: string): Promise<ReadableStream<Uint8Array>>;
@@ -95,7 +97,12 @@ export function s3Credentials(read: (name: string) => string | undefined): S3Cre
 const ListBucketResult = z.object({
   ListBucketResult: z.object({
     Contents: xmlList(
-      z.object({ Key: z.string(), Size: z.coerce.number(), ETag: z.string().optional() }),
+      z.object({
+        Key: z.string(),
+        Size: z.coerce.number(),
+        ETag: z.string().optional(),
+        LastModified: z.string().optional(),
+      }),
     ),
     IsTruncated: z.string().optional(),
     NextContinuationToken: z.string().optional(),
@@ -154,8 +161,15 @@ export class S3Store implements MediaStore {
       const response = await ensureOk(await this.send(url), `S3 list of "${prefix}"`);
       const { ListBucketResult: result } = parseXml(await response.text(), ListBucketResult);
 
-      for (const { Key: key, Size: size, ETag: etag } of result.Contents) {
-        if (key && isFileKey(key)) objects.push({ key, size, version: versionOf(etag) });
+      for (const { Key: key, Size: size, ETag: etag, LastModified: date } of result.Contents) {
+        if (key && isFileKey(key)) {
+          objects.push({
+            key,
+            size,
+            version: versionOf(etag),
+            ...(date && { modified: Date.parse(date) }),
+          });
+        }
       }
 
       cursor = result.IsTruncated === "true" ? result.NextContinuationToken : undefined;
@@ -178,14 +192,18 @@ export class S3Store implements MediaStore {
     };
   }
 
-  /** Bytes go browser-to-store, so no platform body limit applies. The URL is usable for these exact terms only. */
+  /**
+   * Bytes go browser-to-store, so no platform body limit applies. The URL is usable for these exact terms only,
+   * and never over an existing object, since a key is written once and served as immutable.
+   */
   async presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload> {
     // A signed header the request omits invalidates the signature, so the browser gets them back.
     const headers = {
       "content-type": terms.contentType,
       "cache-control": terms.cacheControl,
       ...(terms.attachment && { "content-disposition": "attachment" }),
-      ...(terms.ifAbsent && { "if-none-match": "*" }),
+      "if-none-match": "*",
+      "x-amz-checksum-sha256": Uint8Array.fromHex(terms.sha256).toBase64(),
     };
 
     const url = this.url(key);

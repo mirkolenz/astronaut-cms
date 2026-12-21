@@ -209,6 +209,7 @@ export const hooks = defineHooks({
 The returned path stays in the same library and has to keep the file's type, since the library's rules and the optimized bytes were chosen for it.
 The server checks it like the path of any other upload.
 It runs for uploads in the media view, the media picker and the assistant's attachments, not for replacing a file, which keeps its path, and not for `astronaut-cms media push`, which mirrors paths content already references.
+An object store then adds the file's content hash to the name it returns.
 
 ### `isSiteMedia`
 

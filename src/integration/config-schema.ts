@@ -5,7 +5,7 @@
 import { z } from "astro/zod";
 import { DEFAULT_AI_MAX_STEPS, REASONING_EFFORTS } from "@/shared/ai";
 import { DEFAULT_MOUNT_POINT } from "@/shared/auth";
-import { GITLAB_CLOUD } from "@/shared/repo";
+import { DRAFT_PREFIX, GITLAB_CLOUD } from "@/shared/repo";
 import { trimSlashes } from "@/shared/url";
 
 /** A string that has to be set, `error` saying what it holds. */
@@ -289,7 +289,7 @@ const productionBranch = z
   .string()
   .min(1)
   .refine(
-    (branch) => branch !== "cms" && !branch.startsWith("cms/"),
+    (branch) => !`${branch}/`.startsWith(DRAFT_PREFIX),
     "Choose a production branch outside the CMS draft namespace.",
   )
   .default("main");
@@ -459,9 +459,10 @@ const objectStoreShape = {
    */
   devDirectory: z.string().overwrite(trimSlashes).default(".astronaut-cms/s3"),
   /**
-   * The `Cache-Control` every upload is stored with (default: "public, max-age=3600").
+   * The `Cache-Control` every upload is stored with (default: "public, max-age=31536000, immutable").
+   * A key is written once, named by its content, so whatever it serves never changes.
    */
-  cacheControl: z.string().default("public, max-age=3600"),
+  cacheControl: z.string().default("public, max-age=31536000, immutable"),
 };
 
 const s3EndpointSchema = z.strictObject({

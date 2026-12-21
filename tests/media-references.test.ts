@@ -93,19 +93,26 @@ describe("references", () => {
     expect(staleReferences(index, "s3", [])).toEqual([]);
   });
 
-  it("blocks a rename only by the live site, and a deletion by anything but the entry itself", () => {
+  it("blocks a deletion by anything but the entry itself, another draft too", () => {
     const index = referenceIndex([scanned(hello)], [scanned(hello)], isMedia);
     const cover = { library: "repo" as const, path: "cover.png" };
     const references = referencesTo(index, cover);
 
     expect(references.every((reference) => reference.live)).toBe(true);
-    expect(blockingReferences(cover, references, "rename")).toHaveLength(2);
     expect(referencesTo(index, { collection: "team", id: "priya" })[0]?.live).toBeUndefined();
+
+    const drafted = referencesTo(
+      referenceIndex([], [], isMedia, [{ login: "ada", entries: [scanned(hello)] }]),
+      cover,
+    );
+
+    expect(drafted.map((reference) => reference.draft)).toEqual(["ada", "ada"]);
+    expect(blockingReferences(cover, drafted)).toEqual(drafted);
 
     const self = { collection: "posts", id: "hello" };
     const own = [{ collection: "posts", entryId: "hello", where: "related", declared: true }];
 
-    expect(blockingReferences(self, own, "delete")).toEqual([]);
+    expect(blockingReferences(self, own)).toEqual([]);
   });
 });
 

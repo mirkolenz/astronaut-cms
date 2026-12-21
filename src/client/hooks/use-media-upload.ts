@@ -10,6 +10,7 @@ import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { useWriteError } from "@/client/hooks/use-write-error";
 import { toastError } from "@/client/components/toast";
 import {
+  isTransactionalMedia,
   mediaContentType,
   mediaLibrary,
   repoAssetName,
@@ -88,7 +89,7 @@ export function useMediaUpload(
         concurrent: true,
         messages: {
           loading: t(($) => $.common.uploading),
-          success: (failures) => {
+          success: ({ failures }) => {
             const count = writes.length - failures.length;
             const reasons = failures
               .map(({ path, error }) => `${basename(path)}: ${writeError(error)}`)
@@ -105,10 +106,7 @@ export function useMediaUpload(
             };
           },
         },
-        onSuccess: (failures) => {
-          const failed = new Set(failures.map(({ path }) => path));
-          const uploaded = writes.filter(({ path }) => !failed.has(path));
-
+        onSuccess: ({ uploaded }) => {
           for (const { path } of writes) sending.current.delete(path);
 
           setUploading((count) => count - 1);
@@ -134,8 +132,10 @@ export function useMediaUpload(
       const free: PendingWrite[] = [];
 
       const prepared = await writes();
+      // Only a repository library has names to clash, an object store names every upload by its content.
+      const transactional = isTransactionalMedia(library);
       // Read once a pick is prepared, which may take a while.
-      const files = await queryClient.fetchQuery(mediaQuery(library));
+      const files = transactional ? await queryClient.fetchQuery(mediaQuery(library)) : [];
       const paths = takenPaths(files);
       const folders = paths.difference(new Set(files.map(({ path }) => path)));
       const taken = paths.union(sending.current);
@@ -143,9 +143,14 @@ export function useMediaUpload(
       for (const write of prepared) {
         // A folder cannot be overwritten, so there is nothing to ask.
         const path =
-          keepBoth || folders.has(write.path) ? uniqueMediaPath(write.path, taken) : write.path;
+          transactional && (keepBoth || folders.has(write.path))
+            ? uniqueMediaPath(write.path, taken)
+            : write.path;
 
-        (write.replacing || taken.has(path) ? queued : free).push({ ...write, path });
+        (write.replacing || (transactional && taken.has(path)) ? queued : free).push({
+          ...write,
+          path,
+        });
         taken.add(path);
       }
 

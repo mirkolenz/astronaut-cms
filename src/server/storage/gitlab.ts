@@ -578,6 +578,16 @@ export class GitLabStorage extends BranchedStorage {
     }
   }
 
+  // A leading `^` makes the search a prefix match.
+  protected async listBranches(prefix: string): Promise<string[]> {
+    const branches = await this.api.pages<{ name: string }[], string>(
+      { path: `${this.project}/repository/branches`, query: { search: `^${prefix}` } },
+      (page) => page.map(({ name }) => name),
+    );
+
+    return branches.filter((name) => name.startsWith(prefix));
+  }
+
   // An empty commit needs GitLab 18.8, which added `allow_empty`.
   protected async readHead(branch: string): Promise<BranchHead> {
     const { commit } = await this.api.json<{ commit: GitLabCommit }>({

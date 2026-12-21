@@ -194,6 +194,24 @@ export class LocalStorage extends StorageBase {
     await this.writeFileAt(repoPath, body, !overwrite);
   }
 
+  /** The object store's stand-in copies as the store does, keeping the original for whatever still uses it. */
+  override async renameMedia(from: string, to: string): Promise<void> {
+    if (!this.writeOnce) return super.renameMedia(from, to);
+
+    const [source, target] = await Promise.all([
+      this.resolve(this.mediaRepoPath(from)),
+      this.resolve(this.mediaRepoPath(to)),
+    ]);
+
+    await mkdir(dirname(target), { recursive: true });
+    await this.invalidating(() =>
+      // A taken key holds these bytes already, since its name carries their hash.
+      claim(source, target).catch((error: unknown) => {
+        if (!isErrnoCode(error, "EEXIST")) throw error;
+      }),
+    );
+  }
+
   /** One write after another, with every version and move destination checked first. */
   protected async commitFiles(writes: readonly FileWrite[]): Promise<void> {
     await Promise.all(

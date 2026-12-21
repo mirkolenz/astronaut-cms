@@ -25,9 +25,9 @@ export async function listFiles(directory: string): Promise<string[]> {
   return files.flat();
 }
 
-/** The hex MD5 of a file's bytes, streamed. It detects changes, it secures nothing. */
-export async function md5File(path: string): Promise<string> {
-  const hash = createHash("md5");
+/** The hex digest of a file's bytes, streamed. */
+export async function hashFile(path: string, algorithm: "md5" | "sha256"): Promise<string> {
+  const hash = createHash(algorithm);
 
   for await (const chunk of createReadStream(path)) hash.update(chunk);
 

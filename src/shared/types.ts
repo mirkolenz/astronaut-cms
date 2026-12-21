@@ -398,6 +398,8 @@ export interface MediaFile {
   size: number;
   /** The content version for cache revalidation and conditional deletion when supported. */
   version?: string;
+  /** When an object-store file was written, in milliseconds since the epoch, which cleanup's grace period counts from. */
+  modified?: number;
 }
 
 /** A deletion that can still be undone, which only an object-store library has. */
