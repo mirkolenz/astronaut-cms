@@ -246,6 +246,9 @@ const MERGE_STATES: Partial<Record<string, Refusal | "mergeConflict">> = {
   conflict: "mergeConflict",
 };
 
+/** Merge states that hold the change request back for its checks, which tell a slow check from a failed one. */
+const CHECKED_STATES = new Set(["blocked", "ci_must_pass", "status_checks_must_pass"]);
+
 /** What `load` answers for `key`, loaded at most once into `cache`. A failure is dropped, so the next caller retries. */
 export function memoized<K, V>(
   cache: Map<K, Promise<V>>,
@@ -1115,6 +1118,7 @@ export type RemoteDraft = DraftComparison & { head: BranchHead; reviewed: string
 /** One draft per editor. All reads within a request share its immutable revision. */
 export abstract class BranchedStorage extends StorageBase {
   private head?: Promise<BranchHead | undefined>;
+  private defaultSha?: Promise<string>;
   private draft?: Promise<RemoteDraft | null>;
   private readonly builds: BuildMode;
   private readonly deploymentChecks: readonly string[];
@@ -1141,6 +1145,8 @@ export abstract class BranchedStorage extends StorageBase {
   protected abstract changeFile(path: string, ref: string): Promise<ReviewFile>;
   protected abstract readHead(branch: string): Promise<BranchHead>;
   protected abstract readChecks(revision: string, branch: string): Promise<CommitCheck[]>;
+  /** Whether a merged change request published the draft at exactly `sha`. */
+  protected abstract isPublished(sha: string): Promise<boolean>;
 
   // --- Repository listings ---
 
@@ -1188,6 +1194,7 @@ export abstract class BranchedStorage extends StorageBase {
     super.invalidate();
     this.trees.clear();
     this.head = undefined;
+    this.defaultSha = undefined;
     this.draft = undefined;
   }
 
@@ -1248,12 +1255,13 @@ export abstract class BranchedStorage extends StorageBase {
     size: number,
     overwrite: boolean,
   ): Promise<Extract<UploadTicket, { direct: false }>> {
-    const [ticket, lfs] = await Promise.all([
+    const [ticket, tracked] = await Promise.all([
       super.beginUpload(path, size, overwrite),
       this.isLfsTracked(this.mediaRepoPath(path)),
     ]);
 
-    return { ...ticket, lfs };
+    // An empty file is the pointer of an empty file, so LFS passes it through as it is.
+    return { ...ticket, lfs: tracked && size > 0 };
   }
 
   protected async writeMedia(
@@ -1261,7 +1269,7 @@ export abstract class BranchedStorage extends StorageBase {
     { body, size, sha256 }: MediaUpload,
     overwrite: boolean,
   ): Promise<void> {
-    if (!(await this.isLfsTracked(repoPath))) {
+    if (size === 0 || !(await this.isLfsTracked(repoPath))) {
       await this.commitMedia(repoPath, await new Response(body).bytes(), overwrite);
 
       return;
@@ -1287,6 +1295,11 @@ export abstract class BranchedStorage extends StorageBase {
     return (this.head ??= found(this.readHead(this.branch)));
   }
 
+  /** The default branch's head commit, read once per request, so a publish mid-request cannot mix revisions. */
+  private defaultHead(): Promise<string> {
+    return (this.defaultSha ??= this.readHead(this.defaultBranch).then(({ sha }) => sha));
+  }
+
   private async readDraft(verify = false): Promise<RemoteDraft | null> {
     const head = verify ? await found(this.readHead(this.branch)) : await this.draftHead();
 
@@ -1298,8 +1311,16 @@ export abstract class BranchedStorage extends StorageBase {
       this.reviewedSha(head),
       this.compareDraft(head.sha, verify),
     ]);
+    const draft = { head, reviewed, ...comparison };
 
-    return { head, reviewed, ...comparison };
+    // A branch whose deletion failed after its publication only holds what is live already.
+    if ((await this.isBehind(draft)) && (await this.isPublished(head.sha))) {
+      await this.invalidating(() => this.deleteBranch());
+
+      return null;
+    }
+
+    return draft;
   }
 
   /** The commit a review names. Build commits change nothing, so they stand for the commit below, and starting a build keeps the review. */
@@ -1317,7 +1338,7 @@ export abstract class BranchedStorage extends StorageBase {
     return commit.sha;
   }
 
-  /** Why the provider declined to merge the draft by the state it reports, the revision's checks telling GitHub's `blocked` apart. */
+  /** Why the provider declined to merge the draft by the state it reports, the revision's checks telling a held back one apart. */
   protected async mergeRefusal(
     error: unknown,
     state: string | undefined,
@@ -1331,7 +1352,7 @@ export abstract class BranchedStorage extends StorageBase {
     if (status === undefined || status === 401 || status === 429 || status >= 500) return error;
 
     const code =
-      state === "blocked"
+      state !== undefined && CHECKED_STATES.has(state)
         ? await this.blockedBy(revision)
         : ((state ? MERGE_STATES[state] : undefined) ?? "blocked");
 
@@ -1367,9 +1388,9 @@ export abstract class BranchedStorage extends StorageBase {
 
   // The head's commit rather than the branch name, so every read of one request sees one revision.
   protected async readRef(): Promise<string> {
-    if (this.options.published) return this.defaultBranch;
+    if (this.options.published) return this.defaultHead();
 
-    return (await this.draftHead())?.sha ?? this.defaultBranch;
+    return (await this.draftHead())?.sha ?? this.defaultHead();
   }
 
   /** The commit the next draft commit builds on, none where the draft starts from the default branch. */
@@ -1378,7 +1399,7 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   private async isBehind(draft: RemoteDraft): Promise<boolean> {
-    return draft.behind ?? draft.base !== (await this.readHead(this.defaultBranch)).sha;
+    return draft.behind ?? draft.base !== (await this.defaultHead());
   }
 
   async update(): Promise<void> {

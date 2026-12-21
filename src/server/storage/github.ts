@@ -2,6 +2,7 @@ import { basename, dirname } from "pathe";
 import type { ChangeKind, CommitCheck, FileChange, MediaFile, ReviewFile } from "@/shared/types";
 import {
   BranchedStorage,
+  changedAfterReview,
   incompleteComparison,
   type Commit,
   compareReviewTrees,
@@ -154,7 +155,8 @@ interface CommitData {
 interface PullRequest {
   number: number;
   title: string;
-  head: { ref: string; repo: { id: number } | null };
+  merged_at: string | null;
+  head: { ref: string; sha: string; repo: { id: number } | null };
   base: { ref: string; repo: { id: number } };
 }
 
@@ -199,7 +201,7 @@ export class GitHubStorage extends BranchedStorage {
     if (!listing && complete) throw incompleteComparison();
 
     if (listing?.truncated) {
-      if (recursive && complete) return this.walkReviewTree(ref);
+      if (recursive) return this.walkSubtrees(path, ref, complete);
 
       throw new Error(`GitHub returned an incomplete tree of "${path}".`);
     }
@@ -207,18 +209,18 @@ export class GitHubStorage extends BranchedStorage {
     return listing?.tree ?? [];
   }
 
-  /** GitHub caps recursive trees. Read their subtrees individually for a complete comparison. */
-  private async walkReviewTree(ref: string): Promise<TreeObject[]> {
+  /** GitHub caps recursive trees, so a large one is read a subtree at a time. */
+  private async walkSubtrees(path: string, ref: string, complete: boolean): Promise<TreeObject[]> {
     const objects: TreeObject[] = [];
-    const pending = [{ ref, parent: "" }];
+    const pending = [{ path, ref, parent: "" }];
 
     while (pending.length) {
       const current = pending.pop()!;
 
-      for (const object of await this.tree("", current.ref, false, true)) {
+      for (const object of await this.tree(current.path, current.ref, false, complete)) {
         const path = `${current.parent}${object.path}`;
 
-        if (object.type === "tree") pending.push({ ref: object.sha, parent: `${path}/` });
+        if (object.type === "tree") pending.push({ path: "", ref: object.sha, parent: `${path}/` });
         else objects.push({ ...object, path });
       }
     }
@@ -439,9 +441,16 @@ export class GitHubStorage extends BranchedStorage {
         method: "DELETE",
       });
     } catch (err) {
-      // Gone already, as a repository that deletes merged branches does itself.
-      if (getErrorStatus(err) !== 422 && getErrorStatus(err) !== 404) throw err;
+      // Gone already, as a repository that deletes merged branches does itself. A rule refusing the deletion keeps it.
+      if (getErrorStatus(err) === 404) return;
+
+      if (getErrorStatus(err) !== 422 || (await this.branchSha()) !== undefined) throw err;
     }
+  }
+
+  /** The draft branch's head as it is now, a 422 being both a moved branch and a rule refusing the write. */
+  private async branchSha(): Promise<string | undefined> {
+    return (await found(this.readHead(this.branch)))?.sha;
   }
 
   // The branch rather than its commit, which would list the commit's files and patches.
@@ -456,7 +465,12 @@ export class GitHubStorage extends BranchedStorage {
       commitEmpty: async (message) => {
         const sha = await this.commitOnTree(message, tree, commit.sha);
 
-        await this.advanceBranch(sha);
+        await this.advanceBranch(sha).catch(async (error: unknown) => {
+          // Not a fast-forward, so the branch moved since it was read.
+          const moved = getErrorStatus(error) === 422 && (await this.branchSha()) !== commit.sha;
+
+          throw moved ? changedAfterReview() : error;
+        });
 
         return sha;
       },
@@ -542,15 +556,28 @@ export class GitHubStorage extends BranchedStorage {
     return [...statuses, ...checkRuns];
   }
 
-  protected async mergeIntoDefault(revision: Revision): Promise<void> {
-    const pulls = await this.api.json<PullRequest[]>({
+  /** The draft's pull requests in `state`, most recently updated first. */
+  private pulls(state: "open" | "closed"): Promise<PullRequest[]> {
+    return this.api.json<PullRequest[]>({
       path: `${this.repo}/pulls`,
       query: {
-        state: "open",
+        state,
         head: `${this.config.owner}:${this.branch}`,
         base: this.defaultBranch,
+        sort: "updated",
+        direction: "desc",
       },
     });
+  }
+
+  protected async isPublished(sha: string): Promise<boolean> {
+    return (await this.pulls("closed")).some(
+      (pull) => pull.merged_at !== null && pull.head.sha === sha,
+    );
+  }
+
+  protected async mergeIntoDefault(revision: Revision): Promise<void> {
+    const pulls = await this.pulls("open");
     // The branch pair is what identifies it, an editable title says nothing.
     const { number } =
       pulls.find(
@@ -586,10 +613,14 @@ export class GitHubStorage extends BranchedStorage {
       throw await this.mergeRefusal(error, pull?.mergeable_state, revision);
     }
 
-    // Published already, so a branch left behind is no failure of the editor's.
-    await this.deleteBranch().catch((error: unknown) => {
+    // Published already, so a branch left behind is no failure of the editor's. One that moved
+    // since holds a later commit and stays a draft, a leftover being removed on its next read.
+    try {
+      if ((await found(this.readHead(this.branch)))?.sha === revision.sha)
+        await this.deleteBranch();
+    } catch (error) {
       console.warn("[astronaut-cms] The published draft branch was not deleted:", error);
-    });
+    }
   }
 
   private async createRef(sha: string): Promise<void> {
@@ -660,10 +691,13 @@ export class GitHubStorage extends BranchedStorage {
       } catch (err) {
         if (getErrorStatus(err) !== 422) throw err;
 
+        this.invalidate();
+
+        // A branch that stands where it was read refused the write by a rule of the repository.
+        if ((await this.writeHead()) === (parent.create ? undefined : parent.sha)) throw err;
+
         // A branch that keeps moving under the write is one to read again.
         if (attempt >= COMMIT_ATTEMPTS) throw new StaleWriteError(this.branch);
-
-        this.invalidate();
       }
     }
   }

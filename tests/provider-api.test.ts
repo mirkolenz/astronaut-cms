@@ -3,7 +3,7 @@ import { ApiClient } from "@/server/storage/api";
 import { ApiError } from "@/server/errors";
 import { GitHubStorage } from "@/server/storage/github";
 import { GitLabStorage } from "@/server/storage/gitlab";
-import { getErrorStatus, StaleWriteError } from "@/server/storage/types";
+import { getErrorStatus, MergeConflictError, StaleWriteError } from "@/server/storage/types";
 import { changesetDigest } from "@/shared/digest";
 import type { StorageOptions } from "@/server/storage/base";
 import { client } from "virtual:astronaut-cms/server";
@@ -167,16 +167,21 @@ describe("GitHub requests", () => {
     );
 
   it("checks the draft branch and lists only the collection's subtree", async () => {
-    stubFetch([{ status: 404, body: { message: "Not Found" } }, { body: { tree: [] } }]);
+    stubFetch([
+      { status: 404, body: { message: "Not Found" } },
+      githubHead("main"),
+      { body: { tree: [] } },
+    ]);
 
     await storage().listEntries("posts");
 
     expect(calls[0]?.url).toBe("https://api.github.com/repos/acme/site/branches/cms/alice");
-    // The draft branch is absent, so the listing falls back to the default branch.
-    expect(calls[1]?.url).toBe(
+    // The draft branch is absent, so the listing reads the default branch's head commit.
+    expect(calls[1]?.url).toBe("https://api.github.com/repos/acme/site/branches/main");
+    expect(calls[2]?.url).toBe(
       "https://api.github.com/repos/acme/site/git/trees/main:src/content/blog?recursive=1",
     );
-    expect(calls[1]?.headers["x-github-api-version"]).toBe("2022-11-28");
+    expect(calls[2]?.headers["x-github-api-version"]).toBe("2022-11-28");
   });
 
   // A media file's name routinely holds a space or a `#`, either of which would
@@ -184,21 +189,23 @@ describe("GitHub requests", () => {
   it("encodes each path segment of a repository file", async () => {
     stubFetch([
       { status: 404, body: {} },
+      githubHead("main"),
       { body: { type: "file", sha: "s", download_url: "https://raw.example/a" } },
     ]);
 
     await storage().readMedia("photos/a b#1.png");
 
-    expect(calls[1]?.url).toBe(
+    expect(calls[2]?.url).toBe(
       "https://api.github.com/repos/acme/site/contents/src/assets/photos/a%20b%231.png?ref=main",
     );
-    expect(calls[1]?.headers.accept).toBe("application/vnd.github.object+json");
+    expect(calls[2]?.headers.accept).toBe("application/vnd.github.object+json");
   });
 
   // The entry is probed at the path its id spells, so no listing is needed.
   it("reads large file contents from the blob API", async () => {
     stubFetch([
       { status: 404, body: {} },
+      githubHead("main"),
       { body: { type: "file", sha: "large", content: "", encoding: "none" } },
       {
         body: {
@@ -212,13 +219,14 @@ describe("GitHub requests", () => {
 
     expect(entry.data).toEqual({ title: "Large" });
     expect(entry.body).toBe("Body");
-    expect(calls[1]?.headers.accept).toBe("application/vnd.github.object+json");
-    expect(calls[2]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs/large");
+    expect(calls[2]?.headers.accept).toBe("application/vnd.github.object+json");
+    expect(calls[3]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs/large");
   });
 
   it("refuses a file that is not UTF-8 rather than corrupting it", async () => {
     stubFetch([
       { status: 404, body: {} },
+      githubHead("main"),
       { body: { type: "file", sha: "s", content: btoa("\xff\xfe"), encoding: "base64" } },
     ]);
 
@@ -258,6 +266,7 @@ describe("GitHub requests", () => {
   it("refuses a truncated repository tree instead of hiding its remaining files", async () => {
     stubFetch([
       { status: 404, body: {} },
+      githubHead("main"),
       {
         body: {
           tree: [{ type: "blob", path: "src/content/blog/a.md", sha: "a" }],
@@ -471,6 +480,7 @@ describe("GitHub requests", () => {
 
     stubFetch([
       { status: 404, body: {} },
+      githubHead("main"),
       { body: { tree: [{ type: "blob", path: "blog/a.md", sha: "a" }] } },
     ]);
 
@@ -486,10 +496,10 @@ describe("GitHub requests", () => {
 
     expect(posts.map((entry) => entry.id)).toEqual(["a"]);
     expect(all.map((entry) => entry.id)).toEqual(["blog/a"]);
-    expect(calls[1]?.url).toBe(
+    expect(calls[2]?.url).toBe(
       "https://api.github.com/repos/acme/site/git/trees/main:src/content?recursive=1",
     );
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(3);
   });
 
   it("publishes only the reviewed draft as one squashed commit and deletes the branch", async () => {
@@ -511,7 +521,9 @@ describe("GitHub requests", () => {
       { body: [] },
       { body: { number: 7 } },
       { body: {} },
+      head,
       { status: 422, body: { message: "Reference does not exist" } },
+      { status: 404, body: {} },
     ]);
 
     await storage().publish(digest);
@@ -523,7 +535,9 @@ describe("GitHub requests", () => {
       "GET",
       "POST",
       "PUT",
+      "GET",
       "DELETE",
+      "GET",
     ]);
     expect(JSON.parse(calls[3]?.body ?? "")).toMatchObject({ head: "cms/alice", base: "main" });
     expect(calls[4]?.url).toBe("https://api.github.com/repos/acme/site/pulls/7/merge");
@@ -532,7 +546,23 @@ describe("GitHub requests", () => {
       commit_message: "Published with Astronaut CMS.",
       sha: "head",
     });
-    expect(calls[5]?.url).toBe("https://api.github.com/repos/acme/site/git/refs/heads/cms/alice");
+    expect(calls[6]?.url).toBe("https://api.github.com/repos/acme/site/git/refs/heads/cms/alice");
+  });
+
+  // A branch whose deletion failed after its publication holds nothing new.
+  it("removes a draft branch that was published already", async () => {
+    stubFetch([
+      githubHead("head"),
+      { body: { ...draftComparison.body, behind_by: 1 } },
+      { body: [{ merged_at: "2026-01-01T00:00:00Z", head: { sha: "head" } }] },
+      { body: {} },
+    ]);
+
+    await expect(storage().getChanges()).resolves.toMatchObject({ changes: [] });
+    expect(calls.at(-1)).toMatchObject({
+      method: "DELETE",
+      url: "https://api.github.com/repos/acme/site/git/refs/heads/cms/alice",
+    });
   });
 
   it("keeps a review across repeated build commits", async () => {
@@ -590,6 +620,7 @@ describe("GitHub with Git LFS", () => {
   it("uploads a tracked file to LFS and commits its pointer", async () => {
     stubFetch([
       { status: 404, body: {} },
+      githubHead("main"),
       {
         body: { type: "file", sha: "g", content: btoa("*.png filter=lfs\n"), encoding: "base64" },
       },
@@ -610,17 +641,17 @@ describe("GitHub with Git LFS", () => {
       false,
     );
 
-    expect(calls[2]).toMatchObject({
+    expect(calls[3]).toMatchObject({
       url: "https://github.com/acme/site.git/info/lfs/objects/batch",
       method: "POST",
     });
-    expect(calls[3]).toMatchObject({ url: "https://storage.example/put", method: "PUT" });
-    expect(calls[4]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs");
-    expect(JSON.parse(calls[4]?.body ?? "")).toEqual({
+    expect(calls[4]).toMatchObject({ url: "https://storage.example/put", method: "PUT" });
+    expect(calls[5]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs");
+    expect(JSON.parse(calls[5]?.body ?? "")).toEqual({
       content: btoa(pointer),
       encoding: "base64",
     });
-    expect(JSON.parse(calls[9]?.body ?? "")).toMatchObject({
+    expect(JSON.parse(calls[10]?.body ?? "")).toMatchObject({
       message: expect.stringMatching(/^\[skip ci\] /),
     });
   });
@@ -628,6 +659,7 @@ describe("GitHub with Git LFS", () => {
   it("downloads a tracked file from its object rather than its pointer", async () => {
     stubFetch([
       { status: 404, body: {} },
+      githubHead("main"),
       {
         body: {
           type: "file",
@@ -662,7 +694,7 @@ describe("GitLab requests", () => {
     );
 
   it("encodes the project path as one segment", async () => {
-    stubFetch([{ status: 404, body: {} }, { body: [] }]);
+    stubFetch([{ status: 404, body: {} }, gitlabHead("main"), { body: [] }]);
 
     await storage().listEntries("posts");
 
@@ -676,6 +708,7 @@ describe("GitLab requests", () => {
   it("follows the tree listing across pages", async () => {
     stubFetch([
       { status: 404, body: {} },
+      gitlabHead("main"),
       {
         body: [{ type: "blob", path: "src/content/blog/a.md", id: "a" }],
         headers: { "x-next-page": "2" },
@@ -685,8 +718,8 @@ describe("GitLab requests", () => {
 
     const entries = await storage().listEntries("posts");
 
-    expect(calls[1]?.url).toContain("page=1");
-    expect(calls[2]?.url).toContain("page=2");
+    expect(calls[2]?.url).toContain("page=1");
+    expect(calls[3]?.url).toContain("page=2");
     expect(entries.map((entry) => entry.id)).toEqual(["a", "b"]);
   });
 
@@ -694,6 +727,7 @@ describe("GitLab requests", () => {
   it("lists a missing directory as empty", async () => {
     stubFetch([
       { status: 404, body: {} },
+      gitlabHead("main"),
       { status: 404, body: { message: "404 Tree Not Found" } },
     ]);
 
@@ -772,41 +806,46 @@ describe("GitLab requests", () => {
 
   it("publishes only the reviewed revision as one squashed commit", async () => {
     const digest = await changesetDigest([{ path, kind: "added" }], "head", "base");
-    stubFetch([...reviewedAddition, { body: [] }, { body: { iid: 42 } }, { body: {} }]);
+    stubFetch([
+      ...reviewedAddition,
+      gitlabHead("base"),
+      { body: [] },
+      { body: { iid: 42, sha: "head", detailed_merge_status: "mergeable" } },
+      { body: {} },
+    ]);
 
     await storage().publish(digest);
 
-    expect(JSON.parse(calls[6]?.body ?? "")).toMatchObject({
+    expect(JSON.parse(calls[7]?.body ?? "")).toMatchObject({
       source_branch: "cms/alice",
       target_branch: "main",
     });
-    expect(JSON.parse(calls[7]?.body ?? "")).toMatchObject({
+    expect(JSON.parse(calls[8]?.body ?? "")).toMatchObject({
       sha: "head",
       squash: true,
       should_remove_source_branch: true,
     });
   });
 
-  // Closing is what any member may do, deleting is the owner's alone.
-  it("closes the transient merge request of a failed update", async () => {
+  // GitLab merges two branches only through a merge request, whose rebase brings the draft up to date.
+  it("updates the draft by rebasing its merge request", async () => {
     stubFetch([
       gitlabHead("head"),
       { body: { id: "base" } },
       { body: { diffs: [] } },
       gitlabHead("newer"),
       { body: [] },
-      { body: { iid: 3, sha: "newer" } },
-      { status: 405, body: { message: "Method Not Allowed" } },
-      { body: { detailed_merge_status: "mergeable" } },
+      { body: [] },
+      { body: { iid: 3, sha: "head" } },
       { body: {} },
+      { body: { rebase_in_progress: false, diverged_commits_count: 1 } },
     ]);
 
-    await expect(storage().update()).rejects.toMatchObject({ code: "blocked" });
-    expect(JSON.parse(calls[6]?.body ?? "")).toMatchObject({
-      sha: "newer",
-      merge_commit_message: expect.stringContaining("Merge main into cms/alice"),
+    await expect(storage().update()).rejects.toBeInstanceOf(MergeConflictError);
+    expect(calls[7]).toMatchObject({
+      method: "PUT",
+      url: "https://gitlab.com/api/v4/projects/group%2Fsite/merge_requests/3/rebase",
     });
-    expect(calls[8]).toMatchObject({ method: "PUT", body: '{"state_event":"close"}' });
   });
 
   // The tree API reports no sizes, so they are read from GraphQL, the file's own
@@ -814,6 +853,7 @@ describe("GitLab requests", () => {
   it("reports media sizes from GraphQL", async () => {
     stubFetch([
       { status: 404, body: {} },
+      gitlabHead("main"),
       { body: [{ type: "blob", path: "src/assets/logo.png", id: "l" }] },
       {
         body: {
@@ -831,13 +871,14 @@ describe("GitLab requests", () => {
     await expect(storage().listMedia()).resolves.toEqual([
       { path: "logo.png", size: 4096, version: "l" },
     ]);
-    expect(calls[2]).toMatchObject({ url: "https://gitlab.com/api/graphql", method: "POST" });
+    expect(calls[3]).toMatchObject({ url: "https://gitlab.com/api/graphql", method: "POST" });
   });
 
   // One batched lookup of the paths asked about, never the paged tree walk.
   it("checks media existence without listing the library", async () => {
     stubFetch([
       { status: 404, body: {} },
+      gitlabHead("main"),
       {
         body: {
           data: {
@@ -854,8 +895,8 @@ describe("GitLab requests", () => {
     await expect(storage().existingMedia(["logo.png", "missing.png"])).resolves.toEqual(
       new Set(["logo.png"]),
     );
-    expect(calls).toHaveLength(2);
-    expect(calls[1]).toMatchObject({ url: "https://gitlab.com/api/graphql", method: "POST" });
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toMatchObject({ url: "https://gitlab.com/api/graphql", method: "POST" });
   });
 
   it("does not turn a failed repository listing into an empty repository", async () => {
@@ -871,14 +912,15 @@ describe("GitLab requests", () => {
   it("streams a media range with the range forwarded", async () => {
     stubFetch([
       { status: 404, body: {} },
+      gitlabHead("main"),
       { status: 206, headers: { "content-range": "bytes 0-1/10" } },
     ]);
 
     const content = await storage().readMedia("films/teaser.png", { start: 0, end: 1 });
 
-    expect(calls[1]?.headers.range).toBe("bytes=0-1");
+    expect(calls[2]?.headers.range).toBe("bytes=0-1");
     // Answered with the object where the file is an LFS pointer.
-    expect(calls[1]?.url).toContain("lfs=true");
+    expect(calls[2]?.url).toContain("lfs=true");
     expect(content).toMatchObject({
       partial: { status: 206, contentRange: "bytes 0-1/10" },
     });

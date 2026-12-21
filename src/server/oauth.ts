@@ -323,21 +323,23 @@ async function verifyGitLab(
   const [user, repository] = await Promise.all([
     optional(api.json<{ id: number; username: string }>({ path: "user" })),
     optional(
-      api.json<{
-        permissions?: {
-          project_access?: { access_level?: number } | null;
-          group_access?: { access_level?: number } | null;
-        };
-      }>({ path: `projects/${encodeURIComponent(project)}` }),
+      api.json<{ id: number }>({
+        path: `projects/${encodeURIComponent(project)}`,
+      }),
     ),
   ]);
 
-  const access = Math.max(
-    repository?.permissions?.project_access?.access_level ?? 0,
-    repository?.permissions?.group_access?.access_level ?? 0,
-  );
+  // Membership through ancestor groups and groups the project is shared with counts too.
+  const member =
+    user &&
+    repository &&
+    (await optional(
+      api.json<{ access_level: number }>({
+        path: `projects/${repository.id}/members/all/${user.id}`,
+      }),
+    ));
 
-  if (access < MIN_GITLAB_ACCESS_LEVEL || !user) {
+  if (!user || (member?.access_level ?? 0) < MIN_GITLAB_ACCESS_LEVEL) {
     throw new AccessDeniedError(`You need write access to ${project} to use this CMS.`);
   }
 

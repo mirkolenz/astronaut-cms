@@ -89,7 +89,8 @@ export const INVALIDATIONS: { [K in OperationName]?: (input: OperationInput<K>) 
   reorderEntries: collectionWrite,
   // A source collection has no entries the CMS reads, so its file is all a save ages.
   saveSource: ({ collection }) => [cmsKeys.source(collection), cmsKeys.changes],
-  publish: () => [cmsKeys.changes, cmsKeys.deployment("production")],
+  // Reads move to the published branch, whose versions differ on GitLab.
+  publish: () => [cmsKeys.all],
   // The new revision changes the preview query key.
   buildBranch: () => [cmsKeys.changes],
   // Both actions can replace any previously cached entry or media file.

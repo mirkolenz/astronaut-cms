@@ -4,7 +4,7 @@ import { apiError, rateLimitWait } from "@/server/errors";
 import { upstreamFetch } from "@/server/upstream";
 import { joinUrl } from "@/shared/url";
 
-/** The longest rate limit wait a read sits out rather than failing. */
+/** The longest rate limit wait a request sits out rather than failing. */
 const MAX_RETRY_WAIT = 10_000;
 
 interface ApiRequest {
@@ -63,9 +63,9 @@ export class ApiClient {
     };
     const attempt = () => upstreamFetch(url, init, { slow: upload });
     let response = await attempt();
-    const wait = method === "GET" || method === "HEAD" ? rateLimitWait(response) : undefined;
+    const wait = rateLimitWait(response);
 
-    // A read is safe to repeat, so a short rate limit is sat out once.
+    // A rate limit refuses a request before it takes effect, so a short one is sat out once, a write included.
     if (wait !== undefined && wait <= MAX_RETRY_WAIT) {
       await response.body?.cancel();
       await new Promise((resolve) => setTimeout(resolve, wait));

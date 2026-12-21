@@ -156,13 +156,14 @@ Reserve `cms/*` for these drafts and use the same pattern for [preview builds](/
 Publish opens a GitHub pull request or GitLab merge request, squash-merges exactly the reviewed revision and deletes the branch.
 A save that lands after the review makes the merge fail, so nothing unreviewed is published.
 Discard deletes the branch.
-**Bring up to date** merges the production branch into the draft through a merge request on GitLab.
+**Bring up to date** rebases the draft onto the production branch through its merge request on GitLab.
 
 The editor needs permission to merge into the production branch.
 Repository rules still apply.
 The CMS waits for required checks by itself.
 When an approval is missing, the draft has to be brought up to date first, or another rule declines the merge, the editor is told in plain words and pointed to [`contact`](/astronaut-cms/reference/configuration/#cmsconfig), and the reason is logged on the server.
 Allow squash merging on GitHub, and squashing on GitLab.
+Merge queues on GitHub and merge trains on GitLab are not supported, since they merge on their own schedule.
 
 ## Access proxies
 

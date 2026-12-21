@@ -23,8 +23,10 @@ import {
   type TreeFile,
 } from "@/server/storage/base";
 import type { MediaContent, Precondition, VersionedContent } from "@/server/storage/types";
-import { StaleWriteError, found, getErrorStatus } from "@/server/storage/types";
+import { MergeConflictError, StaleWriteError, found, getErrorStatus } from "@/server/storage/types";
 import { ApiClient } from "@/server/storage/api";
+import { ApiError } from "@/server/errors";
+import { errorMessage } from "@/shared/errors";
 import { chunked } from "@/server/parallel";
 import { gitlabLfs, type LfsRemote } from "@/server/lfs";
 import { fetchRange } from "@/server/ranges";
@@ -113,7 +115,17 @@ interface MergeRequest {
   target_branch: string;
   detailed_merge_status?: string;
   merge_error?: string | null;
+  rebase_in_progress?: boolean;
+  /** How many commits of the target branch the source lacks. */
+  diverged_commits_count?: number;
 }
+
+/** How long a request waits for GitLab's background work on a change request, and how often it asks. */
+const SETTLE_WAIT_MS = 10_000;
+const SETTLE_POLL_MS = 500;
+
+/** Merge states of a change request GitLab has not finished taking a push in for, which refuse a merge meanwhile. */
+const PREPARING = new Set(["preparing", "checking", "unchecked"]);
 
 interface CommitStatus {
   name: string;
@@ -342,77 +354,110 @@ export class GitLabStorage extends BranchedStorage {
     );
   }
 
-  protected doUpdate(message: string): Promise<void> {
-    return this.merge(this.defaultBranch, this.branch, message, {
-      merge_commit_message: message,
+  /** Rebases the draft through its change request, GitLab having no merge of two branches without one. */
+  protected async doUpdate(): Promise<void> {
+    const url = this.requestPath(await this.openRequest());
+
+    await this.api.run({ path: `${url}/rebase`, method: "PUT" });
+
+    // The rebase runs in the background, and a slow one simply shows on a later read.
+    const request = await this.settled(url, (current) => !current.rebase_in_progress, {
+      include_rebase_in_progress: true,
+      include_diverged_commits_count: true,
     });
+
+    // A finished rebase that left the draft behind ran into a conflict.
+    if (!request.rebase_in_progress && (request.diverged_commits_count ?? 0) > 0)
+      throw new MergeConflictError();
+  }
+
+  private requestPath({ iid }: MergeRequest): string {
+    return `${this.project}/merge_requests/${iid}`;
+  }
+
+  /** The change request once `ready` holds of it, or as it stands when GitLab takes longer. */
+  private async settled(
+    url: string,
+    ready: (request: MergeRequest) => boolean,
+    query?: Record<string, boolean>,
+  ): Promise<MergeRequest> {
+    for (const deadline = Date.now() + SETTLE_WAIT_MS; ;) {
+      const request = await this.api.json<MergeRequest>({ path: url, query });
+
+      if (ready(request) || Date.now() >= deadline) return request;
+
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
+    }
+  }
+
+  protected async isPublished(sha: string): Promise<boolean> {
+    const requests = await this.api.json<MergeRequest[]>({
+      path: `${this.project}/merge_requests`,
+      query: { ...this.branchPair(), state: "merged", order_by: "updated_at" },
+    });
+
+    return requests.some((request) => request.sha === sha);
   }
 
   // GitLab removes the source branch as part of the merge.
-  protected mergeIntoDefault(revision: Revision): Promise<void> {
-    return this.merge(
-      this.branch,
-      this.defaultBranch,
-      PUBLISH_TITLE,
-      { squash: true, squash_commit_message: PUBLISH_TITLE, should_remove_source_branch: true },
-      revision,
-    );
+  protected async mergeIntoDefault(revision: Revision): Promise<void> {
+    const opened = await this.openRequest();
+    const url = this.requestPath(opened);
+    // GitLab takes a push into the request in the background, and pins the merge to the head it has seen.
+    const ready = ({ sha, detailed_merge_status }: MergeRequest) =>
+      sha === revision.sha && !PREPARING.has(detailed_merge_status ?? "");
+
+    if (!ready(opened)) await this.settled(url, ready);
+
+    try {
+      await this.api.run({
+        path: `${url}/merge`,
+        method: "PUT",
+        body: {
+          sha: revision.sha,
+          squash: true,
+          squash_commit_message: PUBLISH_TITLE,
+          should_remove_source_branch: true,
+        },
+      });
+    } catch (error) {
+      const failed = await this.api.json<MergeRequest>({ path: url }).catch(() => undefined);
+      // GitLab answers an editor who may not merge into the branch with a 401, which is no lapsed session.
+      const refused =
+        getErrorStatus(error) === 401 ? new ApiError(403, errorMessage(error)) : error;
+
+      throw await this.mergeRefusal(refused, failed?.detailed_merge_status, revision);
+    }
   }
 
-  /**
-   * Merges `source` into `target` through a merge request. A request opened for an
-   * update goes with its failed merge, a publication's stays open for an approval.
-   */
-  private async merge(
-    source: string,
-    target: string,
-    title: string,
-    options: Record<string, unknown>,
-    revision?: Revision,
-  ): Promise<void> {
+  private branchPair() {
+    return { source_branch: this.branch, target_branch: this.defaultBranch };
+  }
+
+  /** The draft's open change request, opened where there is none. It stays open for an approval. */
+  private async openRequest(): Promise<MergeRequest> {
     const path = `${this.project}/merge_requests`;
-    const branches = { source_branch: source, target_branch: target };
+    const branches = this.branchPair();
     const requests = await this.api.json<MergeRequest[]>({
       path,
       query: { ...branches, state: "opened" },
     });
+
     // The branch pair is what identifies it, an editable title says nothing.
-    const request =
+    return (
       requests.find(
         (mr) =>
-          mr.source_branch === source &&
-          mr.target_branch === target &&
+          mr.source_branch === branches.source_branch &&
+          mr.target_branch === branches.target_branch &&
           mr.source_project_id != null &&
           mr.source_project_id === mr.target_project_id,
       ) ??
       (await this.api.json<MergeRequest>({
         path,
         method: "POST",
-        body: { ...branches, title },
-      }));
-    const url = `${path}/${request.iid}`;
-
-    try {
-      await this.api.run({
-        path: `${url}/merge`,
-        method: "PUT",
-        body: { sha: revision?.sha ?? request.sha, ...options },
-      });
-    } catch (error) {
-      const failed = await this.api.json<MergeRequest>({ path: url }).catch(() => undefined);
-
-      if (!revision) {
-        await this.api
-          .run({ path: url, method: "PUT", body: { state_event: "close" } })
-          .catch(() => undefined);
-      }
-
-      throw await this.mergeRefusal(
-        error,
-        failed?.detailed_merge_status,
-        revision ?? { sha: request.sha, date: 0 },
-      );
-    }
+        body: { ...branches, title: PUBLISH_TITLE },
+      }))
+    );
   }
 
   protected async changeFile(path: string, ref: string): Promise<ReviewFile> {
@@ -509,7 +554,23 @@ export class GitLabStorage extends BranchedStorage {
     });
   }
 
+  // The open change request goes too, so a later draft never inherits it or its approvals.
   protected async deleteBranch(): Promise<void> {
+    const requests = await this.api.json<MergeRequest[]>({
+      path: `${this.project}/merge_requests`,
+      query: { ...this.branchPair(), state: "opened" },
+    });
+
+    await Promise.all(
+      requests.map(({ iid }) =>
+        this.api.run({
+          path: `${this.project}/merge_requests/${iid}`,
+          method: "PUT",
+          body: { state_event: "close" },
+        }),
+      ),
+    );
+
     try {
       await this.api.run({ path: this.branchPath(this.branch), method: "DELETE" });
     } catch (err) {
