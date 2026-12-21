@@ -27,10 +27,11 @@ export function ButtonBreadcrumbs({
         {crumbs.map((crumb, index) => (
           <Fragment key={index}>
             <BreadcrumbItem className="min-w-0">
-              <BreadcrumbLink asChild>
-                <button type="button" className="max-w-40 truncate" onClick={crumb.onSelect}>
-                  {crumb.label}
-                </button>
+              <BreadcrumbLink
+                render={<button type="button" onClick={crumb.onSelect} />}
+                className="max-w-40 truncate"
+              >
+                {crumb.label}
               </BreadcrumbLink>
             </BreadcrumbItem>
             <BreadcrumbSeparator />

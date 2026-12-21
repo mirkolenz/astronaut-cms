@@ -3,7 +3,6 @@
  * headless editor that shares the page's history, so undo takes back their
  * changes in order with those of the body, and the same on a page without one.
  */
-import { create } from "zustand";
 import {
   $createParagraphNode,
   $getRoot,
@@ -15,51 +14,38 @@ import {
   createEditor,
   createState,
   type EditorState,
+  type NodeKey,
 } from "lexical";
 import { registerHistory, type HistoryStateEntry } from "@lexical/history";
-import { isRecord, type FieldSchema } from "@/shared/field-schema";
+import { $dfs } from "@lexical/utils";
+import { isRecord, objectShape } from "@/shared/field-schema";
 import {
   asRecord,
   collectionOf,
   editedText,
   fieldLocale,
   fieldsAlong,
+  isInvalid,
+  stepLabel,
+  type ValuePath,
 } from "@/client/lib/field-values";
 import { sameJson } from "@/shared/json";
-import { formatDiagnostic, type Diagnostic } from "@/shared/diagnostics";
+import { formatPath, propPath, type Diagnostic } from "@/shared/diagnostics";
 import {
   baseUpdate,
   clearPageHistory,
-  hasStep,
   historicUpdate,
   pageHistory,
-  registerSkipUnchanged,
+  registerPageHistory,
 } from "@/client/lib/page-history";
-import { getSelection, isBlockSelection, select } from "@/client/stores/inspector-store";
-
-export type FormValues = Record<string, unknown>;
-
-export interface Form {
-  values: FormValues;
-  /** The values as stored, or those a draft starts from, the form being clean while it has them. */
-  saved: FormValues;
-  shape: Record<string, FieldSchema>;
-  /** What the form is called, as the way back to it from a value it opens. */
-  label: string;
-  locale?: string;
-  /** Why the last save refused a field, by its key, until the field is edited or saved. */
-  errors?: { key: string; locale?: string; message: string }[];
-}
-
-const NO_STEPS = { undo: false, redo: false };
-
-const useFormStore = create<{
-  forms: Record<string, Form>;
-  /** Whether the page's body, which no form holds, has unsaved edits. */
-  bodyDirty: boolean;
-  /** Whether the page's history has a step to undo and to redo. */
-  history: { undo: boolean; redo: boolean };
-}>()(() => ({ forms: {}, bodyDirty: false, history: NO_STEPS }));
+import {
+  $getComponent,
+  $isComponentNode,
+  definitionOf,
+} from "@/client/editor/nodes/component-nodes";
+import { readProps } from "@/client/lib/component-tree";
+import { getBodyEditor, getSelection, select } from "@/client/stores/inspector-store";
+import { NO_STEPS, usePageStore, type Form, type FormValues } from "@/client/stores/page-store";
 
 const formsState = createState("cms-forms", {
   parse: (value): Record<string, FormValues> =>
@@ -76,16 +62,14 @@ const formsEditor = createEditor({
   },
 });
 
-let depths = { undo: 0, redo: 0 };
-
 /** Takes note of whether the page's history has steps, after an update of an editor sharing it. */
 export function syncHistory(): void {
-  const { undoStack, redoStack } = pageHistory;
+  const undo = pageHistory.undoStack.length > 0;
+  const redo = pageHistory.redoStack.length > 0;
+  const { history } = usePageStore.getState();
 
-  if (undoStack.length === depths.undo && redoStack.length === depths.redo) return;
-
-  depths = { undo: undoStack.length, redo: redoStack.length };
-  useFormStore.setState({ history: { undo: hasStep(undoStack), redo: hasStep(redoStack) } });
+  if (undo !== history.undo || redo !== history.redo)
+    usePageStore.setState({ history: { undo, redo } });
 }
 
 // Lexical restores no state whose root is empty.
@@ -94,10 +78,10 @@ formsEditor.update(() => $getRoot().append($createParagraphNode()), {
   tag: HISTORIC_TAG,
 });
 registerHistory(formsEditor, pageHistory, 300);
-registerSkipUnchanged(formsEditor);
+registerPageHistory(formsEditor, syncHistory);
 formsEditor.registerUpdateListener(({ editorState }) => {
-  const values = editorState.read(() => $getState($getRoot(), formsState));
-  const { forms } = useFormStore.getState();
+  const values = formsOf(editorState);
+  const { forms } = usePageStore.getState();
   // An undo or redo brings the values it restores back to their forms.
   const restored = Object.entries(forms).flatMap(([id, form]) => {
     const next = values[id];
@@ -106,9 +90,7 @@ formsEditor.registerUpdateListener(({ editorState }) => {
   });
 
   if (restored.length > 0)
-    useFormStore.setState({ forms: { ...forms, ...Object.fromEntries(restored) } });
-
-  syncHistory();
+    usePageStore.setState({ forms: { ...forms, ...Object.fromEntries(restored) } });
 });
 
 type AllForms = Record<string, FormValues>;
@@ -168,7 +150,7 @@ function rebaseHistory(id: string, values: FormValues | undefined): void {
 function deselect(closes: (form: string) => boolean): void {
   const selection = getSelection();
 
-  if (selection && !isBlockSelection(selection) && closes(selection.form)) select(null);
+  if (selection && "form" in selection && closes(selection.form)) select(null);
 }
 
 /**
@@ -176,12 +158,12 @@ function deselect(closes: (form: string) => boolean): void {
  * been fetched or the defaults of a draft, or loads it anew.
  */
 export function openForm(id: string, { values, shape, label }: Omit<Form, "saved">): void {
-  const current = useFormStore.getState().forms[id];
+  const current = usePageStore.getState().forms[id];
   // Loaded as they are, the values stay the same object, and so keep their place in the history.
   const same = current !== undefined && sameJson(current.values, values);
   const loaded = same ? current.values : values;
 
-  useFormStore.setState(({ forms }) => ({
+  usePageStore.setState(({ forms }) => ({
     forms: {
       ...forms,
       [id]: { values: loaded, saved: loaded, shape, label, locale: current?.locale },
@@ -195,20 +177,24 @@ export function openForm(id: string, { values, shape, label }: Omit<Form, "saved
   setBase(id, loaded);
 }
 
+function patchForm(id: string, patch: Partial<Form>): void {
+  usePageStore.setState(({ forms }) => {
+    const form = forms[id];
+
+    return form ? { forms: { ...forms, [id]: { ...form, ...patch } } } : {};
+  });
+}
+
 export function setFormLocale(id: string, locale: string): void {
-  const form = getForm(id);
-
-  if (!form) return;
-
-  useFormStore.setState(({ forms }) => ({ forms: { ...forms, [id]: { ...form, locale } } }));
+  patchForm(id, { locale });
 }
 
 export function closeForm(id: string): void {
   deselect((form) => form === id);
 
-  if (!useFormStore.getState().forms[id]) return;
+  if (!usePageStore.getState().forms[id]) return;
 
-  useFormStore.setState(({ forms }) => ({ forms: withForm(forms, id, undefined) }));
+  usePageStore.setState(({ forms }) => ({ forms: withForm(forms, id, undefined) }));
   rebaseHistory(id, undefined);
   setBase(id, undefined);
 }
@@ -216,98 +202,137 @@ export function closeForm(id: string): void {
 /** Forgets the history, such as once the changes have been discarded. */
 export function clearHistory(): void {
   clearPageHistory();
-  depths = { undo: 0, redo: 0 };
-  useFormStore.setState({ history: NO_STEPS });
+  usePageStore.setState({ history: NO_STEPS });
 }
 
 /** Starts the page over, with no forms and no history. */
 export function resetForms(): void {
   deselect(() => true);
   clearHistory();
-  useFormStore.setState({ forms: {}, bodyDirty: false });
+  usePageStore.setState({ forms: {}, bodyDirty: false, creating: undefined });
   baseUpdate(formsEditor, () => $setState($getRoot(), formsState, {}));
 }
 
 /** Takes the values a form was saved with as the ones stored. */
 export function markSaved(id: string, values: FormValues): void {
-  useFormStore.setState(({ forms }) => {
-    const form = forms[id];
-
-    return form ? { forms: { ...forms, [id]: { ...form, saved: values, errors: undefined } } } : {};
-  });
+  patchForm(id, { saved: values, errors: undefined, refusals: 0 });
 }
 
-/** Shows the findings of a refused save at the fields of a form they are about. */
-export function showErrors(id: string, diagnostics: readonly Diagnostic[]): void {
+/** Shows the findings for unchanged fields, and returns the others for the toast. */
+export function showErrors(
+  id: string,
+  diagnostics: readonly Diagnostic[],
+  submitted: FormValues,
+): readonly Diagnostic[] {
   const form = getForm(id);
 
-  if (!form) return;
+  if (!form) return diagnostics;
 
   const errors: NonNullable<Form["errors"]> = [];
-  let first: string | undefined;
+  const remaining: Diagnostic[] = [];
+  let first: { path: ValuePath; locale?: string } | undefined;
 
-  for (const diagnostic of diagnostics) {
-    const { path = [], message } = diagnostic;
+  for (const issue of diagnostics) {
+    const { path = [], message, schema, body } = issue;
     const [key] = path;
 
-    if (typeof key !== "string" || !Object.hasOwn(form.shape, key)) continue;
+    if (
+      body ||
+      typeof key !== "string" ||
+      !Object.hasOwn(form.shape, key) ||
+      !Object.is(form.values[key], submitted[key])
+    ) {
+      remaining.push(issue);
+
+      continue;
+    }
 
     const steps = fieldsAlong(form.shape, form.values, path) ?? [];
     const locale = fieldLocale(steps);
+    const place = steps.length > 0 ? steps.slice(1).map(stepLabel) : [formatPath(path)];
 
-    if (locale && !first) {
-      first = locale;
+    if (!first || (locale && !first.locale)) {
       const item = steps.findLastIndex(({ parent }) => collectionOf(parent));
 
-      if (item >= 0) select({ form: id }, { field: path.slice(0, item + 1) });
-      else deselect((selected) => selected === id);
+      first = { path: path.slice(0, item + 1), locale };
     }
 
     errors.push({
       key,
       locale,
-      message: path.length === 1 ? message : formatDiagnostic(diagnostic),
+      message:
+        schema && isInvalid(form.shape[key]!, form.values[key])
+          ? undefined
+          : [...place, message].filter(Boolean).join(": "),
     });
   }
 
-  useFormStore.setState(({ forms }) => ({
-    forms: { ...forms, [id]: { ...form, errors, locale: first ?? form.locale } },
-  }));
+  const block = first ? undefined : invalidBlock(remaining);
+
+  patchForm(id, {
+    errors,
+    locale: first?.locale ?? form.locale,
+    refusals: (form.refusals ?? 0) + (first || block ? 1 : 0),
+  });
+
+  if (first?.path.length) select({ form: id }, { field: first.path });
+  else if (first) deselect((selected) => selected === id);
+  else if (block) select({ block }, { reveal: true });
+
+  return remaining;
 }
 
-export const getForm = (id: string): Form | undefined => useFormStore.getState().forms[id];
+/** The first currently invalid component that a body diagnostic could refer to. */
+function invalidBlock(diagnostics: readonly Diagnostic[]): NodeKey | undefined {
+  const paths = new Set(
+    diagnostics.filter(({ body, schema }) => body && schema).map(({ path }) => path?.[0]),
+  );
+
+  if (paths.size === 0) return undefined;
+
+  return getBodyEditor()?.read(() => {
+    for (const { node } of $dfs()) {
+      if (!$isComponentNode(node)) continue;
+
+      const component = $getComponent(node);
+      const props = readProps(component);
+      const hasIssue = Object.entries(objectShape(definitionOf(component)?.props) ?? {}).some(
+        ([key, field]) => paths.has(propPath(component.name, key)) && isInvalid(field, props[key]),
+      );
+
+      if (hasIssue) return node.getKey();
+    }
+
+    return undefined;
+  });
+}
+
+/** The refused saves of a form, or of the page for the props in its body, as `refusals` of {@link Form}. */
+export const useRefusals = (id: string | undefined): number =>
+  usePageStore(({ forms }) =>
+    (id === undefined ? Object.values(forms) : [forms[id]]).reduce(
+      (count, form) => count + (form?.refusals ?? 0),
+      0,
+    ),
+  );
+
+export const getForm = (id: string): Form | undefined => usePageStore.getState().forms[id];
 
 export function useForm(id: string): Form | undefined {
-  return useFormStore((state) => state.forms[id]);
+  return usePageStore((state) => state.forms[id]);
 }
 
 /** What `select` reads from the forms of the page, which rerenders only once that changes. */
 export function useForms<T>(select: (forms: Record<string, Form>) => T): T {
-  return useFormStore((state) => select(state.forms));
-}
-
-// An undo back to the stored values gives the very object back, so the form is clean again.
-const isDirty = (form: Form | undefined) => form !== undefined && form.values !== form.saved;
-
-export function useFormDirty(id: string): boolean {
-  return useFormStore((state) => isDirty(state.forms[id]));
-}
-
-/** Takes note of whether the page's body has unsaved edits, which count as the forms' do. */
-export function setBodyDirty(dirty: boolean): void {
-  useFormStore.setState({ bodyDirty: dirty });
-}
-
-/** Whether the page has unsaved edits, in a form or in its body. */
-export function useUnsavedChanges(): boolean {
-  return useFormStore((state) => state.bodyDirty || Object.values(state.forms).some(isDirty));
+  return usePageStore((state) => select(state.forms));
 }
 
 /** Sets a field of a form, as a change to undo, which typing into one text merges into. */
 export function setField(id: string, key: string, value: unknown): void {
-  const form = useFormStore.getState().forms[id];
+  const { forms, creating } = usePageStore.getState();
+  const form = forms[id];
 
-  if (!form) return;
+  if (!form || creating === id) return;
 
   const values = { ...form.values, [key]: value };
   const typed = editedText(form.values[key], value);
@@ -315,25 +340,25 @@ export function setField(id: string, key: string, value: unknown): void {
     (error) => error.key !== key || (error.locale && error.locale !== form.locale),
   );
 
-  useFormStore.setState(({ forms }) => ({
-    forms: { ...forms, [id]: { ...form, values, errors } },
-  }));
+  patchForm(id, { values, errors });
   historicUpdate(
     formsEditor,
     () => $setState($getRoot(), formsState, (forms) => withForm(forms, id, values)),
-    typed && [id, key, ...typed].join("/"),
+    { mergeKey: typed && [id, key, ...typed] },
   );
 }
 
 /** Undoes the page's latest change, of a form or of the body, which its editor then commits. */
-export const undo = (): boolean => formsEditor.dispatchCommand(UNDO_COMMAND, undefined);
+export const undo = (): boolean =>
+  !usePageStore.getState().creating && formsEditor.dispatchCommand(UNDO_COMMAND, undefined);
 
-export const redo = (): boolean => formsEditor.dispatchCommand(REDO_COMMAND, undefined);
+export const redo = (): boolean =>
+  !usePageStore.getState().creating && formsEditor.dispatchCommand(REDO_COMMAND, undefined);
 
 export function useCanUndo(): boolean {
-  return useFormStore((state) => state.history.undo);
+  return usePageStore((state) => !state.creating && state.history.undo);
 }
 
 export function useCanRedo(): boolean {
-  return useFormStore((state) => state.history.redo);
+  return usePageStore((state) => !state.creating && state.history.redo);
 }

@@ -8,14 +8,14 @@ import {
   FileX2,
   FileSymlink,
   GitCompareArrows,
+  type LucideIcon,
 } from "lucide-react";
 import type { ChangeKind, FileChange } from "@/shared/types";
 import { describeChange } from "@/client/lib/changes";
 import config from "@/client/lib/config";
-import { ItemActions, ItemDescription, ItemGroup, ItemTitle } from "@/client/components/ui/item";
+import { ItemDescription, ItemGroup, ItemTitle } from "@/client/components/ui/item";
 import { HighlightedCode } from "@/client/components/highlighted-code";
 import { CollapsibleItem } from "@/client/components/collapsible-item";
-import { CollapsibleContent } from "@/client/components/ui/collapsible";
 import { Badge } from "@/client/components/ui/badge";
 import { markReviewed, useIsReviewed, useReviewedCount } from "@/client/stores/review-store";
 import { EntryLink, EntryPreviewLink } from "@/client/components/changes/entry-link";
@@ -28,24 +28,18 @@ import {
   EmptyTitle,
 } from "@/client/components/ui/empty";
 
-interface KindPresentation {
-  icon: typeof FilePen;
-  variant: "default" | "secondary" | "destructive" | "outline";
-}
-
-// How each kind of change presents itself, its label being the message of the same name.
-const KIND: Record<ChangeKind, KindPresentation> = {
-  added: { icon: FilePlus2, variant: "default" },
-  modified: { icon: FilePen, variant: "secondary" },
-  deleted: { icon: FileX2, variant: "destructive" },
-  renamed: { icon: FileSymlink, variant: "outline" },
+const KIND_ICONS: Record<ChangeKind, LucideIcon> = {
+  added: FilePlus2,
+  modified: FilePen,
+  deleted: FileX2,
+  renamed: FileSymlink,
 };
 
 /** One change, linking its entry and, given the preview's address, the entry's page there. */
 function ChangeRow({ change, preview }: { change: FileChange; preview?: string }) {
   const { t } = useTranslation();
   const described = describeChange(change);
-  const { icon: Icon, variant } = KIND[described.kind];
+  const Icon = KIND_ICONS[described.kind];
   const reviewed = useIsReviewed(change);
   const [open, setOpen] = useState(false);
 
@@ -72,36 +66,38 @@ function ChangeRow({ change, preview }: { change: FileChange; preview?: string }
           )}
         </>
       }
+      actions={
+        <>
+          {reviewed && (
+            <CircleCheck
+              className="size-4 text-muted-foreground"
+              aria-label={t(($) => $.changes.reviewed)}
+            />
+          )}
+          <Badge variant={described.kind === "deleted" ? "destructive" : "secondary"}>
+            {t(($) => $.changes[described.kind])}
+          </Badge>
+          {/* A deleted entry has nowhere to navigate to. */}
+          {described.collection && described.entryId && described.kind !== "deleted" && (
+            <>
+              <EntryLink collection={described.collection} entryId={described.entryId} />
+              {preview && (
+                <EntryPreviewLink
+                  base={preview}
+                  collection={described.collection}
+                  entryId={described.entryId}
+                />
+              )}
+            </>
+          )}
+        </>
+      }
     >
-      <ItemActions>
-        {reviewed && (
-          <CircleCheck
-            className="size-4 text-muted-foreground"
-            aria-label={t(($) => $.changes.reviewed)}
-          />
-        )}
-        <Badge variant={variant}>{t(($) => $.changes[described.kind])}</Badge>
-        {/* A deleted entry has nowhere to navigate to. */}
-        {described.collection && described.entryId && described.kind !== "deleted" && (
-          <>
-            <EntryLink collection={described.collection} entryId={described.entryId} />
-            {preview && (
-              <EntryPreviewLink
-                base={preview}
-                collection={described.collection}
-                entryId={described.entryId}
-              />
-            )}
-          </>
-        )}
-      </ItemActions>
-      <CollapsibleContent className="basis-full">
-        {described.patch ? (
-          <HighlightedCode code={described.patch} language="diff" />
-        ) : (
-          <p className="text-xs text-muted-foreground">{t(($) => $.changes.noDiff)}</p>
-        )}
-      </CollapsibleContent>
+      {described.patch ? (
+        <HighlightedCode code={described.patch} language="diff" />
+      ) : (
+        <p className="text-sm text-muted-foreground">{t(($) => $.changes.noDiff)}</p>
+      )}
     </CollapsibleItem>
   );
 }
@@ -132,14 +128,14 @@ export function ChangeList({ changes }: { changes: FileChange[] }) {
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-4">
       {/* Reviewing is what unlocks publishing, so without a publish step there is nothing to track. */}
       {config.capabilities.publish && (
         <p className="text-sm text-muted-foreground">
           {t(($) => $.changes.reviewProgress, { reviewed, count: changes.length })}
         </p>
       )}
-      <ItemGroup>
+      <ItemGroup className="gap-1!">
         {changes.map((change) => (
           <ChangeRow
             key={`${change.kind}:${change.path}`}

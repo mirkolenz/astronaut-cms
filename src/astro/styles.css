@@ -1,4 +1,3 @@
-@import "@mdxeditor/editor/style.css";
 @import "tailwindcss" source(none);
 @import "tw-animate-css";
 /*! shadcn | MIT License | https://github.com/shadcn-ui/ui */
@@ -42,16 +41,27 @@
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
+  --sidebar: oklch(0.965 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent: oklch(0.92 0 0);
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
   --highlight: oklch(0.852 0.199 91.936);
   --brand: oklch(0.623 0.214 259.815);
+  --shiki-foreground: #24292e;
+  --shiki-token-constant: #005cc5;
+  --shiki-token-string: #032f62;
+  --shiki-token-string-expression: #032f62;
+  --shiki-token-comment: #6a737d;
+  --shiki-token-keyword: #d73a49;
+  --shiki-token-function: #6f42c1;
+  --shiki-token-link: #032f62;
+  --shiki-token-inserted: #22863a;
+  --shiki-token-deleted: #b31d28;
+  --shiki-token-changed: #e36209;
 }
 
 .dark {
@@ -88,6 +98,17 @@
   --sidebar-ring: oklch(0.556 0 0);
   --highlight: oklch(0.852 0.199 91.936);
   --brand: oklch(0.707 0.165 254.624);
+  --shiki-foreground: #e1e4e8;
+  --shiki-token-constant: #79b8ff;
+  --shiki-token-string: #9ecbff;
+  --shiki-token-string-expression: #9ecbff;
+  --shiki-token-comment: #8b949e;
+  --shiki-token-keyword: #f97583;
+  --shiki-token-function: #b392f0;
+  --shiki-token-link: #dbedff;
+  --shiki-token-inserted: #85e89d;
+  --shiki-token-deleted: #fdaeb7;
+  --shiki-token-changed: #ffab70;
 }
 
 @layer base {
@@ -102,6 +123,105 @@
   }
 }
 
+/* What Lexical renders of a body or a field, in the layer of the "prose" it refines. */
+@layer utilities {
+  [data-lexical-editor] {
+    /* An empty line says what to do in it, with the caret or where there is nothing else. */
+    p[data-caret-line]::before,
+    [data-component-content="line"] > p::before {
+      content: var(--line-hint);
+      @apply pointer-events-none float-start h-0 max-w-full overflow-x-clip text-ellipsis whitespace-nowrap text-muted-foreground/70;
+    }
+
+    div[data-component] {
+      @apply my-4 rounded-2xl border bg-card transition-colors;
+
+      > [data-component-content] {
+        /* With room for the handles of the blocks in it, and its text in line with that of the header. */
+        @apply ps-9 pe-4 pb-4;
+
+        /* Lexical adds a br or an unseen img next to a block without text. */
+        > :nth-child(1 of :not(br, [data-lexical-decorator-boundary])) {
+          @apply mt-0;
+        }
+
+        > :nth-last-child(1 of :not(br, [data-lexical-decorator-boundary])) {
+          @apply mb-0;
+        }
+
+        /* It takes a line of its own, unlike the img, which is out of the flow. */
+        > br {
+          @apply hidden;
+        }
+
+        &[data-component-content="none"] {
+          @apply hidden;
+        }
+      }
+    }
+
+    span[data-component] {
+      @apply rounded-md bg-muted px-1 [box-decoration-break:clone];
+    }
+
+    /* What the inspector shows, by the caret in it, and what is selected as a whole. */
+    div[data-component]:has(> [data-shown], > [data-component-header] > [data-shown]) {
+      @apply border-brand/50;
+    }
+
+    [data-selected] {
+      @apply rounded-2xl outline-2 outline-offset-2 outline-brand;
+    }
+
+    /* As typed, without the marks "prose" adds. */
+    blockquote {
+      @apply font-normal not-italic;
+
+      p::before,
+      p::after {
+        content: none;
+      }
+    }
+
+    code {
+      @apply font-normal;
+
+      &:not(.block) {
+        @apply rounded-md bg-muted px-1 py-0.5;
+      }
+
+      &::before,
+      &::after {
+        content: none;
+      }
+    }
+
+    table {
+      @apply my-0;
+    }
+
+    th,
+    td {
+      @apply min-w-24 border px-3 py-2 align-top;
+
+      > p {
+        @apply my-0;
+      }
+    }
+
+    th {
+      @apply bg-muted/50 text-start;
+    }
+  }
+}
+
+/* Toasts lie above the bar with the actions of the page. */
+[data-slot="toast-viewport"] {
+  inset-inline: 1rem;
+  bottom: 5rem;
+  margin-inline: auto;
+}
+
 /* Pre-hydration background so dark-mode users don't see a light flash before the
    app applies the .dark class. Mirrors the .dark --background token. */
 @media (prefers-color-scheme: dark) {
@@ -112,144 +232,4 @@
   body {
     background-color: oklch(0.145 0 0);
   }
-}
-
-/* Remap the MDX Editor to shadcn theme variables */
-.mdxeditor {
-  --basePageBg: var(--popover);
-  --baseBase: var(--popover);
-  --baseBgSubtle: var(--muted);
-  --baseBg: var(--muted);
-  --baseBgHover: var(--accent);
-  --baseBgActive: var(--accent);
-  --baseLine: var(--border);
-  --baseBorder: var(--border);
-  --baseBorderHover: var(--ring);
-  --baseSolid: var(--primary);
-  --baseSolidHover: var(--primary);
-  --baseText: var(--muted-foreground);
-  --baseTextContrast: var(--foreground);
-
-  --accentBase: var(--background);
-  --accentBgSubtle: var(--accent);
-  --accentBg: var(--accent);
-  --accentBgHover: var(--accent);
-  --accentBgActive: var(--accent);
-  --accentLine: var(--ring);
-  --accentBorder: var(--ring);
-  --accentBorderHover: var(--ring);
-  --accentSolid: var(--primary);
-  --accentSolidHover: var(--primary);
-  --accentText: var(--primary);
-  --accentTextContrast: var(--primary-foreground);
-
-  --error-color: var(--destructive);
-
-  --font-body: "Geist Variable", sans-serif;
-
-  --radius-small: calc(var(--radius) * 0.4);
-  --radius-base: calc(var(--radius) * 0.6);
-  --radius-medium: calc(var(--radius) * 0.8);
-  --radius-large: var(--radius);
-  --radius-extra-large: calc(var(--radius) * 1.4);
-
-  border: 1px solid var(--input);
-  border-radius: var(--radius);
-  overflow: clip;
-  transition-property: border-color, box-shadow;
-  transition-duration: 150ms;
-}
-
-.dark .mdxeditor {
-  background-color: color-mix(in oklch, var(--input) 30%, transparent);
-}
-
-.mdxeditor:focus-within {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);
-}
-
-.mdxeditor .mdxeditor-toolbar {
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-}
-
-/* Strip nested editor padding. The parent card body provides it. */
-.mdxeditor [class*="_nestedEditor_"] {
-  padding: 0;
-  background: transparent;
-  border-radius: 0;
-}
-
-/* Only editable text takes a caret or a selection, never the chrome of a block
-   around it, such as a component header or a code block toolbar. */
-.mdxeditor [contenteditable="false"] {
-  cursor: default;
-  user-select: none;
-}
-
-.mdxeditor [contenteditable="true"] {
-  cursor: text;
-  user-select: text;
-}
-
-/* The text children of an inline component flow within its chip. */
-.mdxeditor .cms-inline-slot [class*="_nestedEditor_"],
-.mdxeditor .cms-inline-slot p {
-  display: inline;
-  margin: 0;
-}
-
-/* An empty line of blocks says what it is for. It is never written to the file. */
-.mdxeditor
-  [data-lexical-editor]:not(.cms-inline-slot *, td *, th *)
-  > p:has(> br:only-child)::before {
-  content: var(--cms-empty-line);
-  float: left;
-  height: 0;
-  pointer-events: none;
-  color: var(--muted-foreground);
-}
-
-/* The caret in the gap between two blocks without text, as Lexical places it. */
-.mdxeditor [data-lexical-cursor] {
-  position: absolute;
-  width: 1.25rem;
-  margin-top: -2px;
-  border-top: 1px solid var(--foreground);
-  pointer-events: none;
-  animation: cms-caret-blink 1.1s steps(2, start) infinite;
-}
-
-@keyframes cms-caret-blink {
-  to {
-    visibility: hidden;
-  }
-}
-
-/* A selected block, a component or another one selected with the arrow keys. */
-.mdxeditor [data-cms-selected] {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 30%, transparent);
-}
-
-/* Tighten code block (CodeMirror) spacing inside the editor. */
-.mdxeditor [class*="_codeMirrorWrapper_"] {
-  margin-bottom: 0;
-  padding: 0.25rem;
-}
-
-.mdxeditor [class*="_sandPackWrapper_"] {
-  margin-bottom: 0;
-}
-
-.mdxeditor .cm-editor {
-  padding: 0.25rem 0;
-}
-
-/* The toolbar is sticky in the library CSS but needs a scroll context.
-   overflow:clip on the root prevents scroll, so scope scrolling to the
-   wrapper below the toolbar. */
-.mdxeditor .mdxeditor-root-contenteditable {
-  overflow-y: auto;
 }

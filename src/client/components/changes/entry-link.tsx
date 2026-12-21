@@ -3,18 +3,22 @@ import { useTranslation } from "react-i18next";
 import config from "@/client/lib/config";
 import { localeLabel } from "@/shared/i18n";
 import { entryPreviewLinks } from "@/client/lib/preview-url";
-import { Button } from "@/client/components/ui/button";
+import { buttonVariants } from "@/client/components/ui/button";
+
+const LINK_CLASS = buttonVariants({ variant: "link", size: "xs" });
 
 /** Jumps to an entry's editor, from a change row or from a tool call in the chat. */
 export function EntryLink({ collection, entryId }: { collection: string; entryId: string }) {
   const { t } = useTranslation();
 
   return (
-    <Button asChild variant="link" size="xs" className="shrink-0">
-      <Link to="/collections/$collection/$entry" params={{ collection, entry: entryId }}>
-        {t(($) => $.changes.openEntry)}
-      </Link>
-    </Button>
+    <Link
+      to="/collections/$collection/$entry"
+      params={{ collection, entry: entryId }}
+      className={LINK_CLASS}
+    >
+      {t(($) => $.changes.openEntry)}
+    </Link>
   );
 }
 
@@ -42,11 +46,9 @@ export function EntryPreviewLink({
   });
 
   return links.map(({ href, locale }) => (
-    <Button key={href} asChild variant="link" size="xs" className="shrink-0">
-      <a href={href} target="_blank" rel="noopener noreferrer">
-        {t(($) => $.publish.preview)}
-        {locale && ` (${localeLabel(locale)})`}
-      </a>
-    </Button>
+    <a key={href} href={href} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
+      {t(($) => $.publish.preview)}
+      {locale && ` (${localeLabel(locale)})`}
+    </a>
   ));
 }

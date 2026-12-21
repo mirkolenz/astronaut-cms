@@ -1,4 +1,12 @@
-import { useMemo, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useDeferredValue,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { basename, dirname, join } from "pathe";
@@ -15,7 +23,7 @@ import config from "@/client/lib/config";
 import { hooks } from "virtual:astronaut-cms/user-config";
 import { preload } from "@/client/lib/query-client";
 import { listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
-import { formatSize, libraryLabel, mediaPathTaken, uploadAccept } from "@/client/lib/media";
+import { formatSize, libraryLabel, takenPaths, uploadAccept } from "@/client/lib/media";
 import { useOperation } from "@/client/hooks/use-operation";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
@@ -33,14 +41,14 @@ import { ErrorBanner } from "@/client/components/error-banner";
 import { useReferenceCheck } from "@/client/hooks/use-reference-check";
 import { ReferenceConfirmDialog, ReferenceSummary } from "@/client/components/reference-summary";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
-import { DisclosureChevron } from "@/client/components/disclosure-chevron";
+import { CollapsibleItem } from "@/client/components/collapsible-item";
 import { IconButton } from "@/client/components/icon-button";
 import { MediaLightbox } from "@/client/components/media-lightbox";
 import { PageHeader } from "@/client/components/page-header";
 import { PathDialog } from "@/client/components/path-dialog";
 import {
   FileName,
-  FolderCard,
+  FolderTile,
   MediaBreadcrumbs,
   MediaTile,
   MediaTileSkeleton,
@@ -50,12 +58,6 @@ import {
 } from "@/client/components/media-browser";
 import { useMediaUpload } from "@/client/hooks/use-media-upload";
 import { Button } from "@/client/components/ui/button";
-import { Card } from "@/client/components/ui/card";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/client/components/ui/collapsible";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/ui/empty";
 import {
   Item,
@@ -63,6 +65,7 @@ import {
   ItemContent,
   ItemDescription,
   ItemGroup,
+  ItemTitle,
 } from "@/client/components/ui/item";
 import { Toggle } from "@/client/components/ui/toggle";
 import { Badge } from "@/client/components/ui/badge";
@@ -88,7 +91,7 @@ export const Route = createFileRoute("/media/$library")({
 
 function MediaSkeleton() {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-4">
       {[1, 2, 3, 4, 5, 6].map((i) => (
         <MediaTileSkeleton key={i} />
       ))}
@@ -105,6 +108,81 @@ function MediaRoute() {
 
 const MiddleDot = () => <span aria-hidden="true"> · </span>;
 
+/** Memoized, since a library may hold hundreds, so each prop stays the same while its file does. */
+const LibraryTile = memo(function LibraryTile({
+  library,
+  file,
+  usage,
+  known,
+  busy,
+  onPreview,
+  onRename,
+  onReplace,
+  onDelete,
+}: {
+  library: MediaLibraryId;
+  file: MediaFile;
+  usage: { count: number; site: boolean } | undefined;
+  /** Whether a file without `usage` is known to be unused. */
+  known: boolean;
+  busy: boolean;
+  onPreview: (file: MediaFile) => void;
+  onRename: (target: MediaLocation) => void;
+  onReplace: (path: string) => void;
+  onDelete: (target: MediaLocation) => void;
+}) {
+  const { t } = useTranslation();
+  const { path } = file;
+  const labels = usage
+    ? [
+        usage.site && t(($) => $.media.siteMedia),
+        usage.count > 0 && t(($) => $.media.uses, { count: usage.count }),
+      ]
+    : [known && t(($) => $.media.unused)];
+
+  return (
+    <MediaTile
+      library={library}
+      file={file}
+      open={
+        mediaKind(path) === "file"
+          ? undefined
+          : {
+              label: t(($) => $.media.preview, { name: basename(path) }),
+              onClick: () => onPreview(file),
+            }
+      }
+      actions={
+        <>
+          <DropdownMenuItem onClick={() => onRename({ library, path })}>
+            {t(($) => $.common.rename)}
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={busy} onClick={() => onReplace(path)}>
+            {t(($) => $.common.replace)}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onClick={() => onDelete({ library, path })}>
+            {t(($) => $.common.delete)}
+          </DropdownMenuItem>
+        </>
+      }
+    >
+      <span className="block text-muted-foreground">
+        {formatSize(file.size)}
+        {labels.map(
+          (label, index) =>
+            label && (
+              <Fragment key={index}>
+                <MiddleDot />
+                {label}
+              </Fragment>
+            ),
+        )}
+      </span>
+    </MediaTile>
+  );
+});
+
 function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const { t } = useTranslation();
   const run = useRunMutation();
@@ -114,12 +192,14 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const { data: files, error } = useMedia(library);
   const deleteMutation = useOperation("deleteMedia");
   const renameMutation = useOperation("renameMedia");
-  const upload = useMediaUpload(library, files);
+  const upload = useMediaUpload(library);
 
   const [deleteTarget, setDeleteTarget] = useState<MediaLocation | null>(null);
   const [renameTarget, setRenameTarget] = useState<MediaLocation | null>(null);
   const [lightboxFile, setLightboxFile] = useState<MediaFile | null>(null);
   const [unusedOnly, setUnusedOnly] = useState(false);
+  // The toggle answers at once, the tiles follow.
+  const hidesUsed = useDeferredValue(unusedOnly);
 
   const setDir = (next: string): void => {
     void navigate({ search: next ? { dir: next } : {} });
@@ -154,27 +234,21 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   );
 
   const currentFiles = useMemo(
-    () => (unusedOnly && complete ? dirFiles.filter((file) => !used.has(file.path)) : dirFiles),
-    [dirFiles, unusedOnly, complete, used],
+    () => (hidesUsed && complete ? dirFiles.filter((file) => !used.has(file.path)) : dirFiles),
+    [dirFiles, hidesUsed, complete, used],
   );
 
-  const usageLabel = (path: string) => {
-    const usage = used.get(path);
+  // Stays the same function, which the tiles are memoized by.
+  const replace = useRef(upload.replace);
+  const [onReplace] = useState(() => (path: string) => void replace.current(path));
 
-    if (!usage) return t(($) => $.media.unused);
-
-    return (
-      <>
-        {usage.site && t(($) => $.media.siteMedia)}
-        {usage.site && usage.count > 0 && <MiddleDot />}
-        {usage.count > 0 && t(($) => $.media.uses, { count: usage.count })}
-      </>
-    );
-  };
+  useLayoutEffect(() => {
+    replace.current = upload.replace;
+  });
 
   const handleDelete = (target: MediaLocation) => {
     run(deleteMutation, target, {
-      success: t(($) => $.media.deleted),
+      messages: { loading: t(($) => $.common.deleting), success: t(($) => $.media.deleted) },
       onSuccess: () => setDeleteTarget(null),
     });
   };
@@ -185,7 +259,10 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     run(
       renameMutation,
       { library, from: renameTarget.path, to: join(dirname(renameTarget.path), name) },
-      { success: t(($) => $.media.renamed), onSuccess: () => setRenameTarget(null) },
+      {
+        messages: { loading: t(($) => $.common.renaming), success: t(($) => $.media.renamed) },
+        onSuccess: () => setRenameTarget(null),
+      },
     );
   };
 
@@ -193,7 +270,8 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     refusal.file(
       name,
       mediaLibrary(config.media, library).extensions,
-      (value) => !!renameTarget && mediaPathTaken(files, join(dirname(renameTarget.path), value)),
+      (value) =>
+        !!renameTarget && takenPaths(files ?? []).has(join(dirname(renameTarget.path), value)),
     );
 
   const failure = error && (
@@ -216,15 +294,10 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
           <>
             {complete && (
               <>
-                <span className="text-xs text-muted-foreground">
+                <span className="text-sm text-muted-foreground">
                   {t(($) => $.media.unusedCount, { count: unusedCount, total: files.length })}
                 </span>
-                <Toggle
-                  variant="outline"
-                  size="sm"
-                  pressed={unusedOnly}
-                  onPressedChange={setUnusedOnly}
-                >
+                <Toggle variant="outline" pressed={unusedOnly} onPressedChange={setUnusedOnly}>
                   {t(($) => $.media.unusedOnly)}
                 </Toggle>
               </>
@@ -242,7 +315,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
 
       {failure}
 
-      <div className="mb-3">
+      <div className="mb-4">
         <MediaBreadcrumbs library={library} dir={dir} onNavigate={setDir} />
       </div>
 
@@ -279,61 +352,30 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
               <ImageOff />
             </EmptyMedia>
             <EmptyTitle>
-              {unusedOnly && complete ? t(($) => $.media.noUnused) : t(($) => $.media.noFiles)}
+              {hidesUsed && complete ? t(($) => $.media.noUnused) : t(($) => $.media.noFiles)}
             </EmptyTitle>
           </EmptyHeader>
         </Empty>
       )}
 
-      <div className="grid auto-rows-fr gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-4">
         {folders.map(({ name, path }) => (
-          <FolderCard key={path} name={name} onOpen={() => setDir(path)} />
+          <FolderTile key={path} name={name} onOpen={() => setDir(path)} />
         ))}
 
         {currentFiles.map((file) => (
-          <MediaTile
+          <LibraryTile
             key={file.path}
             library={library}
             file={file}
-            open={
-              mediaKind(file.path) === "file"
-                ? undefined
-                : {
-                    label: t(($) => $.media.preview, { name: basename(file.path) }),
-                    onClick: () => setLightboxFile(file),
-                  }
-            }
-            actions={
-              <>
-                <DropdownMenuItem onSelect={() => setRenameTarget({ library, path: file.path })}>
-                  {t(($) => $.common.rename)}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={upload.status !== "idle"}
-                  onSelect={() => void upload.replace(file.path)}
-                >
-                  {t(($) => $.common.replace)}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => setDeleteTarget({ library, path: file.path })}
-                >
-                  {t(($) => $.common.delete)}
-                </DropdownMenuItem>
-              </>
-            }
-          >
-            <span className="block text-muted-foreground">
-              {formatSize(file.size)}
-              {(complete || used.has(file.path)) && (
-                <>
-                  <MiddleDot />
-                  {usageLabel(file.path)}
-                </>
-              )}
-            </span>
-          </MediaTile>
+            usage={used.get(file.path)}
+            known={complete}
+            busy={upload.status !== "idle"}
+            onPreview={setLightboxFile}
+            onRename={setRenameTarget}
+            onReplace={onReplace}
+            onDelete={setDeleteTarget}
+          />
         ))}
       </div>
 
@@ -391,24 +433,23 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
   const restoringId = restore.isPending ? restore.variables.id : null;
 
   return (
-    <Card className="mt-6 gap-0 py-0">
-      <Collapsible>
-        <CollapsibleTrigger asChild>
-          <Button type="button" variant="ghost" className="group/disclosure w-full justify-between">
-            <span className="flex items-center gap-2">
-              {t(($) => $.media.trash)}
-              <Badge variant="secondary">{trashed.length}</Badge>
-            </span>
-            <DisclosureChevron />
-          </Button>
-        </CollapsibleTrigger>
-
-        <CollapsibleContent className="border-t p-3">
-          <p className="mb-3 text-xs text-muted-foreground">{t(($) => $.media.trashHint)}</p>
+    <div className="mt-8">
+      <CollapsibleItem
+        className="data-closed:bg-muted/50"
+        icon={<Trash2 />}
+        label={
+          <ItemTitle>
+            {t(($) => $.media.trash)}
+            <Badge variant="secondary">{trashed.length}</Badge>
+          </ItemTitle>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">{t(($) => $.media.trashHint)}</p>
 
           <ItemGroup>
             {trashed.map((file) => (
-              <Item key={file.id} variant="outline" size="xs" role="listitem">
+              <Item key={file.id} variant="muted" size="xs" role="listitem">
                 <ItemContent className="min-w-0">
                   <FileName path={file.path} />
                   <ItemDescription>
@@ -429,7 +470,12 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
                       run(
                         restore,
                         { library, id: file.id },
-                        { success: t(($) => $.media.restored) },
+                        {
+                          messages: {
+                            loading: t(($) => $.media.restoring),
+                            success: t(($) => $.media.restored),
+                          },
+                        },
                       )
                     }
                   >
@@ -438,7 +484,7 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
                       : t(($) => $.media.restore)}
                   </Button>
                   <IconButton
-                    className="text-destructive"
+                    className="text-muted-foreground hover:text-destructive"
                     label={t(($) => $.media.purge)}
                     onClick={() => setPurgeTarget(file.id)}
                   >
@@ -448,8 +494,8 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
               </Item>
             ))}
           </ItemGroup>
-        </CollapsibleContent>
-      </Collapsible>
+        </div>
+      </CollapsibleItem>
 
       <ConfirmDialog
         open={target !== undefined}
@@ -465,11 +511,14 @@ function TrashPanel({ library }: { library: MediaLibraryId }) {
           run(
             purge,
             { library, id: target.id },
-            { success: t(($) => $.media.purged), onSuccess: () => setPurgeTarget(null) },
+            {
+              messages: { loading: t(($) => $.common.deleting), success: t(($) => $.media.purged) },
+              onSuccess: () => setPurgeTarget(null),
+            },
           );
         }}
         onCancel={() => setPurgeTarget(null)}
       />
-    </Card>
+    </div>
   );
 }

@@ -80,6 +80,22 @@ describe("batched calls", () => {
   });
 });
 
+it("sends source and data entries unchanged in the same batch", async () => {
+  stubFetch((ops) => ({ body: ops.map(() => ({ ok: true, data: { ok: true } })) }));
+
+  const { call } = await import("@/client/lib/api");
+  const body = "# A  B\n\n[Jump](#a--b)\n\n~~~js\nconst x=1\n~~~";
+  const entries = [
+    { data: {}, body, format: "md" },
+    { data: {}, body: "", format: "json" },
+  ] as const;
+
+  await Promise.all(
+    entries.map((entry, id) => call("saveEntry", { collection: "posts", id: String(id), entry })),
+  );
+  expect(requests).toMatchObject([{ body: entries.map((entry) => ({ input: { entry } })) }]);
+});
+
 // A batch occupies one slot but must not count as one operation, or batching
 // would be a way around the budget rather than a way to spend fewer invocations.
 describe("budget charged per operation", () => {

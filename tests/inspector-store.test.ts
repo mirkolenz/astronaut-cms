@@ -1,25 +1,32 @@
 import { expect, it } from "vitest";
-import { $createParagraphNode, $getRoot } from "lexical";
-import { isNodeSelected, select } from "@/client/stores/inspector-store";
-import { newEditor } from "@tests/fixtures/editor";
+import { $getNodeByKey, $getSelection, $isNodeSelection } from "lexical";
+import { $isComponentNode } from "@/client/editor/nodes/component-nodes";
+import { getSelection, registerBodyEditor, select } from "@/client/stores/inspector-store";
+import { openEditor } from "@tests/fixtures/editor";
 
-it("selects a block as a node of its editor, and lets go of it again", () => {
-  const editor = newEditor();
-  let nodeKey = "";
+it("shows what is selected in the body, and selects there what it shows", () => {
+  const { editor, key } = openEditor("a\n\n<Note>\n  b\n</Note>");
+  const unregister = registerBodyEditor(editor);
+  const note = key($isComponentNode);
+  const text = key((node) => node.getTextContent() === "b" && node.isParentOf(node) === false);
+  const selected = () =>
+    editor.read(() => {
+      const selection = $getSelection();
 
-  editor.update(
-    () => {
-      const node = $createParagraphNode();
+      return $isNodeSelection(selection) && selection.has(note);
+    });
 
-      $getRoot().append(node);
-      nodeKey = node.getKey();
-    },
-    { discrete: true },
-  );
+  select({ block: note }, { field: ["title"] });
+  expect(selected()).toBe(true);
+  expect(getSelection()).toEqual({ block: note });
 
-  select({ editor, nodeKey, path: [], trail: [] });
-  expect(isNodeSelected(editor.getEditorState(), nodeKey)).toBe(true);
+  select({ form: "a" });
+  expect(selected()).toBe(false);
 
-  select(null);
-  expect(isNodeSelected(editor.getEditorState(), nodeKey)).toBe(false);
+  editor.update(() => $getNodeByKey(text)?.selectStart(), { discrete: true });
+  expect(getSelection()).toEqual({ block: note });
+
+  editor.update(() => $getNodeByKey(note)?.remove(), { discrete: true });
+  expect(getSelection()).toBeNull();
+  unregister();
 });

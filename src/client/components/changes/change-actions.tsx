@@ -10,13 +10,13 @@ import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { ActionsMenu } from "@/client/components/actions-menu";
 import { DeploymentButton } from "@/client/components/changes/deployment-button";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
-import { Button } from "@/client/components/ui/button";
+import { Button, buttonVariants } from "@/client/components/ui/button";
 import { DropdownMenuItem } from "@/client/components/ui/dropdown-menu";
-import { toast } from "@/client/components/toast";
+import { toastError } from "@/client/components/toast";
 import { changesetDigest } from "@/shared/digest";
 import type { FileChange } from "@/shared/types";
 import { clearReviews, useReviewedCount } from "@/client/stores/review-store";
-import { useUnsavedChanges } from "@/client/stores/form-store";
+import { useUnsavedChanges } from "@/client/stores/page-store";
 
 /** A secondary action of the bar, a button where there is room and a menu item where there is not. */
 interface BarAction {
@@ -76,10 +76,7 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
   const confirmPublish = async (): Promise<void> => {
     if (!changes.data || reviewed < count) {
       setConfirming(null);
-      toast(
-        t(($) => $.publish.stale),
-        "error",
-      );
+      toastError(t(($) => $.publish.stale));
 
       return;
     }
@@ -92,12 +89,15 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
       publish,
       { digest },
       {
-        success:
-          publishMode !== "pull-request"
-            ? t(($) => $.publish.published)
-            : config.storageType === "gitlab"
-              ? t(($) => $.publish.mergeRequestOpened)
-              : t(($) => $.publish.pullRequestOpened),
+        messages: {
+          loading: t(($) => $.publish.publishing),
+          success:
+            publishMode !== "pull-request"
+              ? t(($) => $.publish.published)
+              : config.storageType === "gitlab"
+                ? t(($) => $.publish.mergeRequestOpened)
+                : t(($) => $.publish.pullRequestOpened),
+        },
         onSuccess: () => {
           setConfirming(null);
           clearReviews();
@@ -107,7 +107,17 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
   };
 
   const runUpdate = () =>
-    run(update, {}, { success: t(($) => $.publish.updated), onSuccess: () => setConfirming(null) });
+    run(
+      update,
+      {},
+      {
+        messages: {
+          loading: t(($) => $.publish.updating),
+          success: t(($) => $.publish.updated),
+        },
+        onSuccess: () => setConfirming(null),
+      },
+    );
 
   const runDiscard = () => {
     const discarded = changes.data ?? [];
@@ -116,7 +126,10 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
       discard,
       {},
       {
-        success: t(($) => $.changes.discarded),
+        messages: {
+          loading: t(($) => $.publish.discarding),
+          success: t(($) => $.changes.discarded),
+        },
         onSuccess: () => {
           setConfirming(null);
           clearReviews();
@@ -166,9 +179,9 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
       <DeploymentButton target="preview" />
       {publishMode &&
         (reviewed < count ? (
-          <Button size="sm" asChild>
-            <Link to="/changes">{t(($) => $.publish.review)}</Link>
-          </Button>
+          <Link to="/changes" className={buttonVariants({ size: "sm" })}>
+            {t(($) => $.publish.review)}
+          </Link>
         ) : (
           <Button size="sm" onClick={() => setConfirming("publish")} disabled={busy || count === 0}>
             {publish.isPending ? t(($) => $.publish.publishing) : t(($) => $.publish.publish)}
@@ -177,7 +190,7 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
       {narrow ? (
         <ActionsMenu size="icon-sm">
           {[...secondary, ...extra].map(({ label, onSelect, disabled }) => (
-            <DropdownMenuItem key={label} onSelect={onSelect} disabled={disabled}>
+            <DropdownMenuItem key={label} onClick={onSelect} disabled={disabled}>
               {label}
             </DropdownMenuItem>
           ))}

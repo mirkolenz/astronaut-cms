@@ -1,7 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, File, Folder } from "lucide-react";
-import { Link, Navigate, createFileRoute, useNavigate } from "@tanstack/react-router";
+import {
+  Link,
+  Navigate,
+  createFileRoute,
+  lazyRouteComponent,
+  useNavigate,
+} from "@tanstack/react-router";
 import { basename } from "pathe";
 import {
   entriesQuery,
@@ -27,7 +33,6 @@ import {
   type EntryFormat,
   type EntryMeta,
 } from "@/shared/types";
-import { FileCollectionEditor } from "@/client/components/file-collection-editor";
 import { SourceCollectionEditor } from "@/client/components/source-collection-editor";
 import { Button } from "@/client/components/ui/button";
 import { Badge } from "@/client/components/ui/badge";
@@ -42,6 +47,12 @@ import {
 } from "@/client/components/ui/item";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/ui/empty";
 
+// Apart from the listing, which needs none of the editor.
+const FileCollectionEditor = lazyRouteComponent(
+  () => import("@/client/components/file-collection-editor"),
+  "FileCollectionEditor",
+);
+
 export const Route = createFileRoute("/collections/$collection/")({
   loader: ({ params: { collection } }) => {
     const kind = collectionKind(collection);
@@ -51,7 +62,9 @@ export const Route = createFileRoute("/collections/$collection/")({
 
     return Promise.all([
       preload(entriesQuery(collection)),
-      kind === "file" && preload(fileLayoutQuery(collection)),
+      ...(kind === "file"
+        ? [preload(fileLayoutQuery(collection)), FileCollectionEditor.preload?.()]
+        : []),
     ]);
   },
   pendingComponent: ListSkeleton,
@@ -188,24 +201,27 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
           </EmptyHeader>
         </Empty>
       ) : (
-        <ItemGroup>
+        <ItemGroup className="gap-1">
           {folders.map((folder) => (
-            <Item key={folder.path} asChild variant="outline" size="sm">
-              <Link
-                to="/collections/$collection"
-                params={{ collection }}
-                search={{ dir: folder.path }}
-              >
-                <ItemMedia variant="icon" className="text-muted-foreground">
-                  <Folder />
-                </ItemMedia>
-                <ItemContent>
-                  <ItemTitle>{folder.name}</ItemTitle>
-                </ItemContent>
-                <ItemActions>
-                  <ChevronRight className="size-4 text-muted-foreground" />
-                </ItemActions>
-              </Link>
+            <Item
+              key={folder.path}
+              render={
+                <Link
+                  to="/collections/$collection"
+                  params={{ collection }}
+                  search={{ dir: folder.path }}
+                />
+              }
+            >
+              <ItemMedia variant="icon" className="text-muted-foreground">
+                <Folder />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>{folder.name}</ItemTitle>
+              </ItemContent>
+              <ItemActions>
+                <ChevronRight className="size-4 text-muted-foreground" />
+              </ItemActions>
             </Item>
           ))}
           {files.map((entry) => (
@@ -261,26 +277,28 @@ function EntryItem({
   children?: ReactNode;
 }) {
   return (
-    <Item asChild variant="outline" size="sm">
-      <Link
-        to="/collections/$collection/$entry"
-        params={{ collection, entry: entry.id }}
-        search={draft ? { new: entry.format } : {}}
-      >
-        <ItemMedia variant="icon" className="text-muted-foreground">
-          <File />
-        </ItemMedia>
-        <ItemContent>
-          <ItemTitle>
-            {title}
-            <Badge variant="outline">{entry.format}</Badge>
-          </ItemTitle>
-        </ItemContent>
-        <ItemActions>
-          {children}
-          <ChevronRight className="size-4 text-muted-foreground" />
-        </ItemActions>
-      </Link>
+    <Item
+      render={
+        <Link
+          to="/collections/$collection/$entry"
+          params={{ collection, entry: entry.id }}
+          search={draft ? { new: entry.format } : {}}
+        />
+      }
+    >
+      <ItemMedia variant="icon" className="text-muted-foreground">
+        <File />
+      </ItemMedia>
+      <ItemContent>
+        <ItemTitle>
+          {title}
+          <Badge variant="secondary">{entry.format}</Badge>
+        </ItemTitle>
+      </ItemContent>
+      <ItemActions>
+        {children}
+        <ChevronRight className="size-4 text-muted-foreground" />
+      </ItemActions>
     </Item>
   );
 }

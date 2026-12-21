@@ -31,7 +31,7 @@ export function EntryIdDialog({ existingIds, ...props }: EntryIdDialogProps) {
     <PathDialog
       label={t(($) => $.newEntryDialog.entryId)}
       placeholder={t(($) => $.newEntryDialog.placeholder)}
-      hint={t(($) => $.newEntryDialog.validationHint)}
+      hint={t(($) => $.validation.nestedCharacters)}
       validate={(id) =>
         refusal.id(id, { nested: true, slugged: true }, (value) => existingIds.includes(value))
       }

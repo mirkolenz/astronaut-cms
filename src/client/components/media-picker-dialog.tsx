@@ -2,12 +2,11 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImageOff } from "lucide-react";
 import { useMedia } from "@/client/queries/use-media";
-import { findOption } from "@/client/lib/arrays";
 import { listDirectory } from "@/client/lib/entry-tree";
 import { ErrorBanner } from "@/client/components/error-banner";
 import { FormDialog } from "@/client/components/form-dialog";
 import {
-  FolderCard,
+  FolderTile,
   MediaBreadcrumbs,
   MediaTile,
   MediaTileSkeleton,
@@ -58,8 +57,10 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
   const [filter, setFilter] = useState("");
   const [dir, setDir] = useState("");
   // A fresh upload is picked at once, unless it is not of the kind asked for.
-  const upload = useMediaUpload(library, data, (path) => {
-    if (!kind || mediaKind(path) === kind) onSelect({ library, path });
+  const upload = useMediaUpload(library, (uploaded) => {
+    const picked = uploaded.findLast(({ path }) => !kind || mediaKind(path) === kind);
+
+    if (picked) onSelect({ library: picked.library, path: picked.path });
   });
 
   const pickable = useMemo(
@@ -85,13 +86,12 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
 
       {libraries.length > 1 && (
         <ToggleGroup
-          type="single"
           variant="outline"
           size="sm"
           spacing={0}
-          value={library}
-          onValueChange={(value) => {
-            const picked = findOption(libraries, value);
+          value={[library]}
+          onValueChange={([value]) => {
+            const picked = libraries.find((id) => id === value);
 
             if (!picked) return;
 
@@ -130,10 +130,10 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
       {error && !data ? (
         <ErrorBanner>{t(($) => $.media.failedLoad, { message: error.message })}</ErrorBanner>
       ) : (
-        <div className="grid max-h-[60vh] auto-rows-fr grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-4">
-          {isLoading && [1, 2, 3, 4].map((i) => <MediaTileSkeleton key={i} className="h-20" />)}
+        <div className="grid max-h-[60vh] grid-cols-2 gap-4 overflow-y-auto sm:grid-cols-4">
+          {isLoading && [1, 2, 3, 4].map((i) => <MediaTileSkeleton key={i} className="h-24" />)}
           {folders.map(({ name, path }) => (
-            <FolderCard key={path} name={name} onOpen={() => setDir(path)} />
+            <FolderTile key={path} name={name} onOpen={() => setDir(path)} className="h-24" />
           ))}
           {files.map((file) => (
             <MediaTile
@@ -142,7 +142,7 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
               file={file}
               label={query ? file.path : undefined}
               open={{ label: file.path, onClick: () => onSelect({ library, path: file.path }) }}
-              className="h-20"
+              className="h-24"
             />
           ))}
           {data && folders.length === 0 && files.length === 0 && (

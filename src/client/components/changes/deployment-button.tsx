@@ -3,7 +3,7 @@ import { useDeployment } from "@/client/queries/use-entries";
 import { useOperation } from "@/client/hooks/use-operation";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { Spinner } from "@/client/components/ui/spinner";
-import { Button } from "@/client/components/ui/button";
+import { Button, buttonVariants } from "@/client/components/ui/button";
 import type { Deployment, DeploymentTarget } from "@/shared/types";
 
 const LABEL = {
@@ -51,11 +51,17 @@ export function DeploymentButton({ target }: { target: DeploymentTarget }) {
   }
 
   return (
-    <Button variant={state === "failure" ? "destructive" : "outline"} size="sm" asChild>
-      <a href={deployment.url ?? url} target="_blank" rel="noopener noreferrer">
-        {(state === "pending" || state === "queued") && <Spinner />}
-        {label}
-      </a>
-    </Button>
+    <a
+      href={deployment.url ?? url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={buttonVariants({
+        variant: state === "failure" ? "destructive" : "outline",
+        size: "sm",
+      })}
+    >
+      {(state === "pending" || state === "queued") && <Spinner />}
+      {label}
+    </a>
   );
 }

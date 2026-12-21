@@ -5,18 +5,17 @@ import { useTranslation } from "react-i18next";
 import { basename, join } from "pathe";
 import { cn } from "cn";
 import { dirSegments } from "@/client/lib/entry-tree";
-import { libraryLabel, mediaPathTaken, pickFiles } from "@/client/lib/media";
+import { libraryLabel, pickFiles, takenPaths } from "@/client/lib/media";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import type { PendingWrite, UploadStatus } from "@/client/hooks/use-media-upload";
 import type { MediaLibraryId } from "@/shared/media";
 import type { MediaFile } from "@/shared/types";
 import { Button } from "@/client/components/ui/button";
-import { Card, CardContent } from "@/client/components/ui/card";
 import { ActionsMenu } from "@/client/components/actions-menu";
 import { Skeleton } from "@/client/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/client/components/ui/tooltip";
 import { ButtonBreadcrumbs } from "@/client/components/button-breadcrumbs";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
+import { LabelTooltip } from "@/client/components/icon-button";
 import { MediaThumbnail } from "@/client/components/media-thumbnail";
 import { PathDialog } from "@/client/components/path-dialog";
 
@@ -50,34 +49,40 @@ export function MediaBreadcrumbs({
   );
 }
 
-/** A folder in a grid of files, as tall as their cards in a grid of equal rows. */
-export function FolderCard({ name, onOpen }: { name: string; onOpen: () => void }) {
+const TILE = "group/tile flex min-w-0 flex-col gap-2 rounded-3xl text-left text-sm outline-none";
+// The focus ring is inset, since the scrolled grid would cut one off at its edge.
+const PREVIEW =
+  "flex h-36 w-full items-center justify-center overflow-hidden rounded-3xl bg-muted transition-colors inset-ring-ring/50 group-focus-visible/tile:inset-ring-3 group-[button]/tile:group-hover/tile:bg-muted-foreground/15";
+
+/** A folder in a grid of files. */
+export function FolderTile({
+  name,
+  onOpen,
+  className,
+}: {
+  name: string;
+  onOpen: () => void;
+  /** Sizes the preview. */
+  className?: string;
+}) {
   return (
-    <Button
-      type="button"
-      variant="outline"
-      onClick={onOpen}
-      className="flex h-full flex-col items-center justify-center gap-2 hover:border-accent-foreground/30 hover:bg-accent"
-    >
-      <Folder className="size-8 text-muted-foreground" />
-      <span className="truncate text-sm font-medium text-foreground">{name}</span>
-    </Button>
+    <button type="button" onClick={onOpen} className={TILE}>
+      <span className={cn(PREVIEW, className)}>
+        <Folder className="size-10 text-muted-foreground" />
+      </span>
+      <span className="block w-full truncate px-2 font-medium">{name}</span>
+    </button>
   );
 }
 
-/** A file name cut to its card's width, with the full path on hover. */
+/** A file name cut to its tile's width, with the full path on hover. */
 export function FileName({ path, label = path }: { path: string; label?: string }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="block truncate font-medium">{label}</span>
-      </TooltipTrigger>
-      <TooltipContent>{path}</TooltipContent>
-    </Tooltip>
+    <LabelTooltip label={path}>
+      <span className="block truncate font-medium">{label}</span>
+    </LabelTooltip>
   );
 }
-
-const PREVIEW = "flex h-28 w-full items-center justify-center bg-muted";
 
 /** A file in a grid of files: its thumbnail, then its name and `children` below. */
 export function MediaTile({
@@ -108,7 +113,7 @@ export function MediaTile({
       <span className={cn(PREVIEW, className)}>
         <MediaThumbnail library={library} file={file} className="h-full w-full object-contain" />
       </span>
-      <span className="block w-full border-t px-3 py-2 text-left text-xs">
+      <span className="block w-full px-2">
         <FileName path={file.path} label={label} />
         {children}
       </span>
@@ -116,43 +121,40 @@ export function MediaTile({
   );
 
   return (
-    <Card className="relative gap-0 overflow-hidden py-0">
+    <div className="relative min-w-0">
       {open ? (
         <button
           type="button"
           onClick={open.onClick}
           aria-label={open.label}
-          className="flex cursor-pointer flex-col outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className={cn(TILE, "w-full")}
         >
           {body}
         </button>
       ) : (
-        body
+        <div className={TILE}>{body}</div>
       )}
       {actions && (
         <ActionsMenu
           label={t(($) => $.media.actionsFor, { name: label })}
           variant="secondary"
           size="icon-sm"
-          className="absolute right-1 top-1"
+          className="absolute top-2 right-2 bg-background/80 backdrop-blur-sm"
         >
           {actions}
         </ActionsMenu>
       )}
-    </Card>
+    </div>
   );
 }
 
 /** Shaped like a {@link MediaTile}, so the grid keeps its height once the files arrive. */
 export function MediaTileSkeleton({ className }: { className?: string }) {
   return (
-    <Card className="gap-0 py-0">
-      <Skeleton className={cn("h-28 rounded-none", className)} />
-      <CardContent className="space-y-1 border-t px-3 py-2">
-        <Skeleton className="h-4 w-2/3" />
-        <Skeleton className="h-4 w-1/3" />
-      </CardContent>
-    </Card>
+    <div className="space-y-2">
+      <Skeleton className={cn("h-36 rounded-3xl", className)} />
+      <Skeleton className="mx-2 h-4 w-2/3" />
+    </div>
   );
 }
 
@@ -183,7 +185,9 @@ export function NewFolderButton({
         open={open}
         title={t(($) => $.media.newFolder)}
         confirmLabel={t(($) => $.common.create)}
-        validate={(name) => refusal.media(name, (value) => mediaPathTaken(files, join(dir, value)))}
+        validate={(name) =>
+          refusal.media(name, (value) => takenPaths(files ?? []).has(join(dir, value)))
+        }
         onSubmit={(name) => {
           onCreate(join(dir, name));
           setOpen(false);

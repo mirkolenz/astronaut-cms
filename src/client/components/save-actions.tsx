@@ -8,15 +8,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/client/components/ui/
 const SAVE = ["mod", "S"];
 
 interface SaveProps {
-  /** Whether there is anything to save. */
+  /** Whether there is anything to save or cancel, as with a draft even without changes. */
   dirty: boolean;
   saving: boolean;
   onSave: () => void;
 }
 
 interface SaveActionsProps extends SaveProps {
-  /** Whether cancelling does anything even without changes, such as leaving a draft. */
-  canCancel?: boolean;
   onCancel: () => void;
   /** Where the save shortcut works: anywhere on the page, or only where `saveOnKey` handles it. */
   shortcut: "page" | "none";
@@ -34,29 +32,28 @@ export function saveOnKey(event: KeyboardEvent, props: SaveProps): void {
   saveIfDirty(props);
 }
 
+// Keeps the focus once there is nothing left to save or cancel.
+const FOCUSABLE = {
+  focusableWhenDisabled: true,
+  className: "data-disabled:pointer-events-none data-disabled:opacity-50",
+};
+
 /** Cancel and Save for an entry's edits, the same wherever an entry is edited. */
-export function SaveActions({
-  dirty,
-  saving,
-  onSave,
-  canCancel = dirty,
-  onCancel,
-  shortcut,
-}: SaveActionsProps) {
+export function SaveActions({ dirty, saving, onSave, onCancel, shortcut }: SaveActionsProps) {
   const { t } = useTranslation();
 
   useShortcut(SAVE, () => saveIfDirty({ dirty, saving, onSave }), shortcut === "page");
 
   return (
     <>
-      <Button variant="outline" onClick={onCancel} disabled={!canCancel || saving}>
+      <Button {...FOCUSABLE} variant="outline" onClick={onCancel} disabled={!dirty || saving}>
         {t(($) => $.common.cancel)}
       </Button>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <Button onClick={onSave} disabled={!dirty || saving}>
-            {saving ? t(($) => $.common.saving) : t(($) => $.common.save)}
-          </Button>
+        <TooltipTrigger
+          render={<Button {...FOCUSABLE} onClick={onSave} disabled={!dirty || saving} />}
+        >
+          {saving ? t(($) => $.common.saving) : t(($) => $.common.save)}
         </TooltipTrigger>
         <TooltipContent>
           <Shortcut keys={SAVE} />

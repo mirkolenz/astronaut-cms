@@ -4,7 +4,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { toHast } from "mdast-util-to-hast";
 import { toHtml } from "hast-util-to-html";
 import type { RichTextMode } from "@/shared/field-schema";
-import { isAllowedLink, LINK_MESSAGE } from "@/shared/links";
+import { linkError } from "@/shared/links";
 
 const labels: Partial<Record<Nodes["type"], string>> = {
   code: "code block",
@@ -21,9 +21,13 @@ function violation(node: Nodes): string | undefined {
     case "break":
     case "inlineCode":
       return;
-    case "link":
-      if (!isAllowedLink(node.url)) return `Invalid link "${node.url}". ${LINK_MESSAGE}`;
+    case "link": {
+      const message = linkError(node.url);
+
+      if (message) return message;
+
       break;
+    }
     case "root":
     case "paragraph":
     case "strong":

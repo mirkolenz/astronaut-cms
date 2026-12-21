@@ -41,25 +41,6 @@ interface LoadContext {
   watch: (path: string) => void;
 }
 
-/**
- * Stands the Node stubs in for `astronaut-cms/editor` wherever a module runs on
- * the server: the integration loading `cms.config`, and the component wrappers
- * importing it as the site renders. The admin's editor primitives would touch
- * the DOM as they load there.
- */
-export function editorStubPlugin(): Plugin {
-  return {
-    name: "astronaut-cms:editor-stub",
-    enforce: "pre",
-
-    resolveId(id, importer) {
-      if (id !== "astronaut-cms/editor" || this.environment.config.consumer !== "server") return;
-
-      return this.resolve("astronaut-cms/internal", importer, { skipSelf: true });
-    },
-  };
-}
-
 export function cmsVitePlugin(options: CmsVitePluginOptions): Plugin[] {
   const { clientConfig, serverConfig, userConfigPath, pages } = options;
   const files = (pick: (page: PageFiles) => string | null) =>
@@ -73,8 +54,7 @@ export function cmsVitePlugin(options: CmsVitePluginOptions): Plugin[] {
 
   const virtualModules: Record<string, string | ((ctx: LoadContext) => string)> = {
     // Everything the injected routes read, which no browser bundle imports. The
-    // components are the ones lowered in Node, whose live `icon` and `editor`
-    // drop out as JSON, so the server never loads the site's editors.
+    // components are the ones lowered in Node, whose live `icon` drops out as JSON.
     ...(serverConfig && {
       "virtual:astronaut-cms/server": `\
 export const client = ${JSON.stringify(clientConfig)};
@@ -134,7 +114,7 @@ export const handlers = ${lazyImports(files((page) => page.handler))};`,
   };
 
   // A server environment that discovers dependencies, such as one in workerd,
-  // never scans the API route, the editor stub, or the generated components and
+  // never scans the API route or the generated components and
   // asset helpers that resolve media, so finding them while rendering would
   // reload the server mid-request. Only there, since an `include` alone turns the
   // optimizer on, and Node's SSR would then load a second copy of astro.
@@ -159,7 +139,7 @@ export const handlers = ${lazyImports(files((page) => page.handler))};`,
     },
   };
 
-  return [editorStubPlugin(), virtualModulesPlugin, optimizeDepsPlugin];
+  return [virtualModulesPlugin, optimizeDepsPlugin];
 }
 
 /** What the site's resolver reads of the libraries, and so all a page that resolves an asset ships. */

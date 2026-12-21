@@ -88,7 +88,7 @@ export function PathForm({
 
   return (
     <form
-      className="grid gap-4"
+      className="grid gap-6"
       onSubmit={(e) => {
         e.preventDefault();
 

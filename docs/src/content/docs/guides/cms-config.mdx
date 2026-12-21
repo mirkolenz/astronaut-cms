@@ -125,7 +125,7 @@ To style a page with Tailwind beyond the admin's components, give it a styleshee
 Its classes carry the `tw:` prefix of the [Tailwind docs](https://tailwindcss.com/docs/styling-with-utility-classes#using-the-prefix-option), such as `tw:flex` or `tw:md:grid-cols-3`, so they never meet the admin's own utilities, whose order would otherwise decide between the two.
 It leaves out Tailwind's reset, which the admin applies already, and `astronaut-cms/theme.css` adds the admin's colors, radii, fonts and dark mode, such as `tw:bg-primary` or `tw:dark:text-muted-foreground`.
 Since your stylesheet loads after the admin's, a class you pass to one of its components overrides that component's own.
-The components name the packages they wrap in their types, such as `radix-ui`, which your site installs as development dependencies if it wants those types checked.
+The components name the packages they wrap in their types, such as `@base-ui/react`, which your site installs as development dependencies if it wants those types checked.
 The module is a static asset like the rest of the admin, so data reaches a page only through its handler.
 Printing a page prints its content without the admin's sidebar and bars, so `tw:print:hidden` and `tw:hidden tw:print:block` shape what goes on paper.
 
@@ -134,7 +134,8 @@ Printing a page prints its content without the admin's sidebar and bars, so `tw:
 | `usePageQuery({ segments, output })`           | Fetches a `GET` of the handler and validates the answer with a zod schema. The page suspends until the answer arrives, and a failure shows in its place |
 | `usePageMutation({ segments, input, output })` | Sends a `POST` of a JSON body, then fetches every query of the page again                                                                               |
 | `PageLink`                                     | Links a path below the page                                                                                                                             |
-| `PageHeader`, `ErrorBanner`, `toast`           | The admin's page title, error alert and notifications                                                                                                   |
+| `PageHeader`, `ErrorBanner`                    | The admin's page title and error alert                                                                                                                  |
+| `toast.add({ title, type })`                   | Shows a notification, `type` being `success`, `info`, `warning`, `error` or `loading`. Adding one with the `id` of another updates it                   |
 
 ### Handlers
 
@@ -293,31 +294,6 @@ The body shows it on the component's block, and the inspector lists structured c
 - **Default:** `undefined`
 
 An icon shown in the admin panel, any React component that takes a `className`, such as a [Lucide React](https://lucide.dev) icon.
-
-### `editor`
-
-- **Type:** `JsxEditor`
-- **Default:** `undefined`
-
-A React component that edits the element in place of the generated form.
-Build it with the primitives of `astronaut-cms/editor`, which are the admin's own editor instance:
-
-```tsx title="src/cms.config.tsx"
-import { NestedLexicalEditor, type JsxEditorProps } from "astronaut-cms/editor";
-
-function CalloutEditor(_: JsxEditorProps) {
-  return (
-    <NestedLexicalEditor
-      block
-      getContent={(node) => node.children}
-      getUpdatedMdastNode={(node, children) => ({ ...node, children })}
-    />
-  );
-}
-```
-
-`useMdastNodeUpdater()` merges fields into the element, and `useLexicalNodeRemove()` removes it.
-A separate install of `@mdxeditor/editor` would be a second copy whose hooks find none of the admin's state.
 
 ## Nested Components
 

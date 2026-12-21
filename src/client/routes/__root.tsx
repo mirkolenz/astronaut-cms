@@ -1,10 +1,11 @@
-import { Outlet, createRootRoute } from "@tanstack/react-router";
-import { useTranslation } from "react-i18next";
+import { useEffect } from "react";
+import { Outlet, createRootRoute, useRouter } from "@tanstack/react-router";
 import { AppSidebar } from "@/client/components/layout/sidebar";
 import { Header } from "@/client/components/layout/header";
 import { PublishBar } from "@/client/components/publish-bar";
-import { Toaster } from "@/client/components/toast";
+import { Toaster } from "@/client/components/ui/toast";
 import { SidebarInset, SidebarProvider } from "@/client/components/ui/sidebar";
+import { PAGE_ID } from "@/client/lib/page-focus";
 import { readCookie } from "@/shared/http";
 
 // Every route renders inside its own error boundary (the router's default
@@ -15,7 +16,18 @@ export const Route = createRootRoute({
 });
 
 function RootLayout() {
-  const { t } = useTranslation();
+  const router = useRouter();
+
+  // A page that took the focused element with it leaves the focus to the next one.
+  useEffect(
+    () =>
+      router.subscribe("onRendered", ({ fromLocation }) => {
+        if (fromLocation && document.activeElement === document.body)
+          document.getElementById(PAGE_ID)?.focus();
+      }),
+    [router],
+  );
+
   // The sidebar writes its state to this cookie on every toggle, but only server rendering reads it back,
   // and the admin renders in the browser alone.
   const sidebarOpen = readCookie(document.cookie, "sidebar_state") !== "false";
@@ -25,21 +37,23 @@ function RootLayout() {
       <SidebarProvider
         defaultOpen={sidebarOpen}
         data-astronaut-cms
-        className="h-svh overflow-hidden text-foreground print:h-auto print:overflow-visible"
+        className="h-svh overflow-hidden text-foreground print:h-auto print:overflow-visible print:*:data-[slot=sidebar]:hidden"
       >
+        <AppSidebar />
         {/* Printing a page prints its content alone, across as many sheets as it takes. */}
-        <div className="contents print:hidden">
-          <AppSidebar />
-        </div>
-        <SidebarInset className="min-w-0">
+        <SidebarInset className="min-w-0 overflow-hidden print:m-0! print:overflow-visible">
           <Header />
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-6 print:overflow-visible print:p-0">
+          <div
+            id={PAGE_ID}
+            tabIndex={-1}
+            className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col overflow-hidden px-4 pt-4 pb-6 outline-none md:px-8 print:overflow-visible print:p-0"
+          >
             <Outlet />
           </div>
           <PublishBar />
         </SidebarInset>
       </SidebarProvider>
-      <Toaster containerAriaLabel={t(($) => $.layout.notifications)} />
+      <Toaster />
     </>
   );
 }

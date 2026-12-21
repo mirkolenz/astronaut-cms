@@ -1,13 +1,21 @@
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useBlocker } from "@tanstack/react-router";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 
 export function useUnsavedChangesBlocker(isDirty: boolean) {
-  return useBlocker({
+  const blocker = useBlocker({
     shouldBlockFn: () => isDirty,
     enableBeforeUnload: () => isDirty,
     withResolver: true,
   });
+
+  // Such as once a save that was running has succeeded.
+  useEffect(() => {
+    if (!isDirty && blocker.status === "blocked") blocker.proceed();
+  }, [isDirty, blocker]);
+
+  return blocker;
 }
 
 export function UnsavedChangesDialog({

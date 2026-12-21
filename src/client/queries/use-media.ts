@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { queryOptions, useMutation, useQuery } from "@tanstack/react-query";
 import config from "@/client/lib/config";
 import { mediaPath, type MediaLibraryId, type MediaLocation } from "@/shared/media";
 import { weakMemo } from "@/shared/memo";
 import { call } from "@/client/lib/api";
 import { cmsKeys } from "@/client/lib/query-keys";
-import { queryClient } from "@/client/lib/query-client";
 import { mediaUrl, uploadMedia } from "@/client/lib/media";
 import { useEntryContext } from "@/client/lib/entry-context";
 import type { MediaFile } from "@/shared/types";
@@ -52,23 +51,21 @@ export function useTrash(library: MediaLibraryId) {
 }
 
 /**
- * Uploads files into a library, one after another, since each lands as a write
+ * Uploads files, each into its library, one after another, since each lands as a write
  * of its own, resolving with those that failed. `overwrite` allows replacing files at their paths.
  */
 export function useUploadMedia() {
   return useMutation({
     mutationFn: async ({
-      library,
       writes,
       overwrite,
     }: {
-      library: MediaLibraryId;
-      writes: readonly { path: string; file: File }[];
+      writes: readonly (MediaLocation & { file: File })[];
       overwrite: boolean;
     }) => {
       const failures: { path: string; error: unknown }[] = [];
 
-      for (const { path, file } of writes) {
+      for (const { library, path, file } of writes) {
         try {
           await uploadMedia({ library, path }, file, overwrite);
         } catch (error) {
@@ -113,36 +110,10 @@ export function useAssetUrl(ref: string | undefined): string | undefined {
     enabled: location != null,
   });
 
-  if (!location || !files) return undefined;
+  const file = location && files && byPath(files).get(location.path);
 
-  return listedUrl(files, location);
-}
-
-/**
- * {@link useAssetUrl} for a caller that asks outside rendering, such as the
- * MDX editor's image preview. Undefined for anything but a file a library lists.
- */
-export function useAssetResolver(): (ref: string) => Promise<string | undefined> {
-  const entryFile = useEntryContext();
-
-  return useCallback(
-    async (ref) => {
-      const location = mediaPath(ref, config.media, entryFile);
-
-      if (!location) return undefined;
-
-      return listedUrl(await queryClient.fetchQuery(mediaQuery(location.library)), location);
-    },
-    [entryFile],
-  );
+  return file ? mediaUrl(location.library, file) : undefined;
 }
 
 /** Each listing by path, built once per fetched listing however many references look it up. */
 const byPath = weakMemo((files: MediaFile[]) => new Map(files.map((file) => [file.path, file])));
-
-/** The URL of a library file as its listing names it, undefined for a file it does not have. */
-function listedUrl(files: MediaFile[], { library, path }: MediaLocation): string | undefined {
-  const file = byPath(files).get(path);
-
-  return file && mediaUrl(library, file);
-}

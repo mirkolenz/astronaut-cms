@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -15,24 +15,15 @@ import {
 } from "lucide-react";
 import type { ComponentIcon } from "@/config";
 import type { ClientComponentDef } from "@/internal/user-config";
-import { insertChild, pasteChildren, type BlockActions } from "@/client/lib/block-editing";
+import type { ItemActions } from "@/client/lib/item-actions";
+import { select } from "@/client/stores/inspector-store";
 import { useSidebar } from "@/client/components/ui/sidebar";
-import { select, type BlockSelection } from "@/client/stores/inspector-store";
-import { SortableList } from "@/client/components/sortable-list";
 import { ButtonBreadcrumbs, type ButtonCrumb } from "@/client/components/button-breadcrumbs";
-import { IconButton } from "@/client/components/icon-button";
+import { IconButton, LabelTooltip } from "@/client/components/icon-button";
 import { ActionsMenu } from "@/client/components/actions-menu";
 import { Button } from "@/client/components/ui/button";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle,
-} from "@/client/components/ui/item";
+import { Item, ItemContent, ItemDescription, ItemTitle } from "@/client/components/ui/item";
 import { Empty, EmptyDescription } from "@/client/components/ui/empty";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/client/components/ui/tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -58,24 +49,34 @@ export function InspectorView({
   icon?: ComponentIcon | null;
   title: string;
   description?: string | null;
-  actions?: BlockActions;
+  actions?: ItemActions;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  // Docked, the inspector stays. As a sheet over the content, it closes.
+  // Docked, the inspector stays. As a drawer over the content, it closes.
   const docked = !useSidebar().isMobile;
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  // What led here may be gone or hidden, and the focus with it.
+  useEffect(() => {
+    const focused = document.activeElement;
+
+    if (focused === document.body || !focused?.checkVisibility()) heading.current?.focus();
+  }, []);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {crumbs.length > 0 && <ButtonBreadcrumbs crumbs={crumbs} current={title} />}
 
       <div className="flex items-start gap-2">
-        {Icon && <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+        {Icon && <Icon className="mt-1 size-4 shrink-0 text-muted-foreground" />}
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold">{title}</h2>
-          {description && <p className="text-xs text-muted-foreground">{description}</p>}
+          <h2 ref={heading} tabIndex={-1} className="text-base font-medium outline-none">
+            {title}
+          </h2>
+          {description && <p className="text-sm text-muted-foreground">{description}</p>}
         </div>
-        {actions && <BlockActionBar actions={actions} />}
+        {actions && <ActionBar actions={actions} />}
         {!docked && (
           <IconButton label={t(($) => $.common.close)} onClick={() => select(null)}>
             <X />
@@ -92,7 +93,7 @@ export function InspectorView({
  * What can be done to a block, or an item of a list: moving it, the frequent
  * action, with a button each way greyed out where it cannot go, and the others behind one more.
  */
-function BlockActionBar({ actions }: { actions: BlockActions }) {
+function ActionBar({ actions }: { actions: ItemActions }) {
   const { t } = useTranslation();
 
   return (
@@ -102,30 +103,44 @@ function BlockActionBar({ actions }: { actions: BlockActions }) {
           key={offset}
           label={offset < 0 ? t(($) => $.editors.moveUp) : t(($) => $.editors.moveDown)}
           disabled={!actions.move[offset]}
+          // The last move possible would lose the focus otherwise.
+          focusableWhenDisabled
+          className="data-disabled:opacity-50"
           onClick={actions.move[offset]}
         >
           {offset < 0 ? <ArrowUp /> : <ArrowDown />}
         </IconButton>
       ))}
       <ActionsMenu variant="ghost" size="icon-xs">
-        <DropdownMenuItem onSelect={actions.duplicate}>
-          <CopyPlus />
-          {t(($) => $.editors.duplicate)}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={actions.copy}>
-          <Copy />
-          {t(($) => $.editors.copy)}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={actions.cut}>
-          <Scissors />
-          {t(($) => $.editors.cut)}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onSelect={actions.remove}>
-          <Trash2 />
-          {t(($) => $.common.delete)}
-        </DropdownMenuItem>
+        <ActionItems actions={actions} />
       </ActionsMenu>
+    </>
+  );
+}
+
+/** What else can be done to a block, or an item of a list, as the items of a menu. */
+export function ActionItems({ actions }: { actions: ItemActions }) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <DropdownMenuItem onClick={actions.duplicate}>
+        <CopyPlus />
+        {t(($) => $.editors.duplicate)}
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={actions.copy}>
+        <Copy />
+        {t(($) => $.editors.copy)}
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={actions.cut}>
+        <Scissors />
+        {t(($) => $.editors.cut)}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem variant="destructive" onClick={actions.remove}>
+        <Trash2 />
+        {t(($) => $.common.delete)}
+      </DropdownMenuItem>
     </>
   );
 }
@@ -145,32 +160,6 @@ export function ListControls({ onPaste, children }: { onPaste: () => void; child
   );
 }
 
-/** Adds structured children to a block, new or from the clipboard, taking only the components allowed there. */
-export function ChildListControls({
-  parent,
-  childDefs,
-}: {
-  parent: BlockSelection;
-  childDefs: Record<string, ClientComponentDef>;
-}) {
-  return (
-    <ListControls onPaste={() => void pasteChildren(parent, childDefs)}>
-      <AddMenu
-        options={Object.entries(childDefs).map(([name, def]) => ({
-          key: name,
-          label: def.label,
-          icon: def.icon,
-        }))}
-        onAdd={(name) => {
-          const def = childDefs[name];
-
-          if (def) insertChild(parent, name, def);
-        }}
-      />
-    </ListControls>
-  );
-}
-
 /** A kind of item a list takes, such as a component or a variant of a union. */
 export interface AddOption {
   key: string;
@@ -179,44 +168,46 @@ export interface AddOption {
   icon?: ComponentIcon | null;
 }
 
-/** Adds an item to a list, of the one kind it takes or of one chosen from a menu. */
-export function AddMenu({
-  options,
-  onAdd,
-}: {
+interface AddMenuProps {
   options: readonly AddOption[];
   onAdd: (key: string) => void;
-}) {
+  /** Names the button where it is an icon alone. */
+  iconLabel?: string;
+}
+
+/** Adds an item to a list, of the one kind it takes or of one chosen from a menu. */
+export function AddMenu({ options, onAdd, iconLabel }: AddMenuProps) {
   const { t } = useTranslation();
   const [first] = options;
+  const button = (text: string, onClick?: () => void) =>
+    iconLabel ? (
+      <IconButton label={iconLabel} onClick={onClick}>
+        <Plus />
+      </IconButton>
+    ) : (
+      <Button type="button" variant="outline" size="xs" onClick={onClick}>
+        <Plus />
+        {text}
+      </Button>
+    );
 
   if (!first) return null;
 
   if (options.length === 1) {
     const { key, label } = first;
 
-    return (
-      <Button type="button" variant="outline" size="xs" onClick={() => onAdd(key)}>
-        <Plus />
-        {label === undefined
-          ? t(($) => $.editors.addItem)
-          : t(($) => $.editors.addNamed, { label })}
-      </Button>
+    return button(
+      label === undefined ? t(($) => $.editors.addItem) : t(($) => $.editors.addNamed, { label }),
+      () => onAdd(key),
     );
   }
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button type="button" variant="outline" size="xs">
-          <Plus />
-          {t(($) => $.editors.addChild)}
-        </Button>
-      </DropdownMenuTrigger>
-      {/* Focus going back to the trigger would select the parent block again. */}
-      <DropdownMenuContent align="start" onCloseAutoFocus={(event) => event.preventDefault()}>
+      <DropdownMenuTrigger render={button(t(($) => $.editors.addChild))} />
+      <DropdownMenuContent>
         {options.map(({ key, label, icon: Icon }) => (
-          <DropdownMenuItem key={key} onSelect={() => onAdd(key)}>
+          <DropdownMenuItem key={key} onClick={() => onAdd(key)}>
             {Icon && <Icon />}
             {label ?? key}
           </DropdownMenuItem>
@@ -226,8 +217,30 @@ export function AddMenu({
   );
 }
 
+/** Adds one of the components another consists of. */
+export function AddChildMenu({
+  childDefs,
+  onAdd,
+  ...props
+}: Pick<AddMenuProps, "iconLabel"> & {
+  childDefs: Record<string, ClientComponentDef>;
+  onAdd: (name: string, def: ClientComponentDef) => void;
+}) {
+  return (
+    <AddMenu
+      options={Object.entries(childDefs).map(([key, { label, icon }]) => ({ key, label, icon }))}
+      onAdd={(name) => {
+        const def = childDefs[name];
+
+        if (def) onAdd(name, def);
+      }}
+      {...props}
+    />
+  );
+}
+
 /** Flags a block whose required props have no value yet. */
-export function MissingProps({ labels }: { labels: string[] }) {
+export function MissingProps({ labels }: { labels: readonly string[] }) {
   const { t } = useTranslation();
 
   if (labels.length === 0) return null;
@@ -235,15 +248,12 @@ export function MissingProps({ labels }: { labels: string[] }) {
   const message = t(($) => $.editors.missingProps, { props: labels.join(", ") });
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="shrink-0 text-destructive">
-          <CircleAlert className="size-4" />
-          <span className="sr-only">{message}</span>
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{message}</TooltipContent>
-    </Tooltip>
+    <LabelTooltip label={message}>
+      <span className="shrink-0 text-destructive">
+        <CircleAlert className="size-4" />
+        <span className="sr-only">{message}</span>
+      </span>
+    </LabelTooltip>
   );
 }
 
@@ -256,99 +266,53 @@ export function EmptyHint({ children }: { children: ReactNode }) {
   );
 }
 
-interface BlockRow {
-  icon?: ComponentIcon | null;
+/** A titled part of the inspector, such as a list. */
+export function InspectorSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** Opens a list of items, or one of them, in the inspector. */
+export function ItemButton({
+  label,
+  summary,
+  count,
+  missing,
+  onOpen,
+  variant,
+}: {
   label: string;
   summary?: string;
   /** How many items it holds, for a list or record. */
   count?: number;
   /** The labels of the required fields without a value. */
-  missing?: string[];
+  missing: readonly string[];
   onOpen: () => void;
-  /** Whether opening the row shows it in the inspector. */
-  inspects?: boolean;
-}
-
-/** What opens a block, or a list of items, from a list or a form. */
-export function BlockRowButton({
-  icon: Icon,
-  label,
-  summary,
-  count,
-  missing = [],
-  onOpen,
-  inspects,
-  variant,
-}: BlockRow & Pick<ComponentProps<typeof Item>, "variant">) {
+} & Pick<ComponentProps<typeof Item>, "variant">) {
   const { t } = useTranslation();
 
   return (
-    <Item asChild size="xs" variant={variant} className="min-w-0 flex-1 text-left hover:bg-muted">
-      <button type="button" onClick={onOpen}>
-        {Icon && (
-          <ItemMedia variant="icon" className="text-muted-foreground">
-            <Icon />
-          </ItemMedia>
+    <Item
+      render={<button type="button" onClick={onOpen} />}
+      size="xs"
+      variant={variant}
+      className="min-w-0 flex-1 text-left hover:bg-muted"
+    >
+      <ItemContent className="min-w-0">
+        <ItemTitle>{label}</ItemTitle>
+        {summary && <ItemDescription className="line-clamp-1">{summary}</ItemDescription>}
+      </ItemContent>
+      <div className="flex items-center gap-1 text-muted-foreground">
+        {count !== undefined && (
+          <span className="text-xs">{t(($) => $.editors.items, { count })}</span>
         )}
-        <ItemContent className="min-w-0">
-          <ItemTitle>{label}</ItemTitle>
-          {summary && <ItemDescription className="line-clamp-1">{summary}</ItemDescription>}
-        </ItemContent>
-        <ItemActions className="gap-1 text-muted-foreground">
-          {count !== undefined && (
-            <span className="text-xs">{t(($) => $.editors.items, { count })}</span>
-          )}
-          <MissingProps labels={missing} />
-          {inspects && <ChevronRight className="size-4" />}
-        </ItemActions>
-      </button>
+        <MissingProps labels={missing} />
+        <ChevronRight className="size-4" />
+      </div>
     </Item>
-  );
-}
-
-/** A list of blocks, each opened by a click and, with `onMove`, reordered by dragging. */
-export function BlockList<T>({
-  title,
-  items,
-  getKey,
-  onMove,
-  row,
-  empty,
-  children,
-}: {
-  title?: string;
-  items: readonly T[];
-  getKey: (item: T) => string;
-  onMove?: (from: number, to: number) => void;
-  row: (item: T) => BlockRow;
-  /** Shown while there are no items. */
-  empty?: string;
-  /** Shown below the list. */
-  children?: ReactNode;
-}) {
-  return (
-    <section className="space-y-2">
-      {title && (
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          {title}
-        </h3>
-      )}
-      <SortableList
-        items={items}
-        getKey={getKey}
-        label={(item) => row(item).label}
-        onMove={onMove}
-        className="space-y-0.5"
-      >
-        {(item, _, handle) => (
-          <div className="flex items-center gap-1">
-            {handle}
-            <BlockRowButton {...row(item)} />
-          </div>
-        )}
-      </SortableList>
-      {items.length === 0 && empty && <EmptyHint>{empty}</EmptyHint>}
-      {children}
-    </section>
   );
 }

@@ -83,7 +83,7 @@ function MessagePart({
   if (part.type === "data-savedMedia") return <SavedMedia refs={part.data.refs} />;
 
   if (part.type === "file" && part.mediaType.startsWith("image/")) {
-    return <img src={part.url} alt={part.filename ?? ""} className="max-h-64 w-fit rounded-md" />;
+    return <img src={part.url} alt={part.filename ?? ""} className="max-h-64 w-fit rounded-2xl" />;
   }
 
   // Every CMS tool is statically defined, so no dynamic tool parts.

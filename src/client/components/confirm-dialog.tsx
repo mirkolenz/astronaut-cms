@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
@@ -10,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/client/components/ui/alert-dialog";
+import { PAGE_ID } from "@/client/lib/page-focus";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -42,26 +43,31 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
+  const isConfirmed = useRef(false);
 
   return (
     <AlertDialog
       open={open}
       onOpenChange={(isOpen) => {
-        if (!isOpen) onCancel();
+        if (isOpen) return;
+
+        isConfirmed.current = false;
+        onCancel();
       }}
     >
-      <AlertDialogContent>
+      {/* What opened the dialog is often gone or disabled once the action ran. */}
+      <AlertDialogContent
+        finalFocus={() => !isConfirmed.current || document.getElementById(PAGE_ID)}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription asChild>
-            <div>{description}</div>
-          </AlertDialogDescription>
+          <AlertDialogDescription render={<div />}>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t(($) => $.common.cancel)}</AlertDialogCancel>
           <AlertDialogAction
-            onClick={(e) => {
-              e.preventDefault();
+            onClick={() => {
+              isConfirmed.current = true;
               onConfirm();
             }}
             disabled={disabled || isPending}

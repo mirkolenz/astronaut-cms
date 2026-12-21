@@ -13,20 +13,26 @@ import {
 
 /** Admin UI language. Unrelated to the site's content languages. */
 export function UiLocaleMenu() {
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" aria-label={localeLabel(i18n.language)}>
-          <Languages />
-          {i18n.language}
-        </Button>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`${t(($) => $.i18n.language)}: ${localeLabel(i18n.language)}`}
+          />
+        }
+      >
+        <Languages />
+        {i18n.language}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuRadioGroup value={i18n.language} onValueChange={setUiLocale}>
           {uiLocales.map((locale) => (
-            <DropdownMenuRadioItem key={locale} value={locale}>
+            <DropdownMenuRadioItem key={locale} value={locale} closeOnClick>
               {localeLabel(locale)}
             </DropdownMenuRadioItem>
           ))}

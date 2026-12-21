@@ -1,43 +1,32 @@
 /**
- * The props of the selected component, next to the body on a wide screen and
- * as a sheet over it otherwise. Its structured children are listed to reorder
- * and to drill into, with breadcrumbs leading back out, and so are the values
- * of a form that open here, such as a list of items. Without a selection, the
- * panel shows the outline of the body and the structured values of the forms.
+ * What is selected, next to the body on a wide screen and as a drawer over it
+ * otherwise: the props of a component with the components in it, or a value of
+ * a form that opens here, such as a list of items. Without a selection, the panel shows the outline of the body and those values of the forms.
  */
-import { useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
-import { rootEditor$ } from "@mdxeditor/editor";
-import { components } from "virtual:astronaut-cms/user-config";
+import { $getNodeByKey, type LexicalEditor, type LexicalNode, type NodeKey } from "lexical";
 import type { ClientComponentDef } from "@/internal/user-config";
-import type { MdxJsxElement } from "@/shared/jsx-editor";
-import { findComponent } from "@/shared/component-lookup";
 import { objectShape } from "@/shared/field-schema";
+import { addChild, pasteChildren, setProp, useBlockActions } from "@/client/editor/actions";
 import {
-  childKey,
-  defAt,
-  findAt,
-  jsxChildren,
-  labelOf,
-  missingProps,
-  moveChild,
-  readProps,
-  summaryOf,
-  updateAt,
-  withProp,
-} from "@/client/lib/component-tree";
-import { updateBlock, useBlockActions, useBlockElement } from "@/client/lib/block-editing";
-import { editedText, type ValuePath } from "@/client/lib/field-values";
-import { textEditorAt } from "@/client/lib/text-editors";
+  $getComponent,
+  $isComponentNode,
+  definitionOf,
+} from "@/client/editor/nodes/component-nodes";
+import { $isImageNode } from "@/client/editor/nodes/image-node";
+import { $ancestorsOf, $describeNode } from "@/client/editor/outline";
+import { useNodeValue } from "@/client/editor/use-editor-value";
 import { collectionIcon, collectionLabel } from "@/client/lib/collections";
+import { readProps, type Component } from "@/client/lib/component-tree";
+import type { ValuePath } from "@/client/lib/field-values";
+import { textEditorAt } from "@/client/lib/text-editors";
 import {
-  isBlockSelection,
   select,
-  useBodyRealm,
+  useBodyEditor,
   useSelectedField,
   useSelection,
-  type BlockSelection,
 } from "@/client/stores/inspector-store";
 import { FieldList, FieldNavContext } from "@/client/components/editors/field-renderer";
 import {
@@ -47,152 +36,167 @@ import {
   useHasFormOutline,
 } from "@/client/components/editors/field-inspector";
 import {
-  BlockList,
-  ChildListControls,
+  AddChildMenu,
   EmptyHint,
+  InspectorSection,
   InspectorView,
+  ListControls,
 } from "@/client/components/editors/block-controls";
-import { BlockOutline } from "@/client/components/editors/block-outline";
-import { Button } from "@/client/components/ui/button";
-import { Sheet, SheetContent, SheetTitle } from "@/client/components/ui/sheet";
+import { BlockTree } from "@/client/components/editors/block-outline";
+import { buttonVariants } from "@/client/components/ui/button";
+import { Drawer, DrawerContent, DrawerTitle } from "@/client/components/ui/drawer";
+import { usePageStore } from "@/client/stores/page-store";
 import { useSidebar } from "@/client/components/ui/sidebar";
 
-export function InspectorPanel() {
+export const InspectorPanel = memo(function InspectorPanel() {
   const { t } = useTranslation();
   const selection = useSelection();
   const field = useSelectedField();
-  const bodyEditor = useBodyRealm()?.getValue(rootEditor$);
+  const editor = useBodyEditor();
+  const form = selection && "form" in selection ? selection.form : undefined;
+  const locked = usePageStore((state) => form !== undefined && form === state.creating);
   const docked = !useSidebar().isMobile;
   const hasFormOutline = useHasFormOutline();
-  const content = !selection ? null : isBlockSelection(selection) ? (
-    <ComponentInspector
-      key={`${selection.nodeKey}/${selection.path.join("/")}`}
-      selection={selection}
-      field={field}
-    />
+  const block = selection && "block" in selection ? selection.block : undefined;
+  const content = form ? (
+    <FormInspector key={form} form={form} field={field} />
   ) : (
-    <FormInspector key={selection.form} form={selection.form} field={field} />
+    block &&
+    editor &&
+    hasInspector(editor, block) && (
+      <BlockInspector key={block} editor={editor} block={block} field={field} />
+    )
   );
 
   if (docked) {
-    const outline = (bodyEditor || hasFormOutline) && (
-      <div className="space-y-6">
-        {bodyEditor && <BlockOutline editor={bodyEditor} />}
-        {hasFormOutline && <FormOutline />}
-      </div>
-    );
-    const shown = content || outline;
-
     return (
-      shown && (
-        <aside className="w-80 shrink-0 overflow-y-auto border-l border-border pl-6">{shown}</aside>
+      (content || editor || hasFormOutline) && (
+        <aside
+          aria-label={t(($) => $.editors.inspector)}
+          className="flex w-80 shrink-0 rounded-3xl bg-muted/50 *:w-full *:overflow-y-auto *:p-5"
+        >
+          {content && (
+            <div data-inspector-form={form} inert={locked}>
+              {content}
+            </div>
+          )}
+          {/* Kept, so what is folded and scrolled to stays so on the way back,
+              and without `Activity`, which would set up each row of it again. */}
+          <div hidden={Boolean(content)} className="space-y-6">
+            {editor && (
+              <InspectorSection title={t(($) => $.editors.outline)}>
+                <BlockTree editor={editor} empty={t(($) => $.editors.outlineEmpty)} />
+              </InspectorSection>
+            )}
+            {hasFormOutline && <FormOutline />}
+          </div>
+        </aside>
       )
     );
   }
 
-  // A sheet over the lower part of the page, which leaves the content above it
-  // to work in. Opened from the text, it leaves the focus there.
+  // A drawer over the lower part of the page, which leaves the content above it to work in.
+  // Opened from the text, it leaves the focus there.
   return (
-    <Sheet modal={false} open={content !== null} onOpenChange={(open) => !open && select(null)}>
-      <SheetContent
-        side="bottom"
-        showCloseButton={false}
-        aria-describedby={undefined}
-        className="max-h-[55dvh] overflow-y-auto p-4"
-        onOpenAutoFocus={(event) => {
+    <Drawer
+      modal={false}
+      disablePointerDismissal
+      showSwipeHandle
+      open={Boolean(content)}
+      onOpenChange={(open) => !open && select(null)}
+    >
+      <DrawerContent
+        className="data-[swipe-axis=y]:[--drawer-content-max-height:55dvh]"
+        initialFocus={() => {
           const focused = document.activeElement;
 
-          if (focused && textEditorAt(focused)) event.preventDefault();
+          return !(focused && textEditorAt(focused));
         }}
-        onInteractOutside={(event) => event.preventDefault()}
       >
-        <SheetTitle className="sr-only">{t(($) => $.editors.inspector)}</SheetTitle>
-        {content}
-      </SheetContent>
-    </Sheet>
+        <DrawerTitle className="sr-only">{t(($) => $.editors.inspector)}</DrawerTitle>
+        {/* Swiped away by its handle alone, since blocks and items are dragged in here. */}
+        <div
+          data-base-ui-swipe-ignore
+          data-inspector-form={form}
+          inert={locked}
+          className="min-h-0 overflow-y-auto p-6"
+        >
+          {content}
+        </div>
+      </DrawerContent>
+    </Drawer>
   );
+});
+
+// An image has all there is to it in the popover next to it.
+const hasInspector = (editor: LexicalEditor, block: NodeKey): boolean =>
+  editor.read("latest", () => !$isImageNode($getNodeByKey(block)));
+
+const $componentOf = (node: LexicalNode): Component | undefined =>
+  $isComponentNode(node) ? $getComponent(node) : undefined;
+
+interface BlockProps {
+  editor: LexicalEditor;
+  block: NodeKey;
 }
 
-function ComponentInspector({ selection, field }: { selection: BlockSelection; field: ValuePath }) {
+/** A block of the body selected as a whole, or the component around the caret. */
+function BlockInspector({ editor, block, field }: BlockProps & { field: ValuePath }) {
   const { t } = useTranslation();
-  const root = useBlockElement(selection);
-  const element = root && findAt(root, selection.path);
-  const actions = useBlockActions(selection);
+  const docked = !useSidebar().isMobile;
+  const description = useNodeValue(editor, block, $describeNode);
+  const component = useNodeValue(editor, block, $componentOf);
+  const ancestors = useNodeValue(editor, block, $ancestorsOf) ?? [];
+  const actions = useBlockActions(editor, block);
   const nav = useMemo(
-    () => ({ selected: field, open: (next: ValuePath) => select(selection, { field: next }) }),
-    [selection, field],
+    () => ({ selected: field, open: (next: ValuePath) => select({ block }, { field: next }) }),
+    [block, field],
   );
 
-  // The block was deleted, or its editor has gone.
+  // The drawer leaves less of the page to see the block in.
   useEffect(() => {
-    if (!element) select(null);
-  }, [element]);
+    if (!docked) editor.getElementByKey(block)?.scrollIntoView({ block: "nearest" });
+  }, [docked, editor, block]);
 
-  if (!root || !element) return null;
+  // The block is gone, and the selection goes with it.
+  if (!description) return null;
 
-  const { path } = selection;
-  const rootDef = root.name ? findComponent(root.name, components) : undefined;
-  const def = defAt(rootDef, root, path);
-  const label = labelOf(def, element);
-  const shape = objectShape(def?.props) ?? {};
+  const { icon, label, kind } = description;
+  const def = component && definitionOf(component);
   const childDefs = typeof def?.children === "object" ? def.children : undefined;
-
-  // The enclosing components: those outside this Lexical node, then those inside it.
   const crumbs = [
-    ...selection.trail,
-    ...path.map((_, index) => {
-      const ancestorPath = path.slice(0, index);
-      const ancestor = findAt(root, ancestorPath);
-      const ancestorDef = defAt(rootDef, root, ancestorPath);
-
-      return {
-        label: ancestor ? (summaryOf(ancestorDef, ancestor) ?? labelOf(ancestorDef, ancestor)) : "",
-        selection: { ...selection, path: ancestorPath },
-      };
-    }),
-  ].map((crumb) => ({
-    label: crumb.label,
-    onSelect: () => select(crumb.selection, { reveal: true }),
-  }));
-
-  const values = readProps(element);
-  // Typing into one text merges into one step, any other change is one of its own.
-  const setProp = (key: string, value: unknown) => {
-    const typed = editedText(values[key], value);
-
-    updateBlock(
-      selection,
-      (target) => updateAt(target, path, (current) => withProp(current, key, value)),
-      typed && [selection.nodeKey, ...path, key, ...typed].join("/"),
-    );
+    // As a drawer, the inspector closes instead.
+    ...(docked ? [{ label: t(($) => $.editors.outline), onSelect: () => select(null) }] : []),
+    ...ancestors.map((ancestor) => ({
+      label: ancestor.summary ?? ancestor.label,
+      onSelect: () => select({ block: ancestor.key }, { reveal: true }),
+    })),
+  ];
+  const form = {
+    shape: objectShape(def?.props) ?? {},
+    values: component ? readProps(component) : {},
+    onChange: (name: string, value: unknown) => setProp(editor, block, name, value),
   };
+  const hasProps = Object.keys(form.shape).length > 0;
 
   return (
     <FieldNavContext value={nav}>
       {field.length > 0 ? (
-        <FieldInspector
-          crumbs={crumbs}
-          label={label}
-          shape={shape}
-          values={values}
-          onChange={setProp}
-        />
+        <FieldInspector crumbs={crumbs} label={label} {...form} />
       ) : (
         <InspectorView
           crumbs={crumbs}
-          icon={def?.icon}
+          icon={icon}
           title={label}
           description={def?.description}
           actions={actions}
         >
-          {Object.keys(shape).length > 0 ? (
-            <FieldList shape={shape} values={values} onChange={setProp} />
-          ) : (
-            !childDefs && <EmptyHint>{t(($) => $.editors.noProps)}</EmptyHint>
+          {kind === "raw" && <EmptyHint>{t(($) => $.editors.sourceOnly)}</EmptyHint>}
+          {hasProps && <FieldList {...form} />}
+          {childDefs && <ChildTree editor={editor} block={block} childDefs={childDefs} />}
+          {component && !hasProps && !childDefs && (
+            <EmptyHint>{t(($) => $.editors.noProps)}</EmptyHint>
           )}
-
-          {childDefs && <ChildList selection={selection} element={element} childDefs={childDefs} />}
-
           {def?.collections.map((name) => (
             <CollectionLink key={name} name={name} />
           ))}
@@ -202,61 +206,44 @@ function ComponentInspector({ selection, field }: { selection: BlockSelection; f
   );
 }
 
+/** The components a component consists of, with the ways to add one. */
+function ChildTree({
+  editor,
+  block,
+  childDefs,
+}: BlockProps & { childDefs: Record<string, ClientComponentDef> }) {
+  const { t } = useTranslation();
+
+  return (
+    <InspectorSection title={t(($) => $.editors.contents)}>
+      <BlockTree editor={editor} root={block} empty={t(($) => $.editors.noChildren)} />
+      <ListControls onPaste={() => void pasteChildren(editor, block)}>
+        <AddChildMenu
+          childDefs={childDefs}
+          onAdd={(name, def) => addChild(editor, block, name, def)}
+        />
+      </ListControls>
+    </InspectorSection>
+  );
+}
+
 /** A collection the selected block renders, whose entries are its content. */
 function CollectionLink({ name }: { name: string }) {
   const { t } = useTranslation();
   const Icon = collectionIcon(name);
 
   return (
-    <Button asChild variant="outline" size="sm" className="w-full justify-start">
-      <Link to="/collections/$collection" params={{ collection: name }}>
-        <Icon />
-        {t(($) => $.editors.editCollection, { collection: collectionLabel(name) })}
-      </Link>
-    </Button>
-  );
-}
-
-/** The structured children of the selected block, to reorder, add and drill into. */
-function ChildList({
-  selection,
-  element,
-  childDefs,
-}: {
-  selection: BlockSelection;
-  element: MdxJsxElement;
-  childDefs: Record<string, ClientComponentDef>;
-}) {
-  const { t } = useTranslation();
-  const children = jsxChildren(element);
-  const { path } = selection;
-
-  return (
-    <BlockList
-      title={t(($) => $.editors.contents)}
-      items={children}
-      getKey={childKey}
-      onMove={(from, to) => {
-        const child = children[from];
-
-        if (child) updateBlock(selection, (root) => moveChild(root, path, childKey(child), to));
-      }}
-      row={(child) => {
-        const def = child.name ? childDefs[child.name] : undefined;
-
-        return {
-          icon: def?.icon,
-          label: labelOf(def, child),
-          summary: summaryOf(def, child),
-          missing: missingProps(def, child),
-          onOpen: () =>
-            select({ ...selection, path: [...path, childKey(child)] }, { reveal: true }),
-          inspects: true,
-        };
-      }}
-      empty={t(($) => $.editors.noChildren)}
+    <Link
+      to="/collections/$collection"
+      params={{ collection: name }}
+      className={buttonVariants({
+        variant: "outline",
+        size: "sm",
+        className: "w-full justify-start",
+      })}
     >
-      <ChildListControls parent={selection} childDefs={childDefs} />
-    </BlockList>
+      <Icon />
+      {t(($) => $.editors.editCollection, { collection: collectionLabel(name) })}
+    </Link>
   );
 }

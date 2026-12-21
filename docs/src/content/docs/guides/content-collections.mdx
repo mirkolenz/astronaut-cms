@@ -292,26 +292,32 @@ const apartment = z.object({
 
 ## Editing the Body
 
-The body of a Markdown or MDX entry is edited as rich text.
-One insert menu adds anything to it: text blocks such as headings, lists, tables and images, the components from `cms.config`, and the content of the clipboard.
-It opens from typing `/` on an empty line or between blocks, and from the Insert button of the toolbar.
+The body of a Markdown or MDX entry is edited as blocks: text, lists, tables, images and the components from `cms.config`.
+One insert menu adds all of them.
+It opens from typing `/`, and from the plus button next to a block.
+Markdown only knows blank lines between blocks, so an empty line is never written to the file.
+The editor keeps unsupported regions as source blocks and opens unsupported rich text fields in source mode.
+Use source mode for syntax added by site plugins, since visual edits use standard Markdown escaping.
 
-An empty line is a place to type or insert at.
-Between two blocks without text, such as components, tables and code blocks, the caret sits in the gap, shown as a short line.
-The arrow keys and a click between the blocks take it there, and Enter or typing then start a new line in that place.
-Markdown only knows blank lines between blocks, so an empty line is never written to the file, and it disappears once the caret leaves it.
-Saving rewrites only the blocks that were edited, and every other block keeps its source text along with the blank lines around it.
+Selecting text shows a toolbar to format it, to link it, and to turn its block into another kind.
+Bare link destinations such as `photo.png` and `example.org` are relative paths.
+Use a full HTTP or HTTPS URL such as `https://example.org` for an external site.
+A destination such as `//example.org` needs an explicit scheme.
+With the keyboard, Alt+F10 goes to the toolbar and Escape back to the text.
+Next to a block is a handle: dragging it moves the block, also into and out of components, and clicking it opens the actions of the block.
+A table grows with the buttons at its edges, and the cell with the caret has a menu for its row and column.
+Images dropped or pasted into the body are uploaded to the repository, and clicking one offers to replace it, describe it or remove it.
+Cancelling edits discards pending insertions and leaves uploaded images in the media library.
 
-A component is selected with a click, and the arrow keys select it, or any other block without text, on the way past.
-Enter then starts a new line below it, and Backspace or Delete removes it.
+While no component is selected, the panel next to the body shows its outline, where blocks are dragged and opened the same way.
+Selecting a component shows its props there instead.
 
-While no component is selected, the panel next to the body shows its outline.
-Dragging a row reorders the body, and clicking one jumps to its block.
-
-A selected component has its actions in the inspector: buttons to move it up and down, and a menu to duplicate, copy, cut or delete it.
-To move it to another entry, copy or cut it from there, or with the keyboard, and paste it where it belongs.
-The clipboard holds the component as MDX, so it can also be pasted into the source view or another editor.
+To move a block to another entry, cut or copy it from its actions, or with the keyboard, and paste it where it belongs.
+The clipboard holds it as MDX, so it can also be pasted into the source view or another editor.
 Pasting checks where the content goes: a structured child only fits into its parent, and a line of text only takes inline components.
+
+The menu at the top of the body opens its source.
+A body the editor cannot read opens there on its own, with the reason above it.
 
 ### Undo
 
@@ -325,7 +331,7 @@ Glob collections support the following file formats:
 
 - **Markdown** (`.md`): YAML frontmatter + body
 - **MDX** (`.mdx`): YAML frontmatter + body with JSX components
-- **Markdoc** (`.mdoc`): YAML frontmatter + body
+- **Markdoc** (`.mdoc`): YAML frontmatter + body, which is edited as source once it has tags
 
 Frontmatter may also be TOML between `+++` fences, as astro reads it, and a save keeps it TOML.
 
@@ -334,6 +340,11 @@ File collections support:
 - **JSON** (`.json`): arrays or objects with `id` fields
 - **YAML** (`.yaml`, `.yml`): objects with `id` keys
 - **TOML** (`.toml`): objects
+
+Saving does not run a formatter.
+Visual edits serialize the body as Markdown.
+Source edits keep their spelling inside the body, including code examples.
+The CMS normalizes line endings and blank lines around the body.
 
 Unchanged data keeps its source.
 Changed JSON uses two spaces per indentation level.

@@ -59,7 +59,9 @@ export function attributeValue(attr: MdxJsxAttribute): StaticValue {
 export function valueToAttribute(name: string, value: unknown): MdxJsxAttribute {
   if (value === true) return { type: "mdxJsxAttribute", name, value: null };
 
-  if (typeof value === "string") return { type: "mdxJsxAttribute", name, value };
+  // A quoted string would lose the indentation of its lines, and what a table cell reads otherwise.
+  if (typeof value === "string" && !/[\r\n|]/u.test(value))
+    return { type: "mdxJsxAttribute", name, value };
 
   return {
     type: "mdxJsxAttribute",

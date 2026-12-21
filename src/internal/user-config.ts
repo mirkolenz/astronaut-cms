@@ -1,6 +1,6 @@
 /**
  * Browser-side normalization of the user's `cms.config.ts`. Runs inside the
- * admin bundle (it must, since component `icon`/`editor` are live React refs)
+ * admin bundle (it must, since a component's `icon` is a live React ref)
  * and lowers each component's Zod `props` into a serializable `FieldSchema`
  * via {@link zodToFieldSchema}, so the form renderer never sees a live Zod
  * instance. This module is intentionally free of any `astro:*` / `astro/*`
@@ -11,7 +11,6 @@ import type {
   ComponentDefinition,
   ComponentIcon,
   HooksOptions,
-  JsxEditor,
   SidebarEntry,
   PageModule,
 } from "@/config";
@@ -23,7 +22,6 @@ import { componentIndex } from "@/shared/component-lookup";
 
 export interface ClientComponentDef extends DescribedComponent {
   icon: ComponentIcon | null;
-  editor: JsxEditor | null;
 }
 
 export type ComponentManifest = Record<string, ClientComponentDef>;
@@ -58,7 +56,6 @@ export function processUserConfig(
           description: def.description ?? null,
           summary: def.summary ?? null,
           icon: def.icon ?? null,
-          editor: def.editor ?? null,
           collections: def.collections ?? [],
         },
       ]),

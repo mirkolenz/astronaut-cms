@@ -21,7 +21,6 @@ import {
 } from "@/shared/types";
 import { errorMessage } from "@/shared/errors";
 import type { ContentI18n } from "@/shared/i18n";
-import { editorStubPlugin } from "@/integration/vite-plugin";
 
 /**
  * The user's two config files, read in Node so the integration can see a live
@@ -33,9 +32,8 @@ import { editorStubPlugin } from "@/integration/vite-plugin";
  */
 
 // The two build-time-only Astro modules a content config imports. Everything
-// else (third-party loaders and schemas) runs for real, except the admin's
-// editor primitives (see `editorStubPlugin`). Matched exactly, since an alias
-// otherwise also claims every subpath of its key.
+// else (third-party loaders and schemas) runs for real. Matched exactly, since
+// an alias otherwise also claims every subpath of its key.
 const ALIASES: Alias[] = [/^astro:content$/, /^astro\/loaders$/].map((find) => ({
   find,
   replacement: "astronaut-cms/internal",
@@ -103,8 +101,7 @@ async function withConfigImport<T>(
       root: rootDir,
       logLevel: "error",
       resolve: { alias: ALIASES, tsconfigPaths: true },
-      plugins: [editorStubPlugin()],
-      // A component's editor is JSX, which Node cannot run as written.
+      // An icon may be JSX, which Node cannot run as written.
       oxc: { jsx: { runtime: "automatic" } },
       // Dependencies run in Node as they are, as astro's own config loader has them.
       environments: {

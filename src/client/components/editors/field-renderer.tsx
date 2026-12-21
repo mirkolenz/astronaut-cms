@@ -1,10 +1,18 @@
-import { createContext, use, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  use,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { cn } from "cn";
 import {
   Asterisk,
   Braces,
-  ChevronsUpDown,
   File as FileIcon,
   Image as ImageIcon,
   Link as LinkIcon,
@@ -15,7 +23,8 @@ import {
 } from "lucide-react";
 import { isRecord, isRequired, type FieldSchema } from "@/shared/field-schema";
 import { localeLabel } from "@/shared/i18n";
-import type { Form } from "@/client/stores/form-store";
+import { useRefusals } from "@/client/stores/form-store";
+import type { Form } from "@/client/stores/page-store";
 import { mediaRef, type MediaLocation } from "@/shared/media";
 import config from "@/client/lib/config";
 import { arrayMove } from "@/client/lib/arrays";
@@ -28,14 +37,16 @@ import {
   collectionSummary,
   dateInput,
   emptyValue,
+  fieldError,
   fieldLabel,
   fitsType,
   followKeys,
   freeKey,
-  getDefaultValue,
   isBlank,
+  isInvalid,
   isUnsettable,
   missingFields,
+  newItem,
   seedValue,
   showsEmpty,
   switchVariant,
@@ -50,9 +61,11 @@ import { useEntries } from "@/client/queries/use-entries";
 import { MediaPickerDialog } from "@/client/components/media-picker-dialog";
 import { SortableList } from "@/client/components/sortable-list";
 import { IconButton } from "@/client/components/icon-button";
+import { OptionSelect } from "@/client/components/option-select";
+import { CollapsiblePanel } from "@/client/components/collapsible-panel";
 import { DisclosureChevron } from "@/client/components/disclosure-chevron";
 import { AssetThumbnail } from "@/client/components/editors/asset-thumbnail";
-import { BlockRowButton, MissingProps } from "@/client/components/editors/block-controls";
+import { AddMenu, ItemButton, MissingProps } from "@/client/components/editors/block-controls";
 import { Input } from "@/client/components/ui/input";
 import { RichTextEditor } from "@/client/components/editors/rich-text-editor";
 import { Textarea } from "@/client/components/ui/textarea";
@@ -69,26 +82,17 @@ import {
   FieldSet,
 } from "@/client/components/ui/field";
 import { Button } from "@/client/components/ui/button";
+import { Collapsible, CollapsibleTrigger } from "@/client/components/ui/collapsible";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/client/components/ui/collapsible";
-import {
-  Command,
-  CommandEmpty,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/client/components/ui/command";
-import { Popover, PopoverContent, PopoverTrigger } from "@/client/components/ui/popover";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/client/components/ui/select";
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxTrigger,
+} from "@/client/components/ui/combobox";
+import { InputGroupAddon, InputGroupButton } from "@/client/components/ui/input-group";
 
 function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -104,6 +108,8 @@ function asBoolean(value: unknown): boolean {
 
 /** How a form opens one of its values in the inspector, and which one the inspector shows. */
 export const FieldNavContext = createContext<{
+  /** The form the values are of, unless they are the props of a component. */
+  form?: string;
   selected: ValuePath;
   locale?: string;
   open: (path: ValuePath) => void;
@@ -124,6 +130,38 @@ interface ShellProps {
   clearLabel?: string;
   /** Why the last save refused the value, shown until it is edited. */
   error?: string;
+  /** Why the schema refuses the value, asked for once a save was refused. */
+  check?: () => string | undefined;
+}
+
+/**
+ * Makes a change that adds or removes a control, and focuses the field it adds, so it can be filled in right away.
+ * Where it only removes the focused control, the one before it in the same field takes the focus.
+ */
+export function keepFocus(change: () => void): void {
+  const controls = (root: ParentNode) => [
+    ...root.querySelectorAll<HTMLElement>(
+      "[data-slot=field-content] :is(input, textarea, button, [contenteditable=true])",
+    ),
+  ];
+  const before = new Set(controls(document));
+  const focused = document.activeElement;
+  const field = focused?.closest("[data-slot=field-content]");
+  const siblings = field ? controls(field) : [];
+  const index = siblings.findIndex((control) => control === focused);
+
+  flushSync(change);
+
+  const added = controls(document).filter((control) => !before.has(control));
+  // The buttons around a control, such as the handle of an item, are no field of their own.
+  const next = added.find((control) => "pageHistory" in control.dataset) ?? added[0];
+
+  if (next || focused?.isConnected) next?.focus();
+  else
+    (
+      siblings.slice(0, index).findLast((control) => control.isConnected) ??
+      siblings.find((control) => control.isConnected)
+    )?.focus();
 }
 
 interface FieldProps<V> extends ShellProps {
@@ -169,11 +207,12 @@ export function FieldRenderer({
     description: schema.description,
     onClear: unsettable && !blank ? () => onChange(empty) : undefined,
     error,
+    check: () => fieldError(schema, value),
   };
 
   // A control that cannot show that it has no value, such as a switch, asks to set one first.
   if (blank && !showsEmpty(schema)) {
-    return <UnsetField {...shell} onSet={() => onChange(seedValue(schema))} />;
+    return <UnsetField {...shell} onSet={() => keepFocus(() => onChange(seedValue(schema)))} />;
   }
 
   // An emptied input leaves the field as it is without a value.
@@ -207,13 +246,16 @@ export function FieldRenderer({
       if (schema.richText) {
         return (
           <FieldShell {...shell}>
-            <RichTextEditor
-              key={schema.richText}
-              mode={schema.richText}
-              label={label}
-              value={asString(resolved)}
-              onChange={common.onChange}
-            />
+            {/* Apart from the field, whose spacing the open toolbar would add to. */}
+            <div>
+              <RichTextEditor
+                key={schema.richText}
+                mode={schema.richText}
+                label={label}
+                value={asString(resolved)}
+                onChange={common.onChange}
+              />
+            </div>
           </FieldShell>
         );
       }
@@ -300,13 +342,14 @@ export function FieldRenderer({
 
 function FieldSection({ invalid, children }: { invalid: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const refusals = useRefusals(use(FieldNavContext).form);
 
   useEffect(() => {
     if (invalid) setOpen(true);
-  }, [invalid]);
+  }, [invalid, refusals]);
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="rounded-md border border-border">
+    <Collapsible open={open} onOpenChange={setOpen} className="rounded-2xl border border-border">
       {children}
     </Collapsible>
   );
@@ -318,12 +361,14 @@ function FieldSection({ invalid, children }: { invalid: boolean; children: React
  * next to the controls.
  */
 export function FieldList({
+  ref,
   shape,
   values,
   onChange,
   path = [],
   errors,
 }: {
+  ref?: Ref<HTMLDivElement>;
   shape: Record<string, FieldSchema>;
   values: Record<string, unknown>;
   onChange: (key: string, value: unknown) => void;
@@ -331,7 +376,9 @@ export function FieldList({
   /** Why the last save refused a field, by its key. */
   errors?: Form["errors"];
 }) {
+  const refused = useRefusals(use(FieldNavContext).form) > 0;
   const groups = Map.groupBy(Object.entries(shape), ([, field]) => field.group ?? "");
+  const byKey = errors && Map.groupBy(errors, (error) => error.key);
   const render = ([key, field]: [string, FieldSchema]) => (
     <FieldRenderer
       key={key}
@@ -341,21 +388,23 @@ export function FieldList({
       label={fieldLabel(key, field)}
       required={isRequired(field)}
       path={[...path, key]}
-      error={errors?.find((error) => error.key === key)?.message}
+      error={byKey?.get(key)?.flatMap(({ message }) => message || []).join(" ") || undefined}
     />
   );
 
   return (
-    <FieldGroup>
+    <FieldGroup ref={ref}>
       {groups.get("")?.map(render)}
       {[...groups].flatMap(([group, fields]) =>
         group
           ? [
               <FieldSection
                 key={group}
-                invalid={fields.some(([key]) => errors?.some((error) => error.key === key))}
+                invalid={fields.some(
+                  ([key, field]) => byKey?.has(key) || (refused && isInvalid(field, values[key])),
+                )}
               >
-                <CollapsibleTrigger className="group/disclosure flex w-full items-center gap-1 px-3 py-2 text-sm font-medium">
+                <CollapsibleTrigger className="group/disclosure flex w-full items-center gap-1.5 px-4 py-3 text-sm font-medium">
                   <DisclosureChevron className="size-4 text-muted-foreground" />
                   {group}
                   <span className="ml-auto text-xs font-normal text-muted-foreground">
@@ -367,11 +416,9 @@ export function FieldList({
                     )}
                   />
                 </CollapsibleTrigger>
-                <CollapsibleContent asChild>
-                  <FieldGroup className="border-t border-border p-3">
-                    {fields.map(render)}
-                  </FieldGroup>
-                </CollapsibleContent>
+                <CollapsiblePanel className="p-4 pt-2">
+                  <FieldGroup>{fields.map(render)}</FieldGroup>
+                </CollapsiblePanel>
               </FieldSection>,
             ]
           : [],
@@ -381,12 +428,14 @@ export function FieldList({
 }
 
 /**
- * The props of a field's control: the id its label names it by, and the marker
+ * The props of a field's control: the id its label names it by, what is wrong with its value, and the marker
  * that binds it to the page's history, so undo there undoes the page rather than the text.
  */
 interface ControlProps {
   id: string;
   "aria-label"?: string;
+  "aria-invalid"?: true;
+  "aria-describedby"?: string;
   "data-page-history": true;
 }
 
@@ -400,29 +449,33 @@ function FieldShell({
   required,
   hint,
   description,
-  invalid,
   onClear,
   clearLabel,
-  error,
+  error: refusal,
+  check,
   children,
 }: ShellProps & {
   /** What kind of value the field takes, where its input does not show it. */
   hint?: { icon: LucideIcon; text: string };
-  invalid?: boolean;
   children: ReactNode | ((control: ControlProps) => ReactNode);
 }) {
   const { t } = useTranslation();
   const id = useId();
   const single = typeof children === "function";
-  const failed = invalid || error !== undefined;
+  const refused = useRefusals(use(FieldNavContext).form) > 0;
+  const error = refusal ?? (refused ? check?.() : undefined);
+  const invalid = error ? true : undefined;
+  const errorId = error && `${id}-error`;
   const content = (
-    <FieldContent className="min-w-0 gap-1.5">
+    <FieldContent className="min-w-0 gap-1.5" data-invalid={invalid}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-1.5">
           {single
             ? children({
                 id,
                 "aria-label": hideLabel ? label : undefined,
+                "aria-invalid": invalid,
+                "aria-describedby": errorId,
                 "data-page-history": true,
               })
             : children}
@@ -434,14 +487,14 @@ function FieldShell({
               (label ? t(($) => $.editors.clearNamed, { label }) : t(($) => $.editors.clear))
             }
             className="mt-1.5"
-            onClick={onClear}
+            onClick={() => keepFocus(onClear)}
           >
             <X />
           </IconButton>
         )}
       </div>
       {description && <FieldDescription>{description}</FieldDescription>}
-      {error && <FieldError>{error}</FieldError>}
+      {error && <FieldError id={errorId}>{error}</FieldError>}
     </FieldContent>
   );
 
@@ -472,7 +525,7 @@ function FieldShell({
 
   if (!single) {
     return (
-      <FieldSet className="min-w-0" data-invalid={failed}>
+      <FieldSet className="min-w-0" data-invalid={invalid} aria-describedby={errorId}>
         <FieldLegend variant="label" className="flex flex-wrap items-center gap-2">
           {caption}
         </FieldLegend>
@@ -482,7 +535,7 @@ function FieldShell({
   }
 
   return (
-    <Field orientation="responsive" data-invalid={failed}>
+    <Field orientation="responsive" data-invalid={invalid}>
       <FieldLabel
         htmlFor={id}
         className="flex-wrap @md/field-group:min-h-9 @md/field-group:max-w-36"
@@ -561,7 +614,14 @@ function BooleanField({ value, onChange, ...shell }: FieldProps<boolean>) {
     <FieldShell {...shell}>
       {(control) => (
         <div className="flex min-h-9 items-center">
-          <Switch {...control} checked={value} onCheckedChange={(checked) => onChange(checked)} />
+          {/* A native button is what the label beside it names and toggles. */}
+          <Switch
+            {...control}
+            nativeButton
+            render={<button />}
+            checked={value}
+            onCheckedChange={(checked) => onChange(checked)}
+          />
         </div>
       )}
     </FieldShell>
@@ -610,33 +670,28 @@ function EnumField({
   labels?: Record<string, string>;
 }) {
   const { t } = useTranslation();
+  // By index, since an option may be null, which a select takes as no value.
   const selected = options.findIndex((option) => Object.is(option, value));
 
   return (
     <FieldShell {...shell}>
       {(control) => (
-        <Select
-          value={selected < 0 ? "" : String(selected)}
-          onValueChange={(index) => {
-            const option = options[Number(index)];
-
-            if (option !== undefined) onChange(option);
-          }}
-        >
-          <SelectTrigger {...control} className="w-full">
-            <SelectValue placeholder={t(($) => $.editors.choose)} />
-          </SelectTrigger>
-          <SelectContent>
-            {options.map((option, index) => (
-              <SelectItem key={index} value={String(index)}>
-                {labels?.[String(option)] ?? String(option)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <OptionSelect
+          {...control}
+          className="w-full"
+          placeholder={t(($) => $.editors.choose)}
+          value={selected < 0 ? null : selected}
+          options={[...options.keys()]}
+          optionLabel={(index) => labels?.[String(options[index])] ?? String(options[index])}
+          onChange={(index) => onChange(options[index])}
+        />
       )}
     </FieldShell>
   );
+}
+
+interface AssetFieldProps extends FieldProps<string> {
+  repoOnly?: boolean;
 }
 
 function AssetField({
@@ -646,20 +701,14 @@ function AssetField({
   repoOnly,
   children,
   ...shell
-}: FieldProps<string> & {
-  assetType: "image" | "file";
-  repoOnly?: boolean;
-  children?: ReactNode;
-}) {
+}: AssetFieldProps & { assetType: "image" | "file"; children?: ReactNode }) {
   const { t } = useTranslation();
   const kind = assetType === "image" ? t(($) => $.editors.image) : t(($) => $.editors.file);
   const [showPicker, setShowPicker] = useState(false);
 
-  // The picker yields a library file; `mediaRef` spells it the way content
-  // references that library: a root-absolute project path ("/src/assets/x.png"),
-  // or the object store's public URL. Either resolves at render time, so a
-  // picked file never needs a relative one.
   const handleSelect = (location: MediaLocation) => {
+    // Root-absolute ("/src/assets/x.png"), or the object store's public URL.
+    // Either resolves at render time, so it never needs to be a relative one.
     onChange(mediaRef(location, config.media));
     setShowPicker(false);
   };
@@ -705,12 +754,12 @@ function AssetField({
   );
 }
 
-function ImageField(props: FieldProps<string> & { repoOnly?: boolean }) {
+function ImageField(props: AssetFieldProps) {
   return (
     <AssetField {...props} assetType="image">
       <AssetThumbnail
         src={props.value || undefined}
-        className="size-24 rounded border border-border"
+        className="size-24 rounded-2xl border border-border"
       />
     </AssetField>
   );
@@ -731,56 +780,39 @@ function ReferenceField(props: ReferenceProps) {
   );
 }
 
-/** Picks an entry of a collection, searching them by id. */
+/** Picks an entry of a collection, searched by typing its id, and emptied like any other input. */
 function PickedReferenceField({ value, onChange, collection, ...shell }: ReferenceProps) {
   const { t } = useTranslation();
   const { data: entries, isLoading } = useEntries(collection);
-  const [open, setOpen] = useState(false);
   const name = collectionLabel(collection);
+  const select = t(($) => $.editors.selectFrom, { collection: name });
 
   return (
     <FieldShell {...shell} hint={{ icon: LinkIcon, text: name }}>
       {(control) => (
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              {...control}
-              type="button"
-              variant="outline"
-              role="combobox"
-              aria-expanded={open}
-              className="w-full justify-between font-normal"
-            >
-              <span className={cn("truncate", !value && "text-muted-foreground")}>
-                {value || t(($) => $.editors.selectFrom, { collection: name })}
-              </span>
-              <ChevronsUpDown className="text-muted-foreground" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
-            <Command>
-              <CommandInput placeholder={t(($) => $.editors.searchEntries)} />
-              <CommandList>
-                <CommandEmpty>
-                  {isLoading ? t(($) => $.editors.loading) : t(($) => $.editors.nothingFound)}
-                </CommandEmpty>
-                {entries?.map((entry) => (
-                  <CommandItem
-                    key={entry.id}
-                    value={entry.id}
-                    data-checked={entry.id === value}
-                    onSelect={() => {
-                      onChange(entry.id);
-                      setOpen(false);
-                    }}
-                  >
-                    {entry.id}
-                  </CommandItem>
-                ))}
-              </CommandList>
-            </Command>
-          </PopoverContent>
-        </Popover>
+        <Combobox
+          items={entries?.map(({ id }) => id) ?? []}
+          value={value || null}
+          onValueChange={(id) => onChange(id ?? "")}
+        >
+          <ComboboxInput {...control} placeholder={select} showTrigger={false}>
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton size="icon-xs" aria-label={select} render={<ComboboxTrigger />} />
+            </InputGroupAddon>
+          </ComboboxInput>
+          <ComboboxContent>
+            <ComboboxEmpty>
+              {isLoading ? t(($) => $.editors.loading) : t(($) => $.editors.nothingFound)}
+            </ComboboxEmpty>
+            <ComboboxList>
+              {(id: string) => (
+                <ComboboxItem key={id} value={id}>
+                  <span className="truncate">{id}</span>
+                </ComboboxItem>
+              )}
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
       )}
     </FieldShell>
   );
@@ -805,14 +837,12 @@ function TupleField({
   ...shell
 }: FieldProps<unknown[]> & { items: FieldSchema[]; path: ValuePath }) {
   const updateItem = (index: number, newValue: unknown) => {
-    onChange(
-      items.map((item, i) => (i === index ? newValue : (value[i] ?? getDefaultValue(item)))),
-    );
+    onChange(items.map((item, i) => (i === index ? newValue : (value[i] ?? newItem(item)))));
   };
 
   return (
     <FieldShell {...shell}>
-      <div className="space-y-3 rounded-md border border-border p-3">
+      <div className="space-y-4 rounded-2xl border border-border p-4">
         {items.map((item, i) => (
           <FieldRenderer
             key={i}
@@ -877,22 +907,17 @@ function ArrayField({
               </div>
               <IconButton
                 label={t(($) => $.editors.removeNamed, { label: itemName(index) })}
-                onClick={() => onChange(value.toSpliced(index, 1))}
+                onClick={() => keepFocus(() => onChange(value.toSpliced(index, 1)))}
               >
                 <Trash2 />
               </IconButton>
             </div>
           )}
         </SortableList>
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          onClick={() => onChange([...value, getDefaultValue(element)])}
-        >
-          <Plus />
-          {t(($) => $.editors.addItem)}
-        </Button>
+        <AddMenu
+          options={[{ key: "" }]}
+          onAdd={() => keepFocus(() => onChange([...value, newItem(element)]))}
+        />
       </div>
     </FieldShell>
   );
@@ -908,19 +933,22 @@ function CollectionRow({
   path,
   ...shell
 }: ShellProps & { schema: CollectionField; value: unknown; path: ValuePath }) {
-  const { open } = use(FieldNavContext);
+  const { selected, open } = use(FieldNavContext);
   const items = collectionItems(schema, value);
+  const itemOpen =
+    selected.length > path.length && path.every((key, index) => key === selected[index]);
 
   return (
     <FieldShell {...shell}>
-      <BlockRowButton
-        label={collectionSummary(schema, items)}
-        count={items.length}
-        missing={collectionMissing(schema, items)}
-        onOpen={() => open(path)}
-        inspects
-        variant="outline"
-      />
+      <div data-item-open={itemOpen}>
+        <ItemButton
+          label={collectionSummary(schema, items)}
+          count={items.length}
+          missing={collectionMissing(schema, items)}
+          onOpen={() => open(path)}
+          variant="outline"
+        />
+      </div>
     </FieldShell>
   );
 }
@@ -945,7 +973,7 @@ function ObjectField({
     <FieldShell {...shell}>
       {/* Unlabelled, the object is an item its container already frames. */}
       {shell.label && !shell.hideLabel ? (
-        <div className="rounded-md border border-border p-3">{fields}</div>
+        <div className="rounded-2xl border border-border p-4">{fields}</div>
       ) : (
         fields
       )}
@@ -968,13 +996,12 @@ export function FieldLanguages({
 
   return (
     <ToggleGroup
-      type="single"
       variant="outline"
       size="sm"
       spacing={0}
       aria-label={t(($) => $.i18n.language)}
-      value={active}
-      onValueChange={(locale) => locale && onChange(locale)}
+      value={[active]}
+      onValueChange={([locale]) => locale && onChange(locale)}
     >
       {locales.map((locale) => (
         <ToggleGroupItem
@@ -1085,9 +1112,9 @@ export function NewKeyInput({ onAdd }: { onAdd: (key: string) => void }) {
         }}
         placeholder={t(($) => $.editors.newKey)}
         aria-label={t(($) => $.editors.newKey)}
-        className="h-7 max-w-48"
+        className="h-8 max-w-48"
       />
-      <Button type="button" variant="outline" size="xs" onClick={add}>
+      <Button type="button" variant="outline" size="sm" onClick={add}>
         <Plus />
         {t(($) => $.editors.add)}
       </Button>
@@ -1107,10 +1134,10 @@ function RecordField({
 
   return (
     <FieldShell {...shell}>
-      <div className="space-y-3 rounded-md border border-border p-3">
+      <div className="space-y-4 rounded-2xl border border-border p-4">
         {entries.map(([key, val]) => (
           <div key={key} className="flex items-start gap-2">
-            <span className="mt-1.5 shrink-0 font-mono text-xs text-muted-foreground">{key}</span>
+            <span className="mt-2.5 shrink-0 font-mono text-xs text-muted-foreground">{key}</span>
             <div className="min-w-0 flex-1">
               <FieldRenderer
                 schema={valueSchema}
@@ -1123,8 +1150,11 @@ function RecordField({
             </div>
             <IconButton
               label={t(($) => $.editors.removeNamed, { label: key })}
+              className="mt-1.5"
               onClick={() =>
-                onChange(Object.fromEntries(entries.filter(([other]) => other !== key)))
+                keepFocus(() =>
+                  onChange(Object.fromEntries(entries.filter(([other]) => other !== key))),
+                )
               }
             >
               <Trash2 />
@@ -1133,7 +1163,7 @@ function RecordField({
         ))}
         <NewKeyInput
           onAdd={(key) =>
-            onChange({ ...value, [freeKey(entries, key)]: getDefaultValue(valueSchema) })
+            keepFocus(() => onChange({ ...value, [freeKey(entries, key)]: newItem(valueSchema) }))
           }
         />
       </div>
@@ -1167,23 +1197,17 @@ function UnionField({
 
   return (
     <FieldShell {...shell}>
-      <Select
-        value={selectedIndex >= 0 ? String(selectedIndex) : ""}
-        onValueChange={(index) => onChange(switchVariant(schema, value, Number(index)))}
-      >
-        <SelectTrigger className="w-full" aria-label={t(($) => $.editors.variant)}>
-          <SelectValue placeholder={t(($) => $.editors.choose)} />
-        </SelectTrigger>
-        <SelectContent>
-          {variants.map((_, i) => (
-            <SelectItem key={i} value={String(i)}>
-              {variantLabel(schema, i)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <OptionSelect
+        aria-label={t(($) => $.editors.variant)}
+        className="w-full"
+        placeholder={t(($) => $.editors.choose)}
+        value={selectedIndex < 0 ? null : selectedIndex}
+        options={[...variants.keys()]}
+        optionLabel={(index) => variantLabel(schema, index)}
+        onChange={(index) => onChange(switchVariant(schema, value, index))}
+      />
       {Object.keys(shape).length > 0 && (
-        <div className="rounded-md border border-border p-3">
+        <div className="rounded-2xl border border-border p-4">
           <FieldList
             shape={shape}
             values={value}
@@ -1232,46 +1256,40 @@ function FallbackField({
   ...shell
 }: FieldProps<unknown> & { mismatch?: boolean }) {
   const { t } = useTranslation();
-  const errorId = useId();
   const json = useMemo(() => toJson(value), [value]);
   // What is typed, until the value changes elsewhere, such as by an undo.
   const [draft, setDraft] = useState<{ text: string; json: string; invalid: boolean }>();
   const current = draft?.json === json ? draft : undefined;
   const text = current?.text ?? json;
   const invalidJson = current?.invalid ?? false;
-  const invalid = invalidJson || mismatch;
+  const error = invalidJson
+    ? t(($) => $.editors.invalidJson)
+    : mismatch
+      ? t(($) => $.editors.wrongType)
+      : shell.error;
 
   return (
-    <FieldShell {...shell} hint={{ icon: Braces, text: t(($) => $.editors.raw) }} invalid={invalid}>
+    <FieldShell {...shell} hint={{ icon: Braces, text: t(($) => $.editors.raw) }} error={error}>
       {(control) => (
-        <>
-          <Textarea
-            {...control}
-            // Undo takes back the text typed while it is no JSON, which the page has none of.
-            data-page-history={invalidJson ? undefined : true}
-            value={text}
-            onChange={(e) => {
-              const parsed = parseJson(e.target.value);
+        <Textarea
+          {...control}
+          // Undo takes back the text typed while it is no JSON, which the page has none of.
+          data-page-history={invalidJson ? undefined : true}
+          value={text}
+          onChange={(e) => {
+            const parsed = parseJson(e.target.value);
 
-              setDraft({
-                text: e.target.value,
-                json: parsed ? toJson(parsed.value) : json,
-                invalid: !parsed,
-              });
+            setDraft({
+              text: e.target.value,
+              json: parsed ? toJson(parsed.value) : json,
+              invalid: !parsed,
+            });
 
-              if (parsed) onChange(parsed.value);
-            }}
-            rows={3}
-            className="font-mono"
-            aria-invalid={invalid}
-            aria-describedby={invalid ? errorId : undefined}
-          />
-          {invalid && (
-            <FieldError id={errorId}>
-              {invalidJson ? t(($) => $.editors.invalidJson) : t(($) => $.editors.wrongType)}
-            </FieldError>
-          )}
-        </>
+            if (parsed) onChange(parsed.value);
+          }}
+          rows={3}
+          className="font-mono"
+        />
       )}
     </FieldShell>
   );

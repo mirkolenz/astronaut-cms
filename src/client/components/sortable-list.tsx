@@ -1,26 +1,55 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { startTransition, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { SortableDraggable, SortableDroppable } from "@dnd-kit/dom/sortable";
+import { DragDropProvider } from "@dnd-kit/react";
+import { isSortable, useSortable, type UseSortableInput } from "@dnd-kit/react/sortable";
 import { useTranslation } from "react-i18next";
 import { GripVertical } from "lucide-react";
 import { cn } from "cn";
 import { IconButton } from "@/client/components/icon-button";
+import { arrayMove } from "@/client/lib/arrays";
+import { dragAccessibility } from "@/client/lib/drag-accessibility";
 
 interface SortableListProps<T> {
   items: readonly T[];
   getKey: (item: T, index: number) => string;
-  /** What an item is called, which its handle is named after. */
-  label?: (item: T, index: number) => string;
-  /** Left out for a list in a fixed order, whose items have no handle. */
-  onMove?: (from: number, to: number) => void;
+  /** What an item is called, by its handle and to a screen reader. */
+  label: (item: T, index: number) => string;
+  /**
+   * Left out for a list in a fixed order, whose items have no handle.
+   * A move that is saved first returns a promise, and shows until that settles.
+   */
+  onMove?: (from: number, to: number) => void | Promise<void>;
   /** Keeps the handles in place but inactive, such as while a move is saved. */
   disabled?: boolean;
-  /** Renders an item, with its drag `handle` placed wherever it belongs. */
+  /** Renders an item at its index in `items`, with its drag `handle` placed wherever it belongs. */
   children: (item: T, index: number, handle: ReactNode) => ReactNode;
   className?: string;
 }
 
 /**
- * A list reordered by dragging an item's handle, with a mouse, a pen or a finger
- * alike, or with the arrow keys while it has focus.
+ * Finds the farthest item whose middle the dragged one's edge has passed. By the
+ * pointer, as by default, a tall item would swap back and forth with a short one.
+ */
+const passedMiddle: NonNullable<UseSortableInput["collisionDetector"]> = ({
+  droppable,
+  dragOperation: { source, shape },
+}) => {
+  if (!(source instanceof SortableDraggable && droppable instanceof SortableDroppable)) return null;
+  if (!droppable.shape || !shape) return null;
+
+  const { top, bottom } = shape.current.boundingRectangle;
+  const middle = droppable.shape.center.y;
+  const offset = droppable.index - source.index;
+
+  if ((offset > 0 && bottom <= middle) || (offset < 0 && top >= middle)) return null;
+
+  return { id: droppable.id, value: Math.abs(offset), type: 0, priority: 0 };
+};
+
+/**
+ * A list reordered by its items' handles, by dragging or with the keyboard.
+ * Each list is a drag context of its own, so lists nest without affecting each other.
  */
 export function SortableList<T>({
   items,
@@ -31,103 +60,107 @@ export function SortableList<T>({
   children,
   className,
 }: SortableListProps<T>) {
-  const { t } = useTranslation();
-  const listRef = useRef<HTMLUListElement>(null);
-  const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
-  const moved = useRef<{ key: string; to: number } | null>(null);
+  // The place of each key in the dropped order, until the parent has taken the move or failed to.
+  const [order, setOrder] = useState<ReadonlyMap<string, number>>();
+  const rows = items.map((item, index) => ({ key: getKey(item, index), item, index }));
 
-  // The index of the row of this list under a point, a row of a list nested in it included.
-  const rowAt = (x: number, y: number): number => {
-    const target = document.elementFromPoint(x, y);
+  if (!onMove) {
+    return (
+      <ul className={className}>
+        {rows.map(({ key, item, index }) => (
+          <li key={key}>{children(item, index, null)}</li>
+        ))}
+      </ul>
+    );
+  }
 
-    return [...(listRef.current?.children ?? [])].findIndex((row) => row.contains(target));
+  const move = async (from: number, to: number) => {
+    const keys = rows.map(({ key }) => key);
+
+    // dnd-kit has moved the elements by itself. React has to know that order
+    // before it can render another one, such as the old one after a failure.
+    flushSync(() => setOrder(new Map(arrayMove(keys, from, to).map((key, index) => [key, index]))));
+
+    try {
+      await onMove(from, to);
+    } finally {
+      startTransition(() => setOrder(undefined));
+    }
   };
 
-  // A moved item's handle can lose focus when its element is reinserted,
-  // so it is focused again once the move shows, which a saved move delays.
-  useLayoutEffect(() => {
-    const pending = moved.current;
+  const shown = order
+    ? rows.toSorted((a, b) => (order.get(a.key) ?? -1) - (order.get(b.key) ?? -1))
+    : rows;
 
-    if (!pending || items.findIndex((item, i) => getKey(item, i) === pending.key) !== pending.to)
-      return;
+  return (
+    <DragDropProvider
+      plugins={(defaults) => [...defaults, dragAccessibility]}
+      onDragEnd={({ canceled, operation: { source } }) => {
+        if (canceled || !isSortable(source) || source.index === source.initialIndex) return;
 
-    moved.current = null;
-    listRef.current
-      ?.querySelector<HTMLElement>(`[data-sortable-key="${CSS.escape(pending.key)}"]`)
-      ?.focus();
+        void move(source.initialIndex, source.index);
+      }}
+    >
+      <ul className={className}>
+        {shown.map(({ key, item, index }, position) => (
+          <SortableItem
+            key={key}
+            id={key}
+            index={position}
+            label={label(item, index)}
+            disabled={disabled}
+          >
+            {(handle) => children(item, index, handle)}
+          </SortableItem>
+        ))}
+      </ul>
+    </DragDropProvider>
+  );
+}
+
+function SortableItem({
+  id,
+  index,
+  label,
+  disabled,
+  children,
+}: {
+  id: string;
+  index: number;
+  label: string;
+  disabled: boolean;
+  children: (handle: ReactNode) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { ref, handleRef, isDragSource } = useSortable({
+    id,
+    index,
+    disabled,
+    data: { label },
+    collisionDetector: passedMiddle,
   });
 
   return (
-    <ul ref={listRef} className={className}>
-      {items.map((item, index) => {
-        const key = getKey(item, index);
-        const name = label?.(item, index);
-        const handle = onMove && (
-          <IconButton
-            label={
-              name ? t(($) => $.editors.reorderNamed, { label: name }) : t(($) => $.editors.reorder)
-            }
-            aria-disabled={disabled}
-            data-sortable-key={key}
-            className={cn(
-              "shrink-0 touch-none text-muted-foreground",
-              disabled ? "opacity-50" : "cursor-grab active:cursor-grabbing",
-            )}
-            // Captured, so the drag follows the pointer anywhere until it is let go.
-            onPointerDown={(event) => {
-              if (disabled || !event.isPrimary || event.button !== 0) return;
-
-              event.currentTarget.setPointerCapture(event.pointerId);
-              setDrag({ from: index, over: index });
-            }}
-            onPointerMove={(event) => {
-              if (!drag) return;
-
-              const over = rowAt(event.clientX, event.clientY);
-
-              if (over >= 0 && over !== drag.over) setDrag({ ...drag, over });
-            }}
-            onPointerUp={() => {
-              if (drag && drag.over !== drag.from) {
-                onMove(drag.from, drag.over);
-                moved.current = { key, to: drag.over };
-              }
-
-              setDrag(null);
-            }}
-            onPointerCancel={() => setDrag(null)}
-            onKeyDown={(event) => {
-              const to =
-                event.key === "ArrowUp"
-                  ? index - 1
-                  : event.key === "ArrowDown"
-                    ? index + 1
-                    : undefined;
-
-              if (disabled || to === undefined || to < 0 || to >= items.length) return;
-
-              event.preventDefault();
-              onMove(index, to);
-              moved.current = { key, to };
-            }}
-          >
-            <GripVertical />
-          </IconButton>
-        );
-
-        return (
-          <li
-            key={key}
-            className={cn(
-              "rounded-md",
-              drag?.from === index && "opacity-50",
-              drag && drag.over === index && drag.from !== index && "ring-2 ring-ring",
-            )}
-          >
-            {children(item, index, handle)}
-          </li>
-        );
-      })}
-    </ul>
+    <li
+      ref={ref}
+      // Important, since dnd-kit resets the background of a dragged element.
+      className={cn(
+        "rounded-2xl transition-shadow",
+        isDragSource && "bg-popover! shadow-lg ring-1 ring-foreground/5",
+      )}
+    >
+      {children(
+        <IconButton
+          ref={handleRef}
+          label={t(($) => $.editors.reorder, { label })}
+          tooltip={t(($) => $.editors.dragToReorder)}
+          aria-roledescription={t(($) => $.drag.handle)}
+          aria-disabled={disabled}
+          className={cn("shrink-0 text-muted-foreground", disabled ? "opacity-50" : "cursor-grab")}
+        >
+          <GripVertical />
+        </IconButton>,
+      )}
+    </li>
   );
 }

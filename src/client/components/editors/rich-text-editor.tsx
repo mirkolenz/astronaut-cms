@@ -1,39 +1,16 @@
-import { useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
-import { useMarkdownEditor } from "@/client/hooks/use-markdown-editor";
-import {
-  $isLineBreakNode,
-  COMMAND_PRIORITY_HIGH,
-  FORMAT_TEXT_COMMAND,
-  INSERT_LINE_BREAK_COMMAND,
-  INSERT_PARAGRAPH_COMMAND,
-  REDO_COMMAND,
-  UNDO_COMMAND,
-  mergeRegister,
-  type LexicalEditor,
-} from "lexical";
-import {
-  MDXEditor,
-  addExportVisitor$,
-  createRootEditorSubscription$,
-  realmPlugin,
-  headingsPlugin,
-  listsPlugin,
-  quotePlugin,
-  linkPlugin,
-  linkDialogPlugin,
-  toolbarPlugin,
-  BlockTypeSelect,
-  BoldItalicUnderlineToggles,
-  CodeToggle,
-  CreateLink,
-  ListsToggle,
-} from "@mdxeditor/editor";
-import { isAllowedLink } from "@/shared/links";
+import { useState } from "react";
+import { cn } from "cn";
 import type { RichTextMode } from "@/shared/field-schema";
-import { undo, redo } from "@/client/stores/form-store";
-import { Button } from "@/client/components/ui/button";
-import { Textarea } from "@/client/components/ui/textarea";
+import { TEXT_BLOCK_TYPES, type TextBlockType } from "@/client/editor/block-types";
+import { RichTextField } from "@/client/editor/editor";
+import { TextToolbar } from "@/client/editor/text-toolbar";
+import { SourceView } from "@/client/components/editors/source-view";
+
+// What the schema of a field takes.
+const BLOCK_TYPES: Record<RichTextMode, readonly TextBlockType[]> = {
+  inline: [],
+  block: TEXT_BLOCK_TYPES.filter((type) => type !== "check" && type !== "code"),
+};
 
 interface Props {
   mode: RichTextMode;
@@ -42,112 +19,39 @@ interface Props {
   onChange: (value: string) => void;
 }
 
-/** Preserve the source while the user repairs Markdown the visual editor could not import. */
-export function RichTextSource({
-  label,
-  value,
-  onChange,
-  setFailedValue,
-}: Omit<Props, "mode"> & { setFailedValue: (text: string | undefined) => void }) {
-  const { t } = useTranslation();
+export function RichTextEditor({ mode, label = "", value, onChange }: Props) {
+  // A text without a reading, which stays as its source while the user repairs it.
+  const [failed, setFailed] = useState<{ value: string; message: string }>();
 
-  return (
-    <div className="space-y-2">
-      <Textarea
-        aria-label={label}
-        data-page-history
+  if (failed?.value === value)
+    return (
+      <SourceView
+        label={label}
         value={value}
-        onChange={(event) => {
-          setFailedValue(event.target.value);
-          onChange(event.target.value);
+        error={failed.message}
+        onChange={(text) => {
+          setFailed({ ...failed, value: text });
+          onChange(text);
         }}
+        onLeave={() => setFailed(undefined)}
       />
-      <Button type="button" variant="outline" size="sm" onClick={() => setFailedValue(undefined)}>
-        {t(($) => $.editors.retryVisual)}
-      </Button>
-    </div>
-  );
-}
+    );
 
-export function RichTextEditor(props: Props) {
-  const [failedValue, setFailedValue] = useState<string>();
-
-  if (failedValue === props.value) {
-    return <RichTextSource {...props} setFailedValue={setFailedValue} />;
-  }
-
-  if (failedValue !== undefined) setFailedValue(undefined);
-
-  return <VisualEditor {...props} onError={() => setFailedValue(props.value)} />;
-}
-
-function VisualEditor({ mode, label, value, onChange, onError }: Props & { onError: () => void }) {
-  const editor = useMarkdownEditor(value, onChange);
-  const block = mode === "block";
-
-  const plugins = useMemo(
-    () => [
-      ...(block ? [headingsPlugin(), listsPlugin(), quotePlugin()] : []),
-      linkPlugin({ validateUrl: isAllowedLink, disableAutoLink: true }),
-      linkDialogPlugin(),
-      toolbarPlugin({
-        toolbarClassName: "flex-wrap",
-        toolbarContents: () => (
-          <>
-            <BoldItalicUnderlineToggles options={["Bold", "Italic"]} />
-            <CodeToggle />
-            <CreateLink />
-            {block && <ListsToggle options={["bullet", "number"]} />}
-            {block && <BlockTypeSelect />}
-          </>
-        ),
-      }),
-      realmPlugin({
-        init(realm) {
-          realm.pub(addExportVisitor$, {
-            testLexicalNode: $isLineBreakNode,
-            visitLexicalNode: ({ mdastParent, actions }) => {
-              actions.appendToParent(mdastParent, { type: "break" });
-            },
-            priority: 1,
-          });
-          realm.pub(createRootEditorSubscription$, (root: LexicalEditor) =>
-            mergeRegister(
-              root.registerRootListener((element) => {
-                if (label) element?.setAttribute("aria-label", label);
-              }),
-              root.registerCommand(
-                FORMAT_TEXT_COMMAND,
-                (format) => format !== "bold" && format !== "italic" && format !== "code",
-                COMMAND_PRIORITY_HIGH,
-              ),
-              root.registerCommand(UNDO_COMMAND, undo, COMMAND_PRIORITY_HIGH),
-              root.registerCommand(REDO_COMMAND, redo, COMMAND_PRIORITY_HIGH),
-              root.registerCommand(
-                INSERT_PARAGRAPH_COMMAND,
-                () => !block && root.dispatchCommand(INSERT_LINE_BREAK_COMMAND, false),
-                COMMAND_PRIORITY_HIGH,
-              ),
-            ),
-          );
-        },
-      })(),
-    ],
-    [block, label],
-  );
+  if (failed) setFailed(undefined);
 
   return (
-    <MDXEditor
-      {...editor}
-      onError={onError}
-      suppressHtmlProcessing
-      suppressSharedHistory
-      plugins={plugins}
-      contentEditableClassName={
-        block
-          ? "prose dark:prose-invert min-h-28 max-w-none p-3"
-          : "prose dark:prose-invert max-w-none p-2"
-      }
-    />
+    <RichTextField
+      mode={mode}
+      label={label}
+      value={value}
+      onChange={onChange}
+      onError={(message) => setFailed({ value, message })}
+      className={cn(
+        "prose prose-sm max-w-none rounded-2xl border border-transparent bg-input/50 px-3 py-2 transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 dark:prose-invert [&>:first-child]:mt-0 [&>:last-child]:mb-0",
+        mode === "block" && "min-h-28",
+      )}
+    >
+      <TextToolbar types={BLOCK_TYPES[mode]} />
+    </RichTextField>
   );
 }

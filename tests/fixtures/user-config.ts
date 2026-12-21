@@ -3,9 +3,9 @@ import type { ComponentIcon, HooksOptions } from "@/config";
 
 // Stand-in for the build-time `virtual:astronaut-cms/user-config` module, which
 // the admin bundle types as the full `ComponentManifest`. A component with an
-// asset prop, and one declaring it as a child, are enough to exercise MDX body
-// validation; anything that only walks prop schemas takes the structural
-// `ComponentSchemaMap`, which this satisfies.
+// asset prop, one that takes it as a child, one with Markdown content and one
+// within a line are enough to exercise MDX bodies. Anything that only walks prop
+// schemas takes the structural `ComponentSchemaMap`, which this satisfies.
 export type { ClientComponentDef };
 
 const figure: ClientComponentDef = {
@@ -18,7 +18,6 @@ const figure: ClientComponentDef = {
   description: null,
   summary: null,
   icon: null,
-  editor: null,
   collections: [],
 };
 
@@ -30,6 +29,8 @@ export const components: ComponentManifest = {
     children: { Tile: { ...figure, label: "Tile" } },
     label: "Gallery",
   },
+  Note: { ...figure, label: "Note", children: "markdown" },
+  Badge: { ...figure, label: "Badge", kind: "text" },
 };
 
 export const collectionIcons: Record<string, ComponentIcon> = {};

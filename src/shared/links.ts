@@ -53,6 +53,20 @@ export function isAllowedLink(value: string): boolean {
   return URL.canParse(value) || (url.origin === BASE.origin && !networkPath(linkText(value)));
 }
 
+/** Why a URL may not be written as a link, or nothing if it may. */
+export const linkError = (url: string): string | undefined =>
+  isAllowedLink(url) ? undefined : `Invalid link "${url}". ${LINK_MESSAGE}`;
+
+/** A bare name is a relative path, even when it looks like a hostname. */
+export function normalizeLink(text: string): string | undefined {
+  const link = text.trim();
+
+  if (!link || (/\s/.test(link) && !/^[/#?.]/.test(link) && !URL.canParse(link))) return undefined;
+  if (z.regexes.email.test(link)) return `mailto:${link}`;
+
+  return isAllowedLink(link) ? link : undefined;
+}
+
 /** Limits a string schema to the links a visitor may follow. */
 export function allowedLinks<T extends z.ZodType<string>>(schema: T): T {
   return schema.refine(isAllowedLink, LINK_MESSAGE);
@@ -91,6 +105,10 @@ export function isLinkLike(value: string): boolean {
     text.slice(0, scheme).toLowerCase() !== url.protocol
   );
 }
+
+/** Whether text is an address as a whole, which links the text it is pasted on. */
+export const isAddress = (text: string): boolean =>
+  !/\s/.test(text) && isLinkLike(text) && isAllowedLink(text);
 
 /** Whether any string inside a value of unknown shape acts as a link. */
 export function containsLink(value: unknown): boolean {

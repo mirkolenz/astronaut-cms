@@ -59,25 +59,6 @@ it("loads a CMS config that exports collections without components", async () =>
   expect(result).toBeDefined();
 });
 
-it("stands in for the admin's editor primitives on the server", async () => {
-  const root = project({
-    "src/entry.ts": 'export { NestedLexicalEditor } from "astronaut-cms/editor";',
-  });
-  const result = await build({
-    root,
-    logLevel: "silent",
-    resolve: {
-      alias: {
-        "astronaut-cms/internal": join(import.meta.dirname, "../src/internal/editor-stubs.ts"),
-      },
-    },
-    plugins: [plugin(root)],
-    build: { ssr: "src/entry.ts", write: false },
-  });
-
-  expect(JSON.stringify(result)).toContain("only runs in the admin");
-});
-
 it("pre-bundles the package only where a server environment discovers dependencies", async () => {
   const root = project({});
   const { environments } = await resolveConfig(

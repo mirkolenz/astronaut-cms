@@ -45,14 +45,12 @@ function NavItem({ to, params, icon: Icon, label, badge }: NavItemProps) {
     <SidebarMenuItem>
       {/* The mobile sheet would otherwise stay open over the page just navigated to. */}
       <SidebarMenuButton
-        asChild
+        render={<Link to={to} params={params ?? {}} />}
         isActive={!!matchRoute({ to, params, fuzzy: true })}
         onClick={() => setOpenMobile(false)}
       >
-        <Link to={to} params={params ?? {}}>
-          <Icon />
-          <span>{label}</span>
-        </Link>
+        <Icon />
+        <span>{label}</span>
       </SidebarMenuButton>
       {badge}
     </SidebarMenuItem>
@@ -61,19 +59,23 @@ function NavItem({ to, params, icon: Icon, label, badge }: NavItemProps) {
 
 export function AppSidebar() {
   const { t } = useTranslation();
-  const { setOpenMobile } = useSidebar();
+  const { open, setOpenMobile } = useSidebar();
   const pending = useChanges().data?.length ?? 0;
 
   return (
-    <Sidebar>
+    // Out of sight, its links are out of reach too, which the sheet on mobile sees to itself.
+    <Sidebar variant="inset" inert={!open}>
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild size="lg" onClick={() => setOpenMobile(false)}>
-              <Link to="/" className="text-base font-semibold">
-                <img src={logoUrl} alt="" className="size-8" />
-                <span>{t(($) => $.layout.appName)}</span>
-              </Link>
+            <SidebarMenuButton
+              render={<Link to="/" />}
+              size="lg"
+              className="text-base font-semibold"
+              onClick={() => setOpenMobile(false)}
+            >
+              <img src={logoUrl} alt="" className="size-8" />
+              <span>{t(($) => $.layout.appName)}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -130,11 +132,9 @@ export function AppSidebar() {
                 ) : (
                   // A plain anchor, it leaves the admin, whose unsaved edits the browser guards.
                   <SidebarMenuItem key={item.key}>
-                    <SidebarMenuButton asChild>
-                      <a href={item.href}>
-                        {item.icon ? <item.icon /> : <ExternalLink />}
-                        <span>{item.label}</span>
-                      </a>
+                    <SidebarMenuButton render={<a href={item.href} />}>
+                      {item.icon ? <item.icon /> : <ExternalLink />}
+                      <span>{item.label}</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ),

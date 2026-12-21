@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sourceQuery, useSaveSource, useSource } from "@/client/queries/use-entries";
-import { setBodyDirty } from "@/client/stores/form-store";
+import { setBodyDirty } from "@/client/stores/page-store";
 import {
   UnsavedChangesDialog,
   useUnsavedChangesBlocker,
@@ -9,12 +9,10 @@ import {
 import { ErrorBanner } from "@/client/components/error-banner";
 import { PageHeader } from "@/client/components/page-header";
 import { SaveActions } from "@/client/components/save-actions";
-import { toastError } from "@/client/components/toast";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { collectionDescription, collectionLabel } from "@/client/lib/collections";
 import { queryClient } from "@/client/lib/query-client";
 import { cmsKeys } from "@/client/lib/query-keys";
-import { errorCode, errorMessage } from "@/shared/errors";
 import type { SourceContent } from "@/shared/types";
 import { Skeleton } from "@/client/components/ui/skeleton";
 import { Textarea } from "@/client/components/ui/textarea";
@@ -57,22 +55,17 @@ export function SourceCollectionEditor({ collection }: { collection: string }) {
       saveMutation,
       { content, expectedVersion: base.version },
       {
-        success: t(($) => $.entry.changesSaved),
+        messages: {
+          loading: t(($) => $.common.saving),
+          success: t(($) => $.entry.changesSaved),
+        },
         onSuccess: ({ version }) =>
           setBase({ path: base.path, content, ...(version && { version }) }),
         // The edit was made against a version since replaced, which is offered to load instead.
-        onError: (failed) => {
-          if (errorCode(failed) !== "staleVersion") return undefined;
-
-          void queryClient.invalidateQueries({ queryKey: cmsKeys.source(collection) });
-
-          return {
-            label: t(($) => $.entry.reload),
-            onClick: () =>
-              void queryClient
-                .fetchQuery(sourceQuery(collection))
-                .then(restore, (reload: unknown) => toastError(errorMessage(reload))),
-          };
+        reload: {
+          queryKey: cmsKeys.source(collection),
+          load: () =>
+            queryClient.fetchQuery(sourceQuery(collection)).then((stored) => () => restore(stored)),
         },
       },
     );
@@ -85,7 +78,7 @@ export function SourceCollectionEditor({ collection }: { collection: string }) {
   );
 
   // Only a file that never loaded is replaced by its error, a failed refetch leaves the edits be.
-  if (!base) return failure || <Skeleton className="h-64 rounded-lg" />;
+  if (!base) return failure || <Skeleton className="h-64 rounded-2xl" />;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

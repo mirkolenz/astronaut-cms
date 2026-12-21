@@ -1,225 +1,227 @@
-/**
- * The top-level blocks of the body, to reorder by dragging and to jump to. The
- * inspector shows it while no component is selected.
- */
-import { useLayoutEffect, useState } from "react";
+/** The blocks of the body and those in them, to jump to and to move by dragging. */
+import { memo, useDeferredValue, useEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
-import { ListChecks, Puzzle, Square } from "lucide-react";
-import {
-  $getNodeByKey,
-  $getRoot,
-  $isElementNode,
-  HISTORIC_TAG,
-  type EditorState,
-  type LexicalEditor,
-  type LexicalNode,
-} from "lexical";
-import { components } from "virtual:astronaut-cms/user-config";
-import type { ComponentIcon } from "@/config";
-import { findComponent } from "@/shared/component-lookup";
-import { labelOf, summaryOf } from "@/client/lib/component-tree";
-import { isJsxNode } from "@/client/lib/block-editing";
-import { $isEmptyLine } from "@/client/lib/empty-lines";
-import { historicUpdate } from "@/client/lib/page-history";
+import { $getNodeByKey, type LexicalEditor, type NodeKey } from "lexical";
+import { GripVertical } from "lucide-react";
+import { cn } from "cn";
+import { TEXT_BLOCKS } from "@/client/editor/block-types";
+import { useBlockDrag, useDropPlace, useHandleFocus, useListDrop } from "@/client/editor/drag";
+import { useCurrentBlock, useOutline, type BlockInfo } from "@/client/editor/outline";
 import { select } from "@/client/stores/inspector-store";
-import { BlockList } from "@/client/components/editors/block-controls";
-import { BLOCK_ICONS, HEADING_ICONS } from "@/client/components/editors/block-icons";
+import { CollapsiblePanel } from "@/client/components/collapsible-panel";
+import { DisclosureChevron } from "@/client/components/disclosure-chevron";
+import { EmptyHint, MissingProps } from "@/client/components/editors/block-controls";
+import { IconButton } from "@/client/components/icon-button";
+import { Button } from "@/client/components/ui/button";
+import { Collapsible, CollapsibleTrigger } from "@/client/components/ui/collapsible";
 
-interface OutlineItem {
-  key: string;
-  icon: ComponentIcon;
-  label: string;
-  /** A component's summary, next to its label. */
-  summary?: string;
-  isComponent: boolean;
-}
+// Text takes the caret, and any other block opens in the inspector.
+function show(editor: LexicalEditor, { key, kind }: BlockInfo): void {
+  if (!(kind in TEXT_BLOCKS) && kind !== "table") {
+    select({ block: key }, { reveal: true });
 
-const $isImageParagraph = (node: LexicalNode) => {
-  const children = $isElementNode(node) ? node.getChildren() : [];
-
-  return children.length > 0 && children.every((child) => child.getType() === "image");
-};
-
-function $describe(node: LexicalNode, t: TFunction): OutlineItem {
-  const key = node.getKey();
-
-  if (isJsxNode(node)) {
-    const element = node.getMdastNode();
-    const def = element.name ? findComponent(element.name, components) : undefined;
-
-    return {
-      key,
-      icon: def?.icon ?? Puzzle,
-      label: labelOf(def, element),
-      summary: summaryOf(def, element),
-      isComponent: true,
-    };
+    return;
   }
 
-  // A text block shows its first line, or what kind of block it is.
-  const block = (icon: ComponentIcon, name: string): OutlineItem => ({
-    key,
-    icon,
-    label: node.getTextContent().trim().split("\n")[0] || name,
-    isComponent: false,
-  });
-  // MDXEditor's node classes are its own, so a block is known by its serialized form.
-  const json: { type: string; tag?: string; listType?: string } = node.exportJSON();
-
-  switch (json.type) {
-    case "paragraph":
-      // MDXEditor writes an image inside a paragraph, which holds nothing else.
-      return $isImageParagraph(node)
-        ? block(
-            BLOCK_ICONS.image,
-            t(($) => $.editors.blocks.image),
-          )
-        : block(
-            BLOCK_ICONS.paragraph,
-            t(($) => $.editors.blocks.paragraph),
-          );
-    case "heading": {
-      const level = Number(json.tag?.slice(1) ?? 1);
-
-      return block(
-        HEADING_ICONS[level - 1] ?? Square,
-        t(($) => $.editors.blocks.heading, { level }),
-      );
-    }
-    case "list":
-      return json.listType === "number"
-        ? block(
-            BLOCK_ICONS.numberedList,
-            t(($) => $.editors.blocks.numberedList),
-          )
-        : block(
-            json.listType === "check" ? ListChecks : BLOCK_ICONS.bulletList,
-            t(($) => $.editors.blocks.bulletList),
-          );
-    case "quote":
-      return block(
-        BLOCK_ICONS.quote,
-        t(($) => $.editors.blocks.quote),
-      );
-    case "codeblock":
-      return block(
-        BLOCK_ICONS.code,
-        t(($) => $.editors.blocks.code),
-      );
-    case "table":
-      return block(
-        BLOCK_ICONS.table,
-        t(($) => $.editors.blocks.table),
-      );
-    case "horizontalrule":
-      return block(
-        BLOCK_ICONS.divider,
-        t(($) => $.editors.blocks.divider),
-      );
-    default:
-      return block(Square, node.getType());
-  }
+  editor.update(() => $getNodeByKey(key)?.selectStart());
+  // Last, since taking the focus scrolls to the caret too.
+  editor.focus(() =>
+    editor.getElementByKey(key)?.scrollIntoView({ block: "center", behavior: "smooth" }),
+  );
 }
 
-function moveBlock(editor: LexicalEditor, key: string, target: string, after: boolean): void {
-  historicUpdate(editor, () => {
-    const node = $getNodeByKey(key);
-    const anchor = $getNodeByKey(target);
+/** The blocks of an editor, or of the component `root` in it, as a tree that says `empty` without any. */
+export function BlockTree({
+  editor,
+  root,
+  empty,
+}: {
+  editor: LexicalEditor;
+  root?: NodeKey;
+  empty: string;
+}) {
+  const blocks = useOutline(editor, root);
+  // The rows follow once there is time, so a long list holds up nothing.
+  const shown = useDeferredValue(blocks, []);
+  const current = useDeferredValue(useCurrentBlock(editor));
+  const dropRef = useListDrop();
 
-    if (!node || !anchor) return;
-
-    if (after) anchor.insertAfter(node);
-    else anchor.insertBefore(node);
-  });
+  return blocks.length > 0 ? (
+    // The handles are in the padding of the panel.
+    <div ref={dropRef} className="-ml-5">
+      <BlockRows editor={editor} blocks={shown} current={current} depth={0} />
+    </div>
+  ) : (
+    <EmptyHint>{empty}</EmptyHint>
+  );
 }
 
-/**
- * The outline of an editor's content. A block is described again only once it
- * or what it holds changed, rather than every block on every keystroke.
- */
-function useOutline(editor: LexicalEditor, t: TFunction): OutlineItem[] {
-  const [items, setItems] = useState<OutlineItem[]>([]);
-
-  useLayoutEffect(() => {
-    let described = new Map<string, OutlineItem>();
-
-    const outline = (state: EditorState, changed?: (key: string) => boolean) => {
-      const before = described;
-
-      described = new Map();
-      state.read(() => {
-        for (const node of $getRoot().getChildren()) {
-          if ($isEmptyLine(node)) continue;
-
-          const key = node.getKey();
-          const known = before.get(key);
-
-          described.set(key, known && !changed?.(key) ? known : $describe(node, t));
-        }
-      });
-
-      const next = [...described.values()];
-
-      setItems((current) =>
-        current.length === next.length && current.every((item, index) => item === next[index])
-          ? current
-          : next,
-      );
-    };
-
-    outline(editor.getEditorState());
-
-    return editor.registerUpdateListener(({ editorState, dirtyElements, dirtyLeaves, tags }) => {
-      // An undo restores a whole state, which marks no block. Else a change marks
-      // the blocks holding it, a component being a leaf of its own.
-      if (tags.has(HISTORIC_TAG)) outline(editorState);
-      else if (dirtyElements.size > 0 || dirtyLeaves.size > 0)
-        outline(editorState, (key) => dirtyElements.has(key) || dirtyLeaves.has(key));
-    });
-  }, [editor, t]);
-
-  return items;
+interface RowProps {
+  editor: LexicalEditor;
+  /** The block the caret is in. */
+  current: NodeKey | undefined;
+  /** How many blocks it is in. */
+  depth: number;
 }
 
-export function BlockOutline({ editor }: { editor: LexicalEditor }) {
+const holds = ({ key, children }: BlockInfo, block: NodeKey): boolean =>
+  key === block || children.some((child) => holds(child, block));
+
+const BlockRows = memo(function BlockRows({
+  blocks,
+  current,
+  ...props
+}: RowProps & { blocks: readonly BlockInfo[] }) {
+  return (
+    <ul>
+      {blocks.map((block) => (
+        <BlockRow
+          key={block.key}
+          block={block}
+          current={current && holds(block, current) ? current : undefined}
+          {...props}
+        />
+      ))}
+    </ul>
+  );
+});
+
+// Typing and moving the caret change few blocks, so the rows of all the others stay as they are.
+const BlockRow = memo(function BlockRow({
+  block,
+  editor,
+  current,
+  depth,
+}: RowProps & { block: BlockInfo }) {
   const { t } = useTranslation();
-  const items = useOutline(editor, t);
+  const { key, icon: Icon, label, summary, missing = [], isMovable, children } = block;
+  const name = summary ? `${label} ${summary}` : label;
+  const isCurrent = key === current;
+  // A row is as wide as any other, so that dragging straight up or down reaches every level.
+  const indent = depth * 16;
+  const row = useRef<HTMLDivElement>(null);
+  const place = useDropPlace(key);
 
-  const open = ({ key, isComponent }: OutlineItem) => {
-    if (isComponent) {
-      select({ editor, nodeKey: key, path: [], trail: [] }, { reveal: true });
+  useEffect(() => {
+    if (isCurrent) row.current?.scrollIntoView({ block: "nearest" });
+  }, [isCurrent]);
 
-      return;
-    }
+  const content = (
+    <>
+      <div
+        data-block-row={key}
+        data-label={name}
+        style={{ paddingLeft: indent }}
+        className="group/row flex items-center"
+      >
+        {isMovable ? (
+          <DragHandle block={{ key, icon: Icon, label: name }} />
+        ) : (
+          <span className="w-5 shrink-0" />
+        )}
+        <div
+          ref={row}
+          className={cn(
+            "flex min-w-0 flex-1 scroll-my-5 items-center gap-1 rounded-xl pr-2 group-hover/row:bg-muted",
+            isCurrent && "bg-muted",
+            place === "inside" && "bg-brand/10 ring-2 ring-brand ring-inset",
+          )}
+        >
+          {children.length > 0 ? (
+            <CollapsibleTrigger
+              render={<Button variant="ghost" size="icon-xs" />}
+              aria-label={t(($) => $.editors.contentsOf, { label: name })}
+              className="group/disclosure text-muted-foreground aria-expanded:not-hover:bg-transparent"
+            >
+              <DisclosureChevron />
+            </CollapsibleTrigger>
+          ) : (
+            <span className="size-6 shrink-0" />
+          )}
+          <button
+            type="button"
+            aria-current={isCurrent}
+            onClick={() => show(editor, block)}
+            className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+          >
+            <Icon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">
+              {label}
+              {summary && <span className="text-muted-foreground"> {summary}</span>}
+            </span>
+          </button>
+          <MissingProps labels={missing} />
+        </div>
+      </div>
+      {children.length > 0 && (
+        <CollapsiblePanel>
+          <BlockRows editor={editor} blocks={children} current={current} depth={depth + 1} />
+        </CollapsiblePanel>
+      )}
+      {/* After a block is after all that is in it. */}
+      {(place === "before" || place === "after") && (
+        <div
+          style={{ left: indent }}
+          className={cn(
+            "pointer-events-none absolute right-0 ml-5 h-0.5 rounded-full bg-brand",
+            place === "before" ? "top-0" : "bottom-0",
+          )}
+        />
+      )}
+    </>
+  );
 
-    editor.getElementByKey(key)?.scrollIntoView({ block: "nearest" });
+  return children.length > 0 ? (
+    <Collapsible defaultOpen render={<li />} className="relative">
+      {content}
+    </Collapsible>
+  ) : (
+    <li className="relative">{content}</li>
+  );
+});
 
-    // The caret goes to the start of a text block.
-    if (!editor.getEditorState().read(() => $isElementNode($getNodeByKey(key)))) return;
+type DragBlock = Parameters<typeof useBlockDrag>[1];
 
-    editor.update(() => $getNodeByKey(key)?.selectStart());
-    editor.focus();
-  };
+function DragHandle({ block }: { block: DragBlock }) {
+  const { t } = useTranslation();
+  const ref = useRef<HTMLButtonElement>(null);
+  // dnd-kit goes through all it knows with each one added, so it learns of a handle once it is used.
+  const [isUsed, setUsed] = useState(false);
+
+  const { onFocus, onBlur } = useHandleFocus(ref, block.key);
 
   return (
-    <BlockList
-      title={t(($) => $.editors.outline)}
-      items={items}
-      getKey={(item) => item.key}
-      onMove={(from, to) => {
-        const [item, target] = [items[from], items[to]];
-
-        if (item && target) moveBlock(editor, item.key, target.key, to > from);
-      }}
-      row={(item) => ({
-        icon: item.icon,
-        label: item.label,
-        summary: item.summary,
-        onOpen: () => open(item),
-        inspects: item.isComponent,
-      })}
-      empty={t(($) => $.editors.outlineEmpty)}
-    />
+    <>
+      <IconButton
+        ref={ref}
+        label={t(($) => $.editors.reorder, { label: block.label })}
+        tooltip={t(($) => $.editors.dragToReorder)}
+        aria-roledescription={t(($) => $.drag.handle)}
+        // Right away, as a touch comes with the press that drags.
+        onPointerEnter={() => flushSync(() => setUsed(true))}
+        onFocus={() => {
+          setUsed(true);
+          onFocus();
+        }}
+        onBlur={onBlur}
+        className="w-5 cursor-grab text-muted-foreground"
+      >
+        <GripVertical />
+      </IconButton>
+      {isUsed && <Draggable handle={ref} block={block} />}
+    </>
   );
+}
+
+function Draggable({
+  handle,
+  block,
+}: {
+  handle: RefObject<HTMLButtonElement | null>;
+  block: DragBlock;
+}) {
+  useBlockDrag(handle, block);
+
+  return null;
 }

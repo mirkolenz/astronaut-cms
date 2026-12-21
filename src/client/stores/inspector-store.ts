@@ -1,184 +1,144 @@
 import { create } from "zustand";
 import {
-  $createNodeSelection,
+  $findMatchingParent,
+  $getNodeByKey,
   $getSelection,
   $isNodeSelection,
+  $isRangeSelection,
   $setSelection,
-  HISTORIC_TAG,
-  SKIP_DOM_SELECTION_TAG,
-  type EditorState,
+  SKIP_SELECTION_FOCUS_TAG,
+  mergeRegister,
   type LexicalEditor,
+  type NodeKey,
 } from "lexical";
-import type { Realm } from "@mdxeditor/editor";
-import type { ChildPath } from "@/client/lib/component-tree";
+import { $selectNode } from "@/client/editor/blocks";
+import { $isComponentNode } from "@/client/editor/nodes/component-nodes";
 import type { ValuePath } from "@/client/lib/field-values";
+import { STEPLESS_TAGS } from "@/client/lib/page-history";
 
-/** The Lexical node a component is written as, in the editor that holds it. */
-export interface BlockNode {
-  editor: LexicalEditor;
-  nodeKey: string;
-}
-
-/** A component in the body, or one of its structured children by `path`. */
-export interface BlockRef extends BlockNode {
-  path: ChildPath;
-}
-
-/** A component the selected one is written inside of, for the breadcrumbs. */
-export interface Crumb {
-  label: string;
-  selection: BlockSelection;
-}
-
-export interface BlockSelection extends BlockRef {
-  /** The enclosing components outside the selected one's Lexical node, outermost first. */
-  trail: readonly Crumb[];
-}
-
-/** The fields of an entry, one form each. */
-interface FormSelection {
-  form: string;
-}
-
-/** What the inspector shows. */
-type Selection = BlockSelection | FormSelection;
+/** What the inspector shows: a block of the body, by its node, or a form of the page. */
+type Selection = { block: NodeKey } | { form: string };
 
 const NO_FIELD: ValuePath = [];
 
-export const isBlockSelection = (selection: Selection): selection is BlockSelection =>
-  "editor" in selection;
-
 /**
- * The body editor's realm, for what works on its content from outside it, and
- * what the inspector shows: a component or a form, and the value inside its
- * fields it has opened, such as an item of a list. There is one body editor at
- * a time, which clears the selection when it goes.
+ * The body editor, for what works on its content from outside it, and what the
+ * inspector shows, with the value inside its fields it has opened, such as an
+ * item of a list. There is one body editor at a time.
  */
 const useInspectorStore = create<{
-  realm: Realm | null;
+  editor: LexicalEditor | null;
   selection: Selection | null;
-  /** Empty for the component itself, and for a form never so. */
+  /** Empty for the block itself, and for a form never so. */
   field: ValuePath;
-  reveal: boolean;
-}>()(() => ({ realm: null, selection: null, field: NO_FIELD, reveal: false }));
+}>()(() => ({ editor: null, selection: null, field: NO_FIELD }));
 
-/** Sets the body editor's realm, which takes the selection in the one before along. */
-export function setBodyRealm(realm: Realm | null): void {
-  useInspectorStore.setState({ realm, selection: null, field: NO_FIELD, reveal: false });
-}
+export const getBodyEditor = (): LexicalEditor | null => useInspectorStore.getState().editor;
 
-export const getBodyRealm = (): Realm | null => useInspectorStore.getState().realm;
+export const useBodyEditor = (): LexicalEditor | null => useInspectorStore((state) => state.editor);
 
-export function useBodyRealm(): Realm | null {
-  return useInspectorStore((state) => state.realm);
-}
+export const getSelection = (): Selection | null => useInspectorStore.getState().selection;
 
-/** Whether a node is selected as a whole, as a selected block is. */
-export function $isNodeSelected(nodeKey: string): boolean {
+export const useSelection = (): Selection | null => useInspectorStore((state) => state.selection);
+
+const blockOf = (selection: Selection | null): NodeKey | null =>
+  selection && "block" in selection ? selection.block : null;
+
+export const useSelectedField = (): ValuePath => useInspectorStore((state) => state.field);
+
+/** The value of a form the inspector shows, empty for none. */
+export const useFormField = (form: string): ValuePath =>
+  useInspectorStore(({ selection, field }) =>
+    selection && "form" in selection && selection.form === form ? field : NO_FIELD,
+  );
+
+/** Whether the inspector shows a block, or a component the caret is in. */
+export const useIsSelected = (block: NodeKey): boolean =>
+  useInspectorStore(({ selection }) => blockOf(selection) === block);
+
+// What the selection of the body shows: the block selected as a whole, or the component around the caret.
+function $selectedBlock(followsCaret: boolean): NodeKey | null {
   const selection = $getSelection();
 
-  return $isNodeSelection(selection) && selection.has(nodeKey);
+  if ($isNodeSelection(selection)) return selection.getNodes()[0]?.getKey() ?? null;
+
+  return followsCaret && $isRangeSelection(selection)
+    ? ($findMatchingParent(selection.anchor.getNode(), $isComponentNode)?.getKey() ?? null)
+    : null;
 }
 
-export const isNodeSelected = (state: EditorState, nodeKey: string): boolean =>
-  state.read(() => $isNodeSelected(nodeKey));
+const $showsNode = (key: NodeKey | null): boolean => {
+  const selection = $getSelection();
 
-// Selects a node as a whole, or nothing, without moving the focus. A change of
-// the selection alone is no step of the history.
-function selectNode(editor: LexicalEditor, nodeKey: string | null): void {
+  return $isNodeSelection(selection) ? selection.has(key ?? "") : key === null;
+};
+
+// Selects a node as a whole, or none, without moving the focus. A change of the
+// selection alone is no step of the history.
+function selectNode(editor: LexicalEditor, key: NodeKey | null): void {
+  if (editor.read("latest", () => $showsNode(key))) return;
+
   editor.update(
     () => {
-      if (nodeKey === null) {
-        $setSelection(null);
-        return;
-      }
+      const node = key === null ? null : $getNodeByKey(key);
 
-      const selection = $createNodeSelection();
-
-      selection.add(nodeKey);
-      $setSelection(selection);
+      if (node) $selectNode(node);
+      else $setSelection(null);
     },
-    { discrete: true, tag: [SKIP_DOM_SELECTION_TAG, HISTORIC_TAG] },
+    { discrete: true, tag: [SKIP_SELECTION_FOCUS_TAG, ...STEPLESS_TAGS] },
   );
 }
 
 /**
- * Selects a block or a form, or nothing, with the `field` it has opened. With
- * `reveal`, the body scrolls to the block, for a selection made outside the
- * body, such as in the inspector. A block is selected as a node of its editor
- * as well, so the keys act on it there, and the editors around it let go of
- * their selection, which would take the focus back on their next update.
+ * Shows a block or a form, or nothing, with the `field` it has opened. The
+ * block is selected in the body too, so the keys act on it there. With
+ * `reveal`, the body scrolls to it, for a selection made outside the body.
  */
 export function select(
   selection: Selection | null,
   { field = NO_FIELD, reveal = false }: { field?: ValuePath; reveal?: boolean } = {},
 ): void {
-  const previous = getSelectedBlock();
-  const next = selection && isBlockSelection(selection) ? selection : null;
+  const { editor, selection: previous } = useInspectorStore.getState();
+  const block = blockOf(selection);
 
-  useInspectorStore.setState({ selection, field, reveal });
+  useInspectorStore.setState({ selection, field });
 
-  // Within one editor, selecting the next node replaces the previous one.
-  if (
-    previous &&
-    previous.editor !== next?.editor &&
-    isNodeSelected(previous.editor.getEditorState(), previous.nodeKey)
-  ) {
-    selectNode(previous.editor, null);
-  }
+  // The caret stays in the block while the inspector moves among its fields.
+  if (editor && (block === null || field.length === 0 || block !== blockOf(previous)))
+    selectNode(editor, block);
 
-  if (!next) return;
-
-  if (!isNodeSelected(next.editor.getEditorState(), next.nodeKey))
-    selectNode(next.editor, next.nodeKey);
-
-  for (const { selection: crumb } of next.trail) {
-    if (crumb.editor.getEditorState().read($getSelection) !== null) selectNode(crumb.editor, null);
-  }
+  if (block && reveal)
+    editor?.getElementByKey(block)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
-export const getSelection = (): Selection | null => useInspectorStore.getState().selection;
+/**
+ * Makes an editor the body of the page, where what the inspector shows follows
+ * the selection, and goes with the block it is. Unless it `followsCaret`, that
+ * is only a block selected as a whole.
+ */
+export function registerBodyEditor(editor: LexicalEditor, followsCaret = true): () => void {
+  useInspectorStore.setState({ editor, selection: null, field: NO_FIELD });
 
-export function getSelectedBlock(): BlockSelection | null {
-  const { selection } = useInspectorStore.getState();
+  return mergeRegister(
+    () => useInspectorStore.setState({ editor: null, selection: null, field: NO_FIELD }),
+    editor.registerUpdateListener(({ editorState, prevEditorState }) => {
+      const previous = prevEditorState.read($getSelection);
+      const shown = blockOf(getSelection());
+      const { moved, block, gone } = editorState.read(() => {
+        const selection = $getSelection();
 
-  return selection && isBlockSelection(selection) ? selection : null;
-}
+        return {
+          moved: selection !== null && !selection.is(previous),
+          block: $selectedBlock(followsCaret),
+          gone: shown !== null && $getNodeByKey(shown) === null,
+        };
+      });
 
-export function useSelection(): Selection | null {
-  return useInspectorStore((state) => state.selection);
-}
-
-export function useSelectedField(): ValuePath {
-  return useInspectorStore((state) => state.field);
-}
-
-/** The value of a form the inspector shows, empty for none. */
-export function useFormField(form: string): ValuePath {
-  return useInspectorStore(({ selection, field }) =>
-    selection && !isBlockSelection(selection) && selection.form === form ? field : NO_FIELD,
+      if (moved ? block !== shown : gone)
+        useInspectorStore.setState({
+          selection: moved && block !== null ? { block } : null,
+          field: NO_FIELD,
+        });
+    }),
   );
-}
-
-export function sameNode(a: BlockNode, b: BlockNode): boolean {
-  return a.editor === b.editor && a.nodeKey === b.nodeKey;
-}
-
-function sameBlock(a: BlockRef, b: BlockRef): boolean {
-  return (
-    sameNode(a, b) &&
-    a.path.length === b.path.length &&
-    a.path.every((key, index) => key === b.path[index])
-  );
-}
-
-/** Whether the block is selected, and whether the body is to scroll to it. */
-export function useIsSelected(block: BlockRef): { selected: boolean; reveal: boolean } {
-  const selected = useInspectorStore(
-    ({ selection }) =>
-      selection !== null && isBlockSelection(selection) && sameBlock(selection, block),
-  );
-  const reveal = useInspectorStore((state) => state.reveal);
-
-  return { selected, reveal: selected && reveal };
 }

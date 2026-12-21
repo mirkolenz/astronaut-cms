@@ -2,8 +2,9 @@ import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { join } from "pathe";
+import { components } from "virtual:astronaut-cms/user-config";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
-import { collectionKind } from "@/client/lib/collections";
+import { collectionKind, collectionLabel } from "@/client/lib/collections";
 import { localeLabel } from "@/shared/i18n";
 import { CONTENT_FORMATS, DATA_FORMATS, type EntryFormat } from "@/shared/types";
 import { FormDialog } from "@/client/components/form-dialog";
@@ -58,7 +59,12 @@ function NewEntryForm({
     ? allFormats.filter((f) => allowedFormats.includes(f))
     : allFormats;
   const [entryLocale, setEntryLocale] = useState(locale ?? "");
-  const [format, setFormat] = useState<EntryFormat>(formats[0] ?? allFormats[0]);
+  // Only MDX takes the components of the site.
+  const [format, setFormat] = useState<EntryFormat>(
+    formats.includes("mdx") && Object.keys(components).length > 0
+      ? "mdx"
+      : (formats[0] ?? allFormats[0]),
+  );
 
   // The stored id is `<locale>/<folder>/<name>`, so picking a language here is
   // what puts the file in the right content directory.
@@ -67,12 +73,10 @@ function NewEntryForm({
 
   return (
     <PathForm
-      title={t(($) => $.newEntryDialog.title, { collection })}
+      title={t(($) => $.newEntryDialog.title, { collection: collectionLabel(collection) })}
       label={t(($) => $.newEntryDialog.entryId)}
       placeholder={t(($) => $.newEntryDialog.placeholder)}
-      hint={
-        nested ? t(($) => $.newEntryDialog.validationHint) : t(($) => $.newEntryDialog.segmentHint)
-      }
+      hint={nested ? t(($) => $.validation.nestedCharacters) : t(($) => $.validation.characters)}
       prefix={prefix}
       confirmLabel={t(($) => $.common.create)}
       validate={(id) =>
@@ -87,14 +91,14 @@ function NewEntryForm({
         label={t(($) => $.i18n.language)}
         value={entryLocale}
         options={locales ?? []}
-        render={localeLabel}
+        optionLabel={localeLabel}
         onChange={setEntryLocale}
       />
       <SelectField
         label={t(($) => $.newEntryDialog.format)}
         value={format}
         options={formats}
-        render={(f) => `.${f}`}
+        optionLabel={(f) => `.${f}`}
         onChange={setFormat}
       />
     </PathForm>
@@ -106,13 +110,13 @@ function SelectField<T extends string>({
   label,
   value,
   options,
-  render,
+  optionLabel,
   onChange,
 }: {
   label: string;
   value: T;
   options: readonly T[];
-  render: (option: T) => ReactNode;
+  optionLabel: (option: T) => ReactNode;
   onChange: (value: T) => void;
 }) {
   const id = useId();
@@ -127,7 +131,7 @@ function SelectField<T extends string>({
         className="w-full"
         value={value}
         options={options}
-        render={render}
+        optionLabel={optionLabel}
         onChange={onChange}
       />
     </Field>

@@ -7,7 +7,6 @@ import type {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Brain, FileText, Library, Paperclip, Square, SquarePen, X } from "lucide-react";
-import { nanoid } from "nanoid";
 import {
   InputGroup,
   InputGroupAddon,
@@ -41,12 +40,12 @@ import {
   type ComposerAttachment,
 } from "@/client/lib/ai/attachments";
 import { clearChat } from "@/client/lib/ai/chat";
-import { toast, toastError } from "@/client/components/toast";
+import { toastError } from "@/client/components/toast";
 import type { CmsChat } from "@/client/hooks/use-cms-chat";
 import type { TFunction } from "i18next";
 import { errorMessage } from "@/shared/errors";
 
-const SELECT_CLASS = "w-auto min-w-0 gap-1 border-none text-xs shadow-none";
+const SELECT_CLASS = "min-w-0 gap-1 bg-transparent text-xs hover:bg-muted";
 
 function effortLabel(t: TFunction, effort: Effort): string {
   switch (effort) {
@@ -148,6 +147,7 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [preparing, setPreparing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
   const chatRevision = useRef(0);
   const submitting = useRef(false);
   const busy = status === "submitted" || status === "streaming";
@@ -166,13 +166,12 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
     if (refusal) toastError(refusal);
 
     if (accepted.length > room) {
-      toast(
-        t(($) => $.ai.attachTooMany, { count: MAX_ATTACHMENTS }),
-        "error",
-      );
+      toastError(t(($) => $.ai.attachTooMany, { count: MAX_ATTACHMENTS }));
     }
 
-    const incoming = accepted.slice(0, room).map((file) => ({ id: nanoid(), file, save: false }));
+    const incoming = accepted
+      .slice(0, room)
+      .map((file) => ({ id: crypto.randomUUID(), file, save: false }));
 
     if (incoming.length > 0) setAttachments((prev) => [...prev, ...incoming]);
   };
@@ -222,12 +221,11 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
       prepared = await prepareMessage(prompt, attachments);
     } catch (error) {
       if (revision === chatRevision.current)
-        toast(
+        toastError(
           errorMessage(
             error,
             t(($) => $.ai.attachError),
           ),
-          "error",
         );
 
       return;
@@ -243,9 +241,7 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
     void sendMessage({ parts: prepared });
   };
 
-  // Nothing in the group is ever disabled, since the group mutes its entire
-  // contents whenever any descendant is: what has nothing to do is unmounted
-  // instead, and a send while one is prepared is ignored.
+  // What has nothing to do is unmounted, and a send while one is prepared is ignored.
   return (
     <form
       className={className}
@@ -271,6 +267,7 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
         )}
 
         <InputGroupTextarea
+          ref={promptRef}
           value={text}
           placeholder={t(($) => $.ai.placeholder)}
           onChange={(event) => setText(event.target.value)}
@@ -303,6 +300,7 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
                 setAttachments([]);
                 void stop();
                 clearChat();
+                promptRef.current?.focus();
               }}
             >
               <SquarePen />
@@ -318,7 +316,7 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
               icon={<Brain className="size-3.5 shrink-0 text-muted-foreground" />}
               value={effortFor(chosen, effort)}
               options={["provider-default", ...efforts]}
-              render={(level) => effortLabel(t, level)}
+              optionLabel={(level) => effortLabel(t, level)}
               onChange={setEffort}
             />
           )}
@@ -338,7 +336,11 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
             <ComposerButton
               label={t(($) => $.ai.stop)}
               className="ml-auto"
-              onClick={() => void stop()}
+              onClick={() => {
+                void stop();
+                // The button is gone with the turn.
+                promptRef.current?.focus();
+              }}
             >
               <Square />
             </ComposerButton>

@@ -10,7 +10,7 @@ import {
   uniqueMediaPath,
   type MediaLibraryId,
 } from "@/shared/media";
-import { formatSize, refusalOf, uploadMedia, uploadPath } from "@/client/lib/media";
+import { formatSize, refusalOf, takenPaths, uploadMedia, uploadPath } from "@/client/lib/media";
 import { queryClient } from "@/client/lib/query-client";
 import { mediaQuery } from "@/client/queries/use-media";
 import { optimizeImage } from "@/client/lib/image-utils";
@@ -209,9 +209,7 @@ export async function prepareMessage(
     const names =
       taken.get(library) ??
       // Always fetched, since a stale listing could hide a name that is taken.
-      queryClient
-        .fetchQuery({ ...mediaQuery(library), staleTime: 0 })
-        .then((files) => new Set(files.map((file) => file.path)));
+      queryClient.fetchQuery({ ...mediaQuery(library), staleTime: 0 }).then(takenPaths);
 
     taken.set(library, names);
 

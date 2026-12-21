@@ -14,27 +14,32 @@ export function ActionsMenu({
   label,
   variant = "outline",
   size = "icon",
-  className,
-}: Pick<ComponentProps<typeof IconButton>, "variant" | "size" | "className"> & {
+  finalFocus,
+  ...props
+}: Pick<ComponentProps<typeof IconButton>, "variant" | "size" | "className" | "style"> & {
   children: ReactNode;
   /** Names what the actions are for, where several menus share a page. */
   label?: string;
-}) {
+} & Pick<ComponentProps<typeof DropdownMenuContent>, "finalFocus">) {
   const { t } = useTranslation();
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <IconButton
-          label={label ?? t(($) => $.common.actions)}
-          variant={variant}
-          size={size}
-          className={className}
-        >
-          <Ellipsis />
-        </IconButton>
+      <DropdownMenuTrigger
+        render={
+          <IconButton
+            label={label ?? t(($) => $.common.actions)}
+            variant={variant}
+            size={size}
+            {...props}
+          />
+        }
+      >
+        <Ellipsis />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">{children}</DropdownMenuContent>
+      <DropdownMenuContent align="end" finalFocus={finalFocus}>
+        {children}
+      </DropdownMenuContent>
     </DropdownMenu>
   );
 }

@@ -39,12 +39,7 @@ export function SessionLapseDialog() {
           <AlertDialogDescription>{t(($) => $.session.lapsedDescription)}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogAction
-            onClick={(event) => {
-              event.preventDefault();
-              window.open(signInAgainUrl(), "_blank", "noopener");
-            }}
-          >
+          <AlertDialogAction onClick={() => window.open(signInAgainUrl(), "_blank", "noopener")}>
             {t(($) => $.session.signInAgain)}
           </AlertDialogAction>
         </AlertDialogFooter>

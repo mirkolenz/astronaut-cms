@@ -46,26 +46,28 @@ function Dashboard() {
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <PageHeader title={t(($) => $.layout.collections)} />
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {Object.entries(collections).map(([name, col]) => {
           const Icon = collectionIcon(name);
 
           return (
-            <Item key={name} asChild variant="outline">
-              <Link to="/collections/$collection" params={{ collection: name }}>
-                <ItemMedia variant="icon">
-                  <Icon />
-                </ItemMedia>
-                <ItemContent>
-                  <ItemTitle>{collectionLabel(name)}</ItemTitle>
-                  <ItemDescription>{collectionDescription(name)}</ItemDescription>
-                </ItemContent>
-                <ItemFooter className="text-xs text-muted-foreground">
-                  {t(($) => $.dashboard.fields, {
-                    count: Object.keys(objectShape(col.schema) ?? {}).length,
-                  })}
-                </ItemFooter>
-              </Link>
+            <Item
+              key={name}
+              variant="muted"
+              render={<Link to="/collections/$collection" params={{ collection: name }} />}
+            >
+              <ItemMedia variant="icon">
+                <Icon />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>{collectionLabel(name)}</ItemTitle>
+                <ItemDescription>{collectionDescription(name)}</ItemDescription>
+              </ItemContent>
+              <ItemFooter className="text-xs text-muted-foreground">
+                {t(($) => $.dashboard.fields, {
+                  count: Object.keys(objectShape(col.schema) ?? {}).length,
+                })}
+              </ItemFooter>
             </Item>
           );
         })}

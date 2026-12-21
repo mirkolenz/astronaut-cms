@@ -5,8 +5,7 @@ import { cn } from "cn";
 import { localeLabel } from "@/shared/i18n";
 import type { CollectionI18n } from "@/client/lib/content-i18n";
 import { Badge } from "@/client/components/ui/badge";
-import { Button } from "@/client/components/ui/button";
-import { ButtonGroup } from "@/client/components/ui/button-group";
+import { Button, buttonVariants } from "@/client/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/client/components/ui/tooltip";
 
 /** How a language that is missing shows, wherever languages are listed. */
@@ -33,10 +32,9 @@ export function LocaleTabs({ collection, tabs, active, onCreate, canCreate }: Lo
 
   return (
     <div className="space-y-1">
-      <ButtonGroup aria-label={t(($) => $.i18n.language)}>
+      <div role="group" aria-label={t(($) => $.i18n.language)} className="flex flex-wrap gap-1">
         {tabs.map((tab) => {
           const language = localeLabel(tab.locale);
-          const current = tab.locale === active ? "page" : undefined;
 
           if ("dir" in tab || tab.exists) {
             const link =
@@ -52,22 +50,19 @@ export function LocaleTabs({ collection, tabs, active, onCreate, canCreate }: Lo
                   };
 
             return (
-              <Button
+              <Link
                 key={tab.locale}
-                asChild
-                variant="outline"
-                size="sm"
-                className="aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
+                aria-current={tab.locale === active ? "page" : undefined}
+                to={link.to}
+                params={link.params}
+                search={link.search ?? {}}
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                  "aria-[current=page]:bg-muted dark:aria-[current=page]:bg-muted",
+                )}
               >
-                <Link
-                  aria-current={current}
-                  to={link.to}
-                  params={link.params}
-                  search={link.search ?? {}}
-                >
-                  {language}
-                </Link>
-              </Button>
+                {language}
+              </Link>
             );
           }
 
@@ -75,23 +70,25 @@ export function LocaleTabs({ collection, tabs, active, onCreate, canCreate }: Lo
 
           return (
             <Tooltip key={tab.locale}>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className={MISSING}
-                  disabled={!onCreate || !canCreate}
-                  onClick={() => onCreate?.(entry)}
-                >
-                  <Plus />
-                  {language}
-                </Button>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className={MISSING}
+                    disabled={!onCreate || !canCreate}
+                    onClick={() => onCreate?.(entry)}
+                  />
+                }
+              >
+                <Plus />
+                {language}
               </TooltipTrigger>
               <TooltipContent>{t(($) => $.i18n.createTranslation, { language })}</TooltipContent>
             </Tooltip>
           );
         })}
-      </ButtonGroup>
+      </div>
       {blocked && (
         <p className="text-xs text-muted-foreground">{t(($) => $.i18n.saveToTranslate)}</p>
       )}
@@ -114,10 +111,15 @@ export function TranslationStatus({ i18n, slug }: { i18n: CollectionI18n; slug: 
 
         return (
           <Tooltip key={locale}>
-            <TooltipTrigger asChild>
-              <Badge variant={exists ? "secondary" : "outline"} className={cn(!exists && MISSING)}>
-                {language}
-              </Badge>
+            <TooltipTrigger
+              render={
+                <Badge
+                  variant={exists ? "secondary" : "outline"}
+                  className={cn(!exists && MISSING)}
+                />
+              }
+            >
+              {language}
             </TooltipTrigger>
             <TooltipContent>
               {exists

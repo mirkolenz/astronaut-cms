@@ -1,5 +1,4 @@
 import type { ComponentProps, ReactNode } from "react";
-import { findOption } from "@/client/lib/arrays";
 import {
   Select,
   SelectContent,
@@ -8,18 +7,21 @@ import {
   SelectValue,
 } from "@/client/components/ui/select";
 
-/** A choice among `options`, whose value the select hands back as the option it is rather than as a string. */
-export function OptionSelect<T extends string>({
+/** A choice among `options`, each shown by its `optionLabel`. */
+export function OptionSelect<T extends string | number>({
   value,
   options,
-  render = (option) => option,
+  optionLabel = (option) => option,
+  placeholder,
   onChange,
   icon,
   ...trigger
 }: Omit<ComponentProps<typeof SelectTrigger>, "value" | "onChange"> & {
-  value: T;
+  value: T | null;
   options: readonly T[];
-  render?: (option: T) => ReactNode;
+  optionLabel?: (option: T) => ReactNode;
+  /** Shown while no option is chosen. */
+  placeholder?: string;
   onChange: (value: T) => void;
   /** Shown in the trigger before the chosen option. */
   icon?: ReactNode;
@@ -28,19 +30,17 @@ export function OptionSelect<T extends string>({
     <Select
       value={value}
       onValueChange={(next) => {
-        const picked = findOption(options, next);
-
-        if (picked !== undefined) onChange(picked);
+        if (next !== null) onChange(next);
       }}
     >
       <SelectTrigger {...trigger}>
         {icon}
-        <SelectValue />
+        <SelectValue>{value === null ? placeholder : optionLabel}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {options.map((option) => (
           <SelectItem key={option} value={option}>
-            {render(option)}
+            {optionLabel(option)}
           </SelectItem>
         ))}
       </SelectContent>

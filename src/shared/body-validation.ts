@@ -38,6 +38,7 @@ import { imageUrls } from "@/shared/markdown-images";
 import { isAllowedLink, LINK_MESSAGE } from "@/shared/links";
 import { errorMessage } from "@/shared/errors";
 import { isDataFormat, type EntryFormat } from "@/shared/types";
+import { textOf } from "@/shared/mdast-text";
 
 // The HTML an MDX body may use directly, enough to wrap content in utility classes.
 const HTML_ELEMENTS: ReadonlySet<string> = new Set(["div", "span"]);
@@ -70,13 +71,6 @@ interface WalkContext {
 // Capitalized names are components; lowercase ones are plain HTML with no schema.
 function isComponentName(name: string): boolean {
   return /^[A-Z]/.test(name);
-}
-
-// The text a node renders, which astro derives a heading's id from.
-function textOf(node: BodyNode): string {
-  if (node.type === "text" || node.type === "inlineCode") return node.value ?? "";
-
-  return (node.children ?? []).map(textOf).join("");
 }
 
 // A heading is an anchor and a Markdown link may target one, so both are checked

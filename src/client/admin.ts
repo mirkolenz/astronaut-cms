@@ -17,4 +17,4 @@ export {
 } from "@/client/lib/site-pages";
 export { PageHeader } from "@/client/components/page-header";
 export { ErrorBanner } from "@/client/components/error-banner";
-export { toast } from "@/client/components/toast";
+export { toast } from "@/client/components/ui/toast";

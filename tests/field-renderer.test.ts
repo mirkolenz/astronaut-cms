@@ -1,8 +1,8 @@
-import { Children, type ReactElement, type ReactNode } from "react";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { FieldSchema } from "@/shared/field-schema";
-import { RichTextSource } from "@/client/components/editors/rich-text-editor";
 import { FieldRenderer } from "@/client/components/editors/field-renderer";
+import { OptionSelect } from "@/client/components/option-select";
 import {
   dateInput,
   editedText,
@@ -10,6 +10,8 @@ import {
   fieldsAlong,
   followKeys,
   getDefaultValue,
+  isInvalid,
+  newItem,
   setAt,
   switchVariant,
 } from "@/client/lib/field-values";
@@ -103,22 +105,6 @@ it.each(["2026-01-03 04:05:06 +02:00", "2026-01-03T04:05:06+0200", "2026-01-03 0
   },
 );
 
-it("retries the visual editor without replacing the repaired Markdown", () => {
-  const setFailedValue = vi.fn();
-  const onChange = vi.fn();
-  const source = RichTextSource({ value: "<broken>", setFailedValue, onChange });
-  const [input, retry] = source.props.children as [
-    ReactElement<{ onChange: (event: { target: { value: string } }) => void }>,
-    ReactElement<{ onClick: () => void }>,
-  ];
-
-  input.props.onChange({ target: { value: "**fixed**" } });
-  expect(setFailedValue).toHaveBeenLastCalledWith("**fixed**");
-  retry.props.onClick();
-  expect(setFailedValue).toHaveBeenLastCalledWith(undefined);
-  expect(onChange).toHaveBeenCalledExactlyOnceWith("**fixed**");
-});
-
 it("asks to set a required value its control cannot show as missing", () => {
   expect(rendered({ type: "boolean" }, undefined)).toBe("UnsetField");
   expect(rendered({ type: "array", element: { type: "string" } }, undefined)).toBe("UnsetField");
@@ -130,19 +116,21 @@ it("shows a value of another type as raw JSON", () => {
   expect(rendered({ type: "number" }, "5")).toBe("FallbackField");
 });
 
-it("empties a field so that its default stays away and an item keeps a value", () => {
+it("empties a field so that its default stays away and an item keeps its place", () => {
   expect(emptyValue({ type: "string" })).toBeUndefined();
   expect(emptyValue({ type: "string", optional: true })).toBeUndefined();
   expect(emptyValue({ type: "string", default: "x" })).toBe("");
   expect(emptyValue({ type: "string", nullable: true })).toBeNull();
-  expect(emptyValue({ type: "string", optional: true }, true)).toBe("");
+  expect(emptyValue({ type: "string" }, true)).toBeNull();
 });
 
 it("finds the one text a change types into, and no other change", () => {
   expect(editedText("a", "ab")).toEqual([]);
   expect(editedText(["a", "b"], ["a", "bc"])).toEqual([1]);
   expect(editedText({ x: { y: "a" } }, { x: { y: "ab" } })).toEqual(["x", "y"]);
-  expect(editedText(["a"], ["a", ""])).toBeUndefined();
+  expect(editedText({ x: {} }, { x: { y: "a" } })).toEqual(["x", "y"]);
+  expect(editedText([null], ["a"])).toEqual([0]);
+  expect(editedText(["a"], ["a", "b"])).toBeUndefined();
   expect(editedText(["a", "b"], ["b", "a"])).toBeUndefined();
   expect(editedText(false, true)).toBeUndefined();
 });
@@ -159,73 +147,67 @@ it("keeps enum options with identical labels distinct and preserves their value 
   const editor = FieldRenderer(props) as ReactElement<typeof props>;
   const render = editor.type as (
     value: typeof editor.props,
-  ) => ReactElement<{ children: (id: string) => ReactNode }>;
+  ) => ReactElement<{ children: (control: object) => ReactNode }>;
   const selectOf = (value: unknown) => {
     const element = FieldRenderer({ ...props, value }) as ReactElement<typeof props>;
-    const field = render(element.props);
 
-    return field.props.children("id") as ReactElement<{
-      value: string;
-      onValueChange: (index: string) => void;
-      children: ReactNode;
-    }>;
+    return render(element.props).props.children({}) as ReactElement<
+      ComponentProps<typeof OptionSelect<number>>
+    >;
   };
-
   const select = selectOf(1);
-  const content = Children.toArray(select.props.children)[1] as ReactElement<{
-    children: ReactNode;
-  }>;
-  const items = Children.toArray(content.props.children) as ReactElement<{ value: string }>[];
 
-  expect(select.props.value).toBe("1");
-  expect(items.map((item) => item.props.value)).toEqual(["0", "1", "2", "3"]);
-  expect(selectOf(null).props.value).toBe("3");
+  expect(select.props.value).toBe(1);
+  expect(select.props.options).toEqual([0, 1, 2, 3]);
+  expect(selectOf(null).props.value).toBe(3);
 
-  for (const index of ["0", "1", "2", "3"]) select.props.onValueChange(index);
+  for (const index of select.props.options) select.props.onChange(index);
 
   expect(selected).toEqual(options);
 });
 
 describe("getDefaultValue", () => {
-  it("returns an empty string when there is no schema", () => {
-    expect(getDefaultValue()).toBe("");
-  });
-
-  it("prefers an explicit default, then null for optional/nullable", () => {
+  it("prefers an explicit default, then null where that is a value", () => {
     expect(getDefaultValue({ type: "number", default: 7 })).toBe(7);
-    expect(getDefaultValue({ type: "string", optional: true })).toBeNull();
+    expect(getDefaultValue({ type: "string", default: "" })).toBe("");
+    expect(getDefaultValue({ type: "image", default: "" })).toBeUndefined();
+    expect(getDefaultValue({ type: "string", optional: true })).toBeUndefined();
     expect(getDefaultValue({ type: "string", nullable: true })).toBeNull();
   });
 
-  it("produces a typed default per primitive", () => {
-    expect(getDefaultValue({ type: "string" })).toBe("");
-    expect(getDefaultValue({ type: "number" })).toBe(0);
-    expect(getDefaultValue({ type: "boolean" })).toBe(false);
-    expect(getDefaultValue({ type: "enum", options: ["a", "b"] })).toBe("a");
-    expect(getDefaultValue({ type: "enum", options: [null, 1] })).toBeNull();
-    expect(getDefaultValue({ type: "literal", value: "x" })).toBe("x");
-    expect(typeof getDefaultValue({ type: "date" })).toBe("string");
+  it("leaves out what shows that it has no value, so a save is refused until it has one", () => {
+    const shape = {
+      street: { type: "string" },
+      photo: { type: "image" },
+      size: { type: "enum", options: ["a", "b"] },
+      listed: { type: "boolean" },
+      tags: { type: "array", element: { type: "string" } },
+      note: { type: "string", optional: true },
+      pair: { type: "tuple", items: [{ type: "string" }, { type: "boolean" }] },
+    } satisfies Record<string, FieldSchema>;
+
+    expect(getDefaultValue({ type: "object", shape })).toEqual({
+      listed: false,
+      tags: [],
+      pair: [null, false],
+    });
+    expect(isInvalid(shape.tags, [newItem(shape.tags.element)])).toBe(true);
+    expect(isInvalid(shape.tags, [""])).toBe(false);
   });
 
-  it("builds a full-length default for a tuple", () => {
-    expect(
-      getDefaultValue({ type: "tuple", items: [{ type: "string" }, { type: "number" }] }),
-    ).toEqual(["", 0]);
-  });
+  it("starts a union as a variant its tag tells apart", () => {
+    const union: FieldSchema = {
+      type: "union",
+      discriminator: "kind",
+      variants: [
+        {
+          type: "object",
+          shape: { kind: { type: "enum", options: ["a", "b"] }, title: { type: "string" } },
+        },
+      ],
+    };
 
-  it("omits optional keys from an object default", () => {
-    expect(
-      getDefaultValue({
-        type: "object",
-        shape: { a: { type: "string" }, b: { type: "number", optional: true } },
-      }),
-    ).toEqual({ a: "" });
-  });
-
-  it("uses the first variant for a union default", () => {
-    expect(
-      getDefaultValue({ type: "union", variants: [{ type: "number" }, { type: "string" }] }),
-    ).toBe(0);
+    expect(getDefaultValue(union)).toEqual({ kind: "a" });
   });
 });
 
@@ -304,6 +286,5 @@ it("keeps the values both variants take alike when switching a union's variant",
   expect(switchVariant(union, { kind: "a", title: "T", size: 2 }, 1)).toEqual({
     kind: "b",
     title: "T",
-    size: "",
   });
 });

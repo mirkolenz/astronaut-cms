@@ -30,12 +30,10 @@ function ChangesPage() {
   if (!data) return failure || <ListSkeleton />;
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col">
+    <div className="min-h-0 flex-1 overflow-y-auto">
       <PageHeader title={t(($) => $.changes.title)} />
       {failure}
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-        <ChangeList changes={data} />
-      </div>
+      <ChangeList changes={data} />
     </div>
   );
 }

@@ -378,8 +378,8 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
               licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
               ...(devApi ? [cmsDevPlugin(root)] : []),
             ],
-            // Every entry ships bundled already, and a site's editors import the
-            // admin's primitives, which have to be its own module instances.
+            // Every entry ships bundled already, and a site's pages import the
+            // admin's components, which have to be its own module instances.
             // Pre-bundled, an entry would be a copy of what it shares.
             // The admin imports the CMS config, which Astro's client scan skips
             // as a `.ts` file. Its dependencies would then be optimized late,

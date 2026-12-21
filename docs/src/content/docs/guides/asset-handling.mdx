@@ -90,7 +90,7 @@ The component receives its images as a collection's `image()` field arrives, as 
 
 ```ts title="src/cms.config.ts"
 Figure: defineComponent({
-  props: ({ image }) => z.object({ src: image(), alt: z.string() }),
+  props: ({ image }) => z.object({ src: image(), alt: z.string().default("") }),
   component: "@/components/Figure.astro",
 });
 ```

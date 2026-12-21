@@ -37,6 +37,7 @@ import type { MediaFile } from "@/shared/types";
 import { libraryPathError } from "@/shared/validation";
 import { hooks } from "virtual:astronaut-cms/user-config";
 import { call, unwrap } from "@/client/lib/api";
+import { dirSegments } from "@/client/lib/entry-tree";
 import { CmsError } from "@/client/lib/errors";
 import { invalidateMedia } from "@/client/lib/query-keys";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
@@ -68,10 +69,9 @@ export function mediaUrl(
   return version ? `${url}?v=${encodeURIComponent(version)}` : url;
 }
 
-/** Whether a library path is already a file or a folder holding files. */
-export function mediaPathTaken(files: MediaFile[] | undefined, path: string): boolean {
-  return !!files?.some((file) => file.path === path || file.path.startsWith(`${path}/`));
-}
+/** The paths of a library that are already a file or a folder holding files. */
+export const takenPaths = (files: readonly MediaFile[]): Set<string> =>
+  new Set(files.flatMap((file) => dirSegments(file.path).map(({ path }) => path)));
 
 /**
  * What an upload control offers to pick: the library's own extensions where it

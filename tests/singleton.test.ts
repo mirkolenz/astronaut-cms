@@ -38,6 +38,8 @@ const textsSource = {
   i18n,
 };
 
+const unreachable = () => Promise.reject(new Error("unreachable"));
+
 describe("fixed collections", () => {
   it("recognizes literal filenames and leaves open patterns alone", () => {
     const main = (loaderPattern: string | string[] | null) =>
@@ -104,7 +106,7 @@ describe("fixed collections", () => {
 
   it("offer agents their one id, and say what they are for", () => {
     const config = { media: client.media, contentI18n: null, collections, components: {} };
-    const tool = createCmsTools({ call: () => Promise.reject(new Error("unreachable")), config });
+    const tool = createCmsTools({ call: unreachable, config });
     const schema = z.toJSONSchema(tool.writeEntry_firma!.inputSchema, { io: "input" });
 
     expect(schema).toMatchObject({ properties: { id: { enum: ["firma"] } } });
@@ -176,7 +178,7 @@ describe("fixed collections", () => {
       collections: { legal },
       components: {},
     };
-    const tools = createCmsTools({ call: () => Promise.reject(new Error("unreachable")), config });
+    const tools = createCmsTools({ call: unreachable, config });
 
     expect(z.toJSONSchema(tools.writeEntry_legal!.inputSchema, { io: "input" })).toMatchObject({
       properties: { id: { enum: ["de/a", "en/a", "de/b"] } },

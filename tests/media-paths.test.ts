@@ -12,6 +12,7 @@ import {
   sizeLimitError,
   uniqueMediaPath,
 } from "@/shared/media";
+import { takenPaths } from "@/client/lib/media";
 import { ObjectStoreLibrary } from "@/server/media";
 import type { MediaStore } from "@/media/s3-store";
 
@@ -110,6 +111,13 @@ describe("media paths", () => {
     expect(uniqueMediaPath("logo.png", taken)).toBe("logo-3.png");
     expect(uniqueMediaPath("photos/hero.png", taken)).toBe("photos/hero-2.png");
     expect(uniqueMediaPath("notes", taken)).toBe("notes");
+  });
+
+  it("takes the name of a folder as taken too", () => {
+    const taken = takenPaths([{ path: "a.png/b/c.png", size: 1 }]);
+
+    expect([...taken]).toEqual(["a.png", "a.png/b", "a.png/b/c.png"]);
+    expect(uniqueMediaPath("a.png", taken)).toBe("a-2.png");
   });
 });
 

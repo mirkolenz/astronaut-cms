@@ -5,8 +5,6 @@
  *
  * - `loader-stubs`: aliased in for `astro:content` / `astro/loaders` when
  *   the integration loads the user's content config in Node.
- * - `editor-stubs`: aliased in for `astronaut-cms/editor` wherever the
- *   user's `cms.config.ts` loads outside the admin, where its editors never run.
  * - `user-config`: the `cms.config.ts` normalizer, run in Node by the
  *   integration and in the admin by the generated
  *   `virtual:astronaut-cms/user-config` module, which resolves this entry
@@ -18,7 +16,6 @@
  *   `admin.astro`, which can only import package entry points.
  */
 export * from "@/internal/loader-stubs";
-export * from "@/internal/editor-stubs";
 export * from "@/internal/user-config";
 export { propsResolver, type InferComponentProps } from "@/shared/component-props";
 export { HARDENING_HEADERS } from "@/shared/http";

@@ -1,21 +1,7 @@
-import { toast as sonnerToast } from "sonner";
+import type { ComponentPropsWithoutRef } from "react";
+import { toast } from "@/client/components/ui/toast";
 
-export { Toaster } from "@/client/components/ui/sonner";
-
-/** A way out a toast offers, such as reloading what went stale. */
-export interface ToastAction {
-  label: string;
-  onClick: () => void;
-}
-
-export function toast(
-  message: string,
-  type: "success" | "error" | "info" = "info",
-  action?: ToastAction,
-) {
-  sonnerToast[type](message, action && { action });
-}
-
-export function toastError(message: string, action?: ToastAction) {
-  toast(message, "error", action);
+/** Reports a failure, announced at once, with a way out such as reloading what went stale. */
+export function toastError(title: string, actionProps?: ComponentPropsWithoutRef<"button">) {
+  toast.add({ type: "error", priority: "high", title, actionProps });
 }

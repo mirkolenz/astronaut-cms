@@ -1,11 +1,8 @@
 import type { ComponentType, ReactNode } from "react";
-import type { JsxEditor, JsxEditorProps } from "@/shared/jsx-editor";
 import type { z } from "astro/zod";
 import type { schemaHelpers } from "@/shared/cms-markers";
 import type { CollectionSort } from "@/shared/types";
 import type { MediaLibraryId, MediaLocation } from "@/shared/media";
-
-export type { JsxEditor, JsxEditorProps };
 
 export { DEFAULT_MOUNT_POINT } from "@/shared/auth";
 
@@ -86,7 +83,6 @@ export interface ComponentDefinition<
    */
   summary?: string;
   icon?: ComponentIcon;
-  editor?: JsxEditor;
 }
 
 export type { CollectionSort };

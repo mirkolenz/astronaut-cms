@@ -18,7 +18,7 @@ interface DependencyPolicy {
   types?: Iterable<string>;
 }
 
-/** The package a bare specifier names, such as `radix-ui` for `radix-ui/internal`. */
+/** The package a bare specifier names, such as `@base-ui/react` for `@base-ui/react/button`. */
 const packageName = (specifier: string): string =>
   specifier.split("/", specifier.startsWith("@") ? 2 : 1).join("/");
 

@@ -36,7 +36,7 @@ export function MediaThumbnail({
   }
 
   if (kind === "image") {
-    return <img src={src} alt="" className={className} onError={onError} />;
+    return <img src={src} alt="" loading="lazy" className={className} onError={onError} />;
   }
 
   return (

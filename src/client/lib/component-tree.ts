@@ -1,14 +1,15 @@
 /**
- * A component element as the admin edits it: its props as values, and its
- * structured children as a tree addressed by keys that survive edits, moves and
- * undo. Every change returns a new element and rewrites only what it touches,
- * so attributes the form cannot read keep their source text.
+ * What a component of an MDX body says by its name and attributes: its props as
+ * values, the label and summary it goes by, and where it may go. Every change
+ * returns a new component and rewrites only the attribute it sets, so those the
+ * form cannot read keep their source text.
  */
 import i18n from "i18next";
-import type { RootContent } from "mdast";
-import type { ClientComponentDef } from "@/internal/user-config";
-import type { MdxJsxElement } from "@/shared/jsx-editor";
-import { childComponents } from "@/shared/component-lookup";
+import type { Nodes, RootContent } from "mdast";
+import type { Extension } from "mdast-util-from-markdown";
+import type { MdxJsxFlowElement } from "mdast-util-mdx";
+import type { ClientComponentDef, ComponentManifest } from "@/internal/user-config";
+import { childComponents, componentEntries } from "@/shared/component-lookup";
 import { objectShape } from "@/shared/field-schema";
 import {
   attributeValue,
@@ -17,98 +18,31 @@ import {
   valueToAttribute,
   type JsxChild,
 } from "@/shared/mdx-attributes";
-import { arrayMove } from "@/client/lib/arrays";
-import { getDefaultValue, missingFields, textSummary } from "@/client/lib/field-values";
+import { asRecord, getDefaultValue, missingFields, textSummary } from "@/client/lib/field-values";
 
-declare module "mdast" {
-  interface Data {
-    /** The admin's key for a structured child, which markdown never serializes. */
-    cmsKey?: string;
+/** A component as it is written, apart from its children. A fragment has no name. */
+export type Component = Pick<JsxChild, "name" | "attributes">;
+
+declare module "mdast-util-mdx-jsx" {
+  interface MdxJsxFlowElementData {
+    /** Whether the tags are on the line of the text, which MDX then renders without a paragraph. */
+    tight?: boolean;
   }
 }
 
-/** The keys of the structured children leading from a component to one below it. */
-export type ChildPath = readonly string[];
-
-/**
- * A child's key, assigned on first sight. It lives in the mdast `data`, which
- * every clone of the tree carries along, so the one element keeps it for good.
- */
-export function childKey(child: JsxChild): string {
-  child.data ??= {};
-
-  return (child.data.cmsKey ??= crypto.randomUUID());
-}
-
-export function jsxChildren(element: MdxJsxElement): JsxChild[] {
-  return element.children.filter(isJsxElement);
-}
-
-export function findAt<T extends MdxJsxElement>(
-  element: T,
-  path: ChildPath,
-): T | JsxChild | undefined {
-  let current: T | JsxChild | undefined = element;
-
-  for (const key of path)
-    current = current && jsxChildren(current).find((c) => childKey(c) === key);
-
-  return current;
-}
-
-export function updateAt(
-  element: MdxJsxElement,
-  path: ChildPath,
-  update: (target: MdxJsxElement) => MdxJsxElement,
-): MdxJsxElement {
-  const [key, ...rest] = path;
-
-  if (key === undefined) return update(element);
-
-  return {
-    ...element,
-    children: element.children.map((child) =>
-      isJsxElement(child) && childKey(child) === key
-        ? // Only attributes and children change, so the child stays the element it was.
-          ({ ...child, ...updateAt(child, rest, update) } as JsxChild)
-        : child,
-    ),
-  };
-}
-
-/** The definition of the element at `path` below a component defined by `def`. */
-export function defAt(
-  def: ClientComponentDef | undefined,
-  root: MdxJsxElement,
-  path: ChildPath,
-): ClientComponentDef | undefined {
-  let current = def;
-  let element: MdxJsxElement | undefined = root;
-
-  for (const key of path) {
-    element = element && jsxChildren(element).find((c) => childKey(c) === key);
-    current =
-      element?.name &&
-      typeof current?.children === "object" &&
-      Object.hasOwn(current.children, element.name)
-        ? current.children[element.name]
-        : undefined;
-  }
-
-  return current;
-}
+const isWhitespace = (node: Nodes) => node.type === "text" && !node.value.trim();
 
 // ── Props ───────────────────────────────────────────────────────────
 
 /**
- * The statically-known props of an element. An expression only a runtime can
+ * The statically-known props of an component. An expression only a runtime can
  * produce is left out: the form cannot show it, and it survives untouched since
  * {@link withProp} rewrites nothing but the prop it sets.
  */
-export function readProps(element: MdxJsxElement): Record<string, unknown> {
+export function readProps(component: Component): Record<string, unknown> {
   const props: Record<string, unknown> = {};
 
-  for (const attr of element.attributes) {
+  for (const attr of component.attributes) {
     if (!isAttribute(attr)) continue;
 
     const value = attributeValue(attr);
@@ -119,172 +53,108 @@ export function readProps(element: MdxJsxElement): Record<string, unknown> {
   return props;
 }
 
-/** The element with one prop set, or removed for `undefined`. */
-export function withProp(element: MdxJsxElement, key: string, value: unknown): MdxJsxElement {
+/** The component with one prop set, or removed for `undefined`. */
+export function withProp(component: Component, key: string, value: unknown): Component {
   if (value === undefined) {
-    return { ...element, attributes: element.attributes.filter((attr) => !isAttribute(attr, key)) };
+    return {
+      ...component,
+      attributes: component.attributes.filter((attr) => !isAttribute(attr, key)),
+    };
   }
 
   const attribute = valueToAttribute(key, value);
 
   return {
-    ...element,
-    attributes: element.attributes.some((attr) => isAttribute(attr, key))
-      ? element.attributes.map((attr) => (isAttribute(attr, key) ? attribute : attr))
-      : [...element.attributes, attribute],
+    ...component,
+    attributes: component.attributes.some((attr) => isAttribute(attr, key))
+      ? component.attributes.map((attr) => (isAttribute(attr, key) ? attribute : attr))
+      : [...component.attributes, attribute],
   };
 }
 
-/** The props a new instance is written with: every default a field has, and nothing it may leave out. */
-function defaultProps(def: ClientComponentDef): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(objectShape(def.props) ?? {}).flatMap(([key, field]) => {
-      const value = getDefaultValue(field);
-
-      return value === undefined || value === null ? [] : [[key, value]];
-    }),
-  );
-}
-
 /** What an instance is called in the admin. */
-export function labelOf(def: ClientComponentDef | undefined, element: MdxJsxElement): string {
-  return def?.label ?? element.name ?? i18n.t(($) => $.editors.fragment);
+export function labelOf(def: ClientComponentDef | undefined, component: Component): string {
+  return def?.label ?? component.name ?? i18n.t(($) => $.editors.fragment);
 }
 
 /** The one-line name of an instance, such as its title. */
 export function summaryOf(
   def: ClientComponentDef | undefined,
-  element: MdxJsxElement,
+  component: Component,
 ): string | undefined {
-  return textSummary(objectShape(def?.props) ?? {}, readProps(element), def?.summary);
+  return textSummary(objectShape(def?.props) ?? {}, readProps(component), def?.summary);
 }
 
-/** The labels of the required props an instance has no value for. */
-export function missingProps(
-  def: ClientComponentDef | undefined,
-  element: MdxJsxElement,
-): string[] {
+/** The labels of the required props an instance leaves out. */
+export function missingProps(def: ClientComponentDef | undefined, component: Component): string[] {
   const shape = objectShape(def?.props);
 
   // A spread may supply any prop, so none can be said to be missing.
-  if (!shape || element.attributes.some((attr) => !isAttribute(attr))) return [];
+  if (!shape || component.attributes.some((attr) => !isAttribute(attr))) return [];
 
-  const props = readProps(element);
   const written = new Set(
-    element.attributes.filter((attr) => isAttribute(attr)).map((attr) => attr.name),
+    component.attributes.filter((attr) => isAttribute(attr)).map((attr) => attr.name),
   );
 
-  return missingFields(shape, (key) => !written.has(key) || props[key] === "");
+  return missingFields(shape, (key) => !written.has(key));
 }
 
-/** The first image an instance shows, for its thumbnail. */
-export function imageOf(
-  def: ClientComponentDef | undefined,
-  element: MdxJsxElement,
-): string | undefined {
-  const props = readProps(element);
-
-  return Object.entries(objectShape(def?.props) ?? {})
-    .filter(([, field]) => field.type === "image")
-    .map(([key]) => props[key])
-    .find((value): value is string => typeof value === "string" && value !== "");
-}
-
-/** An element as content of a markdown body, where an inline one sits in a paragraph. */
-export function asBlockContent(element: JsxChild): RootContent {
-  return element.type === "mdxJsxTextElement"
-    ? { type: "paragraph", children: [element] }
-    : element;
-}
+/** A new instance, without the props it still needs, which a save asks for. */
+export const newComponent = (name: string, def: ClientComponentDef): Component => ({
+  name,
+  attributes: Object.entries(asRecord(getDefaultValue(def.props))).map(([key, value]) =>
+    valueToAttribute(key, value),
+  ),
+});
 
 // ── Structured children ─────────────────────────────────────────────
 
-/** A new instance with its default props, keyed already so it can be selected right away. */
-export function newComponent(name: string, def: ClientComponentDef): JsxChild {
-  const attributes = Object.entries(defaultProps(def)).map(([key, value]) =>
-    valueToAttribute(key, value),
-  );
-  const data = { cmsKey: crypto.randomUUID() };
+// MDX groups single-line tags in a paragraph. Only unwrap a paragraph made
+// entirely of the block components this parent accepts, never mixed prose.
+export function structuredBlocks<T extends RootContent>(
+  nodes: T[],
+  allowed: ComponentManifest,
+): (T | MdxJsxFlowElement)[] {
+  return nodes.flatMap<T | MdxJsxFlowElement>((node) => {
+    if (node.type !== "paragraph") return [node];
 
-  return def.kind === "text"
-    ? { type: "mdxJsxTextElement", name, attributes, children: [], data }
-    : { type: "mdxJsxFlowElement", name, attributes, children: [], data };
-}
+    const blocks: MdxJsxFlowElement[] = [];
 
-// Other content keeps its place, and the component children fill their slots in
-// the given order, any extra ones after the rest.
-function withJsxChildren(parent: MdxJsxElement, next: JsxChild[]): MdxJsxElement {
-  let index = 0;
-  const children = parent.children.flatMap<RootContent>((child) => {
-    if (!isJsxElement(child)) return [child];
+    for (const item of node.children) {
+      if (isWhitespace(item)) continue;
+      if (item.type !== "mdxJsxTextElement" || !item.name || allowed[item.name]?.kind !== "flow")
+        return [node];
 
-    const replacement = next[index++];
+      blocks.push({
+        ...item,
+        type: "mdxJsxFlowElement",
+        children: item.children.length ? [{ type: "paragraph", children: item.children }] : [],
+        data: { tight: true },
+      });
+    }
 
-    return replacement ? [replacement] : [];
-  });
-
-  return { ...parent, children: [...children, ...next.slice(index)] };
-}
-
-function editChildren(
-  root: MdxJsxElement,
-  parentPath: ChildPath,
-  edit: (children: JsxChild[]) => JsxChild[],
-): MdxJsxElement {
-  return updateAt(root, parentPath, (parent) => withJsxChildren(parent, edit(jsxChildren(parent))));
-}
-
-export function addChildren(
-  root: MdxJsxElement,
-  parentPath: ChildPath,
-  added: JsxChild[],
-): MdxJsxElement {
-  return editChildren(root, parentPath, (children) => [...children, ...added]);
-}
-
-export function removeChild(
-  root: MdxJsxElement,
-  parentPath: ChildPath,
-  key: string,
-): MdxJsxElement {
-  return editChildren(root, parentPath, (children) => children.filter((c) => childKey(c) !== key));
-}
-
-/** Moves a child to the place `to` among its siblings. */
-export function moveChild(
-  root: MdxJsxElement,
-  parentPath: ChildPath,
-  key: string,
-  to: number,
-): MdxJsxElement {
-  return editChildren(root, parentPath, (children) => {
-    const from = children.findIndex((c) => childKey(c) === key);
-
-    return from < 0 ? children : arrayMove(children, from, to);
+    return blocks.length ? blocks : [node];
   });
 }
 
-/** Inserts a copy of a child right after it, with keys of its own. */
-export function duplicateChild(
-  root: MdxJsxElement,
-  parentPath: ChildPath,
-  key: string,
-): MdxJsxElement {
-  return editChildren(root, parentPath, (children) =>
-    children.flatMap((child) => (childKey(child) === key ? [child, freshCopy(child)] : [child])),
-  );
-}
+export function structuredChildrenExtension(components: ComponentManifest): Extension {
+  const defs = new Map(componentEntries(components));
+  const visit = (node: Nodes): void => {
+    if (!("children" in node)) return;
 
-function freshCopy(child: JsxChild): JsxChild {
-  const copy = structuredClone(child);
-  const forget = (node: RootContent) => {
-    if (node.data) delete node.data.cmsKey;
-    if ("children" in node) node.children.forEach(forget);
+    if (node.type === "root" || node.type === "blockquote" || node.type === "listItem") {
+      node.children = structuredBlocks(node.children, components);
+    } else if (node.type === "mdxJsxFlowElement" && node.name) {
+      const def = defs.get(node.name);
+
+      if (def?.children)
+        node.children = structuredBlocks(node.children, childComponents(def, components));
+    }
+
+    node.children.forEach(visit);
   };
 
-  forget(copy);
-
-  return copy;
+  return { transforms: [visit] };
 }
 
 // ── Placement ───────────────────────────────────────────────────────

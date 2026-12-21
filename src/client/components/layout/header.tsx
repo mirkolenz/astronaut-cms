@@ -1,6 +1,7 @@
 import { Fragment, useEffect } from "react";
 import { Link, useMatches, useParams, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { collectionLabel, isSingleton } from "@/client/lib/collections";
 import { basename } from "pathe";
 import { dirSegments, parentDir } from "@/client/lib/entry-tree";
@@ -12,8 +13,8 @@ import { libraryLabel } from "@/client/lib/media";
 import { sitePages } from "@/client/lib/site-pages";
 import { LICENSES_PATH } from "@/shared/auth";
 import { UiLocaleMenu } from "@/client/components/layout/ui-locale-menu";
-import { IconButton, LabelTooltip } from "@/client/components/icon-button";
-import { Separator } from "@/client/components/ui/separator";
+import { LabelTooltip } from "@/client/components/icon-button";
+import { buttonVariants } from "@/client/components/ui/button";
 import { SidebarTrigger } from "@/client/components/ui/sidebar";
 import {
   Breadcrumb,
@@ -96,37 +97,44 @@ export function Header() {
   }, [title]);
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4 print:hidden">
+    <header className="flex h-14 shrink-0 items-center gap-2 px-4 print:hidden">
       <LabelTooltip label={t(($) => $.layout.toggleSidebar)} shortcut={["mod", "B"]}>
         <SidebarTrigger aria-label={t(($) => $.layout.toggleSidebar)} />
       </LabelTooltip>
-      <Separator orientation="vertical" className="data-vertical:h-4" />
-      <Breadcrumb>
-        <BreadcrumbList>
+      <Breadcrumb className="min-w-0">
+        <BreadcrumbList className="flex-nowrap">
           {segments.map((seg, i) => (
             <Fragment key={`${seg.to ?? ""}-${seg.search?.dir ?? ""}-${seg.label}`}>
               {i > 0 && <BreadcrumbSeparator />}
-              <BreadcrumbItem>
+              <BreadcrumbItem className={cn(i === segments.length - 1 && "min-w-0")}>
                 {i < segments.length - 1 && seg.to ? (
-                  <BreadcrumbLink asChild>
-                    <Link to={seg.to} params={seg.params ?? {}} search={seg.search ?? {}}>
-                      {seg.label}
-                    </Link>
+                  <BreadcrumbLink
+                    render={
+                      <Link to={seg.to} params={seg.params ?? {}} search={seg.search ?? {}} />
+                    }
+                  >
+                    {seg.label}
                   </BreadcrumbLink>
                 ) : (
-                  <BreadcrumbPage>{seg.label}</BreadcrumbPage>
+                  <BreadcrumbPage className="truncate">{seg.label}</BreadcrumbPage>
                 )}
               </BreadcrumbItem>
             </Fragment>
           ))}
         </BreadcrumbList>
       </Breadcrumb>
-      <div className="ml-auto flex items-center">
-        <IconButton asChild size="icon-sm" label={t(($) => $.layout.licenses)}>
-          <a href={fileUrl(LICENSES_PATH)} target="_blank" rel="noopener noreferrer">
+      <div className="ml-auto flex items-center gap-1">
+        <LabelTooltip label={t(($) => $.layout.licenses)}>
+          <a
+            href={fileUrl(LICENSES_PATH)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={t(($) => $.layout.licenses)}
+            className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+          >
             <Scale />
           </a>
-        </IconButton>
+        </LabelTooltip>
         <UiLocaleMenu />
       </div>
     </header>

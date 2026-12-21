@@ -28,6 +28,10 @@ export function matchesShortcut(event: KeyEvent, keys: ShortcutKeys): boolean {
   );
 }
 
+// A disabled button that keeps the focus prevents every key, though it handles none.
+const isHandled = ({ defaultPrevented, target }: KeyboardEvent) =>
+  defaultPrevented && !(target instanceof Element && target.matches("button[aria-disabled=true]"));
+
 /**
  * Runs `handler` instead of the browser's default on the keys anywhere on the
  * page, unless something handled them already or `enabled` says otherwise.
@@ -39,7 +43,7 @@ export function useShortcut(
 ): void {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (
-      event.defaultPrevented ||
+      isHandled(event) ||
       !matchesShortcut(event, keys) ||
       !(typeof enabled === "function" ? enabled(event) : enabled)
     ) {

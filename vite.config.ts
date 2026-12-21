@@ -16,7 +16,7 @@ const UI_DIR = "client/components/ui";
 
 // The server compiles in no third-party code and may import only the declared
 // dependencies. The admin is one bundle with everything compiled in but React,
-// which the site's editors render inside it. Every declaration names only what
+// which the site's pages render inside it. Every declaration names only what
 // a site can install. See the security guide.
 export default defineConfig({
   base: "./",
@@ -28,16 +28,17 @@ export default defineConfig({
       // CommonJS `acorn-jsx` would otherwise pull in acorn's CommonJS build beside
       // the ES one micromark imports, the same parser twice.
       acorn: fileURLToPath(import.meta.resolve("acorn")),
-      // Slimmer stand-ins for what the admin's dependencies import.
-      "@codemirror/language-data": src("client/bundle/codemirror-languages.ts"),
+      // A slimmer stand-in for what Streamdown imports.
       "rehype-raw": src("client/bundle/disabled-plugin.ts"),
+      // Every language and theme there is otherwise.
+      "shiki/langs": src("client/bundle/shiki.ts"),
+      "shiki/themes": src("client/bundle/shiki.ts"),
     }),
     tailwindcss(),
     // The licenses of the packages compiled in, which their terms require to travel with them.
     licenses([
       // The stylesheet and its fonts.
       "@fontsource-variable/geist",
-      "@mdxeditor/editor",
       "@tailwindcss/typography",
       "tailwindcss",
       "tw-animate-css",
@@ -162,7 +163,6 @@ export default defineConfig({
         lib: {
           entry: {
             bootstrap: src("client/bootstrap.ts"),
-            editor: src("client/editor.ts"),
             admin: src("client/admin.ts"),
             // What the admin loads of `cms.config`, as `astronaut-cms/config` and
             // `astronaut-cms/internal` resolve under the admin's export condition,
@@ -185,14 +185,12 @@ export default defineConfig({
           // Worker builds take these too.
           plugins: [
             // React and astro's zod are the site's, one instance for the admin and its
-            // `cms.config`. The editor's declarations use the mdast types
-            // the server's already depend on, those of the MDX elements from a
-            // dependency of this package. The declarations of the UI components
-            // name the packages they wrap, optional peers a site installs for their types.
+            // `cms.config`. The declarations of the UI components name the packages
+            // they wrap, optional peers a site installs for their types.
             dependencyPolicy({
               self: pkg.name,
-              external: ["astro", "react", "react-dom", "@types/mdast"],
-              types: ["mdast-util-mdx", ...Object.keys(pkg.peerDependencies)],
+              external: ["astro", "react", "react-dom"],
+              types: Object.keys(pkg.peerDependencies),
             }),
           ],
           output: {

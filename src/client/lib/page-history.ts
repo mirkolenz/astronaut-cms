@@ -1,36 +1,32 @@
-/**
- * The page's undo history. MDXEditor's editors share it, the body editor and
- * those nested in it, and so does the editor holding the page's forms. Each
- * step restores one editor to an earlier state, so a change made to an editor
- * from outside it first records where that editor stands, as focusing it
- * would. Undo and redo pass over the steps that change nothing, such as those
- * MDXEditor records as focus moves between its editors.
- */
+/** One native history shared by the body editor and the page's forms. */
 import {
   $addUpdateTag,
+  $getRoot,
   $getSelection,
-  $isNodeSelection,
+  $getState,
+  $hasUpdateTag,
+  $isRangeSelection,
+  $setState,
   COMMAND_PRIORITY_CRITICAL,
+  HISTORIC_TAG,
   HISTORY_MERGE_TAG,
   HISTORY_PUSH_TAG,
   REDO_COMMAND,
+  RootNode,
   SKIP_DOM_SELECTION_TAG,
   UNDO_COMMAND,
+  createState,
   mergeRegister,
   type EditorState,
   type LexicalEditor,
+  type UpdateListenerPayload,
 } from "lexical";
 import {
   createEmptyHistoryState,
   type HistoryState,
   type HistoryStateEntry,
 } from "@lexical/history";
-import type { Cell } from "@mdxeditor/editor";
-
-// MDXEditor exports the history its editors share, but its declarations leave it out as internal.
-declare module "@mdxeditor/editor" {
-  export const historyState$: ReturnType<typeof Cell<HistoryState>>;
-}
+import type { ValuePath } from "@/client/lib/field-values";
 
 /** The history of the page, which starts over with each page. */
 export const pageHistory: HistoryState = createEmptyHistoryState();
@@ -38,7 +34,68 @@ export const pageHistory: HistoryState = createEmptyHistoryState();
 /** Keystrokes in one field within this window make a single undo step. */
 const MERGE_WINDOW = 1000;
 
-let lastEdit: { key: string; at: number; state: EditorState } | undefined;
+let lastEdit: { key: ValuePath; at: number; state: EditorState } | undefined;
+
+const revisionState = createState("revision", { parse: (): object => ({}) });
+
+/** What an editor holds, as an object that every edit replaces and an undo brings back. */
+export const revisionOf = (editor: LexicalEditor): object =>
+  editor.getEditorState().read(() => $getState($getRoot(), revisionState));
+
+/** Marks an update that reads the content anew from a text, which is the one it has. */
+export const SAME_VALUE_TAG = "cms-same-value";
+
+/** Marks a change of the content, also where its undo step is merged into the last one. */
+const EDIT_TAG = "cms-edit";
+
+const STEPLESS_TAG = "cms-stepless";
+
+/** The tags of an update without an undo step, where `HISTORIC_TAG` alone is that of an undo. */
+export const STEPLESS_TAGS = [HISTORIC_TAG, STEPLESS_TAG];
+
+let lastStep: object | undefined;
+
+/** Gives each edit of an editor a revision, with `isSame` for whether an update left its content as it was. */
+export const registerRevisions = (
+  editor: LexicalEditor,
+  isSame: (update: UpdateListenerPayload) => boolean,
+): (() => void) =>
+  mergeRegister(
+    // The transform of the root comes last, and with every change of the content.
+    editor.registerNodeTransform(RootNode, (root) => {
+      const revision = revisionOf(editor);
+
+      if ($getState(root, revisionState) !== revision || $hasUpdateTag(SAME_VALUE_TAG)) return;
+      if (!$hasUpdateTag(EDIT_TAG) && [HISTORY_MERGE_TAG, HISTORIC_TAG].some($hasUpdateTag)) return;
+
+      $setState(root, revisionState, {});
+
+      if (revision === lastStep) $addUpdateTag(HISTORY_PUSH_TAG);
+    }),
+    // Those come without an edit, such as for highlighted code, unless they share its update.
+    editor.registerUpdateListener((update) => {
+      const { tags, prevEditorState, dirtyElements } = update;
+      const isUndo = tags.has(HISTORIC_TAG) && !tags.has(STEPLESS_TAG);
+
+      if (
+        dirtyElements.size > 0 &&
+        !isUndo &&
+        !tags.has(SAME_VALUE_TAG) &&
+        prevEditorState.read(() => $getState($getRoot(), revisionState)) === revisionOf(editor) &&
+        !isSame(update)
+      )
+        editor.update(() => $setState($getRoot(), revisionState, {}), {
+          discrete: true,
+          tag: [HISTORY_MERGE_TAG, EDIT_TAG],
+        });
+    }),
+  );
+
+/** Has the next edit of an editor start an undo step, so that one leads back to what it holds. */
+export function endStep(editor: LexicalEditor): void {
+  lastEdit = undefined;
+  lastStep = revisionOf(editor);
+}
 
 export function clearPageHistory(): void {
   // In place, since the editors sharing the history hold on to its stacks.
@@ -48,140 +105,112 @@ export function clearPageHistory(): void {
   lastEdit = undefined;
 }
 
-// A restored state without a caret leaves the focus where it is. A block
-// selected as a whole stays so, as it takes no focus.
-function unfocused(entry: HistoryStateEntry): HistoryStateEntry {
-  const selection = entry.editorState.read($getSelection);
-
-  return {
-    ...entry,
-    editorState: entry.editorState.clone($isNodeSelection(selection) ? selection.clone() : null),
-  };
-}
-
-/**
- * Records where an editor stands before a change made to it from outside, as
- * focusing it would, unless it has that place already. Tells whether another
- * editor had it.
- */
-export function claimHistory(editor: LexicalEditor): boolean {
-  const { current } = pageHistory;
-
-  if (current?.editor === editor) return false;
-
-  if (current) pageHistory.undoStack.push(unfocused(current));
-
-  pageHistory.current = { editor, editorState: editor.getEditorState() };
-
-  return current !== null;
-}
-
-// Undone, a change made from outside the text leaves the focus where it is.
-function claim(editor: LexicalEditor): boolean {
-  const switched = claimHistory(editor);
-
-  pageHistory.current = unfocused({ editor, editorState: editor.getEditorState() });
-
-  return switched;
-}
-
-function update(editor: LexicalEditor, change: () => void, tag: string): void {
-  editor.update(
-    () => {
-      // An edit made from outside the text must not pull focus back into it.
-      $addUpdateTag(SKIP_DOM_SELECTION_TAG);
-      $addUpdateTag(tag);
-      change();
-    },
-    { discrete: true },
-  );
-}
-
 /**
  * Changes an editor from outside it as one undo step. Changes sharing a
  * `mergeKey`, such as typing into one field, merge into one step while they
  * follow each other closely, and only right on top of each other, never across
- * another change or an undo.
+ * another change or an undo. The focus stays where it is, unless the editor
+ * `takesFocus` with the selection the change makes.
  */
-export function historicUpdate(editor: LexicalEditor, change: () => void, mergeKey?: string): void {
-  const switched = claim(editor);
+export function historicUpdate(
+  editor: LexicalEditor,
+  change: () => void,
+  { mergeKey, takesFocus = false }: { mergeKey?: ValuePath; takesFocus?: boolean } = {},
+): void {
   const at = Date.now();
   const merge =
-    !switched &&
+    pageHistory.current?.editor === editor &&
     mergeKey !== undefined &&
-    lastEdit?.key === mergeKey &&
+    lastEdit?.key.length === mergeKey.length &&
+    lastEdit.key.every((part, index) => part === mergeKey[index]) &&
     at - lastEdit.at < MERGE_WINDOW &&
     lastEdit.state === editor.getEditorState();
 
-  update(editor, change, merge ? HISTORY_MERGE_TAG : HISTORY_PUSH_TAG);
+  // The step goes back to the selection as it is, and needs a state to go back to
+  // for the first edit after discarding a draft.
+  if (!pageHistory.current || pageHistory.current.editor === editor)
+    pageHistory.current = { editor, editorState: editor.getEditorState() };
+
+  editor.update(change, {
+    discrete: true,
+    tag: [
+      EDIT_TAG,
+      merge ? HISTORY_MERGE_TAG : HISTORY_PUSH_TAG,
+      ...(takesFocus ? [] : [SKIP_DOM_SELECTION_TAG]),
+    ],
+  });
   lastEdit =
     mergeKey === undefined ? undefined : { key: mergeKey, at, state: editor.getEditorState() };
+
+  if (takesFocus) focusInPlace(editor);
+}
+
+/** Moves the focus into an editor with the selection it has, without scrolling. */
+export function focusInPlace(editor: LexicalEditor): void {
+  const root = editor.getRootElement();
+
+  if (!root) return;
+
+  root.focus({ preventScroll: true });
+
+  // The browser puts a caret where there is none, such as with a block selected as a whole.
+  if (!editor.read("latest", () => $isRangeSelection($getSelection())))
+    root.ownerDocument.getSelection()?.removeAllRanges();
 }
 
 /** Changes an editor from outside it without an undo step, as where its history starts from. */
 export function baseUpdate(editor: LexicalEditor, change: () => void): void {
-  claim(editor);
-  update(editor, change, HISTORY_MERGE_TAG);
+  editor.update(change, { discrete: true, tag: [...STEPLESS_TAGS, SKIP_DOM_SELECTION_TAG] });
+  pageHistory.current = { editor, editorState: editor.getEditorState() };
 }
 
-// Committed editor states never change, so each is serialized once.
-const serialized = new WeakMap<EditorState, string>();
+/** Drops the undo steps of an editor, such as one that is gone or has other content by now. */
+export function forgetEditor(editor: LexicalEditor): void {
+  for (const stack of [pageHistory.undoStack, pageHistory.redoStack])
+    stack.splice(0, stack.length, ...stack.filter((entry) => entry.editor !== editor));
 
-function json(state: EditorState): string {
-  let text = serialized.get(state);
-
-  if (text === undefined) {
-    text = JSON.stringify(state.toJSON());
-    serialized.set(state, text);
-  }
-
-  return text;
+  if (pageHistory.current?.editor === editor) pageHistory.current = null;
 }
 
-// Whether restoring the entry would change its editor.
-const changes = ({ editor, editorState }: HistoryStateEntry) =>
-  json(editorState) !== json(editor.getEditorState());
+/** Shares the page's history with an editor that already records into it, and calls `sync` after each of its updates. */
+export function registerPageHistory(editor: LexicalEditor, sync: () => void): () => void {
+  const prepare = (stack: HistoryStateEntry[]) => {
+    const entry = stack.at(-1);
 
-/** Whether undo, or redo, has a step that changes something. */
-export const hasStep = (stack: readonly HistoryStateEntry[]): boolean =>
-  stack.findLast(changes) !== undefined;
+    const focused = entry?.editor.getRootElement()?.ownerDocument.activeElement;
 
-let skipping = false;
+    // Restoring another editor's caret would pull the focus into it, where it only goes from its popup.
+    if (entry && entry.editor !== editor && !focused?.closest("[data-editor-popup]"))
+      entry.editorState = entry.editorState.clone(null);
 
-// Passes over the steps that change nothing before the history takes the next one.
-function skipUnchanged(
-  editor: LexicalEditor,
-  command: typeof UNDO_COMMAND,
-  stack: HistoryStateEntry[],
-): false {
-  if (skipping) return false;
+    return false;
+  };
 
-  skipping = true;
-
-  try {
-    for (let top = stack.at(-1); top && !changes(top); top = stack.at(-1)) {
-      stack[stack.length - 1] = unfocused(top);
-      editor.dispatchCommand(command, undefined);
-    }
-  } finally {
-    skipping = false;
-  }
-
-  return false;
-}
-
-/** Lets undo and redo in an editor sharing the page's history pass over the steps that change nothing. */
-export function registerSkipUnchanged(editor: LexicalEditor): () => void {
   return mergeRegister(
     editor.registerCommand(
       UNDO_COMMAND,
-      () => skipUnchanged(editor, UNDO_COMMAND, pageHistory.undoStack),
+      () => prepare(pageHistory.undoStack),
       COMMAND_PRIORITY_CRITICAL,
     ),
     editor.registerCommand(
       REDO_COMMAND,
-      () => skipUnchanged(editor, REDO_COMMAND, pageHistory.redoStack),
+      () => prepare(pageHistory.redoStack),
       COMMAND_PRIORITY_CRITICAL,
     ),
+    // Lexical renders a mounting editor anew as a merge, which it cannot merge
+    // into another editor's step, so it records a step that changes nothing.
+    editor.registerUpdateListener(({ tags, prevEditorState }) => {
+      const top = pageHistory.undoStack.at(-1);
+
+      if (
+        tags.has(HISTORY_MERGE_TAG) &&
+        !tags.has(HISTORY_PUSH_TAG) &&
+        top?.editor === editor &&
+        top.editorState === prevEditorState
+      )
+        pageHistory.undoStack.pop();
+
+      sync();
+    }),
   );
 }

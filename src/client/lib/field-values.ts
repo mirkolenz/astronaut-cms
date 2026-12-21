@@ -1,7 +1,9 @@
 import i18n from "i18next";
+import type { z } from "astro/zod";
+import { diagnosticPath } from "@/shared/diagnostics";
 import { isRecord, isRequired, type FieldSchema } from "@/shared/field-schema";
 import { contentDate } from "@/shared/validation";
-import { activeVariant } from "@/shared/field-to-zod";
+import { activeVariant, fieldSchemaToZod } from "@/shared/field-to-zod";
 import { uniqueName } from "@/shared/paths";
 import { toLabel } from "@/shared/labels";
 
@@ -32,14 +34,14 @@ export const isUnsettable = (field: FieldSchema): boolean =>
 
 /**
  * What a field holds once emptied or cleared: `null` where it may be null, an
- * empty text where a default would take its place or where it is an `item` of a
- * list or record, which holds a value in every case, else nothing. Nothing
- * leaves the key out, which a required field is then flagged for.
+ * empty text where a default would take its place, else nothing. Nothing leaves
+ * the key out, or is null for an `item` of a list or record, which has to hold
+ * something. A required field is then flagged for either.
  */
 export function emptyValue(field: FieldSchema, item = false): unknown {
-  if (field.nullable) return null;
+  if (field.nullable || item) return null;
 
-  return item || (field.default !== undefined && SHOWS_EMPTY_TEXT.has(field.type)) ? "" : undefined;
+  return field.default !== undefined && SHOWS_EMPTY_TEXT.has(field.type) ? "" : undefined;
 }
 
 /** Whether a value has the type a field takes, so that its control can show it. */
@@ -87,21 +89,17 @@ const itemsOf = (value: unknown): Map<string | number, unknown> | undefined =>
  */
 export function editedText(before: unknown, after: unknown): ValuePath | undefined {
   if (typeof after === "string" || typeof after === "number") {
-    return before === undefined || (typeof before === typeof after && before !== after)
-      ? []
-      : undefined;
+    return isBlank(before) || (typeof before === typeof after && before !== after) ? [] : undefined;
   }
 
   const [from, to] = [itemsOf(before), itemsOf(after)];
 
-  if (!from || !to || from.size !== to.size) return undefined;
+  if (!from || !to || (Array.isArray(after) && from.size !== to.size)) return undefined;
+  if ([...from.keys()].some((key) => !to.has(key))) return undefined;
 
   // An edit keeps what it leaves unchanged, so the one item changed is the one not identical.
   const [only, ...rest] = [...to].filter(([key, item]) => from.get(key) !== item);
-  const inner =
-    only && rest.length === 0 && from.has(only[0])
-      ? editedText(from.get(only[0]), only[1])
-      : undefined;
+  const inner = only && rest.length === 0 ? editedText(from.get(only[0]), only[1]) : undefined;
 
   return only && inner && [only[0], ...inner];
 }
@@ -127,50 +125,61 @@ export function dateInput(value: string) {
   };
 }
 
-/** The value a new field starts with: its default, null when it may be left out, else an empty value. */
-export function getDefaultValue(schema?: FieldSchema): unknown {
-  if (!schema) return "";
+/**
+ * The value a new field starts with: its default, else nothing where it may be
+ * left out or its control shows that it has no value, which a required one is
+ * then flagged for, else an empty value, such as a switch that is off.
+ */
+export function getDefaultValue(schema: FieldSchema): unknown {
+  // One refused once written, such as an empty image, takes its place by itself.
+  if (schema.default !== undefined)
+    return isInvalid(schema, schema.default) ? undefined : schema.default;
 
-  if (schema.default !== undefined) return schema.default;
-  if (isUnsettable(schema)) return null;
+  if (schema.optional) return undefined;
+  if (schema.nullable) return null;
 
   switch (schema.type) {
-    case "string":
-    case "image":
-    case "file":
-    case "reference":
-      return "";
-    case "number":
-      return 0;
     case "boolean":
       return false;
-    case "date":
-      // Today, as a date alone.
-      return Temporal.Now.plainDateISO().toString();
-    case "enum":
-      return schema.options.length > 0 ? schema.options[0] : "";
     case "literal":
       return schema.value;
     case "array":
       return [];
     case "tuple":
-      return schema.items.map((item) => getDefaultValue(item));
+      return schema.items.map(newItem);
     case "record":
       return {};
-    case "object": {
-      const obj: Record<string, unknown> = {};
-
-      for (const [key, fieldSchema] of Object.entries(schema.shape)) {
-        if (!fieldSchema.optional) obj[key] = getDefaultValue(fieldSchema);
-      }
-
-      return obj;
-    }
+    case "object":
+      return Object.fromEntries(
+        Object.entries(schema.shape)
+          .map(([key, field]) => [key, getDefaultValue(field)] as const)
+          .filter(([, value]) => value !== undefined),
+      );
     case "union":
-      return schema.variants[0] ? getDefaultValue(schema.variants[0]) : {};
+      return schema.discriminator === undefined ? undefined : newVariant(schema, 0);
     default:
-      return "";
+      return undefined;
   }
+}
+
+/** What an item of a list or record starts with, null for nothing. */
+export const newItem = (field: FieldSchema): unknown => getDefaultValue(field) ?? null;
+
+/** What a union starts with as its variant at `index`, with the tag that tells it apart. */
+export function newVariant(
+  { discriminator = "", variants }: Extract<FieldSchema, { type: "union" }>,
+  index: number,
+): unknown {
+  const variant = variants[index];
+
+  if (variant?.type !== "object") return variant && getDefaultValue(variant);
+
+  const tag = variant.shape[discriminator];
+
+  return {
+    ...(tag?.type === "enum" && { [discriminator]: tag.options[0] }),
+    ...asRecord(getDefaultValue(variant)),
+  };
 }
 
 /**
@@ -454,6 +463,97 @@ export function fieldsAlong(
   return steps;
 }
 
+/** What a value inside a form is called: as an item of its collection, else by its field. */
+export function stepLabel({ key, field, value, parent }: FieldStep): string {
+  const collection = collectionOf(parent);
+
+  return collection ? itemLabel(collection, [key, value]) : fieldLabel(String(key), field);
+}
+
+export const isInvalid = (field: FieldSchema, value: unknown): boolean =>
+  !fieldSchemaToZod(field).safeParse(value).success;
+
+// What to do about an issue, in the words of the admin rather than those of Zod.
+function issueText(issue: z.core.$ZodIssue, field: FieldSchema, value: unknown): string {
+  if (isBlank(value)) return i18n.t(($) => $.editors.invalid.missing);
+
+  switch (issue.code) {
+    case "invalid_type":
+      return field.type === "number" && typeof value === "number"
+        ? i18n.t(($) => $.editors.invalid.integer)
+        : i18n.t(($) => $.editors.wrongType);
+
+    case "invalid_value":
+      return i18n.t(($) => $.editors.invalid.option);
+
+    case "too_small": {
+      const min = String(issue.minimum);
+
+      if (typeof value === "string") return i18n.t(($) => $.editors.invalid.tooShort, { min });
+      if (Array.isArray(value)) return i18n.t(($) => $.editors.invalid.tooFew, { min });
+
+      return issue.inclusive
+        ? i18n.t(($) => $.editors.invalid.min, { min })
+        : i18n.t(($) => $.editors.invalid.above, { min });
+    }
+
+    case "too_big": {
+      const max = String(issue.maximum);
+
+      if (typeof value === "string") return i18n.t(($) => $.editors.invalid.tooLong, { max });
+      if (Array.isArray(value)) return i18n.t(($) => $.editors.invalid.tooMany, { max });
+
+      return issue.inclusive
+        ? i18n.t(($) => $.editors.invalid.max, { max })
+        : i18n.t(($) => $.editors.invalid.below, { max });
+    }
+
+    case "not_multiple_of":
+      return i18n.t(($) => $.editors.invalid.step, { step: String(issue.divisor) });
+  }
+
+  if (field.type === "date") return i18n.t(($) => $.editors.invalid.date);
+  if (field.type !== "string") return i18n.t(($) => $.editors.invalid.other);
+  // The pattern of a text says nothing to an editor, which its description has to.
+  if (issue.code === "invalid_format" && issue.format === "regex")
+    return i18n.t(($) => $.editors.invalid.pattern);
+  if (field.richText) return i18n.t(($) => $.editors.invalid.richText);
+
+  switch (field.format) {
+    case "email":
+      return i18n.t(($) => $.editors.invalid.email);
+    case "url":
+      return i18n.t(($) => $.editors.invalid.url);
+    case "link":
+      return i18n.t(($) => $.editors.linkInvalid);
+    case "anchor":
+      return i18n.t(($) => $.editors.invalid.anchor);
+    default:
+      return i18n.t(($) => $.editors.invalid.plainText);
+  }
+}
+
+/**
+ * Why the schema of a field refuses its value. What is wrong inside the value
+ * shows at the fields there, apart from a collection, whose items open elsewhere.
+ */
+export function fieldError(field: FieldSchema, value: unknown): string | undefined {
+  const issues = fieldSchemaToZod(field).safeParse(value).error?.issues ?? [];
+  const found = issues.map((issue) => {
+    const path = ["", ...diagnosticPath(issue.path)];
+
+    // A path to no field, such as to the unknown kind of a union, is about the value itself.
+    return { issue, steps: fieldsAlong({ "": field }, { "": value }, path)?.slice(1) ?? [] };
+  });
+  const first = found.find(({ steps }) => steps.length === 0) ?? (collectionOf(field) && found[0]);
+
+  if (!first) return undefined;
+
+  const at = first.steps.at(-1) ?? { field, value };
+
+  return [...first.steps.map(stepLabel), issueText(first.issue, at.field, at.value)].join(": ");
+}
+
 /** A copy of `root` with the value at `path` replaced, copying only what lies on the way. */
 export function setAt(root: unknown, path: ValuePath, value: unknown): unknown {
   const [key, ...rest] = path;
@@ -498,7 +598,7 @@ export function switchVariant(
 
   if (!variant) return value;
 
-  const next = getDefaultValue(variant);
+  const next = newVariant(union, index);
 
   if (variant.type !== "object" || before?.type !== "object" || !isRecord(next)) return next;
 

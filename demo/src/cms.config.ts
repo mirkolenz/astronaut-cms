@@ -91,7 +91,7 @@ export const components = {
     props: ({ image }) =>
       z.object({
         src: image(),
-        alt: z.string(),
+        alt: z.string().default(""),
         caption: z.string().optional(),
       }),
     component: "@/components/Figure.astro",

@@ -1,4 +1,4 @@
-import { useState, useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { basename } from "pathe";
@@ -7,24 +7,18 @@ import {
   entryQuery,
   useEntries,
   useEntry,
-  useSaveEntry,
   useDeleteEntry,
   useRenameEntry,
   useDuplicateEntry,
 } from "@/client/queries/use-entries";
 import { EntryFields } from "@/client/components/editors/field-inspector";
 import { objectShape } from "@/shared/field-schema";
-import { MdxEditor, type MdxEditorHandle } from "@/client/components/editors/mdx-editor";
+import { BlockDragProvider } from "@/client/editor/drag";
+import { Body, type BodyHandle } from "@/client/components/editors/body-editor";
 import { InspectorPanel } from "@/client/components/editors/component-inspector";
 import { HistoryControls } from "@/client/components/editors/history-controls";
-import {
-  clearHistory,
-  resetForms,
-  setBodyDirty,
-  showErrors,
-  useFormDirty,
-} from "@/client/stores/form-store";
-import { ContentValidationError } from "@/shared/diagnostics";
+import { clearHistory, resetForms } from "@/client/stores/form-store";
+import { useUnsavedChanges } from "@/client/stores/page-store";
 import {
   UnsavedChangesDialog,
   useUnsavedChangesBlocker,
@@ -36,22 +30,24 @@ import { ErrorBanner } from "@/client/components/error-banner";
 import { PageHeader } from "@/client/components/page-header";
 import { SaveActions } from "@/client/components/save-actions";
 import { LocaleTabs } from "@/client/components/locale-tabs";
-import { DATA_FORMATS, entryFilePath } from "@/shared/types";
 import { EntryContext } from "@/client/lib/entry-context";
 import { splitLocale } from "@/shared/i18n";
 import { useCollectionI18n } from "@/client/lib/content-i18n";
 import { useEntryForm } from "@/client/hooks/use-entry-form";
-import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { ActionsMenu } from "@/client/components/actions-menu";
-import { toastError } from "@/client/components/toast";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/client/components/ui/dropdown-menu";
-import { errorCode, errorMessage } from "@/shared/errors";
+import { errorCode } from "@/shared/errors";
 import { folderSearch } from "@/client/lib/entry-tree";
 import config from "@/client/lib/config";
 import { preload, queryClient } from "@/client/lib/query-client";
-import { cmsKeys } from "@/client/lib/query-keys";
 import { collectionDescription, collectionLabel, isSingleton } from "@/client/lib/collections";
-import { asEntryFormat, type EntryContent, type EntryFormat } from "@/shared/types";
+import {
+  asEntryFormat,
+  entryFilePath,
+  isDataFormat,
+  type EntryContent,
+  type EntryFormat,
+} from "@/shared/types";
 import { Skeleton } from "@/client/components/ui/skeleton";
 
 export const Route = createFileRoute("/collections/$collection/$entry")({
@@ -84,7 +80,7 @@ function EntrySkeleton() {
   return (
     <div className="space-y-4">
       <Skeleton className="h-8 w-48" />
-      <Skeleton className="h-64 rounded-lg" />
+      <Skeleton className="h-64 rounded-2xl" />
     </div>
   );
 }
@@ -102,10 +98,8 @@ function EntryEditor() {
   const { new: newFormat } = Route.useSearch();
   const isNew = newFormat !== undefined;
   const navigate = useNavigate();
-  const run = useRunMutation("entry");
-  const { data: entry, error } = useEntry(collection, entryId, { enabled: !isNew });
+  const { data: entry, error } = useEntry(collection, isNew ? undefined : entryId);
   const { data: entries } = useEntries(collection);
-  const saveMutation = useSaveEntry(collection, entryId);
   const deleteMutation = useDeleteEntry(collection);
   const renameMutation = useRenameEntry(collection);
   const duplicateMutation = useDuplicateEntry(collection);
@@ -113,13 +107,10 @@ function EntryEditor() {
   const meta = config.collections[collection];
   const singleton = isSingleton(collection);
   const shape = objectShape(meta?.schema);
-  const format = entry?.format ?? newFormat;
   const form = entryKey(collection, entryId);
   const label = basename(entryId);
-  const [editBody, setEditBody] = useState(entry?.body ?? "");
-  const [savedBody, setSavedBody] = useState(editBody);
-  // An edit inside a component reaches `editBody` only once its editor is left.
-  const [bodyPending, setBodyPending] = useState(false);
+  const bodyRef = useRef<BodyHandle>(null);
+  const [dropSession, setDropSession] = useState(0);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showRename, setShowRename] = useState(false);
   const [showDuplicate, setShowDuplicate] = useState(false);
@@ -133,94 +124,54 @@ function EntryEditor() {
   const i18n = useCollectionI18n(collection, entries);
   const { locale: entryLocale, slug } = splitLocale(entryId, i18n?.locales ?? []);
 
-  const bodyDirty = bodyPending || editBody !== savedBody;
-  const isDirty = useFormDirty(form) || bodyDirty;
+  const isDirty = useUnsavedChanges();
   // A draft can be saved untouched, since saving is what creates it.
   const canSave = isNew || isDirty;
-  const { load, baselineVersion, values, commit } = useEntryForm({
+  const { load, save, saving, format, baselineVersion, run } = useEntryForm({
+    collection,
+    id: entryId,
     form,
     shape,
     label,
     entry,
-    draft: isNew,
+    newFormat,
     dirty: isDirty,
-    onLoad: (stored) => {
-      setEditBody(stored.body);
-      setSavedBody(stored.body);
-      setBodyPending(false);
-    },
+    onLoad: ({ body }) => bodyRef.current?.open(body),
   });
 
   // A layout effect like the form's, or the closing editor's would run after the next one opened.
   useLayoutEffect(() => () => resetForms(), [form]);
 
-  // The changeset actions warn of unsaved edits, which the body's are too.
-  useLayoutEffect(() => setBodyDirty(bodyDirty), [bodyDirty]);
-
   // Leaving the page drops the history, so unsaved changes are confirmed first.
   const blocker = useUnsavedChangesBlocker(isDirty);
 
-  const bodyRef = useRef<MdxEditorHandle>(null);
-
-  const [editorKey, setEditorKey] = useState(0);
-
-  // Starts the edit over from `stored`, with an editor and a history of its own.
+  // Starts the edit over from `stored`, with a history of its own.
   const restore = (stored: EntryContent) => {
     // Cleared first, so loading has no history to rebase.
     clearHistory();
+    setDropSession((session) => session + 1);
     load(stored);
-    setEditorKey((k) => k + 1);
   };
 
   const handleSave = () => {
-    // Read from the editor, which holds an edit inside a component before `editBody` does.
-    const body = bodyRef.current?.flush() ?? editBody;
-    const data = values();
+    const body = bodyRef.current?.save();
 
-    if (!format) return;
+    save({
+      body: body?.value,
+      onReload: restore,
+      onSuccess: () => {
+        body?.commit();
 
-    run(
-      saveMutation,
-      // The version this edit was made against, so a save cannot silently
-      // discard one that landed while the editor was open. A new entry has none:
-      // there is nothing yet for it to have been based on.
-      { data, body, format, createOnly: isNew, expectedVersion: baselineVersion.current },
-      {
-        success: isNew ? t(($) => $.collection.entryCreated) : t(($) => $.entry.changesSaved),
-        // The edit was made against a version since replaced, which is offered to load instead.
-        onError: (error) => {
-          if (error instanceof ContentValidationError) showErrors(form, error.diagnostics);
-
-          if (errorCode(error) !== "staleVersion") return undefined;
-
-          void queryClient.invalidateQueries({ queryKey: cmsKeys.entry(collection, entryId) });
-
-          return {
-            label: t(($) => $.entry.reload),
-            onClick: () =>
-              void queryClient
-                .fetchQuery(entryQuery(collection, entryId))
-                .then(restore, (failed: unknown) => toastError(errorMessage(failed))),
-          };
-        },
-        onSuccess: ({ version }) => {
-          commit(version, data);
-          setSavedBody(body);
-          setBodyPending(false);
-
-          // The draft is now a stored entry: drop the flag so the editor loads it.
-          if (isNew) {
-            void navigate({
-              to: "/collections/$collection/$entry",
-              params: { collection, entry: entryId },
-              search: {},
-              replace: true,
-              ignoreBlocker: true,
-            });
-          }
-        },
+        if (isNew)
+          void navigate({
+            to: "/collections/$collection/$entry",
+            params: { collection, entry: entryId },
+            search: {},
+            replace: true,
+            ignoreBlocker: true,
+          });
       },
-    );
+    });
   };
 
   // Back to the folder the entry is in.
@@ -248,7 +199,10 @@ function EntryEditor() {
       deleteMutation,
       { id: entryId, expectedVersion: baselineVersion.current },
       {
-        success: t(($) => $.collection.entryDeleted),
+        messages: {
+          loading: t(($) => $.common.deleting),
+          success: t(($) => $.collection.entryDeleted),
+        },
         onSuccess: () => {
           setShowDeleteConfirm(false);
           leave(false);
@@ -272,7 +226,13 @@ function EntryEditor() {
     run(
       renameMutation,
       { oldId: entryId, newId, expectedVersion: baselineVersion.current },
-      { success: t(($) => $.entry.entryRenamed), onSuccess: () => openMoved(newId) },
+      {
+        messages: {
+          loading: t(($) => $.common.renaming),
+          success: t(($) => $.entry.entryRenamed),
+        },
+        onSuccess: () => openMoved(newId),
+      },
     );
   };
 
@@ -280,7 +240,10 @@ function EntryEditor() {
     run(
       duplicateMutation,
       { sourceId: entryId, newId },
-      { success, onSuccess: () => openMoved(newId) },
+      {
+        messages: { loading: t(($) => $.common.duplicating), success },
+        onSuccess: () => openMoved(newId),
+      },
     );
   };
 
@@ -301,11 +264,6 @@ function EntryEditor() {
       id,
       t(($) => $.i18n.translationCreated),
     );
-  };
-
-  const handleBodyChange = (value: string) => {
-    setEditBody(value);
-    setBodyPending(false);
   };
 
   const failure = error && (
@@ -336,8 +294,7 @@ function EntryEditor() {
               <HistoryControls />
               <SaveActions
                 dirty={canSave}
-                canCancel={isNew || isDirty}
-                saving={saveMutation.isPending}
+                saving={saving}
                 onCancel={handleCancel}
                 onSave={handleSave}
                 shortcut="page"
@@ -345,13 +302,13 @@ function EntryEditor() {
               {!isNew && !meta?.fixedEntries && (
                 <ActionsMenu>
                   <DropdownMenuItem
-                    onSelect={() => setShowRename(true)}
+                    onClick={() => setShowRename(true)}
                     disabled={isDirty || renameMutation.isPending}
                   >
                     {t(($) => $.common.rename)}
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    onSelect={() => setShowDuplicate(true)}
+                    onClick={() => setShowDuplicate(true)}
                     disabled={isDirty || duplicateMutation.isPending}
                   >
                     {t(($) => $.entry.duplicate)}
@@ -359,7 +316,7 @@ function EntryEditor() {
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
-                    onSelect={() => setShowDeleteConfirm(true)}
+                    onClick={() => setShowDeleteConfirm(true)}
                     disabled={deleteMutation.isPending}
                   >
                     {t(($) => $.common.delete)}
@@ -384,26 +341,25 @@ function EntryEditor() {
           )}
         </PageHeader>
 
-        {/* Edits made while saving stay unsaved, so the focus stays where it is. */}
-        <div aria-busy={saveMutation.isPending} className="flex min-h-0 flex-1 gap-6">
-          <div className="min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto">
-            {failure}
-            {shape && <EntryFields form={form} />}
-            {!DATA_FORMATS.some((dataFormat) => dataFormat === format) && (
-              <MdxEditor
-                // Each entry has an editor, and a history, of its own.
-                key={`${form}/${editorKey}`}
-                ref={bodyRef}
-                markdown={editBody}
-                onChange={handleBodyChange}
-                onDirty={() => setBodyPending(true)}
-                // Markdoc bodies are plain Markdown to the editor.
-                format={format === "mdx" ? "mdx" : "md"}
-              />
-            )}
+        <BlockDragProvider>
+          {/* Edits made while saving stay unsaved, so the focus stays where it is. */}
+          <div aria-busy={saving} className="flex min-h-0 flex-1 gap-6">
+            {/* Padded, so scrolling does not cut off the focus ring of a control,
+                and what is at the end comes out from under the inspector as a drawer. */}
+            <div className="-mx-1 min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto px-1 in-[body:has([data-slot=drawer-content])]:scroll-pb-[55dvh] in-[body:has([data-slot=drawer-content])]:pb-[55dvh]">
+              {failure}
+              {shape && <EntryFields form={form} />}
+              {!isDataFormat(format) && (
+                <Body
+                  ref={bodyRef}
+                  format={format}
+                  dropSession={dropSession}
+                />
+              )}
+            </div>
+            <InspectorPanel />
           </div>
-          <InspectorPanel />
-        </div>
+        </BlockDragProvider>
 
         <ReferenceConfirmDialog
           check={deleteCheck}

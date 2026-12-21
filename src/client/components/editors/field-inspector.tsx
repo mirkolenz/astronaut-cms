@@ -4,14 +4,20 @@
  * own. It works the same for the fields of an entry and the props of a
  * component, with breadcrumbs leading back to the fields.
  */
-import { use, useEffect, useMemo } from "react";
+import { memo, use, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { FieldSchema } from "@/shared/field-schema";
 import type { ButtonCrumb } from "@/client/components/button-breadcrumbs";
 import config from "@/client/lib/config";
 import { arrayMove } from "@/client/lib/arrays";
-import { clipboardActions, movesWithin, type BlockActions } from "@/client/lib/block-editing";
-import { pasteClipboard, pastedItems } from "@/client/lib/editor-content";
+import {
+  movesWithin,
+  pasteClipboard,
+  pastedItems,
+  withClipboard,
+  writeClipboard,
+  type ItemActions,
+} from "@/client/lib/item-actions";
 import {
   collectionItems,
   collectionMissing,
@@ -23,12 +29,14 @@ import {
   fieldsAlong,
   freeKey,
   fromItems,
-  getDefaultValue,
   hasLocalizedFields,
   itemField,
   itemLabel,
   missingValues,
+  newItem,
+  newVariant,
   setAt,
+  stepLabel,
   valueSummary,
   variantLabel,
   type CollectionItem,
@@ -36,21 +44,26 @@ import {
   type ValuePath,
 } from "@/client/lib/field-values";
 import { select, useFormField } from "@/client/stores/inspector-store";
-import { setField, setFormLocale, useForm, useForms, type Form } from "@/client/stores/form-store";
+import { setField, setFormLocale, useForm, useForms } from "@/client/stores/form-store";
+import type { Form } from "@/client/stores/page-store";
 import {
   FieldLanguages,
   FieldList,
   FieldNavContext,
   FieldRenderer,
+  keepFocus,
   NewKeyInput,
 } from "@/client/components/editors/field-renderer";
 import {
   AddMenu,
-  BlockList,
+  EmptyHint,
+  InspectorSection,
   InspectorView,
+  ItemButton,
   ListControls,
   type AddOption,
 } from "@/client/components/editors/block-controls";
+import { SortableList } from "@/client/components/sortable-list";
 
 interface FormProps {
   shape: Record<string, FieldSchema>;
@@ -64,14 +77,39 @@ const openField = (id: string, field: ValuePath) =>
 
 const useFormNav = (id: string, selected: ValuePath, locale = config.contentI18n?.defaultLocale) =>
   useMemo(
-    () => ({ selected, locale, open: (field: ValuePath) => openField(id, field) }),
+    () => ({ form: id, selected, locale, open: (field: ValuePath) => openField(id, field) }),
     [id, selected, locale],
   );
 
+const CONTROL =
+  ":is(input, textarea, button, [contenteditable=true]):not(:disabled, [aria-disabled=true])";
+
+function findInvalid(root: ParentNode | null): HTMLElement | undefined {
+  return root
+    ?.querySelectorAll<HTMLElement>(`[data-invalid=true] ${CONTROL}`)
+    .values()
+    .find((element) => element.checkVisibility({ visibilityProperty: true }));
+}
+
 /** The fields of a form on the page, such as those of an entry. */
-export function EntryFields({ form: id }: { form: string }) {
+export const EntryFields = memo(function EntryFields({ form: id }: { form: string }) {
   const form = useForm(id);
   const nav = useFormNav(id, useFormField(id), form?.locale);
+  const refusals = form?.errors?.length ? form.refusals : undefined;
+  const fields = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!refusals) return;
+
+    // The form's section or inspector may have just opened.
+    const frame = requestAnimationFrame(() => {
+      const inspector = document.querySelector(`[data-inspector-form="${CSS.escape(id)}"]`);
+
+      (findInvalid(inspector) ?? findInvalid(fields.current))?.focus();
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [id, refusals]);
 
   return (
     form && (
@@ -90,16 +128,19 @@ export function EntryFields({ form: id }: { form: string }) {
             errors={form.errors}
           />
         )}
-        <FieldList
-          shape={form.shape}
-          values={form.values}
-          onChange={(key, value) => setField(id, key, value)}
-          errors={form.errors?.filter((error) => !error.locale || error.locale === nav.locale)}
-        />
+        {Object.keys(form.shape).length > 0 && (
+          <FieldList
+            ref={fields}
+            shape={form.shape}
+            values={form.values}
+            onChange={(key, value) => setField(id, key, value)}
+            errors={form.errors?.filter((error) => !error.locale || error.locale === nav.locale)}
+          />
+        )}
       </FieldNavContext>
     )
   );
-}
+});
 
 // The fields of a form that open in the inspector, lists or records of structured items.
 const formCollections = ({ shape }: Form) =>
@@ -126,24 +167,25 @@ export function FormOutline() {
 
     return (
       collections.length > 0 && (
-        <BlockList
-          key={id}
-          title={form.label}
-          items={collections}
-          getKey={({ key }) => key}
-          row={({ key, collection }) => {
-            const items = collectionItems(collection, form.values[key]);
+        <InspectorSection key={id} title={form.label}>
+          <ul className="space-y-0.5">
+            {collections.map(({ key, collection }) => {
+              const items = collectionItems(collection, form.values[key]);
 
-            return {
-              label: fieldLabel(key, collection),
-              summary: collectionSummary(collection, items),
-              count: items.length,
-              missing: collectionMissing(collection, items),
-              onOpen: () => openField(id, [key]),
-              inspects: true,
-            };
-          }}
-        />
+              return (
+                <li key={key}>
+                  <ItemButton
+                    label={fieldLabel(key, collection)}
+                    summary={collectionSummary(collection, items)}
+                    count={items.length}
+                    missing={collectionMissing(collection, items)}
+                    onOpen={() => openField(id, [key])}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </InspectorSection>
       )
     );
   });
@@ -169,14 +211,6 @@ export function FormInspector({ form: id, field }: { form: string; field: ValueP
   );
 }
 
-function stepLabel(step: FieldStep): string {
-  const collection = collectionOf(step.parent);
-
-  return collection
-    ? itemLabel(collection, [step.key, step.value])
-    : fieldLabel(String(step.key), step.field);
-}
-
 // What the inspector opens: a collection, or one of its items.
 const opens = (step: FieldStep) => collectionOf(step.field) || collectionOf(step.parent);
 
@@ -194,7 +228,7 @@ function itemActions(
   path: ValuePath,
   setAtPath: (path: ValuePath, value: unknown) => void,
   open: (path: ValuePath) => void,
-): BlockActions | undefined {
+): ItemActions | undefined {
   const collection = collectionOf(step.parent);
 
   if (!collection) return undefined;
@@ -205,7 +239,7 @@ function itemActions(
   const isList = collection.type === "array";
   const set = (next: readonly CollectionItem[]) => setAtPath(listPath, fromItems(collection, next));
 
-  return clipboardActions(
+  return withClipboard(
     {
       move: movesWithin(items.length, index, (to) => {
         set(arrayMove(items, index, to));
@@ -221,7 +255,7 @@ function itemActions(
         open(listPath);
       },
     },
-    () => JSON.stringify(isList ? step.value : { [step.key]: step.value }, null, 2),
+    () => writeClipboard(JSON.stringify(isList ? step.value : { [step.key]: step.value }, null, 2)),
   );
 }
 
@@ -268,7 +302,7 @@ export function FieldInspector({
   const actions = itemActions(step, steps.at(-2)?.value, path, setAtPath, open);
   const collection = collectionOf(step.field);
   // Fields keeping state of their own start over with another value.
-  const key = path.join("/");
+  const key = JSON.stringify(path);
 
   if (!collection) {
     return (
@@ -296,8 +330,10 @@ export function FieldInspector({
 
     if (!first) return;
 
-    set([...items, ...added]);
-    open([...path, first[0]]);
+    keepFocus(() => {
+      set([...items, ...added]);
+      open([...path, first[0]]);
+    });
   };
   const paste = async () =>
     append((await pasteClipboard((text) => pastedItems(collection, items, text))) ?? []);
@@ -310,21 +346,29 @@ export function FieldInspector({
       description={collection.description}
       actions={actions}
     >
-      <BlockList
-        items={items}
-        getKey={([itemKey]) =>
-          typeof itemKey === "number" ? (keys[itemKey] ?? String(itemKey)) : itemKey
-        }
-        onMove={(from, to) => set(arrayMove(items, from, to))}
-        row={([itemKey, value]) => ({
-          label: itemLabel(collection, [itemKey, value]),
-          summary: typeof itemKey === "string" ? valueSummary(item, value) : undefined,
-          missing: missingValues(item, value),
-          onOpen: () => open([...path, itemKey]),
-          inspects: true,
-        })}
-        empty={t(($) => $.editors.noItems)}
-      >
+      <div className="space-y-2">
+        <SortableList
+          items={items}
+          getKey={([itemKey]) =>
+            typeof itemKey === "number" ? (keys[itemKey] ?? String(itemKey)) : itemKey
+          }
+          label={(entry) => itemLabel(collection, entry)}
+          onMove={(from, to) => set(arrayMove(items, from, to))}
+          className="space-y-0.5"
+        >
+          {([itemKey, value], _, handle) => (
+            <div className="flex items-center gap-1">
+              {handle}
+              <ItemButton
+                label={itemLabel(collection, [itemKey, value])}
+                summary={typeof itemKey === "string" ? valueSummary(item, value) : undefined}
+                missing={missingValues(item, value)}
+                onOpen={() => open([...path, itemKey])}
+              />
+            </div>
+          )}
+        </SortableList>
+        {items.length === 0 && <EmptyHint>{t(($) => $.editors.noItems)}</EmptyHint>}
         <ListControls onPaste={() => void paste()}>
           {collection.type === "array" ? (
             <AddMenu
@@ -333,18 +377,16 @@ export function FieldInspector({
                 append([
                   [
                     items.length,
-                    getDefaultValue(item.type === "union" ? item.variants[Number(option)] : item),
+                    item.type === "union" ? newVariant(item, Number(option)) : newItem(item),
                   ],
                 ])
               }
             />
           ) : (
-            <NewKeyInput
-              onAdd={(name) => append([[freeKey(items, name), getDefaultValue(item)]])}
-            />
+            <NewKeyInput onAdd={(name) => append([[freeKey(items, name), newItem(item)]])} />
           )}
         </ListControls>
-      </BlockList>
+      </div>
     </InspectorView>
   );
 }
