@@ -9,7 +9,7 @@ import {
 } from "@/client/components/ui/breadcrumb";
 
 /** A step on the way back out of what `current` shows. */
-export interface ButtonCrumb {
+interface ButtonCrumb {
   label: string;
   onSelect: () => void;
 }

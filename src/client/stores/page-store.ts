@@ -12,8 +12,6 @@ export interface Form {
   /** The values as stored, or those a draft starts from, the form being clean while it has them. */
   saved: FormValues;
   shape: Record<string, FieldSchema>;
-  /** What the form is called, as the way back to it from a value it opens. */
-  label: string;
   locale?: string;
   /** Why the last save refused a field, by its key, until it is edited, without a message where the field has its own. */
   errors?: { key: string; locale?: string; message?: string }[];
@@ -29,6 +27,8 @@ export const usePageStore = create<{
   bodyDirty: boolean;
   /** Whether images on their way into the body are still to come. */
   isUploading: boolean;
+  /** The form, or the block of the body by its key, whose first invalid field a refused save focuses. */
+  revealing?: string;
 }>()(() => ({ forms: {}, bodyDirty: false, isUploading: false }));
 
 // An undo back to the stored values gives the very object back, so the form is clean again.

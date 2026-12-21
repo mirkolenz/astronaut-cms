@@ -141,7 +141,7 @@ it("has an edit for any change of the content, whatever shares its update", asyn
     "a closing menu": () => editor.update(() => {}, { tag: HISTORY_MERGE_TAG }),
     "highlighted code": () =>
       editor.update(() => $getNodeByKey(code)?.markDirty(), { tag: HISTORY_MERGE_TAG }),
-    "a selection": () => select({ block: code }),
+    "a selection": () => select(code),
     "no selection": () => select(null),
     "a source view": () => showSource(editor, undefined),
     "an edit of its own": () => historicUpdate(editor, () => {}, { mergeKey: ["a"] }),

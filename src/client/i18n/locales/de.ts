@@ -282,7 +282,6 @@ const de: TranslationShape<typeof en> = {
     inspector: "Inspektor",
     invalidJson: "Das ist kein gültiges JSON, daher wird es noch nicht gespeichert.",
     raw: "roh",
-    noItems: "Noch keine Elemente.",
     noChildren: "Noch keine Inhalte.",
     browse: "Durchsuchen",
     clear: "Leeren",
@@ -290,6 +289,7 @@ const de: TranslationShape<typeof en> = {
     clearNamed: "{{label}} leeren",
     browseNamed: "Durchsuchen nach {{label}}",
     removeNamed: "{{label}} entfernen",
+    actionsNamed: "Aktionen für {{label}}",
     wrongType: "Dieser Wert passt nicht zum Feld. Prüfen Sie ihn vor dem Speichern.",
     altText: "Alternativtext",
     setValue: "Wert setzen",
@@ -301,7 +301,6 @@ const de: TranslationShape<typeof en> = {
     file: "Datei",
     selectFrom: "Auswählen aus {{collection}}",
     loading: "Laden...",
-    items: "Elemente: {{count}}",
     item: "Element {{index}}",
     required: "Pflichtfeld",
     invalid: {

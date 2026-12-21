@@ -18,8 +18,13 @@ import {
 import { $describeNode } from "@/client/editor/outline";
 import { useNodeValue } from "@/client/editor/use-editor-value";
 import { useIsSelected } from "@/client/stores/inspector-store";
+import { imagesOf } from "@/client/lib/component-tree";
 import { ActionsMenu } from "@/client/components/actions-menu";
+import { AssetThumbnail } from "@/client/components/editors/asset-thumbnail";
 import { AddChildMenu, MissingProps } from "@/client/components/editors/block-controls";
+
+// A header shows no more images than this, enough to tell a block by them.
+const HEADER_IMAGES = 6;
 
 /** Renders the header of each component into the element its node keeps for it, which is all there is of one without content. */
 export function ComponentHeaders() {
@@ -71,19 +76,31 @@ const ComponentHeader = memo(function ComponentHeader({
   const shown = useNodeValue(editor, nodeKey, (node) => {
     const description = $describeNode(node);
 
-    return $isComponentNode(node) && description
-      ? {
-          ...description,
-          component: $getComponent(node),
-          isInline: node.isInline(),
-          isEmpty: $isElementNode(node) && node.isEmpty(),
-        }
-      : undefined;
+    if (!$isComponentNode(node) || !description) return undefined;
+
+    const component = $getComponent(node);
+
+    return {
+      ...description,
+      component,
+      images: imagesOf(definitionOf(component), component).slice(0, HEADER_IMAGES),
+      isInline: node.isInline(),
+      isEmpty: $isElementNode(node) && node.isEmpty(),
+    };
   });
 
   if (!shown) return null;
 
-  const { component, isInline, isEmpty, icon: Icon, label, summary, missing: labels = [] } = shown;
+  const {
+    component,
+    images,
+    isInline,
+    isEmpty,
+    icon: Icon,
+    label,
+    summary,
+    missing: labels = [],
+  } = shown;
   const def = definitionOf(component);
   const missing = <MissingProps labels={labels} />;
 
@@ -109,6 +126,13 @@ const ComponentHeader = memo(function ComponentHeader({
         <span className="min-w-0 flex-1 truncate text-muted-foreground">
           {def || component.name === null ? summary : t(($) => $.editors.unknownComponent)}
         </span>
+        {images.length > 0 && (
+          <span className="flex shrink-0 gap-1">
+            {images.map((src, index) => (
+              <AssetThumbnail key={index} src={src} className="size-7 rounded-md" />
+            ))}
+          </span>
+        )}
         {missing}
         <ActionsMenu variant="ghost" size="icon-xs">
           <BlockMenuItems editor={editor} blockKey={nodeKey} />

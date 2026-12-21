@@ -276,7 +276,6 @@ const en = {
     inspector: "Inspector",
     invalidJson: "This is not valid JSON, so it is not saved yet.",
     raw: "raw",
-    noItems: "No items yet.",
     noChildren: "No contents yet.",
     browse: "Browse",
     clear: "Clear",
@@ -284,6 +283,7 @@ const en = {
     clearNamed: "Clear {{label}}",
     browseNamed: "Browse for {{label}}",
     removeNamed: "Remove {{label}}",
+    actionsNamed: "Actions for {{label}}",
     wrongType: "This value does not fit the field. Check it before saving.",
     altText: "Alt text",
     setValue: "Set value",
@@ -295,7 +295,6 @@ const en = {
     file: "file",
     selectFrom: "Select from {{collection}}",
     loading: "Loading...",
-    items: "Items: {{count}}",
     item: "Item {{index}}",
     required: "Required",
     invalid: {

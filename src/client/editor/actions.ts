@@ -346,7 +346,7 @@ function appendChildren(
     if (node instanceof ComponentBlockNode) [added] = $append(node);
   });
 
-  if (added) select({ block: added.getKey() }, { reveal: true });
+  if (added) select(added.getKey(), { reveal: true });
 }
 
 /** Adds a component to the children of one that consists of components. */

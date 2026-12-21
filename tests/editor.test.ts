@@ -598,7 +598,7 @@ it("outlines the blocks with the components in them, and describes only what cha
 
 it("has one history of the body and the forms", async () => {
   resetForms();
-  openForm("a", { values: { title: "a" }, shape: {}, label: "a" });
+  openForm("a", { values: { title: "a" }, shape: {} });
 
   const body = openEditor('<Figure src="a" />\n\ntext');
   const state = () => [getForm("a")?.values.title, body.read().split("\n")[0]];

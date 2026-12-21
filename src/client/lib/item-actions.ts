@@ -2,8 +2,10 @@
 import i18n from "i18next";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
 import { uniqueName } from "@/shared/paths";
+import { arrayMove } from "@/client/lib/arrays";
 import {
   asRecord,
+  freeKey,
   itemField,
   type CollectionField,
   type CollectionItem,
@@ -18,34 +20,70 @@ export type Offset = (typeof OFFSETS)[number];
 /** Moving something one place up, or down, where there is something to move past. */
 export type Moves = Partial<Record<Offset, () => void>>;
 
-export interface ItemActions {
-  move: Moves;
+/** What can be done to an item besides moving it. */
+export interface ClipboardActions {
   duplicate: () => void;
   copy: () => void;
   cut: () => void;
   remove: () => void;
 }
 
+export interface ItemActions extends ClipboardActions {
+  move: Moves;
+}
+
 /** The moves that `can` be made, each made by `move`. */
 export const movesOf = (can: (offset: Offset) => boolean, move: (offset: Offset) => void): Moves =>
   Object.fromEntries(OFFSETS.filter(can).map((offset) => [offset, () => move(offset)]));
 
-/** The moves of the item at `index` among `length` items, each passing its new place to `move`. */
-export const movesWithin = (length: number, index: number, move: (to: number) => void): Moves =>
-  movesOf(
-    (offset) => index >= 0 && index + offset >= 0 && index + offset < length,
-    (offset) => move(index + offset),
-  );
-
 /** Completes how something moves and goes with copying it, and cutting it once it is copied. */
-export const withClipboard = (
-  actions: Omit<ItemActions, "copy" | "cut">,
+export const withClipboard = <T extends Omit<ClipboardActions, "copy" | "cut">>(
+  actions: T,
   copy: () => Promise<boolean>,
-): ItemActions => ({
+): T & Pick<ClipboardActions, "copy" | "cut"> => ({
   ...actions,
   copy: () => void copy(),
   cut: () => void copy().then((copied) => copied && actions.remove()),
 });
+
+/**
+ * What can be done to the item at `index` of a list or record, which `set`
+ * writes back. `follow` learns where a moved item went, or that it is gone.
+ */
+export function collectionItemActions(
+  collection: CollectionField,
+  items: readonly CollectionItem[],
+  index: number,
+  set: (items: readonly CollectionItem[]) => void,
+  follow?: (key: CollectionItem[0] | undefined) => void,
+): ItemActions {
+  const [key, value] = items[index] ?? [index, undefined];
+  const isList = collection.type === "array";
+
+  return withClipboard(
+    {
+      move: movesOf(
+        (offset) => items[index + offset] !== undefined,
+        (offset) => {
+          set(arrayMove(items, index, index + offset));
+          follow?.(isList ? index + offset : key);
+        },
+      ),
+      duplicate: () =>
+        set(
+          items.toSpliced(index + 1, 0, [
+            isList ? index + 1 : freeKey(items, String(key)),
+            structuredClone(value),
+          ]),
+        ),
+      remove: () => {
+        set(items.toSpliced(index, 1));
+        follow?.(undefined);
+      },
+    },
+    () => writeClipboard(JSON.stringify(isList ? value : { [key]: value }, null, 2)),
+  );
+}
 
 /** Tells the user that the browser may deny access to the clipboard. */
 export const toastDenied = (): void => toastError(i18n.t(($) => $.editors.clipboardDenied));

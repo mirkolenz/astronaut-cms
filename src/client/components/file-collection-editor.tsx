@@ -7,7 +7,7 @@ import { CollapsibleItem } from "@/client/components/collapsible-item";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/ui/empty";
 import { useEntry, useReorderEntries, useFileLayout } from "@/client/queries/use-entries";
 import { useOperation } from "@/client/hooks/use-operation";
-import { EntryFields } from "@/client/components/editors/field-inspector";
+import { EntryFields } from "@/client/components/editors/entry-fields";
 import { InspectorPanel } from "@/client/components/editors/component-inspector";
 import { HistoryControls } from "@/client/components/editors/history-controls";
 import { closeForm, getForm, resetForms } from "@/client/stores/form-store";
@@ -321,7 +321,6 @@ function FileEntryCard({
     id: entryId,
     form,
     shape,
-    label: entryId,
     entry,
     newFormat,
     newTitle,

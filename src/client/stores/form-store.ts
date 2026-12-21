@@ -22,13 +22,11 @@ import { $dfs } from "@lexical/utils";
 import { isRecord, objectShape } from "@/shared/field-schema";
 import {
   asRecord,
-  collectionOf,
   editedText,
   fieldLocale,
   fieldsAlong,
   isInvalid,
   stepLabel,
-  type ValuePath,
 } from "@/client/lib/field-values";
 import { sameJson } from "@/shared/json";
 import { formatPath, propPath, type Diagnostic } from "@/shared/diagnostics";
@@ -48,7 +46,7 @@ import {
   definitionOf,
 } from "@/client/editor/nodes/component-nodes";
 import { readProps } from "@/client/lib/component-tree";
-import { getBodyEditor, getSelection, select } from "@/client/stores/inspector-store";
+import { getBodyEditor, select } from "@/client/stores/inspector-store";
 import { usePageStore, type Form, type FormValues } from "@/client/stores/page-store";
 
 const formsState = createState("cms-forms", {
@@ -140,18 +138,11 @@ function rebaseHistory(id: string, values: FormValues | undefined): void {
   if (pageHistory.current) pageHistory.current = rebased(pageHistory.current);
 }
 
-// The inspector closes with the forms it shows a value of.
-function deselect(closes: (form: string) => boolean): void {
-  const selection = getSelection();
-
-  if (selection && "form" in selection && closes(selection.form)) select(null);
-}
-
 /**
  * Opens a form with its values as saved, such as those of an entry once it has
  * been fetched or the defaults of a draft, or loads it anew.
  */
-export function openForm(id: string, { values, shape, label }: Omit<Form, "saved">): void {
+export function openForm(id: string, { values, shape }: Pick<Form, "values" | "shape">): void {
   const current = usePageStore.getState().forms[id];
   // Loaded as they are, the values stay the same object, and so keep their place in the history.
   const same = current !== undefined && sameJson(current.values, values);
@@ -160,7 +151,7 @@ export function openForm(id: string, { values, shape, label }: Omit<Form, "saved
   usePageStore.setState(({ forms }) => ({
     forms: {
       ...forms,
-      [id]: { values: loaded, saved: loaded, shape, label, locale: current?.locale },
+      [id]: { values: loaded, saved: loaded, shape, locale: current?.locale },
     },
   }));
 
@@ -184,8 +175,6 @@ export function setFormLocale(id: string, locale: string): void {
 }
 
 export function closeForm(id: string): void {
-  deselect((form) => form === id);
-
   if (!usePageStore.getState().forms[id]) return;
 
   usePageStore.setState(({ forms }) => ({ forms: withForm(forms, id, undefined) }));
@@ -200,7 +189,6 @@ export function clearHistory(): void {
 
 /** Starts the page over, with no forms and no history. */
 export function resetForms(): void {
-  deselect(() => true);
   clearHistory();
   usePageStore.setState({ forms: {}, bodyDirty: false, creating: undefined });
   baseUpdate(formsEditor, () => $setState($getRoot(), formsState, {}));
@@ -223,7 +211,6 @@ export function showErrors(
 
   const errors: NonNullable<Form["errors"]> = [];
   const remaining: Diagnostic[] = [];
-  let first: { path: ValuePath; locale?: string } | undefined;
 
   for (const issue of diagnostics) {
     const { path = [], message, schema, body } = issue;
@@ -244,12 +231,6 @@ export function showErrors(
     const locale = fieldLocale(steps);
     const place = steps.length > 0 ? steps.slice(1).map(stepLabel) : [formatPath(path)];
 
-    if (!first || (locale && !first.locale)) {
-      const item = steps.findLastIndex(({ parent }) => collectionOf(parent));
-
-      first = { path: path.slice(0, item + 1), locale };
-    }
-
     errors.push({
       key,
       locale,
@@ -260,17 +241,19 @@ export function showErrors(
     });
   }
 
-  const block = first ? undefined : invalidBlock(remaining);
+  // The fields of the form go first, else the props of a component in the body.
+  const block = errors.length > 0 ? undefined : invalidBlock(remaining);
+  const revealing = errors.length > 0 ? id : block;
 
   patchForm(id, {
     errors,
-    locale: first?.locale ?? form.locale,
-    refusals: (form.refusals ?? 0) + (first || block ? 1 : 0),
+    locale: errors.find((error) => error.locale)?.locale ?? form.locale,
+    refusals: (form.refusals ?? 0) + (revealing ? 1 : 0),
   });
 
-  if (first?.path.length) select({ form: id }, { field: first.path });
-  else if (first) deselect((selected) => selected === id);
-  else if (block) select({ block }, { reveal: true });
+  if (revealing) usePageStore.setState({ revealing });
+
+  if (block) select(block, { reveal: true });
 
   return remaining;
 }
@@ -313,11 +296,6 @@ export const getForm = (id: string): Form | undefined => usePageStore.getState()
 
 export function useForm(id: string): Form | undefined {
   return usePageStore((state) => state.forms[id]);
-}
-
-/** What `select` reads from the forms of the page, which rerenders only once that changes. */
-export function useForms<T>(select: (forms: Record<string, Form>) => T): T {
-  return usePageStore((state) => select(state.forms));
 }
 
 /** Sets a field of a form, as a change to undo, which typing into one text merges into. */

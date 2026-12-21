@@ -94,7 +94,6 @@ it("shows a refused save's findings at their fields until each is edited", () =>
   openForm("posts/a", {
     values: { title: "a" },
     shape: { author: { type: "string" }, items: { type: "string" } },
-    label: "a",
   });
   const issues = [
     { path: ["author"], message: "Not found." },
@@ -126,11 +125,13 @@ it("leaves what breaks the schema to the fields, which word it themselves", asyn
   const links = [{ name: "long" }];
 
   expect(fieldError(shape.title, undefined)).toBe("This field is required.");
-  expect(fieldError(shape.links, links)).toBe("long: Name: Too long, the maximum length is 3.");
-  expect(fieldError({ type: "object", shape }, { links })).toBeUndefined();
+  expect(fieldError(shape.links.element.shape.name, "long")).toBe(
+    "Too long, the maximum length is 3.",
+  );
+  expect(fieldError(shape.links, links)).toBeUndefined();
 
   resetForms();
-  openForm("a", { values: { links }, shape, label: "a" });
+  openForm("a", { values: { links }, shape });
   showErrors(
     "a",
     [
@@ -151,11 +152,11 @@ it("reveals invalid props in a schema-less entry and keeps details in the toast"
   const unregister = registerBodyEditor(openEditor('<Figure src="/a.png" />').editor);
   const required = { message: "Required.", schema: true, body: true } as const;
 
-  openForm("a", { values: {}, shape: {}, label: "a" });
+  openForm("a", { values: {}, shape: {} });
   const issues = [{ ...required, path: ['<Figure> prop "alt"'] }];
 
   expect(showErrors("a", issues, {})).toEqual(issues);
-  expect(getSelection()).toEqual({ block: expect.any(String) });
+  expect(getSelection()).toEqual(expect.any(String));
   expect(getForm("a")?.refusals).toBe(1);
   unregister();
 });
@@ -170,8 +171,8 @@ it("only shows field errors in the submitted form and for unchanged values", () 
     { path: ["cover"], message: "Body issue.", body: true as const },
   ];
 
-  openForm("a", { values: submitted, shape, label: "a" });
-  openForm("b", { values: submitted, shape, label: "b" });
+  openForm("a", { values: submitted, shape });
+  openForm("b", { values: submitted, shape });
   setField("b", "title", "new");
 
   expect(showErrors("b", issues, submitted)).toEqual([issues[0], issues[2]]);
@@ -192,7 +193,6 @@ it("selects the first invalid translation and keeps other languages' errors unti
       shared: { type: "object", shape },
       titles: { type: "array", element: { type: "object", localized: true, shape } },
     },
-    label: "a",
   });
   setFormLocale("a", "de");
   expect(getForm("a")?.values).toBe(getForm("a")?.saved);

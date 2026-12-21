@@ -47,12 +47,8 @@ describe("FieldRenderer dispatch", () => {
     ["boolean", { type: "boolean" }, "BooleanField"],
     ["date", { type: "date" }, "DateField"],
     ["enum", { type: "enum", options: ["a", "b"] }, "EnumField"],
-    ["array", { type: "array", element: { type: "string" } }, "ArrayField"],
-    [
-      "array (structured)",
-      { type: "array", element: { type: "object", shape: {} } },
-      "CollectionRow",
-    ],
+    ["array", { type: "array", element: { type: "string" } }, "ListField"],
+    ["array (structured)", { type: "array", element: { type: "object", shape: {} } }, "ListField"],
     ["tuple", { type: "tuple", items: [{ type: "string" }, { type: "number" }] }, "TupleField"],
     ["object", { type: "object", shape: { a: { type: "string" } } }, "ObjectField"],
     [
@@ -60,12 +56,8 @@ describe("FieldRenderer dispatch", () => {
       { type: "object", localized: true, shape: { de: { type: "string" } } },
       "LocalizedField",
     ],
-    ["record", { type: "record", value: { type: "string" } }, "RecordField"],
-    [
-      "record (structured)",
-      { type: "record", value: { type: "object", shape: {} } },
-      "CollectionRow",
-    ],
+    ["record", { type: "record", value: { type: "string" } }, "ListField"],
+    ["record (structured)", { type: "record", value: { type: "object", shape: {} } }, "ListField"],
     [
       "discriminated union",
       {
@@ -135,8 +127,9 @@ it("keeps an explicit null in another slot of a tuple", () => {
     label: "Field",
   });
   const slots = (expand(field).props.children as ReactElement<{ children: Part[] }>).props.children;
+  const slot = slots[1]?.props.children as Part | undefined;
 
-  slots[1]?.props.onChange("new");
+  slot?.props.onChange("new");
 
   expect(changes).toEqual([[null, "new"]]);
 });

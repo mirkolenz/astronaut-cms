@@ -19,7 +19,7 @@ import { Collapsible, CollapsibleTrigger } from "@/client/components/ui/collapsi
 // Text takes the caret, and any other block opens in the inspector.
 function show(editor: LexicalEditor, { key, kind }: BlockInfo): void {
   if (!(kind in TEXT_BLOCKS) && kind !== "table") {
-    select({ block: key }, { reveal: true });
+    select(key, { reveal: true });
 
     return;
   }

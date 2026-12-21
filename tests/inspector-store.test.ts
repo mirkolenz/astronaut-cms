@@ -16,15 +16,15 @@ it("shows what is selected in the body, and selects there what it shows", () => 
       return $isNodeSelection(selection) && selection.has(note);
     });
 
-  select({ block: note }, { field: ["title"] });
+  select(note);
   expect(selected()).toBe(true);
-  expect(getSelection()).toEqual({ block: note });
+  expect(getSelection()).toBe(note);
 
-  select({ form: "a" });
+  select(null);
   expect(selected()).toBe(false);
 
   editor.update(() => $getNodeByKey(text)?.selectStart(), { discrete: true });
-  expect(getSelection()).toEqual({ block: note });
+  expect(getSelection()).toBe(note);
 
   editor.update(() => $getNodeByKey(note)?.remove(), { discrete: true });
   expect(getSelection()).toBeNull();

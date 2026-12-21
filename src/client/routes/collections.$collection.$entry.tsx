@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { createFileRoute, notFound, useLocation, useNavigate } from "@tanstack/react-router";
 import { entriesQuery, entryQuery, useEntries, useEntry } from "@/client/queries/use-entries";
 import { useOperation } from "@/client/hooks/use-operation";
-import { EntryFields } from "@/client/components/editors/field-inspector";
+import { EntryFields } from "@/client/components/editors/entry-fields";
 import { objectShape } from "@/shared/field-schema";
 import { BlockDragProvider } from "@/client/editor/drag";
 import { Body, type BodyHandle } from "@/client/components/editors/body-editor";
@@ -133,7 +133,6 @@ function EntryEditor() {
     id: entryId,
     form,
     shape,
-    label,
     entry,
     newFormat,
     newTitle,

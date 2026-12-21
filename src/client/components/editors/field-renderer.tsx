@@ -2,8 +2,11 @@ import {
   createContext,
   use,
   useEffect,
+  useEffectEvent,
   useId,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
   type Ref,
@@ -13,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import {
   Asterisk,
   Braces,
+  ChevronRight,
   File as FileIcon,
   Image as ImageIcon,
   Link as LinkIcon,
@@ -24,7 +28,7 @@ import {
 import { isRecord, isRequired, type FieldSchema } from "@/shared/field-schema";
 import { localeLabel } from "@/shared/i18n";
 import { useRefusals } from "@/client/stores/form-store";
-import type { Form } from "@/client/stores/page-store";
+import { usePageStore, type Form } from "@/client/stores/page-store";
 import { mediaRef, type MediaLocation } from "@/shared/media";
 import config from "@/client/lib/config";
 import { arrayMove } from "@/client/lib/arrays";
@@ -32,9 +36,7 @@ import {
   asArray,
   asRecord,
   collectionItems,
-  collectionMissing,
   collectionOf,
-  collectionSummary,
   dateInput,
   emptyValue,
   fieldError,
@@ -42,19 +44,32 @@ import {
   fitsType,
   followKeys,
   freeKey,
+  fromItems,
+  imageValues,
   isBlank,
   isInvalid,
   isUnsettable,
+  itemField,
+  itemLabel,
   missingFields,
+  missingValues,
   newItem,
+  newVariant,
   seedValue,
   showsEmpty,
   switchVariant,
   variantLabel,
   type CollectionField,
+  type CollectionItem,
   type ItemKey,
   type ValuePath,
 } from "@/client/lib/field-values";
+import {
+  collectionItemActions,
+  pasteClipboard,
+  pastedItems,
+  type ClipboardActions,
+} from "@/client/lib/item-actions";
 import { collectionKind, collectionLabel } from "@/client/lib/collections";
 import { activeVariant } from "@/shared/field-to-zod";
 import { useEntries } from "@/client/queries/use-entries";
@@ -63,10 +78,17 @@ import { SortableList } from "@/client/components/sortable-list";
 import { IconButton } from "@/client/components/icon-button";
 import { PressedCheck } from "@/client/components/pressed-check";
 import { OptionSelect } from "@/client/components/option-select";
-import { CollapsiblePanel } from "@/client/components/collapsible-panel";
-import { DisclosureChevron } from "@/client/components/disclosure-chevron";
 import { AssetThumbnail } from "@/client/components/editors/asset-thumbnail";
-import { AddMenu, ItemButton, MissingProps } from "@/client/components/editors/block-controls";
+import {
+  ActionItems,
+  AddMenu,
+  ListControls,
+  MissingProps,
+  type AddOption,
+} from "@/client/components/editors/block-controls";
+import { ActionsMenu } from "@/client/components/actions-menu";
+import { CollapsibleItem } from "@/client/components/collapsible-item";
+import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "@/client/components/ui/item";
 import { Input } from "@/client/components/ui/input";
 import { RichTextEditor } from "@/client/components/editors/rich-text-editor";
 import { Textarea } from "@/client/components/ui/textarea";
@@ -83,7 +105,6 @@ import {
   FieldSet,
 } from "@/client/components/ui/field";
 import { Button } from "@/client/components/ui/button";
-import { Collapsible, CollapsibleTrigger } from "@/client/components/ui/collapsible";
 import {
   Combobox,
   ComboboxContent,
@@ -103,17 +124,24 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" ? value : undefined;
 }
 
-/** How a form opens one of its values in the inspector, and which one the inspector shows. */
-export const FieldNavContext = createContext<{
-  /** The form the values are of, unless they are the props of a component. */
-  form?: string;
-  selected: ValuePath;
-  locale?: string;
-  open: (path: ValuePath) => void;
-}>({
-  selected: [],
-  open: () => {},
+/** The form the values are of, unless they are the props of a component, and the language it shows. */
+export const FormContext = createContext<{ form?: string; locale?: string }>({});
+
+/**
+ * Where the values shown are in their form, and how an item of a list there
+ * opens on a page of its own, where the inspector shows them. Elsewhere,
+ * an item unfolds in place.
+ */
+export const FieldNav = createContext<{ path: ValuePath; open?: (path: ValuePath) => void }>({
+  path: [],
 });
+
+/** The values inside the one at `step`, as `FieldNav` tells where they are. */
+function At({ step, children }: { step: string | number; children: ReactNode }) {
+  const nav = use(FieldNav);
+
+  return <FieldNav value={{ ...nav, path: [...nav.path, step] }}>{children}</FieldNav>;
+}
 
 /** What every field is shown with: its label, whether it is required, and its description. */
 interface ShellProps {
@@ -131,15 +159,16 @@ interface ShellProps {
   check?: () => string | undefined;
 }
 
+// What takes the focus in a field.
+const CONTROLS = ":is(input, textarea, button, [contenteditable=true])";
+
 /**
  * Makes a change that adds or removes a control, and focuses the field it adds, so it can be filled in right away.
  * Where it only removes the focused control, the one before it in the same field takes the focus.
  */
 export function keepFocus(change: () => void): void {
   const controls = (root: ParentNode) => [
-    ...root.querySelectorAll<HTMLElement>(
-      "[data-slot=field-content] :is(input, textarea, button, [contenteditable=true])",
-    ),
+    ...root.querySelectorAll<HTMLElement>(`[data-slot=field-content] ${CONTROLS}`),
   ];
   const before = new Set(controls(document));
   const focused = document.activeElement;
@@ -172,8 +201,6 @@ interface FieldRendererProps {
   onChange: (value: unknown) => void;
   label?: string;
   required?: boolean;
-  /** Where the value is in the values of its form, for the ones the inspector opens. */
-  path?: ValuePath;
   hideLabel?: boolean;
   /** An item of a list or record, which holds a value in every case. */
   item?: boolean;
@@ -186,7 +213,6 @@ export function FieldRenderer({
   onChange,
   label,
   required,
-  path = [],
   hideLabel,
   item = false,
   error,
@@ -292,27 +318,17 @@ export function FieldRenderer({
       return <LiteralField {...shell} value={schema.value} />;
 
     case "array":
-    case "record": {
-      const collection = collectionOf(schema);
-
-      if (collection)
-        return <CollectionRow {...shell} schema={collection} value={resolved} path={path} />;
-
-      return schema.type === "array" ? (
-        <ArrayField {...common} element={schema.element} value={asArray(resolved)} />
-      ) : (
-        <RecordField {...common} valueSchema={schema.value} value={asRecord(resolved)} />
-      );
-    }
+    case "record":
+      return <ListField {...common} schema={schema} value={resolved} />;
 
     case "tuple":
-      return <TupleField {...common} items={schema.items} value={asArray(resolved)} path={path} />;
+      return <TupleField {...common} items={schema.items} value={asArray(resolved)} />;
 
     case "object":
       return schema.localized ? (
-        <LocalizedField {...common} shape={schema.shape} value={asRecord(resolved)} path={path} />
+        <LocalizedField {...common} shape={schema.shape} value={asRecord(resolved)} />
       ) : (
-        <ObjectField {...common} shape={schema.shape} value={asRecord(resolved)} path={path} />
+        <ObjectField {...common} shape={schema.shape} value={asRecord(resolved)} />
       );
 
     case "union":
@@ -327,7 +343,6 @@ export function FieldRenderer({
           schema={schema}
           discriminator={schema.discriminator}
           value={asRecord(resolved)}
-          path={path}
         />
       );
 
@@ -336,19 +351,99 @@ export function FieldRenderer({
   }
 }
 
-function FieldSection({ invalid, children }: { invalid: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const refusals = useRefusals(use(FieldNavContext).form);
+/** Whether a save of the form was refused, of any form for the props of a component, so its fields say what is invalid. */
+const useRefused = (): boolean => useRefusals(use(FormContext).form) > 0;
+
+/** Opens what holds a value a save refused, once for every refusal. */
+function useOpenWhenInvalid(invalid: boolean, open: () => void): void {
+  const refusals = useRefusals(use(FormContext).form);
+  const onInvalid = useEffectEvent(open);
 
   useEffect(() => {
-    if (invalid) setOpen(true);
+    if (invalid) onInvalid();
   }, [invalid, refusals]);
+}
+
+/** What a card of fields is called, flagged while required ones in it have no value. */
+function CardTitle({ label, missing }: { label: string; missing: readonly string[] }) {
+  return (
+    <ItemTitle className="w-full">
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <MissingProps labels={missing} />
+    </ItemTitle>
+  );
+}
+
+/** The fields of a group, as a card that opens on demand, or by itself once a save refused one of them. */
+function FieldSection({
+  group,
+  invalid,
+  missing,
+  children,
+}: {
+  group: string;
+  invalid: boolean;
+  missing: readonly string[];
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+
+  useOpenWhenInvalid(invalid, () => setOpen(true));
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="rounded-2xl border border-border">
-      {children}
-    </Collapsible>
+    <CollapsibleItem
+      size="xs"
+      open={open}
+      onOpenChange={setOpen}
+      label={<CardTitle label={group} missing={missing} />}
+    >
+      <FieldGroup>{children}</FieldGroup>
+    </CollapsibleItem>
   );
+}
+
+interface FieldListProps {
+  ref?: Ref<HTMLDivElement>;
+  shape: Record<string, FieldSchema>;
+  values: Record<string, unknown>;
+  onChange: (key: string, value: unknown) => void;
+  /** Why the last save refused a field, by its key. */
+  errors?: Form["errors"];
+}
+
+/**
+ * The fields of an entry or the props of a component. Once a save refuses
+ * them, the focus moves to the first invalid one.
+ */
+export function FormFields({
+  target,
+  ...props
+}: Omit<FieldListProps, "ref"> & {
+  /** The form, or the block of the body by its key, as a refused save names it. */
+  target: string;
+}) {
+  const fields = useRef<HTMLDivElement>(null);
+  const revealing = usePageStore((state) => state.revealing === target);
+
+  useEffect(() => {
+    if (!revealing) return;
+
+    // The sections and items holding an invalid field may have just opened.
+    const frame = requestAnimationFrame(() => {
+      fields.current
+        ?.querySelectorAll<HTMLElement>(
+          `[data-invalid=true] ${CONTROLS}:not(:disabled, [aria-disabled=true])`,
+        )
+        .values()
+        .find((element) => element.checkVisibility({ visibilityProperty: true }))
+        ?.focus();
+      usePageStore.setState({ revealing: undefined });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [revealing]);
+
+  return <FieldList ref={fields} {...props} />;
 }
 
 /**
@@ -356,41 +451,26 @@ function FieldSection({ invalid, children }: { invalid: boolean; children: React
  * them as a section that opens on demand. Wide enough, the labels are a column
  * next to the controls.
  */
-export function FieldList({
-  ref,
-  shape,
-  values,
-  onChange,
-  path = [],
-  errors,
-}: {
-  ref?: Ref<HTMLDivElement>;
-  shape: Record<string, FieldSchema>;
-  values: Record<string, unknown>;
-  onChange: (key: string, value: unknown) => void;
-  path?: ValuePath;
-  /** Why the last save refused a field, by its key. */
-  errors?: Form["errors"];
-}) {
-  const refused = useRefusals(use(FieldNavContext).form) > 0;
+function FieldList({ ref, shape, values, onChange, errors }: FieldListProps) {
+  const refused = useRefused();
   const groups = Map.groupBy(Object.entries(shape), ([, field]) => field.group ?? "");
   const byKey = errors && Map.groupBy(errors, (error) => error.key);
   const render = ([key, field]: [string, FieldSchema]) => (
-    <FieldRenderer
-      key={key}
-      schema={field}
-      value={values[key]}
-      onChange={(value) => onChange(key, value)}
-      label={fieldLabel(key, field)}
-      required={isRequired(field)}
-      path={[...path, key]}
-      error={
-        byKey
-          ?.get(key)
-          ?.flatMap(({ message }) => message || [])
-          .join(" ") || undefined
-      }
-    />
+    <At key={key} step={key}>
+      <FieldRenderer
+        schema={field}
+        value={values[key]}
+        onChange={(value) => onChange(key, value)}
+        label={fieldLabel(key, field)}
+        required={isRequired(field)}
+        error={
+          byKey
+            ?.get(key)
+            ?.flatMap(({ message }) => message || [])
+            .join(" ") || undefined
+        }
+      />
+    </At>
   );
 
   return (
@@ -401,25 +481,13 @@ export function FieldList({
           ? [
               <FieldSection
                 key={group}
+                group={group}
                 invalid={fields.some(
                   ([key, field]) => byKey?.has(key) || (refused && isInvalid(field, values[key])),
                 )}
+                missing={missingFields(Object.fromEntries(fields), (key) => isBlank(values[key]))}
               >
-                <CollapsibleTrigger className="group/disclosure flex w-full items-center gap-1.5 px-4 py-3 text-sm font-medium">
-                  <DisclosureChevron className="size-4 text-muted-foreground" />
-                  {group}
-                  <span className="ml-auto text-xs font-normal text-muted-foreground">
-                    {fields.length}
-                  </span>
-                  <MissingProps
-                    labels={missingFields(Object.fromEntries(fields), (key) =>
-                      isBlank(values[key]),
-                    )}
-                  />
-                </CollapsibleTrigger>
-                <CollapsiblePanel className="p-4 pt-2">
-                  <FieldGroup>{fields.map(render)}</FieldGroup>
-                </CollapsiblePanel>
+                {fields.map(render)}
               </FieldSection>,
             ]
           : [],
@@ -463,7 +531,7 @@ function FieldShell({
   const { t } = useTranslation();
   const id = useId();
   const single = typeof children === "function";
-  const refused = useRefusals(use(FieldNavContext).form) > 0;
+  const refused = useRefused();
   const error = refusal ?? (refused ? check?.() : undefined);
   const invalid = error ? true : undefined;
   const errorId = error && `${id}-error`;
@@ -843,9 +911,8 @@ function TupleField({
   items,
   value,
   onChange,
-  path,
   ...shell
-}: FieldProps<unknown[]> & { items: FieldSchema[]; path: ValuePath }) {
+}: FieldProps<unknown[]> & { items: FieldSchema[] }) {
   const updateItem = (index: number, newValue: unknown) => {
     // Only a missing position is seeded, an explicit null stays.
     onChange(
@@ -859,15 +926,15 @@ function TupleField({
     <FieldShell {...shell}>
       <div className="space-y-4 rounded-2xl border border-border p-4">
         {items.map((item, i) => (
-          <FieldRenderer
-            key={i}
-            schema={item}
-            value={value[i]}
-            onChange={(v) => updateItem(i, v)}
-            label={`${i + 1}`}
-            item
-            path={[...path, i]}
-          />
+          <At key={i} step={i}>
+            <FieldRenderer
+              schema={item}
+              value={value[i]}
+              onChange={(v) => updateItem(i, v)}
+              label={`${i + 1}`}
+              item
+            />
+          </At>
         ))}
       </div>
     </FieldShell>
@@ -886,84 +953,288 @@ function useItemKeys(items: readonly unknown[]): string[] {
   return keys.map(({ key }) => key);
 }
 
-/** A list of single values, such as tags, edited in place. */
-function ArrayField({
-  element,
+const NO_ITEMS: readonly unknown[] = [];
+
+/** The items of a list that are open, with those added since it was first shown opening by themselves. */
+function useOpenItems(keys: readonly string[]) {
+  const [state, setState] = useState(() => ({
+    known: new Set(keys),
+    open: new Set<string>(),
+  }));
+  const added = keys.filter((key) => !state.known.has(key));
+
+  if (added.length > 0) {
+    setState({ known: state.known.union(new Set(added)), open: state.open.union(new Set(added)) });
+  }
+
+  const toggle = (key: string, open: boolean) =>
+    setState((current) => {
+      const next = new Set(current.open);
+
+      if (open) next.add(key);
+      else next.delete(key);
+
+      return { ...current, open: next };
+    });
+
+  return { isOpen: (key: string) => state.open.has(key), toggle };
+}
+
+// The kinds of items a list takes: the variants of a union, as a structured component takes its children.
+function addOptions(item: FieldSchema): AddOption[] {
+  return item.type === "union" && item.discriminator
+    ? item.variants.map((_, index) => ({ key: String(index), label: variantLabel(item, index) }))
+    : [{ key: "", label: item.label }];
+}
+
+/**
+ * A list or record, sorted by dragging. A structured item opens on a page of
+ * its own where `FieldNav` can, else it is a card that unfolds into its
+ * fields, opening by itself once added or refused by a save. A single value is
+ * edited in its row.
+ */
+function ListField({
+  schema,
   value,
   onChange,
   ...shell
-}: FieldProps<unknown[]> & { element: FieldSchema }) {
-  const { t } = useTranslation();
-  const keys = useItemKeys(value);
-  const itemName = (index: number) => `${shell.label ?? ""} ${index + 1}`.trim();
+}: FieldProps<unknown> & { schema: CollectionField }) {
+  const { path, open } = use(FieldNav);
+  const item = itemField(schema);
+  const isList = schema.type === "array";
+  const structured = collectionOf(schema) !== undefined;
+  const items = collectionItems(schema, value);
+  const listKeys = useItemKeys(Array.isArray(value) ? value : NO_ITEMS);
+  const keyOf = ([key]: CollectionItem) =>
+    typeof key === "number" ? (listKeys[key] ?? String(key)) : key;
+  const { isOpen, toggle } = useOpenItems(items.map(keyOf));
+  // What an async paste adds to, as the value it was started with may be edited meanwhile.
+  const latest = useRef(value);
+
+  useLayoutEffect(() => {
+    latest.current = value;
+  });
+
+  const set = (next: readonly CollectionItem[]) => onChange(fromItems(schema, next));
+  const append = (make: (current: readonly CollectionItem[]) => CollectionItem[] | undefined) => {
+    const current = collectionItems(schema, latest.current);
+    const [first, ...rest] = make(current) ?? [];
+
+    if (!first) return;
+
+    // A new structured item opens right away, the first of them, so it can be filled in.
+    keepFocus(() => {
+      set([...current, first, ...rest]);
+
+      if (structured) open?.([...path, first[0]]);
+    });
+  };
+  // Only structured items are copied as JSON, so only they are pasted.
+  const paste = () =>
+    void pasteClipboard((text) => append((current) => pastedItems(schema, current, text)));
 
   return (
     <FieldShell {...shell}>
       <div className="space-y-2">
         <SortableList
-          items={value}
-          getKey={(_, index) => keys[index] ?? String(index)}
-          label={(_, index) => itemName(index)}
-          onMove={(from, to) => onChange(arrayMove(value, from, to))}
+          items={items}
+          getKey={keyOf}
+          label={(entry) => itemLabel(schema, entry)}
+          onMove={(from, to) => set(arrayMove(items, from, to))}
           className="space-y-2"
         >
-          {(item, index, handle) => (
-            <div className="flex items-center gap-2">
-              {handle}
-              <div className="min-w-0 flex-1">
-                <FieldRenderer
-                  schema={element}
-                  value={item}
-                  onChange={(v) => onChange(value.with(index, v))}
-                  label={itemName(index)}
-                  hideLabel
-                  item
+          {(entry, index, handle) => {
+            const onItemChange = (next: unknown) => set(items.with(index, [entry[0], next]));
+            const actions = collectionItemActions(schema, items, index, set);
+
+            if (structured && open) {
+              return (
+                <ItemLink
+                  schema={schema}
+                  entry={entry}
+                  handle={handle}
+                  actions={actions}
+                  onOpen={() => open([...path, entry[0]])}
                 />
-              </div>
-              <IconButton
-                label={t(($) => $.editors.removeNamed, { label: itemName(index) })}
-                onClick={() => keepFocus(() => onChange(value.toSpliced(index, 1)))}
-              >
-                <Trash2 />
-              </IconButton>
-            </div>
-          )}
+              );
+            }
+
+            return structured ? (
+              <ItemCard
+                schema={schema}
+                entry={entry}
+                handle={handle}
+                open={isOpen(keyOf(entry))}
+                onOpenChange={(open) => toggle(keyOf(entry), open)}
+                onChange={onItemChange}
+                actions={actions}
+              />
+            ) : (
+              <ItemRow
+                schema={schema}
+                entry={entry}
+                handle={handle}
+                onChange={onItemChange}
+                onRemove={() => keepFocus(() => set(items.toSpliced(index, 1)))}
+              />
+            );
+          }}
         </SortableList>
-        <AddMenu
-          options={[{ key: "" }]}
-          onAdd={() => keepFocus(() => onChange([...value, newItem(element)]))}
-        />
+        <ListControls onPaste={structured ? paste : undefined}>
+          {isList ? (
+            <AddMenu
+              options={addOptions(item)}
+              onAdd={(option) =>
+                append((current) => [
+                  [
+                    current.length,
+                    item.type === "union" ? newVariant(item, Number(option)) : newItem(item),
+                  ],
+                ])
+              }
+            />
+          ) : (
+            <NewKeyInput
+              onAdd={(name) => append((current) => [[freeKey(current, name), newItem(item)]])}
+            />
+          )}
+        </ListControls>
       </div>
     </FieldShell>
   );
 }
 
-/**
- * A list or record of structured items, as one row naming them. It opens them
- * in the inspector, where each is edited on its own.
- */
-function CollectionRow({
+interface ItemProps {
+  schema: CollectionField;
+  entry: CollectionItem;
+  handle: ReactNode;
+}
+
+/** A single value of a list or record, such as a tag, edited in its row. */
+function ItemRow({
   schema,
-  value,
-  path,
-  ...shell
-}: ShellProps & { schema: CollectionField; value: unknown; path: ValuePath }) {
-  const { selected, open } = use(FieldNavContext);
-  const items = collectionItems(schema, value);
-  const itemOpen =
-    selected.length > path.length && path.every((key, index) => key === selected[index]);
+  entry,
+  handle,
+  onChange,
+  onRemove,
+}: ItemProps & { onChange: (value: unknown) => void; onRemove: () => void }) {
+  const { t } = useTranslation();
+  const [key, value] = entry;
+  const label = itemLabel(schema, entry);
 
   return (
-    <FieldShell {...shell}>
-      <div data-item-open={itemOpen}>
-        <ItemButton
-          label={collectionSummary(schema, items)}
-          count={items.length}
-          missing={collectionMissing(schema, items)}
-          onOpen={() => open(path)}
+    <div className="flex items-center gap-2">
+      {handle}
+      {typeof key === "string" && (
+        <span className="shrink-0 font-mono text-xs text-muted-foreground">{key}</span>
+      )}
+      <div className="min-w-0 flex-1">
+        <FieldRenderer
+          schema={itemField(schema)}
+          value={value}
+          onChange={onChange}
+          label={label}
+          hideLabel
+          item
         />
       </div>
-    </FieldShell>
+      <IconButton label={t(($) => $.editors.removeNamed, { label })} onClick={onRemove}>
+        <Trash2 />
+      </IconButton>
+    </div>
+  );
+}
+
+/** What can be done to an item, behind a menu named after it. */
+function ItemMenu({ label, actions }: { label: string; actions: ClipboardActions }) {
+  const { t } = useTranslation();
+
+  return (
+    <ActionsMenu variant="ghost" size="icon-xs" label={t(($) => $.editors.actionsNamed, { label })}>
+      <ActionItems actions={actions} />
+    </ActionsMenu>
+  );
+}
+
+/** A structured item of a list or record, named by its summary and first image, that opens on a page of its own. */
+function ItemLink({
+  schema,
+  entry,
+  handle,
+  actions,
+  onOpen,
+}: ItemProps & { actions: ClipboardActions; onOpen: () => void }) {
+  const item = itemField(schema);
+  const [, value] = entry;
+  const label = itemLabel(schema, entry);
+  const [image] = imageValues(item, value);
+  const invalid = useRefused() && isInvalid(item, value);
+
+  return (
+    <Item
+      variant="outline"
+      size="xs"
+      data-invalid={invalid || undefined}
+      className="hover:bg-muted data-invalid:border-destructive"
+    >
+      {handle}
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+      >
+        {image && (
+          <ItemMedia>
+            <AssetThumbnail src={image} className="size-8 rounded-md" />
+          </ItemMedia>
+        )}
+        <ItemContent className="min-w-0">
+          <CardTitle label={label} missing={missingValues(item, value)} />
+        </ItemContent>
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+      </button>
+      <ItemActions>
+        <ItemMenu label={label} actions={actions} />
+      </ItemActions>
+    </Item>
+  );
+}
+
+/** A structured item of a list or record, named by its summary and first image, that unfolds into its fields. */
+function ItemCard({
+  schema,
+  entry,
+  handle,
+  open,
+  onOpenChange,
+  onChange,
+  actions,
+}: ItemProps & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChange: (value: unknown) => void;
+  actions: ClipboardActions;
+}) {
+  const item = itemField(schema);
+  const [, value] = entry;
+  const label = itemLabel(schema, entry);
+  const [image] = imageValues(item, value);
+  const refused = useRefused();
+
+  useOpenWhenInvalid(refused && isInvalid(item, value), () => onOpenChange(true));
+
+  return (
+    <CollapsibleItem
+      size="xs"
+      open={open}
+      onOpenChange={onOpenChange}
+      handle={handle}
+      icon={image && <AssetThumbnail src={image} className="size-8 rounded-md" />}
+      label={<CardTitle label={label} missing={missingValues(item, value)} />}
+      actions={<ItemMenu label={label} actions={actions} />}
+    >
+      <FieldRenderer schema={item} value={value} onChange={onChange} label={label} hideLabel item />
+    </CollapsibleItem>
   );
 }
 
@@ -971,15 +1242,13 @@ function ObjectField({
   shape,
   value,
   onChange,
-  path,
   ...shell
-}: FieldProps<Record<string, unknown>> & { shape: Record<string, FieldSchema>; path: ValuePath }) {
+}: FieldProps<Record<string, unknown>> & { shape: Record<string, FieldSchema> }) {
   const fields = (
     <FieldList
       shape={shape}
       values={value}
       onChange={(key, v) => onChange({ ...value, [key]: v })}
-      path={path}
     />
   );
 
@@ -1044,11 +1313,10 @@ function LocalizedField({
   shape,
   value,
   onChange,
-  path,
   ...shell
-}: FieldProps<Record<string, unknown>> & { shape: Record<string, FieldSchema>; path: ValuePath }) {
+}: FieldProps<Record<string, unknown>> & { shape: Record<string, FieldSchema> }) {
   const { t } = useTranslation();
-  const { locale } = use(FieldNavContext);
+  const { locale } = use(FormContext);
   const locales = Object.keys(shape);
   const source = config.contentI18n?.defaultLocale ?? locales[0] ?? "";
   const [local, setLocal] = useState(source);
@@ -1085,16 +1353,16 @@ function LocalizedField({
           </div>
         )}
         {field && (
-          <FieldRenderer
-            key={active}
-            label={shell.label}
-            hideLabel
-            schema={field}
-            value={value[active]}
-            onChange={(v) => onChange({ ...value, [active]: v })}
-            required={isRequired(field)}
-            path={[...path, active]}
-          />
+          <At key={active} step={active}>
+            <FieldRenderer
+              label={shell.label}
+              hideLabel
+              schema={field}
+              value={value[active]}
+              onChange={(v) => onChange({ ...value, [active]: v })}
+              required={isRequired(field)}
+            />
+          </At>
         )}
       </div>
     </FieldShell>
@@ -1102,7 +1370,7 @@ function LocalizedField({
 }
 
 /** Adds an item to a record under a key the editor types, a free one if it is taken. */
-export function NewKeyInput({ onAdd }: { onAdd: (key: string) => void }) {
+function NewKeyInput({ onAdd }: { onAdd: (key: string) => void }) {
   const { t } = useTranslation();
   const [key, setKey] = useState("");
 
@@ -1137,66 +1405,15 @@ export function NewKeyInput({ onAdd }: { onAdd: (key: string) => void }) {
   );
 }
 
-/** A record of single values, edited in place. */
-function RecordField({
-  valueSchema,
-  value,
-  onChange,
-  ...shell
-}: FieldProps<Record<string, unknown>> & { valueSchema: FieldSchema }) {
-  const { t } = useTranslation();
-  const entries = Object.entries(value);
-
-  return (
-    <FieldShell {...shell}>
-      <div className="space-y-4 rounded-2xl border border-border p-4">
-        {entries.map(([key, val]) => (
-          <div key={key} className="flex items-start gap-2">
-            <span className="mt-2.5 shrink-0 font-mono text-xs text-muted-foreground">{key}</span>
-            <div className="min-w-0 flex-1">
-              <FieldRenderer
-                schema={valueSchema}
-                value={val}
-                onChange={(v) => onChange({ ...value, [key]: v })}
-                label={key}
-                hideLabel
-                item
-              />
-            </div>
-            <IconButton
-              label={t(($) => $.editors.removeNamed, { label: key })}
-              className="mt-1.5"
-              onClick={() =>
-                keepFocus(() =>
-                  onChange(Object.fromEntries(entries.filter(([other]) => other !== key))),
-                )
-              }
-            >
-              <Trash2 />
-            </IconButton>
-          </div>
-        ))}
-        <NewKeyInput
-          onAdd={(key) =>
-            keepFocus(() => onChange({ ...value, [freeKey(entries, key)]: newItem(valueSchema) }))
-          }
-        />
-      </div>
-    </FieldShell>
-  );
-}
-
 function UnionField({
   schema,
   discriminator,
   value,
   onChange,
-  path,
   ...shell
 }: FieldProps<Record<string, unknown>> & {
   schema: Extract<FieldSchema, { type: "union" }>;
   discriminator: string;
-  path: ValuePath;
 }) {
   const { t } = useTranslation();
   const { variants } = schema;
@@ -1227,7 +1444,6 @@ function UnionField({
             shape={shape}
             values={value}
             onChange={(key, v) => onChange({ ...value, [key]: v })}
-            path={path}
           />
         </div>
       )}

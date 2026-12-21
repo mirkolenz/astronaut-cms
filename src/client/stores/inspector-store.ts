@@ -13,48 +13,28 @@ import {
 } from "lexical";
 import { $selectNode } from "@/client/editor/blocks";
 import { $isComponentNode } from "@/client/editor/nodes/component-nodes";
-import type { ValuePath } from "@/client/lib/field-values";
 import { STEPLESS_TAGS } from "@/client/lib/page-history";
 
-/** What the inspector shows: a block of the body, by its node, or a form of the page. */
-type Selection = { block: NodeKey } | { form: string };
-
-const NO_FIELD: ValuePath = [];
-
 /**
- * The body editor, for what works on its content from outside it, and what the
- * inspector shows, with the value inside its fields it has opened, such as an
- * item of a list. There is one body editor at a time.
+ * The body editor, for what works on its content from outside it, and the
+ * block of it the inspector shows. There is one body editor at a time.
  */
 const useInspectorStore = create<{
   editor: LexicalEditor | null;
-  selection: Selection | null;
-  /** Empty for the block itself, and for a form never so. */
-  field: ValuePath;
-}>()(() => ({ editor: null, selection: null, field: NO_FIELD }));
+  selection: NodeKey | null;
+}>()(() => ({ editor: null, selection: null }));
 
 export const getBodyEditor = (): LexicalEditor | null => useInspectorStore.getState().editor;
 
 export const useBodyEditor = (): LexicalEditor | null => useInspectorStore((state) => state.editor);
 
-export const getSelection = (): Selection | null => useInspectorStore.getState().selection;
+export const getSelection = (): NodeKey | null => useInspectorStore.getState().selection;
 
-export const useSelection = (): Selection | null => useInspectorStore((state) => state.selection);
-
-const blockOf = (selection: Selection | null): NodeKey | null =>
-  selection && "block" in selection ? selection.block : null;
-
-export const useSelectedField = (): ValuePath => useInspectorStore((state) => state.field);
-
-/** The value of a form the inspector shows, empty for none. */
-export const useFormField = (form: string): ValuePath =>
-  useInspectorStore(({ selection, field }) =>
-    selection && "form" in selection && selection.form === form ? field : NO_FIELD,
-  );
+export const useSelection = (): NodeKey | null => useInspectorStore((state) => state.selection);
 
 /** Whether the inspector shows a block, or a component the caret is in. */
 export const useIsSelected = (block: NodeKey): boolean =>
-  useInspectorStore(({ selection }) => blockOf(selection) === block);
+  useInspectorStore(({ selection }) => selection === block);
 
 // What the selection of the body shows: the block selected as a whole, or the component around the caret.
 function $selectedBlock(followsCaret: boolean): NodeKey | null {
@@ -90,22 +70,15 @@ function selectNode(editor: LexicalEditor, key: NodeKey | null): void {
 }
 
 /**
- * Shows a block or a form, or nothing, with the `field` it has opened. The
- * block is selected in the body too, so the keys act on it there. With
- * `reveal`, the body scrolls to it, for a selection made outside the body.
+ * Shows a block, or nothing. The block is selected in the body too, so the keys
+ * act on it there. With `reveal`, the body scrolls to it, for a selection made outside the body.
  */
-export function select(
-  selection: Selection | null,
-  { field = NO_FIELD, reveal = false }: { field?: ValuePath; reveal?: boolean } = {},
-): void {
-  const { editor, selection: previous } = useInspectorStore.getState();
-  const block = blockOf(selection);
+export function select(block: NodeKey | null, { reveal = false }: { reveal?: boolean } = {}): void {
+  const { editor } = useInspectorStore.getState();
 
-  useInspectorStore.setState({ selection, field });
+  useInspectorStore.setState({ selection: block });
 
-  // The caret stays in the block while the inspector moves among its fields.
-  if (editor && (block === null || field.length === 0 || block !== blockOf(previous)))
-    selectNode(editor, block);
+  if (editor) selectNode(editor, block);
 
   if (block && reveal)
     editor?.getElementByKey(block)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -117,13 +90,13 @@ export function select(
  * is only a block selected as a whole.
  */
 export function registerBodyEditor(editor: LexicalEditor, followsCaret = true): () => void {
-  useInspectorStore.setState({ editor, selection: null, field: NO_FIELD });
+  useInspectorStore.setState({ editor, selection: null });
 
   return mergeRegister(
-    () => useInspectorStore.setState({ editor: null, selection: null, field: NO_FIELD }),
+    () => useInspectorStore.setState({ editor: null, selection: null }),
     editor.registerUpdateListener(({ editorState, prevEditorState }) => {
       const previous = prevEditorState.read($getSelection);
-      const shown = blockOf(getSelection());
+      const shown = getSelection();
       const { moved, block, gone } = editorState.read(() => {
         const selection = $getSelection();
 
@@ -135,10 +108,7 @@ export function registerBodyEditor(editor: LexicalEditor, followsCaret = true): 
       });
 
       if (moved ? block !== shown : gone)
-        useInspectorStore.setState({
-          selection: moved && block !== null ? { block } : null,
-          field: NO_FIELD,
-        });
+        useInspectorStore.setState({ selection: moved ? block : null });
     }),
   );
 }

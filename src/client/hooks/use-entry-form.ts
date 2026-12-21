@@ -16,7 +16,6 @@ interface EntryFormOptions {
   id: string;
   form: string;
   shape: Record<string, FieldSchema> | undefined;
-  label: string;
   /** The stored entry, which a draft has none of. */
   entry: EntryContent | undefined;
   /** Supplying a format opens a draft with the schema defaults. */
@@ -37,7 +36,6 @@ export function useEntryForm({
   id,
   form,
   shape,
-  label,
   entry,
   newFormat,
   newTitle,
@@ -54,7 +52,7 @@ export function useEntryForm({
   const baselineVersion = useRef<string | undefined>(undefined);
 
   const load = (stored: EntryContent) => {
-    openForm(form, { values: stored.data, shape: fields, label });
+    openForm(form, { values: stored.data, shape: fields });
     baselineVersion.current = stored.version;
     onLoad?.(stored);
   };
@@ -63,13 +61,13 @@ export function useEntryForm({
   useLayoutEffect(() => {
     if (!draft) return;
 
-    openForm(form, { values: schemaDefaults(fields), shape: fields, label });
+    openForm(form, { values: schemaDefaults(fields), shape: fields });
     const { titleField, titleLocale } = config.collections[collection] ?? {};
 
     // A localized title starts out in the default language.
     if (newTitle && titleField)
       setField(form, titleField, titleLocale ? { [titleLocale]: newTitle } : newTitle);
-  }, [form, draft, fields, label, collection, newTitle]);
+  }, [form, draft, fields, collection, newTitle]);
 
   useLayoutEffect(() => {
     if (!entry) return;
@@ -84,7 +82,7 @@ export function useEntryForm({
     // the edit began from. The next save may use the container's new version.
     if (shared && sameJson(entry.data, getForm(form)?.saved))
       baselineVersion.current = entry.version;
-  }, [entry, dirty, form, fields, label]);
+  }, [entry, dirty, form, fields]);
 
   const save = ({
     body = entry?.body ?? "",

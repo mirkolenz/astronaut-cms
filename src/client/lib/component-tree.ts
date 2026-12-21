@@ -18,7 +18,14 @@ import {
   valueToAttribute,
   type JsxChild,
 } from "@/shared/mdx-attributes";
-import { asRecord, getDefaultValue, missingFields, textSummary } from "@/client/lib/field-values";
+import { weakMemo } from "@/shared/memo";
+import {
+  asRecord,
+  getDefaultValue,
+  imageValues,
+  missingFields,
+  textSummary,
+} from "@/client/lib/field-values";
 
 /** A component as it is written, apart from its children. A fragment has no name. */
 export type Component = Pick<JsxChild, "name" | "attributes">;
@@ -35,11 +42,12 @@ const isWhitespace = (node: Nodes) => node.type === "text" && !node.value.trim()
 // ── Props ───────────────────────────────────────────────────────────
 
 /**
- * The statically-known props of an component. An expression only a runtime can
+ * The statically-known props of a component. An expression only a runtime can
  * produce is left out: the form cannot show it, and it survives untouched since
- * {@link withProp} rewrites nothing but the prop it sets.
+ * {@link withProp} rewrites nothing but the prop it sets. Read once per
+ * component, which every change replaces, so the props are not to be changed.
  */
-export function readProps(component: Component): Record<string, unknown> {
+export const readProps = weakMemo((component: Component): Record<string, unknown> => {
   const props: Record<string, unknown> = {};
 
   for (const attr of component.attributes) {
@@ -51,7 +59,7 @@ export function readProps(component: Component): Record<string, unknown> {
   }
 
   return props;
-}
+});
 
 /** The component with one prop set, or removed for `undefined`. */
 export function withProp(component: Component, key: string, value: unknown): Component {
@@ -84,6 +92,10 @@ export function summaryOf(
 ): string | undefined {
   return textSummary(objectShape(def?.props) ?? {}, readProps(component), def?.summary);
 }
+
+/** The images an instance holds, such as those of a gallery. */
+export const imagesOf = (def: ClientComponentDef | undefined, component: Component): string[] =>
+  def?.props ? imageValues(def.props, readProps(component)) : [];
 
 /** The labels of the required props an instance leaves out. */
 export function missingProps(def: ClientComponentDef | undefined, component: Component): string[] {

@@ -5,6 +5,7 @@ import { isRecord, isRequired, type FieldSchema } from "@/shared/field-schema";
 import { contentDate } from "@/shared/validation";
 import { activeVariant, fieldSchemaToZod } from "@/shared/field-to-zod";
 import { weakMemo } from "@/shared/memo";
+import { collectResolvableLeaves } from "@/shared/resolvable-leaves";
 import { uniqueName } from "@/shared/paths";
 import { toLabel } from "@/shared/labels";
 
@@ -242,7 +243,7 @@ const objectOf = (field: FieldSchema, value: unknown) =>
   field.type === "union" ? activeVariant(field, value) : field;
 
 /** The text that names a structured value, such as an item of a list. */
-export function valueSummary(field: FieldSchema, value: unknown): string | undefined {
+function valueSummary(field: FieldSchema, value: unknown): string | undefined {
   const object = objectOf(field, value);
 
   return object?.type === "object" ? textSummary(object.shape, asRecord(value)) : undefined;
@@ -291,7 +292,7 @@ function isStructured(field: FieldSchema): boolean {
 
 export type CollectionField = Extract<FieldSchema, { type: "array" | "record" }>;
 
-/** The field as a list or record of structured items, which the inspector edits one at a time. */
+/** The field as a list or record of structured items, each edited in place as a card. */
 export function collectionOf(field: FieldSchema): CollectionField | undefined {
   return (field.type === "array" || field.type === "record") && isStructured(itemField(field))
     ? field
@@ -310,16 +311,6 @@ export function collectionItems(field: CollectionField, value: unknown): Collect
     : Object.entries(asRecord(value));
 }
 
-/** The labels of the required fields that any of a collection's items has no value for. */
-export function collectionMissing(
-  field: CollectionField,
-  items: readonly CollectionItem[],
-): string[] {
-  const item = itemField(field);
-
-  return [...new Set(items.flatMap(([, value]) => missingValues(item, value)))];
-}
-
 export function fromItems(field: CollectionField, items: readonly CollectionItem[]): unknown {
   return field.type === "array" ? items.map(([, item]) => item) : Object.fromEntries(items);
 }
@@ -334,32 +325,11 @@ export function itemLabel(field: CollectionField, [key, value]: CollectionItem):
   );
 }
 
-// A row shows no more items than this, so the rest are never labelled.
-const SUMMARY_ITEMS = 5;
-
-/** The first items of a collection named on one line. */
-export const collectionSummary = (
-  field: CollectionField,
-  items: readonly CollectionItem[],
-): string =>
-  items
-    .slice(0, SUMMARY_ITEMS)
-    .map((item) => itemLabel(field, item))
-    .join(", ");
-
-/** Keys that follow the items of a list through moves: their content, numbered among equal ones. */
-export function contentKeys(items: readonly unknown[]): string[] {
-  const seen = new Map<string, number>();
-
-  return items.map((item) => {
-    const content = JSON.stringify(item) ?? "";
-    const count = seen.get(content) ?? 0;
-
-    seen.set(content, count + 1);
-
-    return `${count}:${content}`;
-  });
-}
+/** The images a value holds, in the order of its fields, such as those of the items of a gallery. */
+export const imageValues = (field: FieldSchema, value: unknown): string[] =>
+  collectResolvableLeaves(field, value).flatMap((leaf) =>
+    leaf.kind === "image" ? [leaf.value] : [],
+  );
 
 export interface ItemKey {
   key: string;
@@ -445,6 +415,20 @@ function childField(
     default:
       return undefined;
   }
+}
+
+/** A copy of `root` with the value at `path` replaced, copying only what lies on the way. */
+export function setAt(root: unknown, path: ValuePath, value: unknown): unknown {
+  const [key, ...rest] = path;
+
+  if (key === undefined) return value;
+
+  if (typeof key === "number")
+    return asArray(root).with(key, setAt(asArray(root)[key], rest, value));
+
+  const record = asRecord(root);
+
+  return { ...record, [key]: setAt(record[key], rest, value) };
 }
 
 /** The fields along a path through the values of a form, or `undefined` if it leads nowhere. */
@@ -540,44 +524,17 @@ function issueText(issue: z.core.$ZodIssue, field: FieldSchema, value: unknown):
   }
 }
 
-/**
- * Why the schema of a field refuses its value. What is wrong inside the value
- * shows at the fields there, apart from a collection, whose items open elsewhere.
- */
+/** Why the schema of a field refuses its value. What is wrong inside the value shows at the fields there. */
 export function fieldError(field: FieldSchema, value: unknown): string | undefined {
   const issues = fieldSchemaToZod(field).safeParse(value).error?.issues ?? [];
-  const found = issues.map((issue) => {
-    const path = ["", ...diagnosticPath(issue.path)];
+  // A path to no field, such as to the unknown kind of a union, is about the value itself.
+  const issue = issues.find(
+    (issue) =>
+      (fieldsAlong({ "": field }, { "": value }, ["", ...diagnosticPath(issue.path)])?.length ??
+        1) === 1,
+  );
 
-    // A path to no field, such as to the unknown kind of a union, is about the value itself.
-    return { issue, steps: fieldsAlong({ "": field }, { "": value }, path)?.slice(1) ?? [] };
-  });
-  const first = found.find(({ steps }) => steps.length === 0) ?? (collectionOf(field) && found[0]);
-
-  if (!first) return undefined;
-
-  const at = first.steps.at(-1) ?? { field, value };
-
-  return [...first.steps.map(stepLabel), issueText(first.issue, at.field, at.value)].join(": ");
-}
-
-/** A copy of `root` with the value at `path` replaced, copying only what lies on the way. */
-export function setAt(root: unknown, path: ValuePath, value: unknown): unknown {
-  const [key, ...rest] = path;
-
-  if (key === undefined) return value;
-
-  if (typeof key === "number") {
-    const copy = [...asArray(root)];
-
-    copy[key] = setAt(copy[key], rest, value);
-
-    return copy;
-  }
-
-  const record = asRecord(root);
-
-  return { ...record, [key]: setAt(record[key], rest, value) };
+  return issue && issueText(issue, field, value);
 }
 
 /** What a variant of a union is called: the value of its discriminator, else its position. */
