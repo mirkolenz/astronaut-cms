@@ -63,8 +63,9 @@ export function parsePointer(text: string): LfsObject | null {
   if (!oid?.startsWith("sha256:") || !size || !/^\d+$/.test(size)) return null;
 
   const hash = oid.slice("sha256:".length);
+  const length = Number(size);
 
-  return OID.test(hash) ? { oid: hash, size: Number(size) } : null;
+  return OID.test(hash) && Number.isSafeInteger(length) ? { oid: hash, size: length } : null;
 }
 
 /** The pointer file committed in place of an object, byte for byte as `git lfs` writes it. */
@@ -217,7 +218,8 @@ export class LfsClient {
    * holds the bytes to the object's size, and verifies them where it can.
    */
   async upload(object: LfsObject, body: ReadableStream<Uint8Array>): Promise<void> {
-    const [entry] = await this.batch("upload", [object]);
+    const entries = await this.batch("upload", [object]);
+    const entry = entries.find(({ oid }) => oid === object.oid);
     const { upload, verify } = actionsOf(entry);
 
     if (!upload) {
