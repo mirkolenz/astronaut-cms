@@ -59,7 +59,7 @@ export class IncompleteBodyError extends Error {
  * shape they want without either paying for the other's.
  */
 async function* chunks(
-  request: Request,
+  request: Pick<Request, "headers" | "body">,
   maxBytes: number,
 ): AsyncGenerator<Uint8Array<ArrayBuffer>> {
   const declared = Number(request.headers.get("content-length"));
@@ -142,7 +142,10 @@ export const basicAuthorization = (user: string, password: string): string =>
  * so a multi-byte character split across two chunks survives and the bytes are
  * never held twice.
  */
-export async function readBody(request: Request, maxBytes: number): Promise<string> {
+export async function readBody(
+  request: Pick<Request, "headers" | "body">,
+  maxBytes: number,
+): Promise<string> {
   const decoder = new TextDecoder();
   let text = "";
 

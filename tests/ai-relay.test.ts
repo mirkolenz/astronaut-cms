@@ -47,22 +47,24 @@ it("preserves streamed bytes and releases the slot after completion", async () =
     const response = await send("completed-stream-test");
 
     expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
     await expect(response.text()).resolves.toBe("answer");
   }
 });
 
-// A gateway's error body can quote the credential, so only the server log sees it.
-it("answers a gateway refusal without its body", async () => {
+it("keeps a gateway refusal's body out of the response and logs", async () => {
   vi.stubGlobal("fetch", () =>
     Promise.resolve(new Response("Incorrect API key provided: sk-secret", { status: 401 })),
   );
-  vi.spyOn(console, "error").mockImplementationOnce(() => {});
+  const log = vi.spyOn(console, "error").mockImplementationOnce(() => {});
 
   // Not a status the SDK retries, since asking again cannot fix a credential.
   await expect(send("gateway-error-test")).rejects.toMatchObject({
     code: "invalid",
     message: expect.not.stringContaining("sk-secret"),
   });
+  expect(log).toHaveBeenLastCalledWith("[astronaut-cms] AI gateway returned HTTP 401.");
+  log.mockRestore();
 });
 
 it("clamps every output field a request sets, or max_tokens when it sets none", () => {

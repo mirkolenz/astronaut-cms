@@ -9,6 +9,7 @@ import { upstreamFetch } from "@/server/upstream";
 import { RateLimiter } from "@/shared/rate-limit";
 import { getSecret } from "astro:env/server";
 import { errorMessage } from "@/shared/errors";
+import { readBody } from "@/shared/http";
 import { z } from "astro/zod";
 
 /**
@@ -19,7 +20,6 @@ const FORWARDED = [
   "messages",
   "tools",
   "tool_choice",
-  "stream",
   "stream_options",
   "max_tokens",
   "max_completion_tokens",
@@ -37,6 +37,7 @@ const FORWARDED = [
 const requestBodySchema = z.object({
   ...Object.fromEntries(FORWARDED.map((field) => [field, z.unknown().optional()])),
   model: z.string(),
+  stream: z.boolean().optional(),
 });
 
 /**
@@ -49,6 +50,7 @@ const TURNS_PER_MINUTE = 4;
 const CONCURRENCY = 4;
 
 const OUTPUT_FIELDS = ["max_tokens", "max_completion_tokens"] as const;
+const MAX_ERROR_BYTES = 16 * 1024;
 
 /**
  * The request as it is forwarded: the caller's own body with an output ceiling
@@ -223,7 +225,7 @@ async function forward(request: Request, ai: AiServerConfig): Promise<Response> 
       "env" in source ? getSecret(source.env) : (request.headers.get(source.header) ?? undefined),
     );
   } catch (err) {
-    console.error("[astronaut-cms] Failed to resolve AI gateway:", err);
+    console.error("[astronaut-cms] Failed to resolve AI gateway.");
 
     // Not a status the SDK retries, since only the deployment can fix it.
     throw new HttpError(errorMessage(err, "Gateway not configured"), "invalid");
@@ -244,22 +246,18 @@ async function forward(request: Request, ai: AiServerConfig): Promise<Response> 
       },
       { slow: true },
     );
-  } catch (err) {
+  } catch {
     if (request.signal.aborted) throw new HttpError("The request was cancelled.", "invalid");
 
-    // A connection-level failure (gateway down, DNS, TLS) never reaches the
-    // browser as a useful status, so log the full error and return a clear one.
-    console.error(`[astronaut-cms] Failed to reach AI gateway at ${gateway.url}:`, err);
+    console.error("[astronaut-cms] Failed to reach AI gateway.");
 
     throw new HttpError("Could not reach the AI gateway.", "upstream");
   }
 
   if (!upstream.ok) {
-    // The body may quote the credential or be an HTML page, so it stays in the
-    // server log and the browser learns only what kind of failure it was.
-    const detail = await upstream.text();
+    const detail = await readBody(upstream, MAX_ERROR_BYTES).catch(() => "");
 
-    console.error(`[astronaut-cms] AI gateway returned HTTP ${upstream.status}: ${detail}`);
+    console.error(`[astronaut-cms] AI gateway returned HTTP ${upstream.status}.`);
 
     throw gatewayFailure(upstream.status, detail);
   }
@@ -267,8 +265,8 @@ async function forward(request: Request, ai: AiServerConfig): Promise<Response> 
   return new Response(upstream.body, {
     status: upstream.status,
     headers: {
-      "content-type": upstream.headers.get("content-type") ?? "text/event-stream",
-      "cache-control": "no-cache",
+      "content-type": body.stream === true ? "text/event-stream" : "application/json",
+      "cache-control": "private, no-store",
     },
   });
 }
