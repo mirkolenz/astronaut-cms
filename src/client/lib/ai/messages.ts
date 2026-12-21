@@ -1,5 +1,7 @@
 /** The assistant's messages, apart from the agent so none of it needs a model or a store to run. */
 import {
+  getToolName,
+  isStaticToolUIPart,
   isToolUIPart,
   type DataUIPart,
   type FinishReason,
@@ -11,6 +13,8 @@ import {
   type UIMessage,
 } from "ai";
 import { INTERRUPTED } from "@/shared/tools/types";
+import type { z } from "astro/zod";
+import { ASK_TOOL, NOT_ANSWERED } from "@/client/lib/ai/ask";
 
 /** What a message keeps of how its turn ended. */
 export interface CmsMessageMetadata {
@@ -58,8 +62,16 @@ export function dataPartText(part: DataUIPart<CmsDataParts>): TextPart {
 export const isDocumentText = (part: TextPart): boolean =>
   part.providerOptions?.cms?.document === true;
 
-const unsettled = (part: CmsUIPart): boolean =>
-  isToolUIPart(part) && (part.state === "input-streaming" || part.state === "input-available");
+/** The input of a call of the named tool once it is complete, undefined for other calls and malformed inputs. */
+export function toolInput<T extends z.ZodType>(
+  part: CmsToolUIPart,
+  name: string,
+  schema: T,
+): z.output<T> | undefined {
+  return getToolName(part) === name && part.state !== "input-streaming"
+    ? schema.safeParse(part.input).data
+    : undefined;
+}
 
 /** Ends the tool calls a stopped turn left without a result, dropping those that never ran, so the next request can continue. */
 export function settleToolCalls(message: CmsUIMessage): CmsUIMessage {
@@ -67,15 +79,25 @@ export function settleToolCalls(message: CmsUIMessage): CmsUIMessage {
 
   return {
     ...message,
-    parts: message.parts.flatMap((part) => {
-      if (!isToolUIPart(part) || !unsettled(part)) return [part];
+    parts: message.parts.flatMap((part): CmsUIPart[] => {
+      if (!isStaticToolUIPart(part) || !unsettled(part)) return [part];
 
       return part.state === "input-available"
-        ? [{ ...part, state: "output-error", errorText: INTERRUPTED }]
+        ? [
+            {
+              ...part,
+              state: "output-error",
+              errorText: getToolName(part) === ASK_TOOL ? NOT_ANSWERED : INTERRUPTED,
+            },
+          ]
         : [];
     }),
   };
 }
+
+const unsettled = (part: CmsUIPart): boolean =>
+  isStaticToolUIPart(part) &&
+  (part.state === "input-streaming" || part.state === "input-available");
 
 /** Why a finished turn stopped short of an answer, undefined when it did not. */
 type StopReason = "stepLimit" | "length" | "contentFilter" | "noAnswer";

@@ -1,8 +1,12 @@
 import { useTranslation } from "react-i18next";
 import { ArrowDown, Bot, FileText } from "lucide-react";
-import { isStaticToolUIPart } from "ai";
+import { getToolName, isStaticToolUIPart } from "ai";
 import { cn } from "cn";
 import { resume, stopReason, type CmsUIMessage } from "@/client/lib/ai/messages";
+import { ASK_TOOL } from "@/client/lib/ai/ask";
+import { TODO_TOOL } from "@/client/lib/ai/todo";
+import { AskCall } from "@/client/components/ai/ask-call";
+import { TodoCall } from "@/client/components/ai/todo-call";
 import { errorReport } from "@/client/lib/ai/errors";
 import { clearChat } from "@/client/lib/ai/chat";
 import {
@@ -50,9 +54,12 @@ function SavedMedia({ refs }: { refs: string[] }) {
 function MessagePart({
   part,
   role,
+  active = false,
 }: {
   part: CmsUIMessage["parts"][number];
   role: CmsUIMessage["role"];
+  /** Whether the part belongs to the last message of a chat that waits for the user. */
+  active?: boolean;
 }) {
   if (part.type === "text") {
     return role === "user" ? (
@@ -87,7 +94,16 @@ function MessagePart({
   }
 
   // Every CMS tool is statically defined, so no dynamic tool parts.
-  if (isStaticToolUIPart(part)) return <ToolCall part={part} />;
+  if (isStaticToolUIPart(part)) {
+    switch (getToolName(part)) {
+      case ASK_TOOL:
+        return <AskCall part={part} active={active} />;
+      case TODO_TOOL:
+        return <TodoCall part={part} />;
+      default:
+        return <ToolCall part={part} />;
+    }
+  }
 
   return null;
 }
@@ -158,7 +174,12 @@ export function ChatMessages({ chat, className }: { chat: CmsChat; className?: s
                 <Message align={m.role === "user" ? "end" : "start"}>
                   <MessageContent>
                     {m.parts.map((part, i) => (
-                      <MessagePart key={i} part={part} role={m.role} />
+                      <MessagePart
+                        key={i}
+                        part={part}
+                        role={m.role}
+                        active={index === messages.length - 1 && chat.status === "ready"}
+                      />
                     ))}
                     <StopNotice
                       message={m}

@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Wrench } from "lucide-react";
 import { getToolName } from "ai";
@@ -8,6 +8,7 @@ import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
+  TraceDescription,
   TraceIcon,
   TraceLine,
   TraceTitle,
@@ -17,13 +18,49 @@ import { describeToolCall, toolTitle } from "@/client/lib/ai/tool-summary";
 import { isRefusal } from "@/shared/tools/types";
 import type { CmsToolUIPart } from "@/client/lib/ai/messages";
 
-const STATUS: Partial<Record<CmsToolUIPart["state"], ComponentProps<typeof TraceLine>["status"]>> =
-  {
-    "input-streaming": "running",
-    "input-available": "running",
-    "output-error": "error",
-    "output-denied": "error",
-  };
+type TraceStatus = ComponentProps<typeof TraceLine>["status"];
+
+/** A tool call as one collapsible line, with what it shows when opened and what sits beside it. */
+export function ToolTrace({
+  icon,
+  title,
+  description,
+  status,
+  aside,
+  className,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  description?: string;
+  status?: TraceStatus;
+  aside?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <TraceCollapsible>
+      <div className="flex min-w-0 items-center gap-2">
+        <TraceCollapsibleTrigger>
+          <TraceLine status={status}>
+            <TraceIcon>{icon}</TraceIcon>
+            <TraceTitle>{title}</TraceTitle>
+            {description && <TraceDescription>{description}</TraceDescription>}
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        {aside}
+      </div>
+      <TraceCollapsibleContent className={className}>{children}</TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
+}
+
+const STATUS: Partial<Record<CmsToolUIPart["state"], TraceStatus>> = {
+  "input-streaming": "running",
+  "input-available": "running",
+  "output-error": "error",
+  "output-denied": "error",
+};
 
 // Mounted only while the trace is open, so a collapsed call formats nothing as the chat streams.
 function ToolPayloads({ part }: { part: CmsToolUIPart }) {
@@ -64,29 +101,19 @@ export function ToolCall({ part }: { part: CmsToolUIPart }) {
   const summary = describeToolCall(part, t);
 
   return (
-    <TraceCollapsible>
-      <div className="flex min-w-0 items-center gap-2">
-        <TraceCollapsibleTrigger>
-          <TraceLine
-            status={
-              part.state === "output-available" && isRefusal(part.output)
-                ? "error"
-                : STATUS[part.state]
-            }
-          >
-            <TraceIcon>
-              <Wrench />
-            </TraceIcon>
-            <TraceTitle>{summary?.description ?? toolTitle(getToolName(part), t)}</TraceTitle>
-          </TraceLine>
-        </TraceCollapsibleTrigger>
-        {summary?.collection && summary.entryId && (
-          <EntryLink collection={summary.collection} entryId={summary.entryId} />
-        )}
-      </div>
-      <TraceCollapsibleContent className="space-y-2">
-        <ToolPayloads part={part} />
-      </TraceCollapsibleContent>
-    </TraceCollapsible>
+    <ToolTrace
+      icon={<Wrench />}
+      title={summary?.description ?? toolTitle(getToolName(part), t)}
+      status={
+        part.state === "output-available" && isRefusal(part.output) ? "error" : STATUS[part.state]
+      }
+      aside={
+        summary?.collection &&
+        summary.entryId && <EntryLink collection={summary.collection} entryId={summary.entryId} />
+      }
+      className="space-y-2"
+    >
+      <ToolPayloads part={part} />
+    </ToolTrace>
   );
 }

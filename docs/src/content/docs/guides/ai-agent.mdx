@@ -24,6 +24,9 @@ Each relay call is a single model round-trip rather than a whole multi-step conv
 Reads run in parallel, while writes run one at a time in the order they were called.
 This also holds across tabs and for [browser agents](../browser-agents/), so an edit never interleaves with another and every commit builds on the one before it.
 
+For a task with several steps, the assistant keeps a to-do list that the chat shows.
+When it needs a decision only you can make, it asks in a form and continues once you answered, or you write a new message instead.
+
 ## Requirements
 
 The CMS needs an Astro server adapter regardless (`@astrojs/node`, `@astrojs/netlify`, `@astrojs/vercel`, `@astrojs/cloudflare`), so the assistant adds no new deployment requirement beyond the gateway itself.

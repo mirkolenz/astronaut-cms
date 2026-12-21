@@ -440,6 +440,32 @@ const de: TranslationShape<typeof en> = {
       contentFilter: "Vom Inhaltsfilter des Anbieters gestoppt.",
       noAnswer: "Ohne Antwort beendet.",
     },
+    ask: {
+      title_one: "Eine Frage gestellt",
+      title_other: "{{count}} Fragen gestellt",
+      answered: "beantwortet",
+      unanswered: "nicht beantwortet",
+      noAnswer: "Keine Antwort",
+      progress: "Frage {{current}} von {{total}}",
+      progressLabel: "Fortschritt der Fragen",
+      answer: "Ihre Antwort",
+      other: "Andere Antwort",
+      answerRequired: "Wählen oder schreiben Sie eine Antwort, um fortzufahren.",
+      answerOrSkip: "Wählen oder schreiben Sie eine Antwort, oder überspringen Sie die Frage.",
+      previous: "Zurück",
+      skip: "Überspringen",
+      next: "Weiter",
+      submit: "Absenden",
+    },
+    todo: {
+      title: "Aufgaben",
+      progress: "{{done}} von {{total}} erledigt",
+      statuses: {
+        pending: "offen",
+        in_progress: "in Arbeit",
+        completed: "erledigt",
+      },
+    },
     errorDetails: "Details",
     errorKinds: {
       unreachable:

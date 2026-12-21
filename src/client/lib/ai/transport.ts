@@ -1,7 +1,12 @@
 import { createAgentUIStream, type ChatTransport, type ToolSet } from "ai";
 import { cmsAgent } from "@/client/lib/ai/agent";
 import { encodeError } from "@/client/lib/ai/errors";
-import { dataPartText, type CmsMessageMetadata, type CmsUIMessage } from "@/client/lib/ai/messages";
+import {
+  dataPartText,
+  settleToolCalls,
+  type CmsMessageMetadata,
+  type CmsUIMessage,
+} from "@/client/lib/ai/messages";
 
 /**
  * Drives the browser-side agent in-process instead of posting to an API route,
@@ -19,7 +24,8 @@ export const cmsTransport: ChatTransport<CmsUIMessage> = {
       CmsUIMessage
     >({
       agent: cmsAgent,
-      uiMessages: messages,
+      // Such as questions the user moved on from, which the model cannot continue from otherwise.
+      uiMessages: messages.map(settleToolCalls),
       abortSignal,
       convertDataPart: dataPartText,
       // Kept on the message, so the transcript can say why a turn ended early.

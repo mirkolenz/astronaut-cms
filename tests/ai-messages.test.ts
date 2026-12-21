@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import type { ModelMessage } from "ai";
 import { boundHistory, jsonBytes } from "@/client/lib/ai/history";
-import { dataPartText, resume, type CmsUIMessage } from "@/client/lib/ai/messages";
+import { dataPartText, resume, settleToolCalls, type CmsUIMessage } from "@/client/lib/ai/messages";
+import { NOT_ANSWERED, questionsAnswered } from "@/client/lib/ai/ask";
 
 // A reply's tool calls already changed content, so retrying or continuing one
 // must not run them again by regenerating it.
@@ -36,4 +37,30 @@ it("leaves an earlier document out once nothing else fits", () => {
     { type: "text", text: "Summarize" },
     { type: "text", text: expect.stringContaining("removed") },
   ]);
+});
+
+// A reply waits on its questions, continues once they are answered, and the model learns when they were not.
+it("continues after answered questions and settles unanswered ones", () => {
+  const open: CmsUIMessage = {
+    id: "1",
+    role: "assistant",
+    parts: [
+      { type: "step-start" },
+      { type: "tool-ask_user", toolCallId: "1", state: "input-available", input: {} },
+    ],
+  };
+  const answered: CmsUIMessage = {
+    ...open,
+    parts: [
+      { type: "step-start" },
+      { type: "tool-ask_user", toolCallId: "1", state: "output-available", input: {}, output: [] },
+    ],
+  };
+
+  expect(questionsAnswered({ messages: [open] })).toBe(false);
+  expect(questionsAnswered({ messages: [answered] })).toBe(true);
+  expect(settleToolCalls(open).parts[1]).toMatchObject({
+    state: "output-error",
+    errorText: NOT_ANSWERED,
+  });
 });

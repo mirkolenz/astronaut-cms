@@ -5,6 +5,8 @@ import config from "@/client/lib/config";
 import { boundHistory, requestBudget } from "@/client/lib/ai/history";
 import { aiProvider } from "@/client/lib/ai/provider";
 import { SYSTEM_PROMPT } from "@/client/lib/ai/system-prompt";
+import { askTools } from "@/client/lib/ai/ask";
+import { todoTools } from "@/client/lib/ai/todo";
 import { cmsTools } from "@/client/lib/ai/tools";
 
 // Read from the panel store on every call (via `prepareCall`) so one agent
@@ -32,7 +34,7 @@ export const cmsAgent = new ToolLoopAgent({
   // every call, so this value is never used to run one.
   model: aiProvider.chatModel(config.ai?.models[0]?.id ?? ""),
   instructions: SYSTEM_PROMPT,
-  tools: cmsTools,
+  tools: { ...cmsTools, ...todoTools, ...askTools },
   stopWhen: isStepCount(config.ai?.maxSteps ?? DEFAULT_AI_MAX_STEPS),
   maxOutputTokens: config.ai?.limits.maxOutputTokens,
   // Once, so a gateway that cannot be reached fails in seconds rather than after a long wait.
