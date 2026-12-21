@@ -322,6 +322,7 @@ const en = {
       rest: "Not saved. {{problems}}",
     },
     choose: "Choose",
+    unset: "Not set",
     reorder: "Reorder {{label}}, drag or press Space and then the arrow keys",
     dragToReorder: "Drag to reorder",
     moveUp: "Move up",

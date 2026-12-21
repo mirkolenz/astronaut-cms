@@ -205,6 +205,22 @@ it("keeps enum options with identical labels distinct and preserves their value 
   expect(selected).toEqual(options);
 });
 
+it("offers no value as an option of an enum that may do without one", () => {
+  const selected: unknown[] = [];
+  const element = FieldRenderer({
+    schema: { type: "enum", options: ["a"], optional: true },
+    value: undefined,
+    onChange: (value) => selected.push(value),
+    label: "Choice",
+  }) as ReactElement<{ onUnset?: () => void; onClear?: () => void }>;
+
+  expect(element.props.onClear).toBeUndefined();
+
+  element.props.onUnset?.();
+
+  expect(selected).toEqual([undefined]);
+});
+
 describe("getDefaultValue", () => {
   it("prefers an explicit default, then null where that is a value", () => {
     expect(getDefaultValue({ type: "number", default: 7 })).toBe(7);

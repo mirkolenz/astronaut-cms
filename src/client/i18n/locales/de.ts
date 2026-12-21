@@ -329,6 +329,7 @@ const de: TranslationShape<typeof en> = {
       rest: "Nicht gespeichert. {{problems}}",
     },
     choose: "Auswählen",
+    unset: "Keine Angabe",
     reorder: "{{label}} umsortieren, ziehen oder Leertaste und dann Pfeiltasten drücken",
     dragToReorder: "Zum Umsortieren ziehen",
     moveUp: "Nach oben",

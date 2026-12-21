@@ -304,9 +304,12 @@ export function FieldRenderer({
 
     case "enum":
       // An option may be an empty text, which is chosen as it is.
+      // One that may do without a value offers that as an option instead of clearing it.
       return (
         <EnumField
           {...shell}
+          onClear={undefined}
+          onUnset={unsettable ? () => onChange(empty) : undefined}
           onChange={onChange}
           options={schema.options}
           labels={schema.labels}
@@ -727,15 +730,21 @@ function LiteralField({ value, ...shell }: ShellProps & { value: unknown }) {
   );
 }
 
+// The option of a select that leaves a field without a value.
+const UNSET = -1;
+
 function EnumField({
   options,
   labels,
   value,
   onChange,
+  onUnset,
   ...shell
 }: FieldProps<unknown> & {
   options: (string | number | boolean | null)[];
   labels?: Record<string, string>;
+  /** Leaves the field without a value, offered as an option where it may do without one. */
+  onUnset?: () => void;
 }) {
   const { t } = useTranslation();
   // By index, since an option may be null, which a select takes as no value.
@@ -748,10 +757,14 @@ function EnumField({
           {...control}
           className="w-full"
           placeholder={t(($) => $.editors.choose)}
-          value={selected < 0 ? null : selected}
-          options={[...options.keys()]}
-          optionLabel={(index) => labels?.[String(options[index])] ?? String(options[index])}
-          onChange={(index) => onChange(options[index])}
+          value={selected < 0 ? (onUnset ? UNSET : null) : selected}
+          options={[...(onUnset ? [UNSET] : []), ...options.keys()]}
+          optionLabel={(index) =>
+            index === UNSET
+              ? t(($) => $.editors.unset)
+              : (labels?.[String(options[index])] ?? String(options[index]))
+          }
+          onChange={(index) => (index === UNSET ? onUnset?.() : onChange(options[index]))}
         />
       )}
     </FieldShell>
