@@ -6,9 +6,9 @@ import type { ComponentIcon, HooksOptions } from "@/config";
 // asset prop, one that takes it as a child, one with Markdown content and one
 // within a line are enough to exercise MDX bodies. Anything that only walks prop
 // schemas takes the structural `ComponentSchemaMap`, which this satisfies.
-export type { ClientComponentDef };
 
-const figure: ClientComponentDef = {
+/** A flow component with an image prop, with `overrides` for what a test changes. */
+export const componentDef = (overrides: Partial<ClientComponentDef> = {}): ClientComponentDef => ({
   props: {
     type: "object",
     shape: { src: { type: "image" }, alt: { type: "string" } },
@@ -19,7 +19,10 @@ const figure: ClientComponentDef = {
   summary: null,
   icon: null,
   collections: [],
-};
+  ...overrides,
+});
+
+const figure = componentDef();
 
 export const components: ComponentManifest = {
   Figure: figure,

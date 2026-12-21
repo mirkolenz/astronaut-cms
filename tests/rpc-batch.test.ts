@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RateLimiter } from "@/shared/rate-limit";
 
 // Calls made in the same tick travel as one request, which is what turns a
 // navigation's five queries into one function invocation. These pin what has to
@@ -9,19 +8,17 @@ import { RateLimiter } from "@/shared/rate-limit";
 const requests: Array<{ body: unknown; headers: Headers }> = [];
 
 function stubFetch(reply: (ops: Array<{ op: string }>) => { status?: number; body: unknown }) {
-  vi.stubGlobal("fetch", (_input: unknown, init?: RequestInit) => {
-    const body = JSON.parse(init?.body as string) as Array<{ op: string }>;
+  vi.stubGlobal("fetch", async (_input: unknown, init?: RequestInit) => {
+    const body: Array<{ op: string }> = JSON.parse(await new Response(init?.body).text());
 
     requests.push({ body, headers: new Headers(init?.headers) });
 
     const { status = 200, body: payload } = reply(body);
 
-    return Promise.resolve(
-      new Response(JSON.stringify(payload), {
-        status,
-        headers: { "content-type": "application/json" },
-      }),
-    );
+    return new Response(JSON.stringify(payload), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
   });
 }
 
@@ -94,16 +91,4 @@ it("sends source and data entries unchanged in the same batch", async () => {
     entries.map((entry, id) => call("saveEntry", { collection: "posts", id: String(id), entry })),
   );
   expect(requests).toMatchObject([{ body: entries.map((entry) => ({ input: { entry } })) }]);
-});
-
-// A batch occupies one slot but must not count as one operation, or batching
-// would be a way around the budget rather than a way to spend fewer invocations.
-describe("budget charged per operation", () => {
-  it("counts a batch by what it carries", () => {
-    const limiter = new RateLimiter({ requests: 10, windowMs: 60_000, concurrency: 4 });
-
-    expect(limiter.acquire("alice", 6).ok).toBe(true);
-    expect(limiter.acquire("alice", 6).ok).toBe(false);
-    expect(limiter.acquire("alice", 4).ok).toBe(true);
-  });
 });

@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "pathe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatPointer, githubLfs, LfsClient, lfsMatcher, parsePointer } from "@/server/lfs";
 import { fetchLfsObjects } from "@/integration/lfs-objects";
 import { cmsConfigSchema } from "@/integration/config-schema";
 import { lfsObject } from "@tests/fixtures/lfs";
+import { project } from "@tests/fixtures/project";
 
 const bytes = new TextEncoder().encode("hello lfs");
 const object = lfsObject(bytes);
@@ -138,98 +138,82 @@ describe("LfsClient", () => {
 
 describe("fetchLfsObjects", () => {
   it("replaces every tracked pointer with its object", async () => {
-    const root = await mkdtemp(join(tmpdir(), "astronaut-cms-lfs-"));
+    const root = project({
+      ".gitattributes": "*.png filter=lfs diff=lfs merge=lfs -text\n",
+      "src/assets/a.png": formatPointer(object),
+      "src/assets/b.png": formatPointer(object),
+      "src/assets/c.txt": formatPointer(object),
+    });
 
-    try {
-      await mkdir(join(root, "src/assets"), { recursive: true });
-      await writeFile(join(root, ".gitattributes"), "*.png filter=lfs diff=lfs merge=lfs -text\n");
-      await writeFile(join(root, "src/assets/a.png"), formatPointer(object));
-      await writeFile(join(root, "src/assets/b.png"), formatPointer(object));
-      await writeFile(join(root, "src/assets/c.txt"), formatPointer(object));
+    stubFetch({
+      [BATCH]: () => batchAnswer({ download: { href: "https://storage.example/get" } }),
+      "https://storage.example/get": () => new Response(bytes),
+    });
 
-      stubFetch({
-        [BATCH]: () => batchAnswer({ download: { href: "https://storage.example/get" } }),
-        "https://storage.example/get": () => new Response(bytes),
-      });
-
-      await expect(
-        fetchLfsObjects(
-          root,
-          join(root, "dist"),
-          cmsConfigSchema.parse({
-            storage: { type: "github", repo: "acme/site", clientId: "id" },
-          }),
-          undefined,
-        ),
-      ).resolves.toEqual({ fetched: 2, skipped: 0 });
-      await expect(readFile(join(root, "src/assets/a.png"), "utf8")).resolves.toBe("hello lfs");
-      await expect(readFile(join(root, "src/assets/b.png"), "utf8")).resolves.toBe("hello lfs");
-      // Untracked, so a pointer-shaped text file is left as it is.
-      await expect(readFile(join(root, "src/assets/c.txt"), "utf8")).resolves.toBe(
-        formatPointer(object),
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    await expect(
+      fetchLfsObjects(
+        root,
+        join(root, "dist"),
+        cmsConfigSchema.parse({
+          storage: { type: "github", repo: "acme/site", clientId: "id" },
+        }),
+        undefined,
+      ),
+    ).resolves.toEqual({ fetched: 2, skipped: 0 });
+    await expect(readFile(join(root, "src/assets/a.png"), "utf8")).resolves.toBe("hello lfs");
+    await expect(readFile(join(root, "src/assets/b.png"), "utf8")).resolves.toBe("hello lfs");
+    // Untracked, so a pointer-shaped text file is left as it is.
+    await expect(readFile(join(root, "src/assets/c.txt"), "utf8")).resolves.toBe(
+      formatPointer(object),
+    );
   });
 
   it("refuses a download that is not the object its pointer names", async () => {
-    const root = await mkdtemp(join(tmpdir(), "astronaut-cms-lfs-"));
+    const root = project({
+      ".gitattributes": "*.png filter=lfs\n",
+      "src/a.png": formatPointer(object),
+    });
 
-    try {
-      await mkdir(join(root, "src"), { recursive: true });
-      await writeFile(join(root, ".gitattributes"), "*.png filter=lfs\n");
-      await writeFile(join(root, "src/a.png"), formatPointer(object));
+    stubFetch({
+      [BATCH]: () => batchAnswer({ download: { href: "https://storage.example/get" } }),
+      "https://storage.example/get": () => new Response("tampered!"),
+    });
 
-      stubFetch({
-        [BATCH]: () => batchAnswer({ download: { href: "https://storage.example/get" } }),
-        "https://storage.example/get": () => new Response("tampered!"),
-      });
-
-      await expect(
-        fetchLfsObjects(
-          root,
-          join(root, "dist"),
-          cmsConfigSchema.parse({ storage: { type: "github", repo: "acme/site", clientId: "id" } }),
-          undefined,
-        ),
-      ).rejects.toThrow(/does not match its pointer/);
-      await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    await expect(
+      fetchLfsObjects(
+        root,
+        join(root, "dist"),
+        cmsConfigSchema.parse({ storage: { type: "github", repo: "acme/site", clientId: "id" } }),
+        undefined,
+      ),
+    ).rejects.toThrow(/does not match its pointer/);
+    await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
   });
 
   it("honors the fetch filter and skipped download errors", async () => {
-    const root = await mkdtemp(join(tmpdir(), "astronaut-cms-lfs-"));
+    const root = project({
+      ".gitattributes": "*.png filter=lfs\n",
+      "src/a.png": formatPointer(object),
+      "src/masters/b.png": formatPointer(object),
+      "public/c.png": formatPointer(object),
+    });
 
-    try {
-      await mkdir(join(root, "src/masters"), { recursive: true });
-      await mkdir(join(root, "public"), { recursive: true });
-      await writeFile(join(root, ".gitattributes"), "*.png filter=lfs\n");
-      await writeFile(join(root, "src/a.png"), formatPointer(object));
-      await writeFile(join(root, "src/masters/b.png"), formatPointer(object));
-      await writeFile(join(root, "public/c.png"), formatPointer(object));
+    stubFetch({
+      [BATCH]: () =>
+        Response.json({ objects: [{ ...object, error: { code: 404, message: "missing" } }] }),
+    });
 
-      stubFetch({
-        [BATCH]: () =>
-          Response.json({ objects: [{ ...object, error: { code: 404, message: "missing" } }] }),
-      });
-
-      await expect(
-        fetchLfsObjects(
-          root,
-          join(root, "dist"),
-          cmsConfigSchema.parse({
-            storage: { type: "github", repo: "acme/site", clientId: "id" },
-            lfs: { include: ["src/"], exclude: ["masters"], skipDownloadErrors: true },
-          }),
-          undefined,
-        ),
-      ).resolves.toEqual({ fetched: 0, skipped: 1 });
-      await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    await expect(
+      fetchLfsObjects(
+        root,
+        join(root, "dist"),
+        cmsConfigSchema.parse({
+          storage: { type: "github", repo: "acme/site", clientId: "id" },
+          lfs: { include: ["src/"], exclude: ["masters"], skipDownloadErrors: true },
+        }),
+        undefined,
+      ),
+    ).resolves.toEqual({ fetched: 0, skipped: 1 });
+    await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
   });
 });

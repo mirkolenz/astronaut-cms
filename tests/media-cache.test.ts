@@ -1,9 +1,11 @@
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { join } from "pathe";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { server } from "virtual:astronaut-cms/server";
 import { handle } from "@/server/handler";
 import { LocalStorage } from "@/server/storage/local";
 import { API_MEDIA } from "@/shared/auth";
+import { project } from "@tests/fixtures/project";
 
 // What the admin may keep, decided by the file rather than by the caller. The
 // version makes a library file's URL change with its contents, so an address
@@ -12,12 +14,13 @@ import { API_MEDIA } from "@/shared/auth";
 // get wrong.
 
 const NAME = "astronaut-cms-cache-fixture.svg";
-const FILE = join(process.cwd(), "src/assets", NAME);
 const BYTES = '<svg xmlns="http://www.w3.org/2000/svg" />';
+
+let file: string;
 
 // Matches the local backend's own naming of its bytes, read off the file's metadata.
 async function versionOf(): Promise<string> {
-  const { size, mtimeMs } = await stat(FILE);
+  const { size, mtimeMs } = await stat(file);
 
   return `${size}-${mtimeMs}`;
 }
@@ -25,13 +28,11 @@ async function versionOf(): Promise<string> {
 const get = (query: string, headers: HeadersInit = {}) =>
   handle(new Request(`http://localhost/cms${API_MEDIA}/repo/${NAME}${query}`, { headers }));
 
-beforeAll(async () => {
-  await mkdir(join(process.cwd(), "src/assets"), { recursive: true });
-  await writeFile(FILE, BYTES);
-});
+beforeEach(() => {
+  const rootDir = project({ [`src/assets/${NAME}`]: BYTES });
 
-afterAll(async () => {
-  await rm(FILE, { force: true });
+  server.storage = { type: "local", rootDir };
+  file = join(rootDir, "src/assets", NAME);
 });
 
 describe("media caching", () => {

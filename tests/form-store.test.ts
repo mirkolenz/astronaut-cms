@@ -16,9 +16,7 @@ import {
 import { getSelection, registerBodyEditor } from "@/client/stores/inspector-store";
 import { usePageStore } from "@/client/stores/page-store";
 import { openEditor } from "@tests/fixtures/editor";
-
-// The editor holding the values commits an undo right after.
-const settle = () => new Promise((resolve) => setTimeout(resolve));
+import { settle } from "@tests/fixtures/settle";
 
 const form = (title: string) => ({ values: { title }, shape: {}, label: title });
 

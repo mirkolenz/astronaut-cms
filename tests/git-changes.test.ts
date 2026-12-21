@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "pathe";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "pathe";
+import { describe, expect, it } from "vitest";
 import {
   discardChanges,
   managedPaths,
@@ -11,6 +10,7 @@ import {
 } from "@/server/storage/git-changes";
 import { changesetDigest } from "@/shared/digest";
 import { client } from "virtual:astronaut-cms/server";
+import { project } from "@tests/fixtures/project";
 
 // The local backend derives its changeset from `git status`, which collapses a
 // directory git has never seen into a single `dir/` record. That record names no
@@ -22,34 +22,32 @@ const managed = managedPaths({
   collections: { posts: { ...client.collections.posts!, loaderBase: "src/content" } },
 });
 
-let rootDir: string;
+/** A repository with one commit holding `src/content/post.md`, and the helpers to change it. */
+function repo() {
+  const rootDir = project({ "src/content/post.md": "committed\n" });
+  const git = (...args: string[]): void => {
+    execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: rootDir });
+  };
+  const write = (path: string, content: string): void => {
+    const full = join(rootDir, path);
 
-function git(...args: string[]): void {
-  execFileSync("git", args, { cwd: rootDir });
-}
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  };
 
-function write(path: string, content: string): void {
-  const full = join(rootDir, path);
-  mkdirSync(join(full, ".."), { recursive: true });
-  writeFileSync(full, content);
-}
-
-beforeAll(() => {
-  rootDir = mkdtempSync(join(tmpdir(), "astronaut-cms-git-"));
   git("init", "-q");
   git("config", "user.email", "test@example.com");
   git("config", "user.name", "Test");
-  write("src/content/post.md", "committed\n");
   git("add", "-A");
   git("commit", "-qm", "initial");
-});
 
-afterAll(() => {
-  rmSync(rootDir, { recursive: true, force: true });
-});
+  return { rootDir, git, write };
+}
 
 describe("git-backed changeset", () => {
   it("names every pending file and discards them all", async () => {
+    const { rootDir, write } = repo();
+
     write("src/content/post.md", "edited\n");
     write("src/content/new.md", "added\n");
     // A directory git has never seen, the case that used to collapse.
@@ -71,6 +69,8 @@ describe("git-backed changeset", () => {
   });
 
   it("restores a deleted file and leaves unmanaged paths alone", async () => {
+    const { rootDir, write } = repo();
+
     rmSync(join(rootDir, "src/content/post.md"));
     write("src/other.md", "not the CMS's\n");
     write("src/content/notes.txt", "private notes\n");
@@ -89,6 +89,8 @@ describe("git-backed changeset", () => {
   });
 
   it("keeps what the developer staged", async () => {
+    const { rootDir, git, write } = repo();
+
     write("src/content/post.md", "staged\n");
     git("add", "src/content/post.md");
 
@@ -106,6 +108,8 @@ describe("git-backed changeset", () => {
 
   // A media name is a path, not a pattern, so `a[1].svg` never stands for `a1.svg`.
   it("matches paths literally", async () => {
+    const { rootDir, git, write } = repo();
+
     write("src/assets/a1.svg", "one\n");
     write("src/assets/a[1].svg", "bracket\n");
     git("add", "-A");
@@ -121,12 +125,14 @@ describe("git-backed changeset", () => {
       before: { text: "bracket\n" },
       after: { text: "bracket edited\n" },
     });
-
-    await discardChanges(rootDir, managed, digest);
   });
 
   it("reads the staged and working-tree text and refuses to discard a newer edit", async () => {
+    const { rootDir, git, write } = repo();
     const path = "src/content/post.md";
+
+    write(path, "staged\n");
+    git("add", path);
     write(path, "reviewed draft\n");
     const digest = await changesetDigest(await readChanges(rootDir, managed));
 
@@ -140,20 +146,9 @@ describe("git-backed changeset", () => {
       code: "staleChangeset",
     });
     expect(readFileSync(join(rootDir, path), "utf-8")).toBe("newer draft\n");
-    await discardChanges(
-      rootDir,
-      managed,
-      await changesetDigest(await readChanges(rootDir, managed)),
-    );
   });
 
   it("reports nothing pending outside a repository", async () => {
-    const outside = mkdtempSync(join(tmpdir(), "astronaut-cms-nogit-"));
-
-    try {
-      expect(await readChanges(outside, managed)).toEqual([]);
-    } finally {
-      rmSync(outside, { recursive: true, force: true });
-    }
+    expect(await readChanges(project({}), managed)).toEqual([]);
   });
 });

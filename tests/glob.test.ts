@@ -6,31 +6,13 @@ import { contentEntries } from "@/integration/content-files";
 import { parseContent } from "@/shared/content-parser";
 import { glob as globStub } from "@/internal/loader-stubs";
 import { ContentValidationError } from "@/shared/diagnostics";
-import {
-  entryFormats,
-  globEntryId,
-  globMatcher,
-  globRoots,
-  type CollectionManifestEntry,
-} from "@/shared/types";
+import { entryFormats, globEntryId, globMatcher, globRoots } from "@/shared/types";
+import { globCollection } from "@tests/fixtures/collections";
 import { project } from "@tests/fixtures/project";
 import { TreeStorage, storageOptions } from "@tests/fixtures/storage";
 
-const posts = (
-  loaderPattern: string | string[],
-  loaderBase = "src/content/posts",
-): CollectionManifestEntry => ({
-  name: "posts",
-  type: "content",
-  schema: null,
-  loaderType: "glob",
-  loaderPattern,
-  loaderBase,
-  loaderFileName: null,
-  sort: { by: "id" },
-  i18n: null,
-  fixedEntries: null,
-});
+const posts = (pattern: string | string[], base = "src/content/posts") =>
+  globCollection(pattern, base);
 
 // What astro's glob() loader loads and skips for each pattern, checked against its tinyglobby walk.
 const cases: [pattern: string | string[], base: string, loaded: string[], skipped: string[]][] = [
@@ -153,6 +135,20 @@ describe("glob collections", () => {
     );
 
     expect(ours.toSorted()).toEqual(await astroIds(root));
+  });
+
+  it("refuse two files that astro gives one id", async () => {
+    const files = ["src/content/posts/foo.md", "src/content/posts/foo/index.md"];
+    const root = project(Object.fromEntries(files.map((file) => [file, ""])));
+    const col = posts("**/*.md");
+    const store = new TreeStorage(storageOptions({ posts: col }));
+
+    store.tree = files;
+
+    expect(contentEntries(root, { posts: col }, {}).problems).toEqual([
+      expect.stringContaining('"src/content/posts/foo/index.md"'),
+    ]);
+    await expect(store.listEntries("posts")).rejects.toMatchObject({ code: "invalid" });
   });
 
   it("list and check only the files their loader loads", async () => {

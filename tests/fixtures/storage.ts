@@ -1,7 +1,11 @@
-import { StorageBase, type FileWrite, type TreeFile } from "@/server/storage/base";
+import {
+  StorageBase,
+  type FileWrite,
+  type StorageOptions,
+  type TreeFile,
+} from "@/server/storage/base";
 import type { Draft, Precondition, VersionedContent } from "@/server/storage/types";
 import { ApiError } from "@/server/errors";
-import type { StorageOptions } from "@/server/storage/base";
 import type { CollectionManifest, Deployment, MediaFile } from "@/shared/types";
 import { repoMedia } from "@tests/fixtures/media";
 

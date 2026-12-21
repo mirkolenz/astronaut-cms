@@ -4,7 +4,6 @@ import { mdxFromMarkdown, type MdxJsxFlowElement } from "mdast-util-mdx";
 import { mdxjs } from "micromark-extension-mdxjs";
 import { objectShape, type FieldSchema } from "@/shared/field-schema";
 import { attributeValue } from "@/shared/mdx-attributes";
-import type { ClientComponentDef } from "@/internal/user-config";
 import {
   misplacedComponents,
   missingProps,
@@ -14,19 +13,15 @@ import {
   withProp,
   type Component,
 } from "@/client/lib/component-tree";
+import { componentDef } from "@tests/fixtures/user-config";
 
-const feature: ClientComponentDef = {
+const feature = componentDef({
   props: {
     type: "object",
     shape: { title: { type: "string" }, icon: { type: "enum", options: ["a", "b"], default: "a" } },
   },
-  kind: "flow",
   label: "Feature",
-  description: null,
-  summary: null,
-  icon: null,
-  collections: [],
-};
+});
 
 const component = (name: string, children: MdxJsxFlowElement[] = []): MdxJsxFlowElement => ({
   type: "mdxJsxFlowElement",

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { checkContent } from "@/integration/check-content";
 import type { ContentEntry } from "@/integration/content-files";
+import { globCollection } from "@tests/fixtures/collections";
 import { repoMedia, s3Media } from "@tests/fixtures/media";
 import { project } from "@tests/fixtures/project";
 
@@ -12,18 +13,7 @@ it("rejects asset references that the generated loader cannot resolve", async ()
     "src/outside.png": "outside",
   });
   const entry: ContentEntry = {
-    collection: {
-      name: "pages",
-      type: "content",
-      schema: null,
-      loaderType: "glob",
-      loaderPattern: "**/*.mdx",
-      loaderBase: "src/content/pages",
-      loaderFileName: null,
-      sort: { by: "id" },
-      i18n: null,
-      fixedEntries: null,
-    },
+    collection: globCollection("**/*.mdx", "src/content/pages", { name: "pages" }),
     file: "src/content/pages/home.mdx",
     scope: "frontmatter",
     data: {},
@@ -53,18 +43,7 @@ afterEach(() => vi.restoreAllMocks());
 
 it("treats only a 404 from the bucket as a missing file", async () => {
   const entry = (value: string): ContentEntry => ({
-    collection: {
-      name: "pages",
-      type: "content",
-      schema: null,
-      loaderType: "glob",
-      loaderPattern: "**/*.md",
-      loaderBase: "src/content/pages",
-      loaderFileName: null,
-      sort: { by: "id" },
-      i18n: null,
-      fixedEntries: null,
-    },
+    collection: globCollection("**/*.md", "src/content/pages", { name: "pages" }),
     file: "src/content/pages/home.md",
     scope: "frontmatter",
     data: {},
