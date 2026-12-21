@@ -68,9 +68,10 @@ interface WalkContext {
   leaves: ResolvableLeaf[];
 }
 
-// Capitalized names are components; lowercase ones are plain HTML with no schema.
+// As MDX and Astro tell them apart: a name not starting with a lowercase letter,
+// or a member expression, is a component, any other is plain HTML with no schema.
 function isComponentName(name: string): boolean {
-  return /^[A-Z]/.test(name);
+  return !/^[a-z]/.test(name) || name.includes(".");
 }
 
 // A heading is an anchor and a Markdown link may target one, so both are checked
