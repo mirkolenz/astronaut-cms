@@ -12,8 +12,8 @@ export interface License {
   text?: string;
 }
 
-/** The notices the package's build writes beside the admin's entries. */
-export const LICENSES_FILE = "THIRD_PARTY_LICENSES.json";
+/** The notices the package's build writes beside the admin's entries, as Markdown. */
+const LICENSES_FILE = "THIRD_PARTY_LICENSES.md";
 
 const BOOTSTRAP = "astronaut-cms/bootstrap";
 
@@ -25,9 +25,14 @@ const SEE_LICENSE_IN = /^SEE LICEN[CS]E IN (.+)$/i;
 
 /** The entry of the package installed in `dir`, its text read from the file its manifest or the convention names. */
 export async function packageLicense(dir: string): Promise<License> {
-  const { name, version, license } = JSON.parse(
-    await readFile(join(dir, "package.json"), "utf8"),
-  ) as { name: string; version: string; license?: string };
+  const manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as {
+    name: string;
+    version: string;
+    license?: unknown;
+  };
+  const { name, version } = manifest;
+  // Legacy manifests may hold an object such as `{ "type": "MIT" }`.
+  const license = typeof manifest.license === "string" ? manifest.license : undefined;
   const file =
     license?.match(SEE_LICENSE_IN)?.[1] ??
     (await readdir(dir, { withFileTypes: true })).find(
@@ -49,7 +54,7 @@ function render(entries: License[]): string {
       return text ? `${heading}\n\n${text.trim()}` : heading;
     });
 
-  return `${["# Licenses", ...sections].join("\n\n")}\n`;
+  return sections.join("\n\n");
 }
 
 interface OwningPackage {
@@ -106,7 +111,7 @@ export function licensesPlugin(path: string, base: string): Plugin {
   const own = async () => {
     const dir = dirname(fileURLToPath(import.meta.resolve(BOOTSTRAP)));
 
-    return JSON.parse(await readFile(join(dir, LICENSES_FILE), "utf8")) as License[];
+    return readFile(join(dir, LICENSES_FILE), "utf8");
   };
 
   return {
@@ -114,9 +119,9 @@ export function licensesPlugin(path: string, base: string): Plugin {
 
     configureServer(server) {
       server.middlewares.use(join("/", base, path), (_req, res, next) => {
-        own().then((entries) => {
+        own().then((notices) => {
           res.setHeader("content-type", "text/plain; charset=utf-8");
-          res.end(render(entries));
+          res.end(notices);
         }, next);
       });
     },
@@ -155,7 +160,7 @@ export function licensesPlugin(path: string, base: string): Plugin {
       this.emitFile({
         type: "asset",
         fileName: relative("/", path),
-        source: render([...compiled, ...bundled]),
+        source: `${compiled.trimEnd()}\n\n${render(bundled)}\n`,
       });
     },
   };

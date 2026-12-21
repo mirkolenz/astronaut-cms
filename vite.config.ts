@@ -6,7 +6,7 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { defineConfig, perEnvironmentPlugin } from "vite";
 import { dts } from "rolldown-plugin-dts";
 import pkg from "./package.json" with { type: "json" };
-import { licenses } from "./vite.licenses.ts";
+import { thirdPartyLicenses } from "./vite.licenses.ts";
 import { dependencyPolicy, environmentAliases } from "./vite.plugins.ts";
 
 const src = (path: string) => resolve(import.meta.dirname, "src", path);
@@ -36,43 +36,31 @@ export default defineConfig({
     }),
     tailwindcss(),
     // The licenses of the packages compiled in, which their terms require to travel with them.
-    licenses([
-      // The stylesheet and its fonts.
-      "@fontsource-variable/geist",
-      "@tailwindcss/typography",
-      "tailwindcss",
-      "tw-animate-css",
-      // The PDF worker, with the pdf.js build unpdf bundles,
-      // its image decoders, color management and brotli decoder.
-      {
-        name: "unpdf",
-        notices: [
-          "LICENSE_PDFJS",
-          "LICENSE_PDFJS_JBIG2",
-          "LICENSE_PDFJS_OPENJPEG",
-          "LICENSE_PDFJS_QCMS",
-          "LICENSE_JBIG2",
-          "LICENSE_OPENJPEG",
-          "LICENSE_QCMS",
-          "LICENSE_BROTLI",
-        ].map((file) => `dist/licenses/${file}`),
+    thirdPartyLicenses({
+      fileName: "THIRD_PARTY_LICENSES.md",
+      inlined: [
+        // The stylesheets Tailwind inlines.
+        "@fontsource-variable/geist",
+        "@tailwindcss/typography",
+        "tailwindcss",
+        "tw-animate-css",
+        // What the prebuilt browser build of jszip inlines, which the Word worker loads.
+        "immediate",
+        "lie",
+        "pako",
+        "setimmediate",
+      ],
+      fallbacks: {
+        // A sibling from the same repository, with the copyright line.
+        "@ai-sdk/provider-utils": { file: "node_modules/@ai-sdk/provider/LICENSE" },
       },
-      // The Word worker, mammoth and the dependencies its browser build bundles,
-      // among them those of jszip's dist: pako, lie, immediate and setimmediate.
-      "@xmldom/xmldom",
-      "base64-js",
-      "dingbat-to-unicode",
-      "immediate",
-      "jszip",
-      "lie",
-      "lop",
-      "mammoth",
-      "option",
-      "pako",
-      "setimmediate",
-      "underscore",
-      "xmlbuilder",
-    ]),
+      vendored: {
+        // The port of zlib that pako bundles, whose notice is not named like a license file.
+        "pako (zlib port)": ["node_modules/pako/lib/zlib/README"],
+        // The components copied from shadcn/ui and its ejected stylesheet.
+        "shadcn/ui": ["src/client/components/ui/LICENSE.md"],
+      },
+    }),
     tanstackRouter({
       target: "react",
       autoCodeSplitting: true,
