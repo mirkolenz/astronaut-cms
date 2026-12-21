@@ -127,8 +127,8 @@ async function findReferences(ctx: RequestContext, target?: Target): Promise<Ref
 
   const live = target ? isLive(target) : hasLiveLibrary;
   const [draft, published] = await Promise.all([
-    scanEntries(ctx.storage, `draft:${ctx.session.login}`),
-    live ? scanEntries(ctx.published(), "published") : [],
+    scanEntries(ctx.storage),
+    live ? scanEntries(ctx.published()) : [],
   ]);
 
   return referenceIndex(draft, published, isLive);

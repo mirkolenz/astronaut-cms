@@ -10,7 +10,7 @@ import { descendants } from "@/shared/markdown-images";
 import { isAttribute, isJsxElement } from "@/shared/mdx-attributes";
 import { dataLeaves } from "@/shared/resolvable-leaves";
 import { declaredAssets } from "@/shared/entry-assets";
-import { BoundedCache, Queued } from "@/shared/coalesce";
+import { BoundedCache } from "@/shared/coalesce";
 import { formatPath } from "@/shared/diagnostics";
 import { isAbsoluteUrl } from "@/shared/url";
 import type { CollectionManifestEntry, EntryContent, EntryMeta } from "@/shared/types";
@@ -152,23 +152,18 @@ async function mentionsOf(
   return mentions;
 }
 
-/** Scans of each branch, one at a time, see {@link Queued}. */
-const scans = new Queued<ScannedEntry[]>();
+/** Every entry of every collection with what it references, as `reader` sees them, reading only contents not seen before. */
+export async function scanEntries(reader: EntryReader): Promise<ScannedEntry[]> {
+  const listings = await Promise.all(
+    Object.values(config.collections).map(async (col) =>
+      (await reader.listEntries(col.name)).map((entry) => ({ col, entry })),
+    ),
+  );
 
-/** Every entry of every collection with what it references, reading only contents not seen before, one scan per `branch` at a time. */
-export function scanEntries(reader: EntryReader, branch: string): Promise<ScannedEntry[]> {
-  return scans.run(branch, async () => {
-    const listings = await Promise.all(
-      Object.values(config.collections).map(async (col) =>
-        (await reader.listEntries(col.name)).map((entry) => ({ col, entry })),
-      ),
-    );
-
-    return inParallel(listings.flat(), async ({ col, entry }) => ({
-      entry,
-      mentions: await mentionsOf(reader, col, entry),
-    }));
-  });
+  return inParallel(listings.flat(), async ({ col, entry }) => ({
+    entry,
+    mentions: await mentionsOf(reader, col, entry),
+  }));
 }
 
 /** The scanned entries filed under the targets they reach. The published scan adds only references to targets `isLive` admits, marked live. */
