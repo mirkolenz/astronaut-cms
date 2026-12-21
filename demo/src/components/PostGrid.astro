@@ -1,0 +1,17 @@
+---
+import { getCollection } from "astro:content";
+import PostCard from "@/components/PostCard.astro";
+
+interface Props {
+  limit?: number;
+}
+
+const { limit } = Astro.props;
+const posts = (await getCollection("posts"))
+  .sort((a, b) => b.data.publishDate.getTime() - a.data.publishDate.getTime())
+  .slice(0, limit);
+---
+
+<div class="post-grid">
+  {posts.map((post) => <PostCard post={post} />)}
+</div>

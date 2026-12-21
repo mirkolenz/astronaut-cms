@@ -7,7 +7,7 @@ const { title, icon } = Astro.props;
 
 // Inline Lucide-style glyphs keyed by the schema enum, so the icon renders
 // without shipping React to the page.
-const icons: Record<string, string> = {
+const icons: Record<Props["icon"], string> = {
   compass:
     '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
   layers:
@@ -28,7 +28,7 @@ const icons: Record<string, string> = {
       stroke-linecap="round"
       stroke-linejoin="round"
       aria-hidden="true"
-      set:html={icons[icon] ?? icons.compass}
+      set:html={icons[icon]}
     />
   </span>
   <h3>{title}</h3>

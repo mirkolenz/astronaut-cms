@@ -1,15 +1,15 @@
 ---
 import { Image } from "astro:assets";
-import type { CollectionEntry } from "astro:content";
+import { getEntry, type CollectionEntry } from "astro:content";
 import { formatDate } from "@/lib/format";
 
 interface Props {
   post: CollectionEntry<"posts">;
-  author?: CollectionEntry<"team">;
 }
 
-const { post, author } = Astro.props;
+const { post } = Astro.props;
 const { title, excerpt, cover, category, publishDate } = post.data;
+const author = await getEntry(post.data.author);
 ---
 
 <a class="post-card" href={`/blog/${post.id}/`}>

@@ -29,7 +29,13 @@ const links = [
           </a>
         ))
       }
-      <a class="btn btn-primary nav__cta" href={DEFAULT_MOUNT_POINT}>Open CMS</a>
+      {
+        import.meta.env.DEV && (
+          <a class="btn btn-primary nav__cta" href={DEFAULT_MOUNT_POINT}>
+            Open CMS
+          </a>
+        )
+      }
     </nav>
   </div>
 </header>
