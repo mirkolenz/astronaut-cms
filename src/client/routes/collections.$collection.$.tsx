@@ -29,7 +29,7 @@ import { useEntryForm } from "@/client/hooks/use-entry-form";
 import { ActionsMenu } from "@/client/components/actions-menu";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/client/components/ui/dropdown-menu";
 import { errorCode } from "@/shared/errors";
-import { folderSearch } from "@/client/lib/entry-tree";
+import { entryLink, folderSearch } from "@/client/lib/entry-tree";
 import config from "@/client/lib/config";
 import { preload, queryClient } from "@/client/lib/query-client";
 import {
@@ -48,7 +48,7 @@ import {
 } from "@/shared/types";
 import { Skeleton } from "@/client/components/ui/skeleton";
 
-export const Route = createFileRoute("/collections/$collection/$entry")({
+export const Route = createFileRoute("/collections/$collection/$")({
   component: EntryRoute,
   // `new` carries the format of an entry that does not exist yet: the editor
   // holds it as a draft and the first save creates it.
@@ -58,7 +58,7 @@ export const Route = createFileRoute("/collections/$collection/$entry")({
     return format ? { new: format } : {};
   },
   loaderDeps: ({ search }) => ({ isNew: search.new !== undefined }),
-  loader: async ({ params: { collection, entry }, deps: { isNew } }) => {
+  loader: async ({ params: { collection, _splat: entry = "" }, deps: { isNew } }) => {
     await Promise.all([
       preload(entriesQuery(collection)),
       !isNew && preload(entryQuery(collection, entry)),
@@ -85,14 +85,14 @@ function EntrySkeleton() {
 
 /** Keyed by the entry, so its editor starts from that entry's content in the first frame. */
 function EntryRoute() {
-  const { collection, entry } = Route.useParams();
+  const { collection, _splat: entry = "" } = Route.useParams();
 
   return <EntryEditor key={entryKey(collection, entry)} />;
 }
 
 function EntryEditor() {
   const { t } = useTranslation();
-  const { collection, entry: entryId } = Route.useParams();
+  const { collection, _splat: entryId = "" } = Route.useParams();
   const { new: newFormat } = Route.useSearch();
   const isNew = newFormat !== undefined;
   const newTitle = useLocation({ select: ({ state }) => state.title });
@@ -165,8 +165,7 @@ function EntryEditor() {
 
         if (isNew) {
           void navigate({
-            to: "/collections/$collection/$entry",
-            params: { collection, entry: entryId },
+            ...entryLink(collection, entryId),
             search: {},
             replace: true,
             ignoreBlocker: true,
@@ -218,8 +217,7 @@ function EntryEditor() {
     setShowRename(false);
     setShowDuplicate(false);
     void navigate({
-      to: "/collections/$collection/$entry",
-      params: { collection, entry: newId },
+      ...entryLink(collection, newId),
       ignoreBlocker: true,
     });
   };
@@ -254,8 +252,7 @@ function EntryEditor() {
 
     if (file?.required) {
       void navigate({
-        to: "/collections/$collection/$entry",
-        params: { collection, entry: id },
+        ...entryLink(collection, id),
         search: { new: file.format },
       });
 

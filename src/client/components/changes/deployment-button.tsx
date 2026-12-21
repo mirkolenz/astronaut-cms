@@ -11,7 +11,7 @@ import type { DeploymentTarget } from "@/shared/types";
 
 export function DeploymentButton({ target }: { target: DeploymentTarget }) {
   const { t } = useTranslation();
-  const entry = useMatch({ from: "/collections/$collection/$entry", shouldThrow: false });
+  const entry = useMatch({ from: "/collections/$collection/$", shouldThrow: false });
   const { url, phase, details, retry } = useDeployment(target);
   const build = useOperation("buildBranch");
   const run = useRunMutation();
@@ -25,7 +25,7 @@ export function DeploymentButton({ target }: { target: DeploymentTarget }) {
       <EntryPreviewLink
         base={url}
         collection={entry.params.collection}
-        entryId={entry.params.entry}
+        entryId={entry.params._splat ?? ""}
         fallback
       />
     ) : (

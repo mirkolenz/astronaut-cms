@@ -4,6 +4,7 @@ import { Plus } from "lucide-react";
 import { cn } from "cn";
 import { localeLabel } from "@/shared/i18n";
 import type { CollectionI18n } from "@/client/lib/content-i18n";
+import { entryLink } from "@/client/lib/entry-tree";
 import { Badge } from "@/client/components/ui/badge";
 import { Button, buttonVariants } from "@/client/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/client/components/ui/tooltip";
@@ -44,10 +45,7 @@ export function LocaleTabs({ collection, tabs, active, onCreate, canCreate }: Lo
                     params: { collection },
                     search: { dir: tab.dir },
                   }
-                : {
-                    to: "/collections/$collection/$entry",
-                    params: { collection, entry: tab.entry },
-                  };
+                : { ...entryLink(collection, tab.entry), search: {} };
 
             return (
               <Link

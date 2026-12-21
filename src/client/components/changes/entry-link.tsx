@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import config from "@/client/lib/config";
+import { entryLink } from "@/client/lib/entry-tree";
 import { localeLabel } from "@/shared/i18n";
 import { entryPreviewLinks } from "@/client/lib/preview-url";
 import { buttonVariants } from "@/client/components/ui/button";
@@ -13,11 +14,7 @@ export function EntryLink({ collection, entryId }: { collection: string; entryId
   const { t } = useTranslation();
 
   return (
-    <Link
-      to="/collections/$collection/$entry"
-      params={{ collection, entry: entryId }}
-      className={LINK_CLASS}
-    >
+    <Link {...entryLink(collection, entryId)} className={LINK_CLASS}>
       {t(($) => $.changes.openEntry)}
     </Link>
   );

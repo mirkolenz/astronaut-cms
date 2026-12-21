@@ -27,7 +27,7 @@ import {
   matchesEntry,
 } from "@/client/lib/collections";
 import { SearchInput } from "@/client/components/search-input";
-import { listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
+import { entryLink, listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
 import { joinLocale, localeLabel, localeOf, splitLocale } from "@/shared/i18n";
 import { browseLocation, countIn, useCollectionI18n } from "@/client/lib/content-i18n";
 import { LocaleTabs, TranslationStatus } from "@/client/components/locale-tabs";
@@ -109,8 +109,7 @@ function CollectionPage() {
   if (singleton) {
     return (
       <Navigate
-        to="/collections/$collection/$entry"
-        params={{ collection, entry: singleton.id }}
+        {...entryLink(collection, singleton.id)}
         search={entries.some((entry) => entry.id === singleton.id) ? {} : { new: singleton.format }}
         replace
       />
@@ -178,8 +177,7 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
   const handleCreate = (id: string, format: EntryFormat, title?: string) => {
     setShowNewDialog(false);
     void navigate({
-      to: "/collections/$collection/$entry",
-      params: { collection, entry: id },
+      ...entryLink(collection, id),
       search: { new: format },
       state: { title },
     });
@@ -313,11 +311,7 @@ function EntryItem({
     <Item
       variant="outline"
       render={
-        <Link
-          to="/collections/$collection/$entry"
-          params={{ collection, entry: entry.id }}
-          search={draft ? { new: entry.format } : {}}
-        />
+        <Link {...entryLink(collection, entry.id)} search={draft ? { new: entry.format } : {}} />
       }
     >
       <ItemMedia variant="icon" className="text-muted-foreground">
