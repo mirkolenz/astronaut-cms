@@ -1,5 +1,6 @@
 import i18n from "i18next";
 import { isRecord, isRequired, type FieldSchema } from "@/shared/field-schema";
+import { contentDate } from "@/shared/validation";
 import { activeVariant } from "@/shared/field-to-zod";
 import { uniqueName } from "@/shared/paths";
 import { toLabel } from "@/shared/labels";
@@ -44,8 +45,9 @@ export function emptyValue(field: FieldSchema, item = false): unknown {
 /** Whether a value has the type a field takes, so that its control can show it. */
 export function fitsType(field: FieldSchema, value: unknown): boolean {
   switch (field.type) {
-    case "string":
     case "date":
+      return typeof value === "string" && !!contentDate(value);
+    case "string":
     case "image":
     case "file":
     case "reference":
@@ -108,30 +110,22 @@ export function editedText(before: unknown, after: unknown): ValuePath | undefin
 export const seedValue = (field: FieldSchema): unknown =>
   getDefaultValue({ ...field, optional: false, nullable: false });
 
-/** A date alone, which a date input takes. */
-export const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+/** A date input edits only the date or the wall time up to minutes. */
+export function dateInput(value: string) {
+  const date = contentDate(value);
 
-/** The date and time of an ISO timestamp up to its minutes, as written in the zone it was written in. */
-export const WALL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+  if (!date?.isDateTime()) {
+    return { type: "date", value: date?.toISOString() ?? "", read: (next: string) => next };
+  }
 
-/** A date in local time to its minutes, as a datetime input shows and returns it, empty for none. */
-export function localDateTime(value: string): string {
-  const date = new Date(value);
+  const timestamp = date.toISOString();
 
-  if (!value || Number.isNaN(date.getTime())) return "";
-
-  return date
-    .toTemporalInstant()
-    .toZonedDateTimeISO(Temporal.Now.timeZoneId())
-    .toPlainDateTime()
-    .toString({ smallestUnit: "minute" });
+  return {
+    type: "datetime-local",
+    value: timestamp.slice(0, 16),
+    read: (next: string) => next && next + timestamp.slice(16),
+  };
 }
-
-/** A date and time typed in local time, with the offset that pins it down. */
-export const withLocalOffset = (wallTime: string): string =>
-  Temporal.PlainDateTime.from(wallTime)
-    .toZonedDateTime(Temporal.Now.timeZoneId())
-    .toString({ timeZoneName: "never", smallestUnit: "minute" });
 
 /** The value a new field starts with: its default, null when it may be left out, else an empty value. */
 export function getDefaultValue(schema?: FieldSchema): unknown {

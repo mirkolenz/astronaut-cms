@@ -1,4 +1,5 @@
 import { slug } from "github-slugger";
+import { TomlDate } from "smol-toml";
 import { isLibraryFile } from "@/shared/media";
 
 // Any letter, as astro's slugged ids keep them, with its marks.
@@ -100,4 +101,21 @@ export function libraryPathError(
   return libraryPathIssue(path, extensions) === "type"
     ? `"${path}" is hidden or not of an allowed media type.`
     : mediaPathError(path);
+}
+
+/** Normalize YAML spacing and short offsets before parsing in the written time zone. */
+export function contentDate(value: string, allowTime = false): TomlDate | undefined {
+  const text = value.trim().replace(/[ \t]+/g, " ");
+  const normalized = text.includes(":")
+    ? text.replace(/ [Zz]$/, "Z").replace(
+        / ?([+-]\d{2})(?::?(\d{2}))?$/,
+        (_, hour: string, minute = "00") => `${hour}:${minute}`,
+      )
+    : text;
+  const date = new TomlDate(normalized);
+
+  if (date.isTime()) return allowTime ? date : undefined;
+
+  // Date rolls impossible days into the next month.
+  return date.isValid() && date.toISOString().startsWith(text.slice(0, 10)) ? date : undefined;
 }

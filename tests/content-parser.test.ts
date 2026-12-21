@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseFrontmatter } from "astro/markdown";
 import {
   parseContent,
   parseMultiEntryFile,
@@ -9,25 +10,12 @@ import type { EntryFormat } from "@/shared/types";
 import { TomlDate } from "smol-toml";
 
 describe("multi-entry files", () => {
-  // An array-backed file() collection keys its entries by an `id` field embedded in
-  // each item, so the map key and the data can disagree. The key is the entry id,
-  // and it has to win: duplicating an entry copies its data verbatim, embedded id
-  // and all, and a file that came back with two identical ids would collapse to one
-  // entry on the next read, taking the other's content with it.
-  it("writes the map key as the id, overriding a stale embedded one", () => {
-    const file = parseMultiEntryFile(JSON.stringify([{ id: "first", title: "First" }]), "json");
-
-    file.entries.set("second", { ...file.entries.get("first") });
-
-    const written = parseMultiEntryFile(serializeMultiEntryFile(file, "json"), "json").entries;
-
-    expect([...written.keys()]).toEqual(["first", "second"]);
-    expect(written.get("second")).toEqual({ id: "second", title: "First" });
-  });
-
-  it("keeps slug-only array entries visible and updates their slug on duplication", () => {
+  it.each([
+    { key: "id", extras: [], ids: ["first", "second"] },
+    { key: "slug", extras: [{ slug: false }], ids: ["first", "false", "second"] },
+  ])("overrides the copied entry's embedded $key with its new id", ({ key, extras, ids }) => {
     const file = parseMultiEntryFile(
-      JSON.stringify([{ slug: "first", title: "First" }, { slug: false }]),
+      JSON.stringify([{ [key]: "first", title: "First" }, ...extras]),
       "json",
     );
 
@@ -35,8 +23,8 @@ describe("multi-entry files", () => {
 
     const written = parseMultiEntryFile(serializeMultiEntryFile(file, "json"), "json").entries;
 
-    expect([...written.keys()]).toEqual(["first", "false", "second"]);
-    expect(written.get("second")).toEqual({ slug: "second", title: "First" });
+    expect([...written.keys()]).toEqual(ids);
+    expect(written.get("second")).toEqual({ [key]: "second", title: "First" });
   });
 
   // File order can be a collection's order, and an object would move integer-like
@@ -56,6 +44,16 @@ describe("multi-entry files", () => {
     file.entries.set("2", { name: "Two" });
 
     expect(serializeMultiEntryFile(file, "json")).toMatch(/"b".*"2".*"1"/s);
+
+    file.entries = new Map([...file.entries].reverse());
+
+    expect(serializeMultiEntryFile(file, "json")).toMatch(/"1".*"2".*"b"/s);
+
+    const numeric = parseMultiEntryFile("1: {}\n2: {}\n", "yaml");
+
+    numeric.entries = new Map([...numeric.entries].reverse());
+
+    expect(serializeMultiEntryFile(numeric, "yaml")).toBe("2: {}\n1: {}\n");
   });
 
   // Astro skips such items, so a rewrite would drop them for good.
@@ -87,15 +85,6 @@ describe("multi-entry files", () => {
     expect(serializeMultiEntryFile(file, "yaml")).toBe(raw.replace("name: B", "name: Bee"));
   });
 
-  it("keeps YAML comments of an object layout", () => {
-    const raw = "a:\n  name: A\n\n# second\nb:\n  name: B # old\n";
-    const file = parseMultiEntryFile(raw, "yaml");
-
-    file.entries.set("b", { name: "Bee" });
-
-    expect(serializeMultiEntryFile(file, "yaml")).toBe(raw.replace("name: B", "name: Bee"));
-  });
-
   it("keeps slug-based YAML comments with their entries when reordered", () => {
     const raw = "- slug: first # first\n  name: A\n- slug: second # second\n  name: B\n";
     const file = parseMultiEntryFile(raw, "yaml");
@@ -104,6 +93,58 @@ describe("multi-entry files", () => {
 
     expect(serializeMultiEntryFile(file, "yaml")).toBe(
       "- slug: second # second\n  name: B\n- slug: first # first\n  name: A\n",
+    );
+  });
+
+  it("preserves YAML values and number spellings when moving aliases before or across anchors", () => {
+    const raw = `a: &shared
+  amount: 12345678901234567890
+b:
+  <<: *shared # first amount
+c: &shared
+  amount: 20
+`;
+    const file = parseMultiEntryFile(raw, "yaml");
+    const expected = [...file.entries].toReversed();
+    file.entries = new Map(expected);
+
+    const written = serializeMultiEntryFile(file, "yaml");
+
+    expect(written).toContain("# first amount\n  amount: 12345678901234567890");
+    expect([...parseMultiEntryFile(written, "yaml").entries]).toEqual(expected);
+  });
+
+  // The form knows nothing of comments, anchors and the spelling of numbers.
+  it.each([
+    { isCopy: true, ids: ["a", "b", "c"] },
+    { isCopy: false, ids: ["c", "b"] },
+  ])("writes an entry over the text it comes from, copied: $isCopy", ({ isCopy, ids }) => {
+    const first = "\n  # one\n  n: 1.10\n  list: [] # none\n";
+    const second = "# B\n- id: b\n  <<: *a\n  n: 0x1F\n";
+    const head = "# Team\n\n# A\n- &a\n  id: ";
+    const file = parseMultiEntryFile(`${head}a${first}${second}`, "yaml");
+    const entries = new Map(
+      ids.map((id) => [id, file.entries.get(id) ?? file.entries.get("a") ?? {}]),
+    );
+    const origin = { from: "a", id: "c", isCopy };
+
+    const expanded = second.replace("<<: *a", "list: [] # none");
+
+    expect(serializeMultiEntryFile({ ...file, entries, origin }, "yaml")).toBe(
+      isCopy ? `${head}a${first}${expanded}- id: c${first}` : `${head}c${first}${expanded}`,
+    );
+  });
+
+  it("copies a JSON entry with the spelling of its numbers", () => {
+    const entry = (id: string) =>
+      `  "${id}": {\n    "n": [\n      1.10,\n      12345678901234567890\n    ]\n  }`;
+    const file = parseMultiEntryFile(`{\n${entry("a")}\n}\n`, "json");
+    const origin = { from: "a", id: "b", isCopy: true };
+
+    file.entries.set("b", { ...file.entries.get("a") });
+
+    expect(serializeMultiEntryFile({ ...file, origin }, "json")).toBe(
+      `{\n${entry("a")},\n${entry("b")}\n}\n`,
     );
   });
 });
@@ -122,7 +163,6 @@ it("refuses TOML values that cannot be represented and leaves out undefined", ()
   expect(serializeContent(data, "", "toml")).toContain("published = 2026-01-01");
 });
 
-// A save edits the stored file, so it changes only what the editor changed.
 describe("rewriting a stored entry", () => {
   const save = (
     raw: string,
@@ -145,46 +185,174 @@ describe("rewriting a stored entry", () => {
     expect(save(raw, format, () => {})).toBe(raw);
   });
 
-  it("keeps the quoting and list style of frontmatter", () => {
-    const raw = "---\ntitle: \"Hello\"\nlede: 'Hi'\ntags:\n- a\n---\nBody\n";
+  it("keeps YAML values and comments when the serializer chooses the layout", () => {
+    const raw = "# Top\r\ntitle: Hi\r\ntags: [a, b] # tags\r\nat: '2024-01-01'\r\n";
+    const written = save(raw, "yaml", (data) => (data.title = "a: b"));
 
-    expect(save(raw, "mdx", (data) => (data.lede = "Hey"))).toBe(raw.replace("Hi", "Hey"));
+    expect(written).toContain("# Top");
+    expect(written).toContain("# tags");
+    expect(parseContent(written, "yaml").data).toEqual({
+      title: "a: b",
+      tags: ["a", "b"],
+      at: "2024-01-01",
+    });
   });
 
-  it("keeps the formatting of untouched JSON", () => {
-    const raw = '{\n    "title": "Hello",\n    "tags": ["a", "b"]\n}';
+  it("spells out YAML aliases when changing the document", () => {
+    const raw = "a: &a\n  x: 1\nb:\n  <<: *a\nt: 1\n";
 
-    expect(save(raw, "json", (data) => (data.title = "Hey"))).toBe(raw.replace("Hello", "Hey"));
+    expect(save(raw, "yaml", () => {})).toBe(raw);
+    expect(save(raw, "yaml", (data) => (data.t = 2))).toBe(
+      raw.replace("<<: *a", "x: 1").replace("t: 1", "t: 2"),
+    );
+    const expanded = save(raw, "yaml", (data) => delete data.a);
+
+    expect(expanded).not.toContain("*a");
+    expect(parseContent(expanded, "yaml").data).toEqual({ b: { x: 1 }, t: 1 });
+  });
+
+  it("keeps inherited numbers and comments when deleting an anchor or an inherited field", () => {
+    const raw = "a: &a\n  x: 12345678901234567890\n  y: 1\nb:\n  <<: *a # merge\n  z: 1\n";
+
+    const written = save(raw, "yaml", (data) => {
+      delete data.a;
+      delete (data.b as Record<string, unknown>).y;
+    });
+
+    expect(written).toContain("# merge\n  x: 12345678901234567890");
+    expect(parseContent(written, "yaml").data).toEqual({
+      b: { x: Number("12345678901234567890"), z: 1 },
+    });
+  });
+
+  it("keeps a list's leading comment where YAML attaches it", () => {
+    const raw = "items:\n  # all\n  - 1\n  - 2\n";
+
+    expect(save(raw, "yaml", (data) => (data.items = [2, 1]))).toBe(
+      "items:\n  # all\n  - 2\n  - 1\n",
+    );
+  });
+
+  it("writes an edited JSON file in one style", () => {
+    const raw = '{"t": 1, "b": {"z": [], "2": ["a", {}], "1": [{"c": [1, 2]}]}}';
+    const long = ["a".repeat(50), "b".repeat(50)];
+
+    expect(save(raw, "json", (data) => (data.t = long))).toBe(`{
+  "t": [
+    "${long[0]}",
+    "${long[1]}"
+  ],
+  "b": {
+    "z": [],
+    "2": [
+      "a",
+      {}
+    ],
+    "1": [
+      {
+        "c": [
+          1,
+          2
+        ]
+      }
+    ]
+  }
+}
+`);
+  });
+
+  it("keeps the spelling of numbers nobody touched", () => {
+    const json = '{\n  "t": 1,\n  "n": [\n    2.0,\n    1e5,\n    12345678901234567890\n  ]\n}\n';
+    const yaml = "t: 1\nn:\n  - 2.0\n  - 1e5\n  - 12345678901234567890\n";
+
+    for (const [raw, format] of [
+      [json, "json"],
+      [yaml, "yaml"],
+    ] as const) {
+      const edited = save(raw, format, (data) => {
+        data.t = 1.5;
+        (data.n as number[]).shift();
+      });
+
+      expect(edited).toBe(raw.replace(/1(?=,?\n)/, "1.5").replace(/^.*2\.0,?\n/m, ""));
+    }
+  });
+
+  it.each(["json", "yaml"] as const)("keeps indistinguishable %s numbers in source order", (format) => {
+    const raw = '{"numbers":[12345678901234567890,12345678901234567891]}';
+    const written = save(raw, format, (data) => (data.numbers as number[]).shift());
+
+    expect(written).toContain("12345678901234567890");
+    expect(written).not.toContain("12345678901234567891");
   });
 
   it("replaces a file too broken to edit", () => {
     expect(serializeContent({ title: "Hey" }, "", "json", "{")).toBe('{\n  "title": "Hey"\n}\n');
   });
 
+  it("uses Astro's frontmatter boundaries and preserves whitespace in final code lines", () => {
+    const source = "--- # metadata\ntitle: Hello\n---\n\n    code \u00a0  \n";
+    const { data, body } = parseContent(source, "md");
+
+    expect(data).toEqual(parseFrontmatter(source).frontmatter);
+    expect(body).toBe("    code \u00a0  ");
+
+    const edited = serializeContent({ ...data, title: "After" }, body, "md", source);
+
+    expect(parseFrontmatter(edited)).toMatchObject({
+      frontmatter: { title: "After" },
+      content: "\n\n    code \u00a0  \n",
+    });
+  });
+
+  it.each(["json", "yaml"] as const)("tracks %s items across key and list order", (format) => {
+    const source = '{"items":[{"name":"a","n":1.00},{"name":"b","n":2e0}]}';
+    const items = [{ n: 2, name: "b" }, { n: 1, name: "a" }];
+
+    expect(serializeContent({ items }, "", format, source)).toMatch(/2e0.*1\.00/s);
+  });
+
   it("writes no frontmatter that the file did not have", () => {
     expect(save("# Body\n", "md", () => {})).toBe("# Body\n");
   });
 
-  // The editor hands back its body trimmed.
-  it("keeps the layout around the body and the line endings", () => {
-    const raw = "---\ntitle: Hi\n---\n\n# Body\n";
+  // Such a body would be read as the frontmatter.
+  it.each(["---\na: 1\n---\n\nText", "+++\na = 1\n+++\n\nText"])(
+    "keeps a body that starts with a fence apart from no data",
+    (body) => {
+      const cleared = { title: undefined };
 
-    expect(serializeContent({ title: "Hey" }, "# Body", "mdx", raw)).toBe(raw.replace("Hi", "Hey"));
-    expect(serializeContent({}, "# Body", "mdx", raw)).toBe("# Body\n");
-    expect(serializeContent({ title: "A" }, "Body", "md")).toBe("---\ntitle: A\n---\n\nBody\n");
+      for (const source of [undefined, "---\ntitle: Hi\n---\n", '+++\ntitle = "Hi"\n+++\n']) {
+        const written = serializeContent(cleared, body, "md", source);
 
-    const crlf = raw.replaceAll("\n", "\r\n");
+        expect(parseContent(written, "md")).toEqual({ data: {}, body });
+        expect(save(written, "md", () => {})).toBe(written);
+      }
+    },
+  );
 
-    expect(serializeContent({ title: "Hey" }, "# Body", "md", crlf)).toBe(
-      crlf.replace("Hi", "Hey"),
+  it("puts a blank line before the body and a newline after it", () => {
+    const raw = "---\r\ntitle: Hi\r\n---\r\n\r\n\r\n    code\r\n\r\n# Body\r\n\r\n";
+    const body = "    code\n\n# Body";
+
+    expect(parseContent(raw, "mdx")).toEqual({ data: { title: "Hi" }, body });
+    expect(serializeContent({ title: "Hey" }, body, "mdx", raw)).toBe(
+      `---\ntitle: Hey\n---\n\n${body}\n`,
     );
+    expect(serializeContent({ title: "Hi" }, "\r\nNew\r\n", "mdx", raw)).toBe(
+      "---\ntitle: Hi\n---\n\nNew\n",
+    );
+    expect(serializeContent({}, "Body", "mdx", raw)).toBe("Body\n");
+    expect(serializeContent({ title: "A" }, "", "md")).toBe("---\ntitle: A\n---\n");
   });
 
   it("reads and writes TOML frontmatter after blank lines", () => {
     const raw = '\n+++\ntitle = "Hi"\n+++\nBody\n';
 
-    expect(parseContent(raw, "md")).toEqual({ data: { title: "Hi" }, body: "Body\n" });
-    expect(save(raw, "md", (data) => (data.title = "Hey"))).toBe(raw.replace("Hi", "Hey"));
+    expect(parseContent(raw, "md")).toEqual({ data: { title: "Hi" }, body: "Body" });
+    expect(save(raw, "md", (data) => (data.title = "Hey"))).toBe(
+      '+++\ntitle = "Hey"\n+++\n\nBody\n',
+    );
   });
 
   // Astro reads YAML with the timestamp tag and merge keys.
@@ -194,6 +362,10 @@ describe("rewriting a stored entry", () => {
       "date: 2024-02-02\n",
     );
     expect(parseContent("a: &a\n  x: 1\nb:\n  <<: *a\n", "yaml").data.b).toEqual({ x: 1 });
+
+    expect(serializeContent({ at: new TomlDate("2024-01-01") }, "", "yaml", 'at: "2024"\n')).toBe(
+      "at: 2024-01-01\n",
+    );
 
     const raw = "at: 2024-01-01T10:00:00Z\n";
 

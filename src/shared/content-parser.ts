@@ -1,22 +1,27 @@
 import {
-  isCollection,
+  isAlias,
   isMap,
   isNode,
+  isPair,
   isScalar,
   isSeq,
   parse as parseYaml,
   parseDocument,
   Scalar,
   Schema,
-  stringify as stringifyYaml,
   visit,
   type Document,
+  type Node,
   type Pair,
-  type ToStringOptions,
+  type ScalarTag,
+  type Tags,
+  type YAMLMap,
 } from "yaml";
-import { parseExpressionAt, type Expression, type SpreadElement } from "acorn";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { extractFrontmatter } from "astro/markdown";
 import { z } from "astro/zod";
+import { contentDate } from "@/shared/validation";
+import { toLf, trimBody } from "@/shared/text-edits";
 import {
   isDataFormat,
   type DataFormat,
@@ -31,7 +36,7 @@ import {
   type Diagnostic,
 } from "@/shared/diagnostics";
 import { isRecord } from "@/shared/field-schema";
-import { sameJson } from "@/shared/json";
+import { errorMessage } from "@/shared/errors";
 
 interface TomlTable {
   [key: string]: TomlValue;
@@ -67,71 +72,66 @@ function serializableToml(data: unknown): Record<string, TomlValue> {
   return result.data;
 }
 
-// Astro reads YAML with these options, so a merge key (`<<`) reads the same.
-const YAML_OPTIONS = { merge: true } as const;
-
 // What astro reads as a date, since it parses YAML with the timestamp tag.
 const TIMESTAMP = new Schema({ customTags: ["timestamp"] }).tags.find(
   (tag) => tag.tag === "tag:yaml.org,2002:timestamp",
 )?.test;
 
-const isTimestamp = (value: string): boolean => TIMESTAMP?.test(value) ?? false;
+const isTimestamp = (value: unknown): boolean => TIMESTAMP?.test(String(value)) ?? false;
+
+/** Dates are written as such and read as strings, which keep what was written. */
+const DATE_TAG: ScalarTag = {
+  tag: "tag:yaml.org,2002:timestamp",
+  default: true,
+  identify: (value) => value instanceof Date,
+  resolve: (text) => text,
+  stringify: ({ value }) => (value instanceof Date ? value.toISOString() : String(value)),
+};
+
+const isNumberTag = (tag: Tags[number]): tag is ScalarTag =>
+  typeof tag === "object" && /:(?:int|float)$/.test(tag.tag);
+
+/** Reuses a parsed number token and gives a new negative zero its sign. */
+const numberSpelling = ({ value, source }: Scalar): string | undefined =>
+  source ?? (Object.is(value, -0) ? "-0" : undefined);
+
+// Astro merges keys (`<<`) as well.
+const YAML_OPTIONS = {
+  merge: true,
+  customTags: (tags: Tags): Tags => [
+    DATE_TAG,
+    ...tags.map<Tags[number]>((tag) =>
+      isNumberTag(tag)
+        ? {
+            ...tag,
+            stringify: (item, ...args) =>
+              numberSpelling(item) ?? tag.stringify?.(item, ...args) ?? String(item.value),
+          }
+        : tag,
+    ),
+  ],
+};
 
 interface Frontmatter {
   format: "yaml" | "toml";
-  /** The offsets of the text between the fences. */
-  start: number;
-  end: number;
+  /** The text between the fences. */
+  text: string;
 }
 
-const FENCES: ReadonlyMap<string, Frontmatter["format"]> = new Map([
-  ["---", "yaml"],
-  ["+++", "toml"],
-]);
+/** Astro owns the boundaries. The CMS needs the original tokens to edit the data. */
+function splitFrontmatter(raw: string): { frontmatter?: Frontmatter; body: string } {
+  const header = extractFrontmatter(raw);
 
-/** The lines of a text from an offset, each with its end and the start of the next. */
-function* lines(
-  text: string,
-  from: number,
-): Generator<{ start: number; end: number; next: number }> {
-  for (let start = from; start < text.length;) {
-    const newline = text.indexOf("\n", start);
-    const next = newline === -1 ? text.length : newline + 1;
+  if (header === undefined) return { body: trimBody(raw) };
 
-    yield { start, end: newline === -1 ? text.length : newline, next };
-    start = next;
-  }
-}
+  const document = raw.trimStart();
+  const format = document.startsWith("+++") ? "toml" : "yaml";
+  const text = header.replace(/^[ \t]*\r?\n/, "");
 
-/**
- * The frontmatter a Markdown file opens with, as astro finds it: YAML in `---`
- * or TOML in `+++` fences, after blank lines, and the offset the body starts at,
- * the line after the closing fence. Only the lines up to that fence are read.
- */
-function splitFrontmatter(raw: string): { frontmatter?: Frontmatter; bodyStart: number } {
-  let open: (Frontmatter & { fence: string }) | undefined;
-
-  for (const line of lines(raw, raw.startsWith("\uFEFF") ? 1 : 0)) {
-    const text = raw.slice(line.start, line.end).trimEnd();
-
-    if (open) {
-      if (text !== open.fence) continue;
-
-      const { format, start } = open;
-
-      return { frontmatter: { format, start, end: line.start }, bodyStart: line.next };
-    }
-
-    if (text === "") continue;
-
-    const format = FENCES.get(text);
-
-    if (!format) break;
-
-    open = { fence: text, format, start: line.next, end: line.next };
-  }
-
-  return { bodyStart: 0 };
+  return {
+    frontmatter: { format, text },
+    body: trimBody(document.slice(3 + header.length + 3)),
+  };
 }
 
 /** The data a YAML, TOML or JSON file holds. */
@@ -149,89 +149,240 @@ function parseData(raw: string, format: DataFormat): unknown {
   }
 }
 
-/** A top-level `Map`, which an object layout keeps its order in, as the object it stands for. */
-const plain = (value: unknown): unknown =>
-  value instanceof Map ? Object.fromEntries(value) : value;
-
 /** The entries of a record or a `Map`, or undefined for any other value. */
 const entriesOf = (value: unknown): [string, unknown][] | undefined =>
   value instanceof Map ? [...value] : isRecord(value) ? Object.entries(value) : undefined;
 
-/** A value without `undefined`, which a record leaves out and a list writes as null. */
-function stripUndefined(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((item) => stripUndefined(item) ?? null);
+/** Compares stored values without losing distinctions that JSON.stringify erases. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
 
-  const entries = entriesOf(value)
-    ?.filter(([, item]) => item !== undefined)
-    .map(([key, item]): [string, unknown] => [key, stripUndefined(item)]);
+  if (a instanceof Date) {
+    const iso = a.toISOString();
 
-  if (!entries) return value;
+    if (b instanceof Date) return iso === b.toISOString();
+    if (typeof b !== "string") return false;
 
-  return value instanceof Map ? new Map(entries) : Object.fromEntries(entries);
+    return iso === b || (isTimestamp(b) && iso === contentDate(b)?.toISOString());
+  }
+
+  if (b instanceof Date) return sameData(b, a);
+
+  if (Array.isArray(a))
+    return Array.isArray(b) && a.length === b.length && a.every((value, i) => sameData(value, b[i]));
+
+  if (!isRecord(a) || !isRecord(b)) return false;
+
+  const keys = Object.keys(a);
+
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.hasOwn(b, key) && sameData(a[key], b[key]))
+  );
 }
 
-/**
- * `value` as a YAML, TOML or JSON file. Given the `source` it replaces, the
- * file is that source edited, so a save changes only what changed in value
- * and keeps the formatting, quoting and comments of everything else.
- */
-function writeData(value: unknown, format: DataFormat, source?: string): string {
+/** A value without `undefined`, which a record leaves out and a list writes as null. */
+function stripUndefined(value: unknown, parents = new Set<unknown>()): unknown {
+  const entries = entriesOf(value);
+
+  if (!entries && !Array.isArray(value)) return value;
+
+  if (parents.has(value))
+    throw new ContentValidationError([diagnostic("The data contains a circular alias.")]);
+
+  parents.add(value);
+  const clean = (item: unknown) => stripUndefined(item, parents);
+  const cleaned = entries?.flatMap(([key, item]): [string, unknown][] =>
+    item === undefined ? [] : [[key, clean(item)]],
+  );
+  const result = Array.isArray(value)
+    ? Array.from(value, (item) => clean(item) ?? null)
+    : value instanceof Map
+      ? new Map(cleaned)
+      : Object.fromEntries(cleaned ?? []);
+  parents.delete(value);
+
+  return result;
+}
+
+function storedAs(data: unknown, parsed: unknown, text: string, format: DataFormat): boolean {
+  if (!(data instanceof Map)) return sameData(data, parsed);
+  if (!isRecord(parsed) || !sameData(Object.fromEntries(data), parsed)) return false;
+
+  const entryKeys = (keys: Iterable<string>) =>
+    [...keys].filter((key) => key !== "$schema" || typeof parsed[key] !== "string");
+
+  return sameData(entryKeys(data.keys()), entryKeys(keyOrder(text, format, parsed)));
+}
+
+/** Reuses unchanged source and verifies edits against the values and order to store. */
+function writeData(
+  value: unknown,
+  format: DataFormat,
+  source?: string,
+  origin?: EntryOrigin,
+): string {
   const data = stripUndefined(value);
-  const previous = source === undefined ? undefined : readSource(source, format);
 
-  if (previous && sameJson(previous.value, plain(data))) return previous.text;
+  try {
+    const previous = source === undefined ? undefined : readSource(source, format);
 
-  switch (format) {
-    case "yaml":
-    case "yml":
-      return writeYaml(data, previous?.text);
-    case "toml":
-      // smol-toml keeps no formatting, so an edit writes the file anew.
-      return stringifyToml(serializableToml(plain(data)));
-    case "json":
-      return writeJson(data, previous);
-    default:
-      return unreachable(format, "Unknown data format");
+    if (source !== undefined && storedAs(data, previous, source, format)) return source;
+
+    const text = source === undefined || previous === undefined ? "" : toLf(source);
+    const written =
+      format === "toml"
+        ? stringifyToml(serializableToml(data instanceof Map ? Object.fromEntries(data) : data))
+        : writeTree(data, text, format, origin);
+
+    if (storedAs(data, parseData(written, format), written, format)) return written;
+
+    throw new ContentValidationError([
+      diagnostic(`The edited ${format.toUpperCase()} would change its values or entry order.`),
+    ]);
+  } catch (error) {
+    if (error instanceof ContentValidationError) throw error;
+
+    throw new ContentValidationError([
+      diagnostic(`Cannot safely rewrite this ${format.toUpperCase()} file. ${errorMessage(error)}`),
+    ]);
   }
 }
 
-/** A file to edit, with the value it holds. */
-interface Source {
-  text: string;
-  value: unknown;
+/** Writes JSON or YAML using the original syntax tree to preserve numbers and key order. */
+function writeTree(data: unknown, source: string, format: DataFormat, origin?: EntryOrigin): string {
+  const json = format === "json";
+  const doc: Document = parseDocument(source, {
+    ...YAML_OPTIONS,
+    merge: !json,
+    uniqueKeys: !json,
+  });
+
+  if (doc.errors[0]) throw doc.errors[0];
+
+  if (!json) {
+    expandAliases(doc);
+    visit(doc, {
+      Map(_, map) {
+        map.items = expandedPairs(map);
+      },
+    });
+  }
+
+  if (origin) nameEntry(doc, origin);
+
+  doc.contents = mergeYaml(doc, doc.contents, data);
+
+  return json ? `${printJson(doc.contents)}\n` : printYaml(doc);
 }
 
-/** The source parsed, or undefined for one too broken to edit, which a save then replaces. */
-function readSource(text: string, format: DataFormat): Source | undefined {
+/** Resolves aliases before any edit can change the preceding anchor they refer to. */
+function expandAliases(doc: Document): void {
+  const anchors = new Map<string, Node>();
+
+  visit(doc, {
+    Value(_, node) {
+      if (node.anchor) anchors.set(node.anchor, node);
+    },
+    Alias(_, node, path) {
+      const target = anchors.get(node.source);
+
+      if (!target || path.includes(target))
+        throw new ContentValidationError([diagnostic(`Cannot expand YAML alias "*${node.source}".`)]);
+
+      const copy = target.clone() as Node;
+
+      removeAnchors(copy);
+      copy.commentBefore = node.commentBefore;
+      copy.comment = [node.comment, copy.comment].filter(Boolean).join("\n") || undefined;
+      copy.spaceBefore = node.spaceBefore;
+
+      return copy;
+    },
+  });
+}
+
+function removeAnchors(node: Node): void {
+  visit(node, {
+    Value(_, value) {
+      delete value.anchor;
+    },
+  });
+}
+
+/** Native JSON quoting and standard indentation, with keys and numbers from the syntax tree. */
+function printJson(node: unknown, indent = ""): string {
+  const inner = `${indent}  `;
+  const block = (items: string[]) =>
+    items.length ? `\n${inner}${items.join(`,\n${inner}`)}\n${indent}` : "";
+
+  if (isMap(node)) {
+    const pairs = node.items.map(
+      (pair) => `${JSON.stringify(pairKey(pair))}: ${printJson(pair.value, inner)}`,
+    );
+
+    return `{${block(pairs)}}`;
+  }
+
+  if (isSeq(node)) return `[${block(node.items.map((item) => printJson(item, inner)))}]`;
+
+  if (!isScalar(node)) return "{}";
+
+  const spelling = typeof node.value === "number" ? numberSpelling(node) : undefined;
+
+  return spelling ?? JSON.stringify(node.value);
+}
+
+/** Gives the entry `from` the new id, or a copy of it, which names no anchors. */
+function nameEntry(doc: Document, { from, id, isCopy }: EntryOrigin): void {
+  const items: unknown[] = isMap(doc.contents) || isSeq(doc.contents) ? doc.contents.items : [];
+  const source = items.find(
+    (item) => (isPair(item) ? pairKey(item) : isNode(item) && entryId(item.toJS(doc))) === from,
+  );
+
+  if (!isPair(source) && !isMap(source)) return;
+
+  const entry = isCopy ? source.clone() : source;
+  const [top, value] = isPair(entry) ? [entry.key, entry.value] : [entry, entry];
+
+  if (isCopy) {
+    items.push(entry);
+
+    if (isNode(top)) top.commentBefore = undefined;
+
+    if (isNode(value)) removeAnchors(value);
+  }
+
+  if (isPair(entry)) entry.key = mergeYaml(doc, entry.key, id);
+
+  if (isMap(entry)) {
+    const key = idKey(entry.toJS(doc));
+
+    entry.set(key, mergeYaml(doc, entry.get(key, true), id));
+  }
+}
+
+/** Quote new strings that Astro would otherwise load as dates. */
+function printYaml(doc: Document): string {
+  visit(doc, {
+    Scalar(_, node) {
+      if (!node.type && typeof node.value === "string" && isTimestamp(node.value))
+        node.type = Scalar.QUOTE_DOUBLE;
+    },
+  });
+
+  return doc.toString({ lineWidth: 0 });
+}
+
+/** The data of a source. An explicit JSON replacement can repair invalid JSON. */
+function readSource(text: string, format: DataFormat): unknown {
   try {
-    return { text, value: parseData(text, format) };
-  } catch {
+    return parseData(text, format);
+  } catch (error) {
+    if (format !== "json") throw error;
+
     return undefined;
   }
-}
-
-/** The text of the line `offset` is on, up to `offset`. */
-const lineLead = (source: string, offset: number): string =>
-  source.slice(source.lastIndexOf("\n", offset - 1) + 1, offset);
-
-/** `text` with the line endings of the `source` it replaces, which an edit would otherwise mix. */
-function withLineEndings(text: string, source: string): string {
-  const newline = source.indexOf("\n");
-  const lf = text.replaceAll("\r\n", "\n");
-
-  return newline > 0 && source[newline - 1] === "\r" ? lf.replaceAll("\n", "\r\n") : lf;
-}
-
-/** A body as its content and the whitespace around it: the blank lines before and all after it. */
-function bodyParts(body: string): { lead: string; content: string; trail: string } {
-  const text = body.trimEnd();
-  const lineStart = text.lastIndexOf("\n", text.length - text.trimStart().length) + 1;
-
-  return {
-    lead: text.slice(0, lineStart),
-    content: text.slice(lineStart),
-    trail: body.slice(text.length),
-  };
 }
 
 export function parseContent(
@@ -242,60 +393,44 @@ export function parseContent(
     return { data: parseData(rawContent, format) as Record<string, unknown>, body: "" };
   }
 
-  const { frontmatter, bodyStart } = splitFrontmatter(rawContent);
-  const data = frontmatter
-    ? parseData(rawContent.slice(frontmatter.start, frontmatter.end), frontmatter.format)
-    : {};
+  const { frontmatter, body } = splitFrontmatter(rawContent);
+  const data = frontmatter ? parseData(frontmatter.text, frontmatter.format) : {};
 
-  return { data: data as Record<string, unknown>, body: rawContent.slice(bodyStart) };
+  return { data: data as Record<string, unknown>, body };
 }
 
-/**
- * An entry as a file, written over the `source` it replaces when there is one,
- * whose line endings it keeps.
- */
+/** An entry as a file, written over the `source` it replaces when there is one. */
 export function serializeContent(
   data: Record<string, unknown>,
   body: string,
   format: EntryFormat,
   source?: string,
 ): string {
-  const text = isDataFormat(format)
+  return isDataFormat(format)
     ? writeData(data, format, source)
-    : writeDocument(data, body, source ?? "");
-
-  return source === undefined ? text : withLineEndings(text, source);
+    : writeDocument(data, trimBody(body), source);
 }
 
 /**
- * A Markdown document over its `source`, keeping the fences, language and blank lines there,
- * or a new one as `---\n{data}\n---\n\n{body}\n`, without frontmatter when it has no data.
+ * A Markdown document as `---\n{data}\n---\n\n{body}\n`, without frontmatter when it
+ * has no data, and in the frontmatter language of its `source`.
  */
-function writeDocument(data: Record<string, unknown>, body: string, source: string): string {
-  const { frontmatter, bodyStart } = splitFrontmatter(source);
+function writeDocument(data: Record<string, unknown>, body: string, source = ""): string {
+  const previous = splitFrontmatter(source);
+  const { format, text } = previous.frontmatter ?? { format: "yaml", text: "" };
+  const written = writeData(data, format, text);
+
+  if (written === text && body === previous.body) return source;
+
   const empty = Object.values(data).every((value) => value === undefined);
-  let header = empty ? "" : `---\n${writeData(data, "yaml")}---\n`;
+  const fence = format === "toml" ? "+++" : "---";
+  const header = empty && written !== text ? "" : toLf(written);
+  // A body that starts with a fence needs an empty frontmatter to not be read as one.
+  const isFenced = header !== "" || extractFrontmatter(body) !== undefined;
 
-  if (frontmatter) {
-    const { format, start, end } = frontmatter;
-    const previous = source.slice(start, end);
-    const written = writeData(data, format, previous);
-
-    if (written === previous) header = source.slice(0, bodyStart);
-    else if (!empty) header = source.slice(0, start) + written + source.slice(end, bodyStart);
-  }
-
-  const { content } = bodyParts(body);
-
-  if (!content) return header;
-
-  const previous = bodyParts(source.slice(bodyStart));
-  const layout =
-    previous.content && !!frontmatter === (header !== "")
-      ? previous
-      : { lead: header ? "\n" : "", trail: "\n" };
-
-  return header + layout.lead + content + layout.trail;
+  return [isFenced && `${fence}\n${header}${fence}\n`, body && `${body}\n`]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** The entries of a file collection, keyed by id in the order the file holds them. */
@@ -341,6 +476,13 @@ export function arrayEntries(items: unknown[]): { entries: FileEntries; invalid:
   return { entries, invalid };
 }
 
+/** The entry `from` that is renamed to `id`, or copied. */
+export interface EntryOrigin {
+  from: string;
+  id: string;
+  isCopy: boolean;
+}
+
 /** A file collection's container, parsed. */
 export interface MultiEntryFile {
   entries: FileEntries;
@@ -349,6 +491,8 @@ export interface MultiEntryFile {
   jsonSchema?: string;
   /** The file as read, which a rewrite edits. */
   source?: string;
+  /** The entry whose text a renamed or copied one keeps. */
+  origin?: EntryOrigin;
   /** What the file holds that is no entry, which refuses a rewrite that would drop it. */
   invalid?: Diagnostic[];
 }
@@ -362,18 +506,53 @@ function keyOrder(raw: string, format: DataFormat, record: Record<string, unknow
 
   if (format === "toml" || !keys.some((key) => String(Number(key)) === key)) return keys;
 
-  const written =
-    format === "json"
-      ? jsonProperties(parseExpressionAt(raw, 0, { ecmaVersion: "latest" })).keys()
-      : yamlKeys(parseDocument(raw, YAML_OPTIONS).contents);
+  const written = yamlKeys(parseDocument(raw, YAML_OPTIONS).contents);
 
   // A merge key (`<<`) names no entry, and the keys it merges in follow.
-  return [...new Set([...written].filter((key) => Object.hasOwn(record, key)).concat(keys))];
+  return [...new Set(written.filter((key) => Object.hasOwn(record, key)).concat(keys))];
 }
 
 /** A YAML pair's key as an entry id, or undefined for one that is none. */
 const pairKey = (pair: Pair): string | undefined =>
   isScalar(pair.key) ? idOf(pair.key.value) : undefined;
+
+/** Whether a YAML pair is a merge key (`<<`). */
+const isMerge = ({ key }: Pair): boolean => isScalar(key) && typeof key.value === "symbol";
+
+/** Expands merge keys in source order. Explicit keys and earlier merge sources take priority. */
+function expandedPairs(map: YAMLMap): Pair[] {
+  if (!map.items.some(isMerge)) return map.items;
+
+  const seen = new Set(map.items.filter((pair) => !isMerge(pair)).map(pairKey));
+
+  return map.items.flatMap((pair) => {
+    if (!isMerge(pair)) return [pair];
+
+    const sources = isSeq(pair.value) ? pair.value.items : [pair.value];
+    const expanded = sources
+      .filter(isMap)
+      .flatMap(expandedPairs)
+      .filter((entry) => {
+        const key = pairKey(entry);
+
+        if (seen.has(key)) return false;
+
+        seen.add(key);
+
+        return true;
+      });
+    const comments = [pair.key, pair.value].flatMap((node) =>
+      isNode(node) ? [node.commentBefore, node.comment] : [],
+    );
+    const key = expanded[0]?.key;
+    const target = isNode(key) ? key : map;
+
+    target.commentBefore =
+      [...comments, target.commentBefore].filter(Boolean).join("\n") || undefined;
+
+    return expanded;
+  });
+}
 
 const yamlKeys = (node: unknown): string[] =>
   isMap(node) ? node.items.flatMap((pair) => pairKey(pair) ?? []) : [];
@@ -425,7 +604,7 @@ export function parseMultiEntryFile(rawContent: string, format: DataFormat): Mul
  * Preserves the original layout (array vs object).
  */
 export function serializeMultiEntryFile(
-  { entries, layout, jsonSchema, source, invalid }: MultiEntryFile,
+  { entries, layout, jsonSchema, source, origin, invalid }: MultiEntryFile,
   format: DataFormat,
 ): string {
   if (invalid) throw new ContentValidationError(invalid);
@@ -446,74 +625,64 @@ export function serializeMultiEntryFile(
           ...(jsonSchema === undefined ? [] : [["$schema", jsonSchema] as const]),
           ...entries,
         ]);
-  const text = writeData(value, format, source);
 
-  return source === undefined ? text : withLineEndings(text, source);
+  return writeData(value, format, source, origin);
+}
+
+/** Anonymous list items have no stable id. Compare their contents independent of key order. */
+function itemKey(value: unknown): string {
+  if (typeof value === "number") return Object.is(value, -0) ? "-0" : String(value);
+  if (Array.isArray(value)) return `[${value.map(itemKey).join(",")}]`;
+  if (!isRecord(value)) return JSON.stringify(value);
+
+  const keys = Object.keys(value).sort();
+
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${itemKey(value[key])}`).join(",")}}`;
 }
 
 /**
- * For each item of `next`, the item of `previous` it continues, each one at most
- * once: the one with its id, or for an item without one, the one at its
- * position unless an id claimed it. Any other item is new.
+ * For each item of `next`, the node of `previous` it continues, each one at most
+ * once: the one with its id, or for an item without one, the one with the same
+ * value or else the one at its position. Any other item is new.
  */
-function counterparts<T>(
-  previous: readonly T[],
-  previousId: (item: T) => string | undefined,
-  next: readonly unknown[],
-): (T | undefined)[] {
-  const unclaimed = new Map(previous.entries());
-  const byId = new Map<string, number>();
+function counterparts(doc: Document, previous: unknown[], next: unknown[]): unknown[] {
+  const keyOf = (item: unknown): string => {
+    const id = entryId(item);
 
-  for (const [index, item] of previous.entries()) {
-    const id = previousId(item);
-
-    if (id !== undefined && !byId.has(id)) byId.set(id, index);
-  }
-
-  const claim = (index: number | undefined): T | undefined => {
-    if (index === undefined || !unclaimed.has(index)) return undefined;
-
-    const item = unclaimed.get(index);
-
-    unclaimed.delete(index);
-
-    return item;
+    return id === undefined ? itemKey(item) : `id:${id}`;
   };
-  const ids = next.map(entryId);
-  // Ids first, so a position an id claims is not handed to an item without one.
-  const matches = ids.map((id) => (id === undefined ? undefined : claim(byId.get(id))));
+  const places = Map.groupBy(previous.keys(), (index) => {
+    const item = previous[index];
 
-  return matches.map((match, index) => (ids[index] === undefined ? claim(index) : match));
+    return keyOf(isNode(item) ? item.toJS(doc) : item);
+  });
+
+  // Equal values keep their original spellings in source order, even after rounding.
+  for (const indices of places.values()) indices.reverse();
+
+  const matches = next.map((item) => places.get(keyOf(item))?.pop());
+  const claimed = new Set(matches);
+
+  return next.map((item, index) => {
+    const match = matches[index];
+
+    if (match !== undefined) return previous[match];
+
+    return entryId(item) === undefined && !claimed.has(index) ? previous[index] : undefined;
+  });
 }
 
-/** A value as YAML nodes take it, with a string astro would read as a date quoted. */
-function yamlValue(value: unknown): unknown {
-  if (typeof value === "string" && isTimestamp(value)) {
-    const scalar = new Scalar(value);
-
-    scalar.type = Scalar.QUOTE_DOUBLE;
-
-    return scalar;
-  }
-
-  if (Array.isArray(value)) return value.map(yamlValue);
-
-  const entries = entriesOf(value)?.map(([key, item]): [string, unknown] => [key, yamlValue(item)]);
-
-  if (!entries) return value;
-
-  return value instanceof Map ? new Map(entries) : Object.fromEntries(entries);
-}
+/** An object used twice is written twice, as JSON has no alias. */
+const NEW_NODE = { aliasDuplicateObjects: false };
 
 /**
  * `value` written over `node`, reusing every part of the old tree that still
  * holds the same value, so what a save leaves alone keeps its comments and
  * blank lines. Maps are matched by key and sequence items by `id`, falling back
- * to their position. A changed scalar keeps its quoting, and a replaced node
- * inherits the comments around the old one.
+ * to their position. A replaced node hands on the comments around it.
  */
-function mergeYaml(doc: Document, node: unknown, value: unknown): unknown {
-  if (isNode(node) && sameJson(node.toJSON(), plain(value))) return node;
+function mergeYaml(doc: Document, node: unknown, value: unknown): Node {
+  if (isNode(node) && !(value instanceof Map) && sameData(node.toJS(doc), value)) return node;
 
   const entries = entriesOf(value);
 
@@ -523,7 +692,7 @@ function mergeYaml(doc: Document, node: unknown, value: unknown): unknown {
     node.items = entries.map(([key, item]) => {
       const pair = pairs.get(key);
 
-      if (!pair) return doc.createPair(key, yamlValue(item));
+      if (!pair) return doc.createPair(key, item, NEW_NODE);
 
       pair.value = mergeYaml(doc, pair.value, item);
 
@@ -534,163 +703,25 @@ function mergeYaml(doc: Document, node: unknown, value: unknown): unknown {
   }
 
   if (isSeq(node) && Array.isArray(value)) {
-    const items = counterparts(
-      node.items,
-      (item) => (isMap(item) ? entryId({ id: item.get("id"), slug: item.get("slug") }) : undefined),
-      value,
-    );
+    const items = counterparts(doc, node.items, value);
 
     node.items = value.map((item, index) => mergeYaml(doc, items[index], item));
 
     return node;
   }
 
-  // A date keeps the text of a scalar that holds the same one.
-  if (
-    isScalar(node) &&
-    value instanceof Date &&
-    Date.parse(String(node.value)) === value.getTime()
-  ) {
-    return node;
-  }
+  const next = doc.createNode(value, NEW_NODE);
 
-  if (isScalar(node) && typeof node.value === typeof value && typeof value !== "object") {
-    // A plain date stays one, and a string that would turn into one is quoted.
-    if (
-      typeof value === "string" &&
-      node.type === Scalar.PLAIN &&
-      isTimestamp(value) &&
-      !isTimestamp(String(node.value))
-    ) {
-      node.type = Scalar.QUOTE_DOUBLE;
-    }
-
-    node.value = value;
-
-    return node;
-  }
-
-  const next = doc.createNode(yamlValue(value));
+  // A plain date stays one, any other string is spelled anew.
+  if (isScalar(node) && isScalar(next) && isTimestamp(node.value)) next.type = node.type;
 
   if (isNode(node)) {
+    if (!isAlias(node) && !isAlias(next)) next.anchor = node.anchor;
+
     next.commentBefore = node.commentBefore;
     next.comment = node.comment;
     next.spaceBefore = node.spaceBefore;
   }
 
   return next;
-}
-
-/**
- * The indentation of the source's block collections, which the YAML printer
- * otherwise sets to its own, read from the first nested map and sequence.
- */
-function yamlStyle(doc: Document, source: string): ToStringOptions {
-  const style: ToStringOptions = { lineWidth: 0 };
-  const column = (offset: number): number => lineLead(source, offset).length;
-
-  visit(doc, {
-    Pair(_, { key, value }) {
-      if (isNode(key) && isCollection(value) && !value.flow && key.range && value.range) {
-        const offset = column(value.range[0]) - column(key.range[0]);
-
-        if (isSeq(value)) style.indentSeq ??= offset > 0;
-        else if (offset > 0) style.indent ??= offset;
-      }
-
-      return style.indentSeq !== undefined && style.indent !== undefined ? visit.BREAK : undefined;
-    },
-  });
-
-  return style;
-}
-
-function writeYaml(value: unknown, source: string | undefined): string {
-  if (source === undefined) return stringifyYaml(yamlValue(value), { lineWidth: 0 });
-
-  const doc: Document = parseDocument(source, YAML_OPTIONS);
-  const style = yamlStyle(doc, source);
-  const merged = mergeYaml(doc, doc.contents, value);
-
-  doc.contents = isNode(merged) ? merged : doc.createNode(merged);
-
-  return doc.toString(style);
-}
-
-type JsonNode = Expression | SpreadElement;
-
-/** The values of an object expression by key, in source order. */
-const jsonProperties = (node: JsonNode | undefined): Map<string, Expression> =>
-  new Map(
-    node?.type === "ObjectExpression"
-      ? node.properties.flatMap((prop) =>
-          prop.type === "Property" && prop.key.type === "Literal"
-            ? [[String(prop.key.value), prop.value] as const]
-            : [],
-        )
-      : [],
-  );
-
-/**
- * `value` written over the JSON `source`. A part that still holds the same
- * value keeps its text, and a changed one is printed with the source's indent.
- */
-function writeJson(value: unknown, source: Source | undefined): string {
-  const text = source?.text ?? "";
-  const root = source && parseExpressionAt(text, 0, { ecmaVersion: "latest" });
-  const first =
-    root?.type === "ObjectExpression"
-      ? root.properties[0]
-      : root?.type === "ArrayExpression"
-        ? root.elements[0]
-        : undefined;
-  const lead = first ? lineLead(text, first.start) : "";
-  const indent = lead !== "" && lead.trim() === "" ? lead : "  ";
-
-  // `old` is the value `node` spells, parsed once with the whole source.
-  const print = (
-    value: unknown,
-    node: JsonNode | undefined,
-    old: unknown,
-    depth: number,
-  ): string => {
-    if (node && sameJson(old, plain(value))) return text.slice(node.start, node.end);
-
-    const outer = indent.repeat(depth);
-    const inner = outer + indent;
-
-    if (Array.isArray(value) && value.length > 0) {
-      const olds: unknown[] = Array.isArray(old) ? old : [];
-      const nodes = node?.type === "ArrayExpression" ? node.elements : [];
-      const matches = counterparts([...olds.keys()], (index) => entryId(olds[index]), value);
-      const lines = value.map((item, index) => {
-        const match = matches[index];
-
-        return match === undefined
-          ? inner + print(item, undefined, undefined, depth + 1)
-          : inner + print(item, nodes[match] ?? undefined, olds[match], depth + 1);
-      });
-
-      return `[\n${lines.join(",\n")}\n${outer}]`;
-    }
-
-    const pairs = entriesOf(value) ?? [];
-
-    if (pairs.length > 0) {
-      const olds = isRecord(old) ? old : {};
-      const props = jsonProperties(node);
-      const lines = pairs.map(
-        ([key, item]) =>
-          `${inner}${JSON.stringify(key)}: ${print(item, props.get(key), olds[key], depth + 1)}`,
-      );
-
-      return `{\n${lines.join(",\n")}\n${outer}}`;
-    }
-
-    return JSON.stringify(plain(value), null, indent).replaceAll("\n", `\n${outer}`);
-  };
-
-  if (!root) return `${print(value, undefined, undefined, 0)}\n`;
-
-  return text.slice(0, root.start) + print(value, root, source?.value, 0) + text.slice(root.end);
 }

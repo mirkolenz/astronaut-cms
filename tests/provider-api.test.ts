@@ -161,7 +161,7 @@ describe("GitHub requests", () => {
     const entry = await storage().getEntry("posts", "large");
 
     expect(entry.data).toEqual({ title: "Large" });
-    expect(entry.body).toBe("\nBody\n");
+    expect(entry.body).toBe("Body");
     expect(calls[2]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs/large");
   });
 

@@ -4,6 +4,7 @@ import type { FieldSchema } from "@/shared/field-schema";
 import { RichTextSource } from "@/client/components/editors/rich-text-editor";
 import { FieldRenderer } from "@/client/components/editors/field-renderer";
 import {
+  dateInput,
   editedText,
   emptyValue,
   fieldsAlong,
@@ -84,12 +85,23 @@ describe("FieldRenderer dispatch", () => {
   it("falls back to the raw editor only for unsupported shapes", () => {
     expect(dispatch({ type: "literal", value: "x" })).toBe("LiteralField");
     expect(dispatch({ type: "unknown" })).toBe("FallbackField");
+    expect(rendered({ type: "date" }, "2026-02-30")).toBe("FallbackField");
     // A plain (non-discriminated) union has no selector key, so it degrades too.
     expect(dispatch({ type: "union", variants: [{ type: "string" }, { type: "number" }] })).toBe(
       "FallbackField",
     );
   });
 });
+
+it.each(["2026-01-03 04:05:06 +02:00", "2026-01-03T04:05:06+0200", "2026-01-03 04:05:06 +02"])(
+  "edits %s in its own zone without discarding seconds",
+  (value) => {
+    const input = dateInput(value);
+
+    expect(input.value).toBe("2026-01-03T04:05");
+    expect(input.read("2026-01-03T04:15")).toBe("2026-01-03T04:15:06.000+02:00");
+  },
+);
 
 it("retries the visual editor without replacing the repaired Markdown", () => {
   const setFailedValue = vi.fn();

@@ -227,12 +227,21 @@ describe("entry versions", () => {
   it("keeps relative images valid when copying and moving to another folder", async () => {
     const store = storage();
 
-    store.seed(PATH, "---\ntitle: Hello\n---\n\n![Photo](../../assets/hero.png)\n");
+    store.seed(
+      PATH,
+      "---\ntitle: Hello # greeting\nsize: 1.10\n---\n\n![Photo](../../assets/hero.png)\n",
+    );
     store.useMediaLibraries(() => ({
       existingMedia: async (paths) => new Set(paths.filter((path) => path === "hero.png")),
     }));
 
     await store.duplicateEntry("posts", "hello", "de/copy");
+
+    // All else is the text of the source.
+    expect(store.content("src/content/blog/de/copy.md")).toBe(
+      "---\ntitle: Hello # greeting\nsize: 1.10\n---\n\n![Photo](../../../assets/hero.png)\n",
+    );
+
     await store.renameEntry("posts", "hello", "de/hello");
 
     for (const id of ["de/copy", "de/hello"]) {
@@ -322,7 +331,7 @@ describe("entry versions", () => {
       store.saveEntry("posts", "hello", { ...entry(), createOnly: true }),
     ).rejects.toMatchObject({ code: "occupied" });
     await expect(store.getEntry("posts", "hello")).resolves.toMatchObject({
-      body: "\nBody\n",
+      body: "Body",
     });
   });
 
@@ -358,6 +367,14 @@ it("restores a new date declared by the collection schema", async () => {
   });
 
   expect(store.content(path)).toContain("published = 2026-02-03\n");
+
+  await store.saveEntry("events", "launch", {
+    data: { published: "2026-01-03T04:05:06-0530" },
+    body: "",
+    format: "toml",
+  });
+
+  expect(store.content(path)).toContain("published = 2026-01-03T04:05:06.000-05:30\n");
 
   await expect(
     store.saveEntry("events", "launch", {

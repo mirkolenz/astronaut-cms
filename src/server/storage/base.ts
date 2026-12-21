@@ -1,6 +1,6 @@
 import { dirname, join } from "pathe";
 import { rebased, rewriteEntry } from "@/server/rewrite";
-import { TomlDate } from "smol-toml";
+import { contentDate } from "@/shared/validation";
 import type {
   BranchStatus,
   ChangeRequestSummary,
@@ -46,6 +46,7 @@ import {
   parseMultiEntryFile,
   serializeContent,
   serializeMultiEntryFile,
+  type EntryOrigin,
   type FileEntries,
   type MultiEntryFile,
 } from "@/shared/content-parser";
@@ -138,14 +139,9 @@ function restoreDates<T>(
     restoreDates(item, old, childSchema(field, key), [...path, key]);
 
   if (typeof value === "string" && (previous instanceof Date || field?.type === "date")) {
-    const date = new TomlDate(value);
+    const date = contentDate(value, field?.type !== "date");
 
-    if (date.isValid()) return date as T;
-
-    const parsed = new Date(value);
-
-    if (!Number.isNaN(parsed.getTime())) return new TomlDate(parsed.toISOString()) as T;
-
+    if (date) return date as T;
     if (field?.type !== "date") return value;
 
     throw new ContentValidationError([diagnostic("Expected a date.", path)]);
@@ -257,6 +253,7 @@ export interface FileWrite {
 interface ContainerChange {
   collection: string;
   version?: string;
+  origin?: EntryOrigin;
   mutate: (entries: FileEntries) => FileEntries | void;
 }
 
@@ -513,6 +510,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     collection: string,
     id: string,
     data: SaveEntryRequest,
+    origin?: EntryContent,
   ): Promise<string | undefined> {
     const col = this.schema(collection);
     // An existing entry keeps its file, whose name astro may have slugged into
@@ -536,7 +534,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       throw entryExists(collection, id);
     }
 
-    const source = replace ? (await found(this.readFile(path)))?.content : undefined;
+    // A copy is written over the text of its origin.
+    const sourcePath = replace ? path : container ? undefined : origin?.path;
+    const source = sourcePath && (await found(this.readFile(sourcePath)))?.content;
     const values = storedData(
       format,
       data.data,
@@ -554,7 +554,10 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     });
 
     const content = container
-      ? editFileCollection(container, (entries) => entries.set(id, values))
+      ? editFileCollection(
+          { ...container, origin: origin && { from: origin.id, id, isCopy: true } },
+          (entries) => entries.set(id, values),
+        )
       : serializeContent(values, data.body, format, source);
 
     // A new entry claims its path by requiring it to be absent. In a file
@@ -653,14 +656,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     const entry = await this.getEntry(collection, sourceId);
     const target = entryFilePath(col, targetId, entry.format);
-    const source = rewriteEntry(col, entry, rebased(entry.path, target)) ?? entry;
+    const { data, body, format } = rewriteEntry(col, entry, rebased(entry.path, target)) ?? entry;
 
-    await this.saveEntry(collection, targetId, {
-      data: source.data,
-      body: source.body,
-      format: source.format,
-      createOnly: true,
-    });
+    await this.saveEntry(collection, targetId, { data, body, format, createOnly: true }, entry);
   }
 
   /**
@@ -706,6 +704,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
         container: {
           collection,
           version: expectedVersion,
+          origin: { from: oldId, id: newId, isCopy: false },
           mutate: (entries) => {
             if (entries.has(newId)) throw entryExists(collection, newId);
 
@@ -773,7 +772,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       ...inContainers.entries().map(async ([collection, group]) => {
         const own = container?.collection === collection ? container : undefined;
         const file = await this.readFileCollection(collection);
-        const content = editFileCollection(file, (entries) => {
+        const content = editFileCollection({ ...file, origin: own?.origin }, (entries) => {
           for (const edit of group) entries.set(edit.id, edit.data);
 
           return own?.mutate(entries);

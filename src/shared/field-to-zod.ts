@@ -1,4 +1,5 @@
 import { z } from "astro/zod";
+import { contentDate } from "@/shared/validation";
 import { isRecord, type FieldSchema } from "@/shared/field-schema";
 import {
   allowedLinks,
@@ -100,16 +101,11 @@ function base(field: FieldSchema): z.ZodType {
     case "boolean":
       return z.boolean();
 
-    // Dates are written as ISO strings in frontmatter, and an unparseable one is
-    // what takes the dev server down: Astro coerces it to an Invalid Date, which
-    // fails its own content sync. The check is a refinement rather than an ISO
-    // format so that it stays out of the JSON Schema. Zod lowers those to a
-    // several-hundred-character regex, which bloats every tool the model sees and
-    // defeats grammar-constrained samplers such as llama.cpp's.
+    // A refinement keeps Zod's ISO regex out of the tools' JSON schemas.
     case "date":
       return z
         .string()
-        .refine((value) => !Number.isNaN(Date.parse(value)), "Expected a date.")
+        .refine((value) => !!contentDate(value), "Expected a date.")
         .describe('ISO date, e.g. "2026-01-31".');
 
     case "enum": {

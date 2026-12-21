@@ -26,6 +26,7 @@ import {
   collectionMissing,
   collectionOf,
   collectionSummary,
+  dateInput,
   emptyValue,
   fieldLabel,
   fitsType,
@@ -34,11 +35,7 @@ import {
   getDefaultValue,
   isBlank,
   isUnsettable,
-  localDateTime,
   missingFields,
-  withLocalOffset,
-  DATE_ONLY,
-  WALL_TIME,
   seedValue,
   showsEmpty,
   switchVariant,
@@ -577,23 +574,16 @@ function BooleanField({ value, onChange, ...shell }: FieldProps<boolean>) {
  * and offset, so only what is edited changes.
  */
 function DateField({ value, onChange, ...shell }: FieldProps<string>) {
-  const dateOnly = !value || DATE_ONLY.test(value);
-  const wallTime = WALL_TIME.exec(value)?.[0];
-
-  const change = (next: string) => {
-    if (!next || dateOnly) onChange(next);
-    else if (wallTime) onChange(next + value.slice(wallTime.length));
-    else onChange(withLocalOffset(next));
-  };
+  const input = dateInput(value);
 
   return (
     <FieldShell {...shell}>
       {(control) => (
         <Input
           {...control}
-          type={dateOnly ? "date" : "datetime-local"}
-          value={dateOnly ? value : (wallTime ?? localDateTime(value))}
-          onChange={(e) => change(e.target.value)}
+          type={input.type}
+          value={input.value}
+          onChange={(e) => onChange(input.read(e.target.value))}
         />
       )}
     </FieldShell>

@@ -229,9 +229,10 @@ The CMS admin panel generates appropriate form controls based on the Zod schema 
 The fields of an entry are listed above its body, each label next to its control once the page is wide enough.
 An object is shown in place as a framed section, and an optional field left empty is left out of the file.
 A required field emptied is left out too, so the form flags it until it has a value, while a field with a `.default()` keeps an empty text rather than falling back to its default.
-A date picker writes a date alone, such as `2026-05-01`, unless the value is already a full timestamp, which it keeps.
+A date picker writes an ISO date such as `2026-05-01`.
+When editing a timestamp, it keeps the written time zone and seconds.
+Correct unsupported date formats in the raw field editor before saving.
 A control that cannot show that it has no value, such as a toggle, a list or an object, offers to set one first.
-A date written as a day, such as `2026-04-02`, is picked as a day and stays one, and a timestamp is edited in the time zone it is written in.
 A value of a type the field does not take, such as a number in a text field, is shown as raw JSON to correct, and a `z.literal()` is shown but not edited.
 
 ### Lists of Objects
@@ -334,6 +335,13 @@ File collections support:
 - **YAML** (`.yaml`, `.yml`): objects with `id` keys
 - **TOML** (`.toml`): objects
 
-A save edits a YAML or JSON file in place, so its comments, quoting and layout stay as they are.
-A TOML file, TOML frontmatter included, is written anew, so a save drops its comments.
+Unchanged data keeps its source.
+Changed JSON uses two spaces per indentation level.
+JSON and YAML reuse the spelling of unchanged numbers.
+If several list items round to the same JavaScript number, the editor keeps their spellings in source order.
+Edit the file directly when the exact choice matters.
+Editing YAML expands aliases and merge keys, which can change the layout and placement of comments.
+A comment above a list can stay with the list when its first item moves.
+Duplicating an entry leaves its leading comments on the original.
+Editing TOML rewrites the data without comments.
 A file collection with an item that has no `id` or a duplicate one is read as astro reads it, but not saved until the file is fixed, since the save would drop that item.
