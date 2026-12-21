@@ -6,6 +6,13 @@
  */
 export const trimSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, "");
 
+/** Where a camel-case word ends, or a separator is. */
+const WORD_BOUNDARY = /[-_./]|(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/u;
+
+/** A collection's name in the admin's URLs, lowercase with hyphens as URLs have it, so `tastingPage` is `tasting-page`. */
+export const collectionSlug = (name: string): string =>
+  name.split(WORD_BOUNDARY).join("-").toLowerCase();
+
 /** Drops one trailing slash, keeping a lone "/" as the root. */
 export const withoutTrailingSlash = (path: string): string => path.replace(/\/$/, "") || "/";
 

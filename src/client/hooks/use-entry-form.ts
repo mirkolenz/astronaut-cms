@@ -11,6 +11,9 @@ import type { EntryContent, EntryFormat } from "@/shared/types";
 
 export const NO_FIELDS: Record<string, FieldSchema> = {};
 
+/** What a form takes of a stored entry, which a draft can start over from too. */
+export type StoredEntry = Pick<EntryContent, "data" | "body" | "version">;
+
 interface EntryFormOptions {
   collection: string;
   id: string;
@@ -27,7 +30,7 @@ interface EntryFormOptions {
   /** Whether other entries share the version, as in a file collection. */
   shared?: boolean;
   /** Takes what the entry holds besides its fields, such as its body, as it loads. */
-  onLoad?: (entry: EntryContent) => void;
+  onLoad?: (entry: StoredEntry) => void;
 }
 
 /** The form of an entry, filled from the stored entry or the defaults and tracking the version it was based on. */
@@ -51,7 +54,7 @@ export function useEntryForm({
   const fields = shape ?? NO_FIELDS;
   const baselineVersion = useRef<string | undefined>(undefined);
 
-  const load = (stored: EntryContent) => {
+  const load = (stored: StoredEntry) => {
     openForm(form, { values: stored.data, shape: fields });
     baselineVersion.current = stored.version;
     onLoad?.(stored);

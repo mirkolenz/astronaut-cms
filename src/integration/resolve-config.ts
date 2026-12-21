@@ -32,6 +32,7 @@ import {
 import type { ContentI18n } from "@/shared/i18n";
 import { parseRepo } from "@/shared/repo";
 import type { CollectionManifest } from "@/shared/types";
+import { collectionSlug } from "@/shared/url";
 
 /** Limit Astro's image optimizer to the library origin and path. An omitted port matches any. */
 export function mediaRemotePattern(publicUrl: string): RemotePattern {
@@ -133,6 +134,17 @@ function resolveLocale(
   return localeSchema.safeParse(astroI18n && defaultLanguage(astroI18n)).data ?? "en";
 }
 
+function assertDistinctSlugs(collections: CollectionManifest): void {
+  const bySlug = Object.groupBy(Object.keys(collections), collectionSlug);
+  const [slug, names] = Object.entries(bySlug).find(([, names = []]) => names.length > 1) ?? [];
+
+  if (names) {
+    throw new Error(
+      `astronaut-cms: the collections '${names.join("' and '")}' share the admin URL '${slug}', rename all but one of them.`,
+    );
+  }
+}
+
 export function resolveClientConfig(
   config: ParsedCmsConfig,
   astro: { i18n?: AstroI18n; site?: string; base?: string },
@@ -140,6 +152,8 @@ export function resolveClientConfig(
   collections: CollectionManifest,
   platform: ResolvedPlatform,
 ): CmsClientConfig {
+  assertDistinctSlugs(collections);
+
   const ai = resolveAiServer(config);
 
   return {

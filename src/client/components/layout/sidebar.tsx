@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, useMatchRoute } from "@tanstack/react-router";
+import { Link, useMatchRoute, useParams } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { GitCompareArrows, Image, Cloud, Bot, ExternalLink, PanelsTopLeft } from "lucide-react";
 import { sidebar } from "virtual:astronaut-cms/user-config";
@@ -32,10 +32,12 @@ interface NavItemProps {
   icon: ComponentIcon;
   label: string;
   badge?: ReactNode;
+  /** Takes the place of matching the route, for params that URLs spell differently. */
+  active?: boolean;
 }
 
 /** A link of the sidebar, active anywhere below its route. */
-function NavItem({ to, params, icon: Icon, label, badge }: NavItemProps) {
+function NavItem({ to, params, icon: Icon, label, badge, active }: NavItemProps) {
   const { setOpenMobile } = useSidebar();
   const matchRoute = useMatchRoute();
 
@@ -44,7 +46,7 @@ function NavItem({ to, params, icon: Icon, label, badge }: NavItemProps) {
       {/* The mobile sheet would otherwise stay open over the page just navigated to. */}
       <SidebarMenuButton
         render={<Link to={to} params={params ?? {}} />}
-        isActive={!!matchRoute({ to, params, fuzzy: true })}
+        isActive={active ?? !!matchRoute({ to, params, fuzzy: true })}
         onClick={() => setOpenMobile(false)}
       >
         <Icon />
@@ -59,6 +61,7 @@ export function AppSidebar() {
   const { t } = useTranslation();
   const { open, setOpenMobile } = useSidebar();
   const pending = useChanges().data?.changes.length ?? 0;
+  const { collection } = useParams({ strict: false });
 
   return (
     // Out of sight, its links are out of reach too, which the sheet on mobile sees to itself.
@@ -89,6 +92,7 @@ export function AppSidebar() {
                 params={{ collection: name }}
                 icon={collectionIcon(name)}
                 label={collectionLabel(name)}
+                active={collection === name}
               />
             ))}
           </SidebarMenu>

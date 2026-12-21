@@ -1,14 +1,11 @@
-import { Outlet, createFileRoute, notFound } from "@tanstack/react-router";
-import config from "@/client/lib/config";
+import { Outlet, createFileRoute } from "@tanstack/react-router";
+import { collectionAt } from "@/client/lib/collections";
+import { collectionSlug } from "@/shared/url";
 
 export const Route = createFileRoute("/collections/$collection")({
-  // A collection the site does not define is a page that does not exist, not a failed request.
   params: {
-    parse: (params) => {
-      if (!Object.hasOwn(config.collections, params.collection)) throw notFound();
-
-      return params;
-    },
+    parse: ({ collection }) => ({ collection: collectionAt(collection) }),
+    stringify: ({ collection }) => ({ collection: collectionSlug(collection) }),
   },
   component: CollectionLayout,
 });

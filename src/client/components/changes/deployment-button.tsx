@@ -1,4 +1,3 @@
-import { useMatch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { EntryPreviewLink } from "@/client/components/changes/entry-link";
 import { useDeployment } from "@/client/queries/use-entries";
@@ -8,10 +7,11 @@ import { Spinner } from "@/client/components/ui/spinner";
 import { Button, buttonVariants } from "@/client/components/ui/button";
 import { ExternalLink } from "@/client/components/external-link";
 import type { DeploymentTarget } from "@/shared/types";
+import { useEditedEntry } from "@/client/lib/collections";
 
 export function DeploymentButton({ target }: { target: DeploymentTarget }) {
   const { t } = useTranslation();
-  const entry = useMatch({ from: "/collections/$collection/$", shouldThrow: false });
+  const entry = useEditedEntry();
   const { url, phase, details, retry } = useDeployment(target);
   const build = useOperation("buildBranch");
   const run = useRunMutation();
@@ -22,12 +22,7 @@ export function DeploymentButton({ target }: { target: DeploymentTarget }) {
 
   if (phase === "success") {
     return entry ? (
-      <EntryPreviewLink
-        base={url}
-        collection={entry.params.collection}
-        entryId={entry.params._splat ?? ""}
-        fallback
-      />
+      <EntryPreviewLink base={url} collection={entry.collection} entryId={entry.entry} fallback />
     ) : (
       <ExternalLink href={url} className={buttonVariants({ variant: "outline", size: "sm" })}>
         {t(($) => $.publish.preview)}

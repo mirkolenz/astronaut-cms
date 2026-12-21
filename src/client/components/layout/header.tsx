@@ -63,7 +63,7 @@ export function Header() {
   } else if (collection) {
     // Its leading segment is the language, shown as tabs rather than a folder,
     // so it is dropped from the trail but kept in every link.
-    const dir = params._splat ? parentDir(params._splat) : (search.dir ?? "");
+    const dir = params.entry ? parentDir(params.entry) : (search.dir ?? "");
     const { locale, slug } = splitLocale(dir, collectionI18n(collection)?.locales ?? []);
     const dirLink = (path: string) => ({
       to: "/collections/$collection",
@@ -77,8 +77,8 @@ export function Header() {
       segments.push({ label: folder.name, ...dirLink(folder.path) });
     }
 
-    if (params._splat) {
-      segments.push({ label: toLabel(basename(params._splat)) });
+    if (params.entry) {
+      segments.push({ label: toLabel(basename(params.entry)) });
     }
   }
 

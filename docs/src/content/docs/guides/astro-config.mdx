@@ -48,6 +48,21 @@ cms({
 The URL path everything the CMS serves lives under: the admin and its views, such as `/cms/collections/posts/`, its API at `/cms/api/`, and the license notices at `/cms/THIRD_PARTY_LICENSES.txt`.
 Under a site `base`, the paths start with it.
 
+The admin's views follow the content, so a link to one can be shared or typed:
+
+| Path                                | View                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------ |
+| `/cms/`                             | The collections                                                          |
+| `/cms/collections/tasting-page/`    | A collection, named in lowercase with hyphens, `?dir=de/guides` a folder |
+| `/cms/collections/news/de/harvest/` | An entry by its id, and a singleton by its language alone                |
+| `/cms/media/repo/`                  | A media library, `repo` or `s3`, `?dir=` a folder                        |
+| `/cms/changes/`                     | The pending changes                                                      |
+| `/cms/assistant/`                   | The AI assistant                                                         |
+| `/cms/pages/shop/`                  | A page of the site's `sidebar`                                           |
+
+A path cut back to a folder of entries lists that folder, and one cut back to a section leads to its start.
+Collections whose names give the same URL, such as `newsPage` and `news-page`, fail the build, so rename all but one.
+
 ### `config`
 
 - **Type:** `string`

@@ -11,6 +11,12 @@ import { createCmsTools } from "@/shared/tools/catalog";
 import { contentModel } from "@/shared/tools/content-model";
 import { missingFixedEntries } from "@/integration/check-content";
 import { client } from "virtual:astronaut-cms/server";
+import config from "@/client/lib/config";
+import { collectionAt, entryAt, entryPath } from "@/client/lib/collections";
+import { collectionSlug } from "@/shared/url";
+import { resolveClientConfig, resolvePlatform } from "@/integration/resolve-config";
+import { cmsConfigSchema } from "@/integration/config-schema";
+import type { CmsClientConfig } from "@/integration/types";
 import { globCollection } from "@tests/fixtures/collections";
 import { TreeStorage, storageOptions } from "@tests/fixtures/storage";
 
@@ -188,4 +194,38 @@ describe("fixed collections", () => {
       translations: [],
     });
   });
+});
+
+it("addresses collections in lowercase and a singleton by its language alone, the default one at its collection", () => {
+  const texts = {
+    ...firma,
+    ...textsSource,
+    name: "texts",
+    fixedEntries: findFixedEntries(textsSource),
+  };
+
+  Object.assign(config, {
+    collections: { firma, texts, newsPage: { ...firma, name: "newsPage", fixedEntries: null } },
+  } satisfies Pick<CmsClientConfig, "collections">);
+
+  expect(entryPath("texts", "de/site")).toBe("");
+  expect(entryPath("texts", "en/site")).toBe("en");
+  expect(entryAt("texts", "en")).toBe("en/site");
+  expect(entryAt("texts", "")).toBe("de/site");
+  expect(entryPath("firma", "firma")).toBe("");
+  expect(entryAt("firma", "")).toBe("firma");
+  expect(entryPath("newsPage", "de/guides/intro")).toBe("de/guides/intro");
+  expect(entryAt("newsPage", "de/guides/intro")).toBe("de/guides/intro");
+  expect(collectionSlug("newsPage")).toBe("news-page");
+  expect(collectionAt("news-page")).toBe("newsPage");
+  expect(() => collectionAt("newsPage")).toThrow();
+});
+
+it("refuses collections that share an admin URL", () => {
+  const options = cmsConfigSchema.parse({});
+  const clashing = { newsPage: firma, "news-page": firma };
+
+  expect(() => resolveClientConfig(options, {}, false, clashing, resolvePlatform(options))).toThrow(
+    "share the admin URL 'news-page'",
+  );
 });

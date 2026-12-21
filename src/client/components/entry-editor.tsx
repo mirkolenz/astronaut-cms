@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { createFileRoute, notFound, useLocation, useNavigate } from "@tanstack/react-router";
-import { entriesQuery, entryQuery, useEntries, useEntry } from "@/client/queries/use-entries";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useEntries, useEntry } from "@/client/queries/use-entries";
 import { useOperation } from "@/client/hooks/use-operation";
 import { EntryFields } from "@/client/components/editors/entry-fields";
 import { objectShape } from "@/shared/field-schema";
@@ -25,13 +25,12 @@ import { LocaleTabs } from "@/client/components/locale-tabs";
 import { EntryContext } from "@/client/lib/entry-context";
 import { splitLocale } from "@/shared/i18n";
 import { useCollectionI18n } from "@/client/lib/content-i18n";
-import { useEntryForm } from "@/client/hooks/use-entry-form";
+import { NO_FIELDS, useEntryForm, type StoredEntry } from "@/client/hooks/use-entry-form";
+import { schemaDefaults } from "@/shared/collection-schema";
 import { ActionsMenu } from "@/client/components/actions-menu";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/client/components/ui/dropdown-menu";
-import { errorCode } from "@/shared/errors";
 import { entryLink, folderSearch } from "@/client/lib/entry-tree";
 import config from "@/client/lib/config";
-import { preload, queryClient } from "@/client/lib/query-client";
 import {
   collectionDescription,
   collectionLabel,
@@ -39,42 +38,18 @@ import {
   isSingleton,
 } from "@/client/lib/collections";
 import {
-  asEntryFormat,
   entryFilePath,
   entryTitle,
   isDataFormat,
-  type EntryContent,
+  singletonEntry,
   type EntryFormat,
 } from "@/shared/types";
 import { Skeleton } from "@/client/components/ui/skeleton";
 
-export const Route = createFileRoute("/collections/$collection/$")({
-  component: EntryRoute,
-  // `new` carries the format of an entry that does not exist yet: the editor
-  // holds it as a draft and the first save creates it.
-  validateSearch: (search: Record<string, unknown>): { new?: EntryFormat } => {
-    const format = typeof search.new === "string" ? asEntryFormat(search.new) : null;
+/** What tells the editors of entries apart, so each starts from its own content in the first frame. */
+export const entryKey = (collection: string, entry: string) => `${collection}/${entry}`;
 
-    return format ? { new: format } : {};
-  },
-  loaderDeps: ({ search }) => ({ isNew: search.new !== undefined }),
-  loader: async ({ params: { collection, _splat: entry = "" }, deps: { isNew } }) => {
-    await Promise.all([
-      preload(entriesQuery(collection)),
-      !isNew && preload(entryQuery(collection, entry)),
-    ]);
-
-    const { error } = queryClient.getQueryState(entryQuery(collection, entry).queryKey) ?? {};
-
-    // An id the collection does not have is a page that does not exist.
-    if (!isNew && errorCode(error) === "notFound") throw notFound();
-  },
-  pendingComponent: EntrySkeleton,
-});
-
-const entryKey = (collection: string, entry: string) => `${collection}/${entry}`;
-
-function EntrySkeleton() {
+export function EntrySkeleton() {
   return (
     <div className="space-y-4">
       <Skeleton className="h-8 w-48" />
@@ -83,17 +58,20 @@ function EntrySkeleton() {
   );
 }
 
-/** Keyed by the entry, so its editor starts from that entry's content in the first frame. */
-function EntryRoute() {
-  const { collection, _splat: entry = "" } = Route.useParams();
-
-  return <EntryEditor key={entryKey(collection, entry)} />;
-}
-
-function EntryEditor() {
+/**
+ * The editor of an entry, keyed by {@link entryKey}. With `newFormat`, the
+ * entry does not exist yet: the editor holds it as a draft and the first save creates it.
+ */
+export function EntryEditor({
+  collection,
+  entryId,
+  newFormat,
+}: {
+  collection: string;
+  entryId: string;
+  newFormat?: EntryFormat;
+}) {
   const { t } = useTranslation();
-  const { collection, _splat: entryId = "" } = Route.useParams();
-  const { new: newFormat } = Route.useSearch();
   const isNew = newFormat !== undefined;
   const newTitle = useLocation({ select: ({ state }) => state.title });
   const navigate = useNavigate();
@@ -147,7 +125,7 @@ function EntryEditor() {
   const blocker = useUnsavedChangesBlocker(isDirty);
 
   // Starts the edit over from `stored`, with a history of its own.
-  const restore = (stored: EntryContent) => {
+  const restore = (stored: StoredEntry) => {
     // Cleared first, so loading has no history to rebase.
     clearHistory();
     setDropSession((session) => session + 1);
@@ -186,13 +164,14 @@ function EntryEditor() {
     });
 
   const handleCancel = () => {
-    if (isNew) {
+    if (!isNew) {
+      if (entry) restore(entry);
+    } else if (entryId === singletonEntry(meta)?.id) {
+      // Leaving would lead to this very page, so the draft starts over.
+      restore({ data: schemaDefaults(shape ?? NO_FIELDS), body: "" });
+    } else {
       leave(true);
-
-      return;
     }
-
-    if (entry) restore(entry);
   };
 
   const handleDelete = () => {

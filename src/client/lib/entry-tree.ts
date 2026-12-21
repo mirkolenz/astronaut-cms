@@ -22,9 +22,9 @@ export function validateDirSearch(search: Record<string, unknown>): { dir?: stri
   return typeof search.dir === "string" && search.dir ? { dir: search.dir } : {};
 }
 
-/** Where an entry is edited, its id a path of its own, so that its folders keep their slashes. */
-export const entryLink = (collection: string, id: string) =>
-  ({ to: "/collections/$collection/$", params: { collection, _splat: id } }) as const;
+/** Where an entry is edited. */
+export const entryLink = (collection: string, entry: string) =>
+  ({ to: "/collections/$collection/$", params: { collection, entry } }) as const;
 
 /** The search of the folder an entry is in, which leads back to it. */
 export const folderSearch = (id: string): { dir?: string } =>

@@ -1,18 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, File, Folder } from "lucide-react";
-import {
-  Link,
-  Navigate,
-  createFileRoute,
-  lazyRouteComponent,
-  useNavigate,
-} from "@tanstack/react-router";
+import { Link, createFileRoute, lazyRouteComponent, useNavigate } from "@tanstack/react-router";
 import {
   entriesQuery,
   fileLayoutQuery,
   sourceQuery,
   useEntries,
+  useEntry,
 } from "@/client/queries/use-entries";
 import { preload } from "@/client/lib/query-client";
 import { NewEntryDialog } from "@/client/components/new-entry-dialog";
@@ -28,6 +23,7 @@ import {
 } from "@/client/lib/collections";
 import { SearchInput } from "@/client/components/search-input";
 import { entryLink, listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
+import { EntryEditor, entryKey } from "@/client/components/entry-editor";
 import { joinLocale, localeLabel, localeOf, splitLocale } from "@/shared/i18n";
 import { browseLocation, countIn, useCollectionI18n } from "@/client/lib/content-i18n";
 import { LocaleTabs, TranslationStatus } from "@/client/components/locale-tabs";
@@ -105,13 +101,14 @@ function CollectionPage() {
   // Only entries that never loaded are replaced by the failure, a failed refetch keeps them.
   if (!entries) return failure || <ListSkeleton />;
 
-  // A singleton opens its one entry, as a draft until its file exists.
   if (singleton) {
     return (
-      <Navigate
-        {...entryLink(collection, singleton.id)}
-        search={entries.some((entry) => entry.id === singleton.id) ? {} : { new: singleton.format }}
-        replace
+      <SingletonEditor
+        key={entryKey(collection, singleton.id)}
+        collection={collection}
+        entryId={singleton.id}
+        format={singleton.format}
+        listed={entries.some((entry) => entry.id === singleton.id)}
       />
     );
   }
@@ -125,6 +122,33 @@ function CollectionPage() {
         <GlobCollectionPage key={collection} collection={collection} entries={entries} />
       )}
     </>
+  );
+}
+
+/** A singleton, edited at its collection's URL, as a draft until its file exists. */
+function SingletonEditor({
+  collection,
+  entryId,
+  format,
+  listed,
+}: {
+  collection: string;
+  entryId: string;
+  format: EntryFormat;
+  listed: boolean;
+}) {
+  const { data } = useEntry(collection, listed ? entryId : undefined);
+  const [openedAsDraft] = useState(!listed);
+  // A saved draft lasts until its file is loaded, or the editor would start over in between
+  // and lose the body.
+  const isDraft = !listed || (openedAsDraft && !data);
+
+  return (
+    <EntryEditor
+      collection={collection}
+      entryId={entryId}
+      newFormat={isDraft ? format : undefined}
+    />
   );
 }
 
