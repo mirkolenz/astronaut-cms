@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validateBody } from "@/shared/body-validation";
+import { formatDiagnostic } from "@/shared/diagnostics";
 import { components } from "@tests/fixtures/user-config";
 
 // Asset props on MDX components are plain strings in the schema, so a model can
@@ -113,8 +114,18 @@ describe("validateBody", () => {
       components,
     );
 
-    expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]?.message).toContain('missing required prop "alt"');
+    expect(diagnostics).toEqual([
+      { path: ['<Figure> prop "alt"'], message: "This prop is required.", schema: true },
+    ]);
+  });
+
+  // An empty text is a value, as for the image that is decoration, and names no file.
+  it("takes an explicit empty text, but no empty image", () => {
+    const messages = (source: string) =>
+      validateBody(source, "mdx", components).diagnostics.map(formatDiagnostic);
+
+    expect(messages('<Figure src="/src/assets/hero.png" alt="" />')).toEqual([]);
+    expect(messages('<Figure src="" alt="" />')).toEqual([expect.stringContaining('prop "src"')]);
   });
 });
 

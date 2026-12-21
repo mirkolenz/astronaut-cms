@@ -169,7 +169,9 @@ function sameData(a: unknown, b: unknown): boolean {
   if (b instanceof Date) return sameData(b, a);
 
   if (Array.isArray(a))
-    return Array.isArray(b) && a.length === b.length && a.every((value, i) => sameData(value, b[i]));
+    return (
+      Array.isArray(b) && a.length === b.length && a.every((value, i) => sameData(value, b[i]))
+    );
 
   if (!isRecord(a) || !isRecord(b)) return false;
 
@@ -250,7 +252,12 @@ function writeData(
 }
 
 /** Writes JSON or YAML using the original syntax tree to preserve numbers and key order. */
-function writeTree(data: unknown, source: string, format: DataFormat, origin?: EntryOrigin): string {
+function writeTree(
+  data: unknown,
+  source: string,
+  format: DataFormat,
+  origin?: EntryOrigin,
+): string {
   const json = format === "json";
   const doc: Document = parseDocument(source, {
     ...YAML_OPTIONS,
@@ -288,7 +295,9 @@ function expandAliases(doc: Document): void {
       const target = anchors.get(node.source);
 
       if (!target || path.includes(target))
-        throw new ContentValidationError([diagnostic(`Cannot expand YAML alias "*${node.source}".`)]);
+        throw new ContentValidationError([
+          diagnostic(`Cannot expand YAML alias "*${node.source}".`),
+        ]);
 
       const copy = target.clone() as Node;
 

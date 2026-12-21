@@ -19,6 +19,7 @@ it("checks links to #id against the anchors of the entry, each defined once", ()
     '<Section id="contact">',
     "## Opening hours",
     '<Button url="#contact" />',
+    '<Button url="https://example.org/#elsewhere" />',
     "</Section>",
     "",
     "[Hours](#opening-hours) [Top](#top) [Elsewhere](/about/#team) [Typo](#contakt)",
@@ -37,6 +38,13 @@ it("checks links to #id against the anchors of the entry, each defined once", ()
     ["Markdown link"],
   ]);
   expect(diagnostics[2]?.message).toContain("#contact, #opening-hours");
+});
+
+it("checks local fragments as a browser resolves them", () => {
+  const schema = zodToFieldSchema(z.object({ valid: link(), broken: link(), section: anchor() }));
+  const leaves = dataLeaves(schema, { valid: "#here ", broken: " #missing", section: "here" });
+
+  expect(checkAnchors(leaves).map((issue) => issue.path)).toEqual([["broken"]]);
 });
 
 it("declares an id without #, keeping the site's own constraints", () => {

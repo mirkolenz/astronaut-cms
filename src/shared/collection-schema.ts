@@ -91,7 +91,11 @@ export function schemaDefaults(
 ): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(shape ?? {})
-      .filter(([, field]) => field.default !== undefined)
+      // One refused once written, such as an empty image, takes its place by itself.
+      .filter(
+        ([, field]) =>
+          field.default !== undefined && fieldSchemaToZod(field).safeParse(field.default).success,
+      )
       .map(([key, field]) => [key, field.default]),
   );
 }
@@ -116,6 +120,9 @@ function normalizeDates(value: unknown): unknown {
   return value;
 }
 
+// CMS checks have their own wording, even when the site installs an error map.
+const cmsIssueWords = z.locales.en().localeError;
+
 /** Enum of the file extensions a collection accepts, see {@link collectionFormats}. */
 export function collectionFormatEnum(col: CollectionManifestEntry): z.ZodType<EntryFormat> {
   return z.enum(collectionFormats(col) as [EntryFormat, ...EntryFormat[]]);
@@ -128,7 +135,7 @@ export function collectionFormatEnum(col: CollectionManifestEntry): z.ZodType<En
  * server exits and will not come back until the file is fixed by hand.
  *
  * The reconstructed schema is never stricter than the original (see
- * `fieldSchemaToZod`) except for the link policy of `links.ts`, so this catches
+ * `fieldSchemaToZod`) except for links and for empty file names and ids, so this catches
  * every structural violation while blocking nothing else the real schema would
  * have accepted.
  */
@@ -136,7 +143,9 @@ export function validateAgainstSchema(
   col: CollectionManifestEntry,
   data: Record<string, unknown>,
 ): Diagnostic[] {
-  const result = fieldSchemaToZod(col.schema ?? UNTYPED_DATA).safeParse(normalizeDates(data));
+  const result = fieldSchemaToZod(col.schema ?? UNTYPED_DATA).safeParse(normalizeDates(data), {
+    error: cmsIssueWords,
+  });
 
   return result.success ? [] : zodDiagnostics(result.error.issues);
 }

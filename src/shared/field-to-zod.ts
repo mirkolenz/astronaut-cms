@@ -12,6 +12,9 @@ import { ANCHOR_DESCRIPTION, anchorIds } from "@/shared/anchors";
 import { weakMemo } from "@/shared/memo";
 import { parseRichText } from "@/shared/rich-text";
 
+// The name of a file or an entry, which an empty text never is.
+const NAME = z.string().min(1, "Expected a value, not an empty text.");
+
 // Hoisted out of the refinement below so the check reuses one validator instead
 // of building a fresh one per value.
 const EMAIL = z.email();
@@ -38,7 +41,8 @@ function regExp(source: string, flags: string): RegExp | undefined {
  * Details the lowering could not capture (refinements, transforms) collapse to
  * their base type, so the reconstruction is a faithful view of the original
  * schema, stricter only by the link policy of `links.ts` that every string is
- * held to, and by a `localized()` value taking no language the site lacks.
+ * held to, by a `localized()` value taking no language the site lacks, and by
+ * a file or reference that is an empty text, which names nothing.
  */
 function base(field: FieldSchema): z.ZodType {
   switch (field.type) {
@@ -126,16 +130,14 @@ function base(field: FieldSchema): z.ZodType {
     // costs a few dozen bytes and saves the round trip a rejected write costs.
     case "image":
     case "file":
-      return z
-        .string()
-        .describe(
-          field.type === "image" && field.repoOnly
-            ? "The `ref` of a repository media file, as listMedia reports it."
-            : "The `ref` of a media file, as listMedia reports it.",
-        );
+      return NAME.describe(
+        field.type === "image" && field.repoOnly
+          ? "The `ref` of a repository media file, as listMedia reports it."
+          : "The `ref` of a media file, as listMedia reports it.",
+      );
 
     case "reference":
-      return z.string().describe(`Id of an entry in the "${field.collection}" collection.`);
+      return NAME.describe(`Id of an entry in the "${field.collection}" collection.`);
 
     case "array": {
       let a = z.array(fieldSchemaToZod(field.element));

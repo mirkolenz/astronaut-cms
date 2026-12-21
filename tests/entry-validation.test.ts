@@ -8,6 +8,7 @@ import {
   validateAgainstSchema,
 } from "@/shared/collection-schema";
 import { ContentValidationError } from "@/shared/diagnostics";
+import { LINK_MESSAGE } from "@/shared/links";
 import type { CollectionManifestEntry } from "@/shared/types";
 import { blogCollection } from "@tests/fixtures/collections";
 import { repoMedia, s3Media } from "@tests/fixtures/media";
@@ -106,6 +107,91 @@ it("runs the site's original cross-field rules on edits", async () => {
   );
 });
 
+it("reports the site's wording beside CMS-only checks", async () => {
+  const schema = z.object({
+    title: z.string().min(3, "A headline needs three letters."),
+    publishDate: z.coerce.date(),
+    cta: z.string(),
+  });
+  const rules = {
+    ...source,
+    loadCollections: async () => ({ collections: { posts: { schema } } }),
+  };
+  const col: CollectionManifestEntry = {
+    ...posts,
+    schema: {
+      type: "object",
+      shape: {
+        title: { type: "string", minLength: 3 },
+        publishDate: { type: "date" },
+        cta: { type: "string", format: "link" },
+      },
+    },
+  };
+  const error: unknown = await assertEntryWritable(rules, {
+    ...write({ title: "T", cta: "javascript:x" }),
+    col,
+  }).catch((refusal: unknown) => refusal);
+
+  expect(error instanceof ContentValidationError && error.diagnostics).toEqual([
+    { path: ["cta"], message: LINK_MESSAGE, schema: true },
+    { path: ["title"], message: "A headline needs three letters." },
+    { path: ["publishDate"], message: expect.stringContaining("expected date") },
+  ]);
+});
+
+it("takes the words of a sitewide customError, called once per site issue", async () => {
+  const schema = z.object({ title: z.string().min(3), publishDate: z.string().min(99, "Own.") });
+  const rules = {
+    ...source,
+    loadCollections: async () => ({ collections: { posts: { schema } } }),
+  };
+  const { customError } = z.config();
+  const calls: PropertyKey[][] = [];
+
+  z.config({
+    customError: ({ code, path }) => {
+      calls.push(path ?? []);
+
+      return code === "too_small" ? "Too brief." : undefined;
+    },
+  });
+
+  try {
+    const error: unknown = await assertEntryWritable(rules, write(complete)).catch(
+      (refusal: unknown) => refusal,
+    );
+
+    expect(error instanceof ContentValidationError && error.diagnostics).toEqual([
+      { path: ["title"], message: "Too brief." },
+      { path: ["publishDate"], message: "Own." },
+    ]);
+    expect(calls).toEqual([["title"]]);
+  } finally {
+    z.config({ customError });
+  }
+});
+
+it("keeps authored messages that happen to match a default message elsewhere", async () => {
+  const schema = z.object({ title: z.string(), publishDate: z.string() }).superRefine((_, ctx) => {
+    ctx.addIssue({ code: "custom" });
+    ctx.addIssue({ code: "custom", path: ["publishDate"], message: "Invalid input" });
+  });
+  const rules = {
+    ...source,
+    loadCollections: async () => ({ collections: { posts: { schema } } }),
+  };
+  const error: unknown = await assertEntryWritable(
+    rules,
+    write({ ...complete, publishDate: "bad" }),
+  ).catch((refusal: unknown) => refusal);
+
+  expect(error instanceof ContentValidationError && error.diagnostics).toEqual([
+    { path: [], message: "Invalid input" },
+    { path: ["publishDate"], message: "Invalid input" },
+  ]);
+});
+
 it("keeps structural diagnostics even when site rules would throw", async () => {
   const cause = new Error("Broken site transform");
   let loads = 0;
@@ -123,7 +209,6 @@ it("keeps structural diagnostics even when site rules would throw", async () => 
   await expect(assertEntryWritable(rules, write({}))).rejects.toBeInstanceOf(
     ContentValidationError,
   );
-  expect(loads).toBe(0);
 
   for (const title of ["First", "Second"]) {
     await expect(assertEntryWritable(rules, write({ ...complete, title }))).rejects.toMatchObject({
@@ -183,7 +268,7 @@ describe("assertEntryWritable", () => {
       diagnostics: expect.arrayContaining([
         expect.objectContaining({ path: ["title"] }),
         expect.objectContaining({ path: ["cover"] }),
-        expect.objectContaining({ path: ["markdown image"] }),
+        expect.objectContaining({ path: ["markdown image"], body: true }),
       ]),
     });
   });

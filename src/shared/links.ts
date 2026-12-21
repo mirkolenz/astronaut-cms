@@ -9,7 +9,7 @@
  * tabs and newlines, trims control characters and ignores case, so no spelling
  * of a scheme gets past a plain string comparison.
  */
-import type { z } from "astro/zod";
+import { z } from "astro/zod";
 
 const LINK_PROTOCOLS = ["http:", "https:", "mailto:", "tel:"];
 
@@ -40,12 +40,17 @@ export const PLAIN_TEXT_MESSAGE =
   "Plain text may not be a link. Declare the field with link() to hold a URL.";
 
 const resolve = (value: string): URL | null => URL.parse(value, BASE);
+const linkText = (value: string) => value.replace(/[\t\n\r]/g, "").trimStart();
+const networkPath = (text: string) => /^[\\/]{2}/.test(text);
 
 /** Whether a value declared as a link points somewhere a visitor may follow. */
 export function isAllowedLink(value: string): boolean {
   const url = resolve(value);
 
-  return url !== null && LINK_PROTOCOLS.includes(url.protocol);
+  if (!url || !LINK_PROTOCOLS.includes(url.protocol)) return false;
+
+  // A relative path inherits the host. A different host needs an explicit scheme.
+  return URL.canParse(value) || (url.origin === BASE.origin && !networkPath(linkText(value)));
 }
 
 /** Limits a string schema to the links a visitor may follow. */
@@ -64,7 +69,7 @@ const SCRIPT_PROTOCOLS: ReadonlySet<string> = new Set(["javascript:", "vbscript:
  * it is one a browser runs as script.
  */
 export function isLinkLike(value: string): boolean {
-  const text = value.replace(/[\t\n\r]/g, "").trimStart();
+  const text = linkText(value);
 
   // Without a colon or a pair of slashes there is neither a scheme nor a host,
   // which settles nearly all prose without parsing it.
@@ -72,9 +77,9 @@ export function isLinkLike(value: string): boolean {
 
   const url = resolve(value);
 
-  if (url === null || url.href.startsWith(BASE.href) || !NAVIGABLE_PROTOCOLS.has(url.protocol)) {
-    return false;
-  }
+  if (!url || !NAVIGABLE_PROTOCOLS.has(url.protocol)) return false;
+  if (networkPath(text)) return true;
+  if (url.origin === BASE.origin && !URL.canParse(value)) return false;
 
   const scheme = url.protocol.length;
   const next = text.charAt(scheme);

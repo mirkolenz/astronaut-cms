@@ -2,21 +2,44 @@
 // the site cannot build must not land, so there is no severity to distinguish
 // and nothing that merely rides along with a successful write.
 
+import { z } from "astro/zod";
+
+export const diagnosticSchema = z.object({
+  message: z.string(),
+  path: z
+    .array(z.union([z.string(), z.number()]))
+    .readonly()
+    .optional(),
+  /** Body paths are display labels and may coincide with field names. */
+  body: z.literal(true).optional(),
+  /** Set where the value breaks its field schema, which the admin has too, and says in its own language. */
+  schema: z.literal(true).optional(),
+});
+
+export type Diagnostic = z.infer<typeof diagnosticSchema>;
+
 /**
  * The keys that lead to an offending value. A value in the body is led by a
  * label for its place there instead of a key, such as `<Hero> prop "src"`.
  */
-export type DiagnosticPath = readonly (string | number)[];
+export type DiagnosticPath = NonNullable<Diagnostic["path"]>;
 
-export interface Diagnostic {
-  message: string;
-  path?: DiagnosticPath;
+/** Where the value of a component's prop is in a body. */
+export const propPath = (component: string | null, prop: string): string =>
+  `<${component}> prop "${prop}"`;
+
+export function diagnostic(
+  message: string,
+  at?: DiagnosticPath | { path: DiagnosticPath; body?: true },
+): Diagnostic {
+  if (at && "path" in at) {
+    const { path, body } = at;
+
+    return { message, path, ...(body && { body }) };
+  }
+
+  return { message, path: at };
 }
-
-export const diagnostic = (message: string, path?: DiagnosticPath): Diagnostic => ({
-  message,
-  path,
-});
 
 /** A path of keys as Zod reports it, with its symbols, which no content holds, spelled out. */
 export const diagnosticPath = (keys: readonly PropertyKey[]): DiagnosticPath =>
@@ -24,7 +47,13 @@ export const diagnosticPath = (keys: readonly PropertyKey[]): DiagnosticPath =>
 
 export const zodDiagnostics = (
   issues: readonly { message: string; path: readonly PropertyKey[] }[],
-): Diagnostic[] => issues.map(({ message, path }) => diagnostic(message, diagnosticPath(path)));
+  wording: "cms" | "site" = "cms",
+): Diagnostic[] =>
+  issues.map(({ message, path }) => ({
+    message,
+    path: diagnosticPath(path),
+    ...(wording === "cms" && { schema: true }),
+  }));
 
 /** A path as it reads, such as "items[0].title". */
 export const formatPath = (path: DiagnosticPath): string =>

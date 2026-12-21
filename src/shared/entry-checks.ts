@@ -89,13 +89,16 @@ export function checkEntry(
   entry: { path: string; data: Record<string, unknown>; body: BodyValidation | null; id?: string },
 ): EntryCheck {
   const { path, data, body, id } = entry;
-  const leaves = [...dataLeaves(col.schema, data), ...(body?.leaves ?? [])];
+  const leaves = [
+    ...dataLeaves(col.schema, data),
+    ...(body?.leaves.map((leaf) => ({ ...leaf, body: true as const })) ?? []),
+  ];
 
   return {
     diagnostics: [
       ...checkLoaded(col, path, data, id),
       ...validateAgainstSchema(col, data),
-      ...(body?.diagnostics ?? []),
+      ...(body?.diagnostics.map((issue) => ({ ...issue, body: true as const })) ?? []),
       ...checkAnchors(leaves),
     ],
     leaves,

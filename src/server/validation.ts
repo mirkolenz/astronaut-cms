@@ -13,7 +13,6 @@ import { validateBody } from "@/shared/body-validation";
 import { checkEntry } from "@/shared/entry-checks";
 import {
   diagnostic,
-  formatDiagnostic,
   zodDiagnostics,
   ContentValidationError,
   type Diagnostic,
@@ -42,13 +41,16 @@ async function validationRules(source: ContentSource, name: string) {
 }
 
 /** Run custom rules on the source values. Transformed outputs belong to Astro, never to the file. */
-async function validateSchema(schema: z.ZodType | undefined, data: Record<string, unknown>) {
+async function validateSchema(
+  schema: z.ZodType | undefined,
+  data: Record<string, unknown>,
+): Promise<Diagnostic[]> {
   if (!schema) return [];
 
   try {
     const result = await schema.safeParseAsync(data);
 
-    return result.success ? [] : zodDiagnostics(result.error.issues);
+    return result.success ? [] : zodDiagnostics(result.error.issues, "site");
   } catch (cause) {
     throw new HttpError("The site validation rules could not run.", "internal", { cause });
   }
@@ -165,7 +167,7 @@ async function checkReferences(
         .map((ref) =>
           diagnostic(
             `references "${ref.value}", which does not exist in collection "${collection}".`,
-            ref.path,
+            ref,
           ),
         );
     }),
@@ -187,7 +189,7 @@ async function checkAssets(source: ContentSource, assets: ReturnType<typeof chec
         .map(({ leaf }) =>
           diagnostic(
             `"${leaf.value}" is not in the media library. Upload the file or select another.`,
-            leaf.path,
+            leaf,
           ),
         );
     }),
@@ -213,18 +215,19 @@ interface EntryWrite {
  * exists. The two leaf sources are resolved together so the media library and
  * each referenced collection are listed once per write.
  */
-async function validateEntryWrite(source: ContentSource, write: EntryWrite): Promise<Diagnostic[]> {
+export async function assertEntryWritable(source: ContentSource, write: EntryWrite): Promise<void> {
   const { col, id, path, data, body, format } = write;
   const parsed = validateBody(body, format, source.components);
   const { diagnostics, leaves } = checkEntry(col, { id, path, data, body: parsed });
   const invalidId = [...validateEntryId(id), ...fixedIdProblems(col, id)];
 
-  if (invalidId.length) return [...diagnostics, ...invalidId];
+  if (invalidId.length) throw new ContentValidationError([...diagnostics, ...invalidId]);
 
-  const [errors, references, assets] = await Promise.all([
-    diagnostics.length
-      ? []
-      : validationRules(source, col.name).then(({ schema }) => validateSchema(schema, data)),
+  const rules = validationRules(source, col.name).then(({ schema }) =>
+    validateSchema(schema, data),
+  );
+  const [site, references, assets] = await Promise.all([
+    diagnostics.length ? rules.catch(() => []) : rules,
     checkReferences(
       source,
       leaves.filter(
@@ -234,9 +237,24 @@ async function validateEntryWrite(source: ContentSource, write: EntryWrite): Pro
     checkAssets(source, checkedAssets(leaves, parsed.images, source.media, path)),
   ]);
 
-  const issues = [...diagnostics, ...errors, ...references, ...assets];
+  // Where both schemas reject a field, report the finding from the site.
+  const paths = new Set(site.map(({ path }) => JSON.stringify(path ?? [])));
+  const issues = [
+    ...diagnostics.filter(
+      ({ body, schema, path }) => body || !schema || !paths.has(JSON.stringify(path ?? [])),
+    ),
+    ...site,
+    ...references,
+    ...assets,
+  ];
 
-  return [...new Map(issues.map((issue) => [formatDiagnostic(issue), issue])).values()];
+  if (issues.length) {
+    const unique = new Map(
+      issues.map((issue) => [JSON.stringify([issue.body, issue.path, issue.message]), issue]),
+    );
+
+    throw new ContentValidationError([...unique.values()]);
+  }
 }
 
 // A localized singleton's pattern also matches a folder that names no language.
@@ -248,13 +266,6 @@ function fixedIdProblems(col: CollectionManifestEntry, id: string): Diagnostic[]
   return [
     diagnostic(`"${col.name}" only allows these entries: ${ids.map((i) => `"${i}"`).join(", ")}.`),
   ];
-}
-
-/** Throws {@link ContentValidationError} unless the entry is safe to write. */
-export async function assertEntryWritable(source: ContentSource, write: EntryWrite): Promise<void> {
-  const diagnostics = await validateEntryWrite(source, write);
-
-  if (diagnostics.length > 0) throw new ContentValidationError(diagnostics);
 }
 
 export function assertEntryOptional(col: CollectionManifestEntry, id: string): void {

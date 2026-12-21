@@ -278,13 +278,16 @@ describe("rewriting a stored entry", () => {
     }
   });
 
-  it.each(["json", "yaml"] as const)("keeps indistinguishable %s numbers in source order", (format) => {
-    const raw = '{"numbers":[12345678901234567890,12345678901234567891]}';
-    const written = save(raw, format, (data) => (data.numbers as number[]).shift());
+  it.each(["json", "yaml"] as const)(
+    "keeps indistinguishable %s numbers in source order",
+    (format) => {
+      const raw = '{"numbers":[12345678901234567890,12345678901234567891]}';
+      const written = save(raw, format, (data) => (data.numbers as number[]).shift());
 
-    expect(written).toContain("12345678901234567890");
-    expect(written).not.toContain("12345678901234567891");
-  });
+      expect(written).toContain("12345678901234567890");
+      expect(written).not.toContain("12345678901234567891");
+    },
+  );
 
   it("replaces a file too broken to edit", () => {
     expect(serializeContent({ title: "Hey" }, "", "json", "{")).toBe('{\n  "title": "Hey"\n}\n');
@@ -307,7 +310,10 @@ describe("rewriting a stored entry", () => {
 
   it.each(["json", "yaml"] as const)("tracks %s items across key and list order", (format) => {
     const source = '{"items":[{"name":"a","n":1.00},{"name":"b","n":2e0}]}';
-    const items = [{ n: 2, name: "b" }, { n: 1, name: "a" }];
+    const items = [
+      { n: 2, name: "b" },
+      { n: 1, name: "a" },
+    ];
 
     expect(serializeContent({ items }, "", format, source)).toMatch(/2e0.*1\.00/s);
   });

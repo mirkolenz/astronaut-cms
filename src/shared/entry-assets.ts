@@ -40,7 +40,7 @@ export function declaredAssets(
   return [
     ...leaves.filter(isAsset).map(locate),
     ...images
-      .map((value) => locate({ kind: "image", value, path: ["markdown image"] }))
+      .map((value) => locate({ kind: "image", value, path: ["markdown image"], body: true }))
       .filter(({ location }) => location),
   ];
 }
@@ -56,29 +56,29 @@ export function checkedAssets(
 
 /** A usable path whose existence is still to be checked, or a diagnostic. */
 function checkAsset({ leaf, location }: DeclaredAsset, media: ClientMediaConfig): CheckedAsset {
-  const { kind, value, repoOnly, path } = leaf;
+  const { kind, value, repoOnly } = leaf;
 
   if (!location) {
     return {
       problem: diagnostic(
-        `"${value}" does not address a media library. Expected ${describeMediaRef(media)}.`,
-        path,
+        `"${value}" is not in the media library. Select a file there, or write ${describeMediaRef(media)}.`,
+        leaf,
       ),
     };
   }
 
   if (location.library === "s3" && repoOnly)
-    return { problem: diagnostic(repoOnlyRefusal(value), path) };
+    return { problem: diagnostic(repoOnlyRefusal(value), leaf) };
 
   const error = libraryPathError(location.path, mediaLibrary(media, location.library).extensions);
 
-  if (error) return { problem: diagnostic(error, path) };
+  if (error) return { problem: diagnostic(error, leaf) };
 
   if (kind === "image" && !isImagePath(location.path)) {
     return {
       problem: diagnostic(
         `"${value}" cannot be resolved as an image. Use a supported image format.`,
-        path,
+        leaf,
       ),
     };
   }
@@ -88,10 +88,11 @@ function checkAsset({ leaf, location }: DeclaredAsset, media: ClientMediaConfig)
 
 /** A reference the build cannot resolve, naming where it was looked for. */
 export function unresolvable(
-  { kind, value, path }: ResolvableLeaf,
+  leaf: ResolvableLeaf,
   location: MediaLocation,
   media: ClientMediaConfig,
 ): Diagnostic {
+  const { kind, value } = leaf;
   const directory = mediaLibrary(media, location.library).directory;
   const where =
     location.library === "repo"
@@ -101,5 +102,5 @@ export function unresolvable(
         : `the object store. Upload it with "astronaut-cms media push"`;
   const article = kind === "image" ? "an image" : "a file";
 
-  return diagnostic(`"${value}" cannot be resolved as ${article} in ${where}.`, path);
+  return diagnostic(`"${value}" cannot be resolved as ${article} in ${where}.`, leaf);
 }

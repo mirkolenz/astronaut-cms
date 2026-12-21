@@ -24,18 +24,20 @@ export function anchorIds<T extends z.ZodType<string>>(schema: T): T {
   return schema.refine(isAnchor, ANCHOR_MESSAGE);
 }
 
-// Fragments a browser scrolls to without an element: the top of the page.
-const IMPLICIT_FRAGMENTS: ReadonlySet<string> = new Set(["", "top"]);
-
 // The id a link within the page targets, decoded as a browser matches it, or
 // null for a link elsewhere.
 function fragment(link: string): string | null {
-  if (!link.startsWith("#")) return null;
+  // A fragment is the only relative reference a browser can resolve against an opaque base.
+  const url = URL.parse(link, "about:blank");
+
+  if (url?.protocol !== "about:" || !url.hash) return null;
+
+  const id = url.hash.slice(1);
 
   try {
-    return decodeURIComponent(link.slice(1));
+    return decodeURIComponent(id);
   } catch {
-    return link.slice(1);
+    return id;
   }
 }
 
@@ -44,31 +46,38 @@ function fragment(link: string): string | null {
  * and every anchor defined twice, which leaves a link to it ambiguous.
  */
 export function checkAnchors(leaves: ResolvableLeaf[]): Diagnostic[] {
-  const anchors = leaves.filter((leaf) => leaf.kind === "anchor");
-  const ids = new Set(anchors.map((anchor) => anchor.value));
-  const known = ids.size
-    ? `The anchors of this entry are ${[...ids].map((id) => `#${id}`).join(", ")}.`
-    : "This entry defines no anchors. A prop that renders an id has to be declared with anchor().";
+  const ids = new Set<string>();
+  const diagnostics: Diagnostic[] = [];
 
-  const duplicates = anchors
-    .filter((anchor, index) => anchors.findIndex((other) => other.value === anchor.value) !== index)
-    .map((anchor) =>
-      diagnostic(
-        `defines the anchor "${anchor.value}" again, which has to be unique on the page.`,
-        anchor.path,
-      ),
-    );
+  for (const leaf of leaves) {
+    if (leaf.kind !== "anchor") continue;
 
-  const dead = leaves.flatMap((leaf) => {
+    if (ids.has(leaf.value)) {
+      diagnostics.push(
+        diagnostic(
+          `defines the anchor "${leaf.value}" again, which has to be unique on the page.`,
+          leaf,
+        ),
+      );
+    }
+
+    ids.add(leaf.value);
+  }
+
+  let known: string | undefined;
+
+  for (const leaf of leaves) {
     const id = leaf.kind === "link" ? fragment(leaf.value) : null;
 
-    if (id === null || IMPLICIT_FRAGMENTS.has(id.toLowerCase()) || ids.has(id)) return [];
+    if (id === null || id.toLowerCase() === "top" || ids.has(id)) continue;
 
-    return diagnostic(
-      `links to "#${id}", which no anchor of this entry defines. ${known}`,
-      leaf.path,
+    known ??= ids.size
+      ? `The anchors of this entry are ${[...ids].map((anchor) => `#${anchor}`).join(", ")}.`
+      : "This entry defines no anchors. A prop that renders an id has to be declared with anchor().";
+    diagnostics.push(
+      diagnostic(`links to "#${id}", which no anchor of this entry defines. ${known}`, leaf),
     );
-  });
+  }
 
-  return [...duplicates, ...dead];
+  return diagnostics;
 }

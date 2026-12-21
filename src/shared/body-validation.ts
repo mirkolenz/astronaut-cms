@@ -32,7 +32,7 @@ import {
 } from "@/shared/field-schema";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
 import { collectResolvableLeaves, type ResolvableLeaf } from "@/shared/resolvable-leaves";
-import { diagnostic, type Diagnostic } from "@/shared/diagnostics";
+import { diagnostic, propPath, zodDiagnostics, type Diagnostic } from "@/shared/diagnostics";
 import { isComment } from "@/shared/html-comments";
 import { imageUrls } from "@/shared/markdown-images";
 import { isAllowedLink, LINK_MESSAGE } from "@/shared/links";
@@ -190,7 +190,11 @@ function validateProps(
 
   for (const [prop, field] of Object.entries(shape)) {
     if (isRequired(field) && !values.has(prop)) {
-      ctx.diagnostics.push(diagnostic(`<${name}> is missing required prop "${prop}".`));
+      ctx.diagnostics.push({
+        message: "This prop is required.",
+        path: [propPath(name, prop)],
+        schema: true,
+      });
     }
   }
 
@@ -210,19 +214,15 @@ function validateProps(
     // directory (the build). Collected before the type check, so an unrelated
     // prop diagnostic can never quietly narrow what a build bundles. A value of
     // the wrong shape simply walks to no leaves.
-    ctx.leaves.push(...collectResolvableLeaves(field, attr.value, [`<${name}> prop "${prop}"`]));
+    const at = propPath(name, prop);
 
-    const result = fieldSchemaToZod(field).safeParse(attr.value);
+    ctx.leaves.push(...collectResolvableLeaves(field, attr.value, [at]));
 
-    if (!result.success) {
-      const reason = result.error.issues[0]?.message ?? "type mismatch";
+    const issues = fieldSchemaToZod(field).safeParse(attr.value).error?.issues ?? [];
 
-      ctx.diagnostics.push(
-        diagnostic(
-          `<${name}> prop "${prop}" is invalid: ${reason.endsWith(".") ? reason : `${reason}.`}`,
-        ),
-      );
-    }
+    ctx.diagnostics.push(
+      ...issues.flatMap((issue) => zodDiagnostics([{ ...issue, path: [at, ...issue.path] }])),
+    );
   }
 }
 

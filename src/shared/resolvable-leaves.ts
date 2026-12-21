@@ -16,6 +16,7 @@ export interface ResolvableLeaf {
   repoOnly?: true;
   value: string;
   path: DiagnosticPath;
+  body?: true;
 }
 
 /** Whether a leaf names a file of a media library. */

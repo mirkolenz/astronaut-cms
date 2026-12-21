@@ -107,10 +107,12 @@ export function libraryPathError(
 export function contentDate(value: string, allowTime = false): TomlDate | undefined {
   const text = value.trim().replace(/[ \t]+/g, " ");
   const normalized = text.includes(":")
-    ? text.replace(/ [Zz]$/, "Z").replace(
-        / ?([+-]\d{2})(?::?(\d{2}))?$/,
-        (_, hour: string, minute = "00") => `${hour}:${minute}`,
-      )
+    ? text
+        .replace(/ [Zz]$/, "Z")
+        .replace(
+          / ?([+-]\d{2})(?::?(\d{2}))?$/,
+          (_, hour: string, minute = "00") => `${hour}:${minute}`,
+        )
     : text;
   const date = new TomlDate(normalized);
 

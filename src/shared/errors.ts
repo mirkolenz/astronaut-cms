@@ -1,4 +1,5 @@
 import { z } from "astro/zod";
+import { diagnosticSchema } from "@/shared/diagnostics";
 
 /**
  * What a thrown value says, or `fallback` when it is no error. `Error.isError`
@@ -39,17 +40,7 @@ const failureSchema = z.object({
   code: errorCodeSchema,
   message: z.string(),
   /** What the content itself got wrong, for a refusal it caused. */
-  validation: z
-    .array(
-      z.object({
-        message: z.string(),
-        path: z
-          .array(z.union([z.string(), z.number()]))
-          .readonly()
-          .optional(),
-      }),
-    )
-    .optional(),
+  validation: z.array(diagnosticSchema).optional(),
 });
 
 /** A refusal as the CMS sends it, for a whole response or for one operation of a batch. */
