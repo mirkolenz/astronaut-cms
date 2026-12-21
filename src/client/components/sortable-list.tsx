@@ -8,7 +8,7 @@ import { GripVertical } from "lucide-react";
 import { cn } from "cn";
 import { IconButton } from "@/client/components/icon-button";
 import { arrayMove } from "@/client/lib/arrays";
-import { dragAccessibility } from "@/client/lib/drag-accessibility";
+import { dragPlugins } from "@/client/lib/drag-plugins";
 
 interface SortableListProps<T> {
   items: readonly T[];
@@ -94,7 +94,7 @@ export function SortableList<T>({
 
   return (
     <DragDropProvider
-      plugins={(defaults) => [...defaults, dragAccessibility]}
+      plugins={(defaults) => [...defaults, ...dragPlugins]}
       onDragEnd={({ canceled, operation: { source } }) => {
         if (canceled || !isSortable(source) || source.index === source.initialIndex) return;
 

@@ -1,8 +1,10 @@
 import { I18nextProvider } from "react-i18next";
 import { RouterProvider } from "@tanstack/react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { CSPProvider } from "@base-ui/react/csp-provider";
 import { SessionLapseDialog } from "@/client/components/session-lapse-dialog";
 import { TooltipProvider } from "@/client/components/ui/tooltip";
+import { cspNonce } from "@/client/lib/csp";
 import { queryClient } from "@/client/lib/query-client";
 import { useWebmcpTools } from "@/client/lib/webmcp";
 import { router } from "@/client/router";
@@ -19,14 +21,16 @@ export function AdminApp() {
   useWebmcpTools();
 
   return (
-    <I18nextProvider i18n={i18n}>
-      <QueryClientProvider client={queryClient}>
-        <TooltipProvider>
-          <RouterProvider router={router} />
-          {/* Beside the router rather than in a route, so no error boundary can take it away. */}
-          <SessionLapseDialog />
-        </TooltipProvider>
-      </QueryClientProvider>
-    </I18nextProvider>
+    <CSPProvider nonce={cspNonce}>
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider>
+            <RouterProvider router={router} />
+            {/* Beside the router rather than in a route, so no error boundary can take it away. */}
+            <SessionLapseDialog />
+          </TooltipProvider>
+        </QueryClientProvider>
+      </I18nextProvider>
+    </CSPProvider>
   );
 }

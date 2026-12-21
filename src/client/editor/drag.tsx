@@ -31,7 +31,7 @@ import { $isEmptyLine } from "@/client/editor/blocks";
 import { contentOf, ComponentBlockNode } from "@/client/editor/nodes/component-nodes";
 import type { BlockInfo } from "@/client/editor/outline";
 import { $canMoveTo, $isContainer, $movableOf, type Place } from "@/client/editor/placement";
-import { dragAccessibility } from "@/client/lib/drag-accessibility";
+import { dragPlugins } from "@/client/lib/drag-plugins";
 import { getBodyEditor } from "@/client/stores/inspector-store";
 
 /** Where the dragged block goes once it is dropped. */
@@ -77,7 +77,7 @@ export function BlockDragProvider({ children }: { children: ReactNode }) {
     <DragDropProvider<DraggedBlock>
       sensors={[pointerSensor, keyboardSensor]}
       // Without those that style every element of the page for as long as something is dragged.
-      plugins={[AutoScroller, Feedback, dragAccessibility]}
+      plugins={[AutoScroller, Feedback, ...dragPlugins]}
       onCollision={({ collisions: [collision] }) => setDrop(collision?.data?.drop ?? null)}
       onDragEnd={({ canceled, operation: { source } }) => {
         const editor = getBodyEditor();

@@ -25,9 +25,14 @@ import { ADMIN_ROOT_ID, ADMIN_SIGNIN_ID, HARDENING_HEADERS } from "astronaut-cms
 // page cannot hold back, since a policy has to be in place before any script
 // runs.
 
-// Dev serves inline scripts this page does not write, such as Astro's toolbar,
-// so only dev admits them. A production page has none.
+// Dev serves inline scripts and styles this page does not write, such as Astro's
+// toolbar, so only dev admits them. A production page has none.
 const dev = import.meta.env.DEV;
+
+// Admits the `<style>` elements Base UI and dnd-kit add at runtime, see
+// `client/lib/csp.ts`. Inline `style` attributes, which React sets for
+// positioning, stay allowed, since they cannot load anything or select by attribute.
+const nonce = crypto.randomUUID();
 
 const connectSrc = ["'self'"];
 // Library files only, from the CMS's own route or the object store's public
@@ -43,7 +48,8 @@ if (config.media.s3) {
 const csp = [
   "default-src 'none'",
   `script-src 'self'${dev ? " 'unsafe-inline'" : ""}`,
-  "style-src 'self' 'unsafe-inline'",
+  `style-src 'self' ${dev ? "'unsafe-inline'" : `'nonce-${nonce}'`}`,
+  "style-src-attr 'unsafe-inline'",
   `img-src ${mediaSrc.join(" ")} data: blob:`,
   `media-src ${mediaSrc.join(" ")}`,
   "font-src 'self' data:",
@@ -85,6 +91,8 @@ for (const [name, value] of Object.entries({
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <title>Astronaut CMS</title>
+    <!-- Where Vite and the admin read the nonce from, see `client/lib/csp.ts`. -->
+    <meta property="csp-nonce" nonce={nonce} />
   </head>
   <body>
     <div

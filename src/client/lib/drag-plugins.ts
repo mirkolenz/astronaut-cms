@@ -1,12 +1,13 @@
-import { Accessibility } from "@dnd-kit/dom";
+import { Accessibility, StyleInjector } from "@dnd-kit/dom";
 import { isSortable } from "@dnd-kit/react/sortable";
 import i18n from "i18next";
+import { cspNonce } from "@/client/lib/csp";
 
 /**
- * What a screen reader says about a drag, for the `plugins` of a `DragDropProvider`.
+ * What a screen reader says about a drag.
  * Each draggable names itself by the `label` in its `data`.
  */
-export const dragAccessibility = Accessibility.configure({
+const dragAccessibility = Accessibility.configure({
   screenReaderInstructions: {
     // Read once an item shows, when the language is known.
     get draggable() {
@@ -33,3 +34,9 @@ export const dragAccessibility = Accessibility.configure({
     },
   },
 } satisfies ConstructorParameters<typeof Accessibility>[1]);
+
+/**
+ * What every `DragDropProvider` adds to its plugins: the announcements, and the
+ * nonce for the `<style>` element dnd-kit adds while something is dragged.
+ */
+export const dragPlugins = [dragAccessibility, StyleInjector.configure({ nonce: cspNonce })];
