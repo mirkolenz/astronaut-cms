@@ -20,8 +20,8 @@ import { COMPONENTS_MODULE } from "@/integration/component-codegen";
 
 export interface CmsVitePluginOptions {
   clientConfig: CmsClientConfig;
-  /** Everything only the injected route may see: credentials’ identity, bucket, gateway. */
-  serverConfig: CmsServerConfig;
+  /** Everything only the injected route may see: credentials’ identity, bucket, gateway. Null where no admin is served. */
+  serverConfig: CmsServerConfig | null;
   userConfigPath: string | null;
   /** The components as lowered in Node, whose schemas the server validates against. */
   components: ComponentManifest;
@@ -75,12 +75,14 @@ export function cmsVitePlugin(options: CmsVitePluginOptions): Plugin[] {
     // Everything the injected routes read, which no browser bundle imports. The
     // components are the ones lowered in Node, whose live `icon` and `editor`
     // drop out as JSON, so the server never loads the site's editors.
-    "virtual:astronaut-cms/server": `\
+    ...(serverConfig && {
+      "virtual:astronaut-cms/server": `\
 export const client = ${JSON.stringify(clientConfig)};
 export const server = ${JSON.stringify(serverConfig)};
 export const components = ${JSON.stringify(options.components)};
 export const loadCollections = ${lazyImport(options.collectionsEntry)};
 export const handlers = ${lazyImports(files((page) => page.handler))};`,
+    }),
     "virtual:astronaut-cms/local-storage": ({ devApi }) =>
       generateLocalStorageModule(options, devApi),
     "virtual:astronaut-cms/content": ({ watch }) =>
@@ -171,7 +173,7 @@ function assetsMedia({ repo, s3 }: ClientMediaConfig): MediaRefConfig {
 // The filesystem backend is Node-only, so it is linked in exactly where it runs:
 // the dev API, which runs in Node whatever the adapter.
 function generateLocalStorageModule(options: CmsVitePluginOptions, devApi: boolean): string {
-  return options.serverConfig.storage.type === "local" && devApi
+  return options.serverConfig?.storage.type === "local" && devApi
     ? `export { LocalStorage } from "astronaut-cms/server-local";`
     : `export const LocalStorage = null;`;
 }

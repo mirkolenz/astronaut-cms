@@ -56,6 +56,7 @@ export type ServerStorageConfig =
 
 /** A parsed Git backend with how its branches build. */
 type Branches<T extends StorageType> = Extract<ParsedCmsConfig["storage"], { type: T }> & {
+  clientId: string;
   builds: BuildMode;
   deploymentStatus?: string;
 };

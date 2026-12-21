@@ -23,6 +23,7 @@ import {
   resolveContentI18n,
   resolveMediaServer,
   resolvePlatform,
+  cmsRoot,
   resolveServerConfig,
 } from "@/integration/resolve-config";
 import { fetchLfsObjects } from "@/integration/lfs-objects";
@@ -140,6 +141,14 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         const { repo, s3 } = options.media;
         imageDirectory = repo.failOnOriginalImages ? join(rootDir, repo.directory) : undefined;
         const admin = options.admin ?? options.storage.type !== "local";
+        const served = dev || (command === "build" && admin);
+
+        // Local storage has no sign-in and runs in Node only, so no build ships its admin.
+        if (command === "build" && admin && options.storage.type === "local") {
+          throw new Error(
+            "astronaut-cms: 'admin' needs a Git backend, local storage only serves the admin in \"astro dev\". Configure 'storage' or set 'admin: false'.",
+          );
+        }
 
         if (devStorage) {
           logger.info(
@@ -207,7 +216,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
             resolveContentI18n(options, astroConfig.i18n),
             (message) => logger.warn(message),
           ),
-          contentConfigPath && (dev || (command === "build" && admin))
+          contentConfigPath && served
             ? serverCollections(rootDir, contentConfigPath)
             : "export const collections = {};",
         ]);
@@ -300,23 +309,26 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           }
         }
 
-        const serverConfig = resolveServerConfig(
-          options,
-          rootDir,
-          mediaServer,
-          astroConfig.base,
-          astroConfig.trailingSlash,
-          dev,
-        );
+        // Only a served admin signs in to the backend, so only it needs the client id.
+        const serverConfig = served
+          ? resolveServerConfig(
+              options,
+              rootDir,
+              mediaServer,
+              astroConfig.base,
+              astroConfig.trailingSlash,
+              dev,
+            )
+          : null;
         // Route patterns are relative to `base`, the CMS's own URLs start at its root, which includes it.
         const { mountPoint } = options;
         const adminPattern = join(mountPoint, ADMIN_PATTERN);
         const apiPattern = join(mountPoint, API_PATTERN);
-        const { root } = serverConfig;
+        const root = cmsRoot(astroConfig.base, mountPoint);
 
         // The working tree is only reachable from Node, so `astro dev` answers the
         // API itself there, whatever runtime the adapter renders in.
-        const devApi = dev && serverConfig.storage.type === "local";
+        const devApi = dev && serverConfig?.storage.type === "local";
 
         const { s3: s3Library } = clientConfig.media;
 
@@ -422,7 +434,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         // What the OAuth app has to name, spelled the way this site's routes
         // answer, since a provider matches the redirect URI exactly. Only the
         // path, since the origin is whichever host serves the admin.
-        if (serverConfig.storage.type !== "local") {
+        if (serverConfig && serverConfig.storage.type !== "local") {
           const callback = conformPath(join(root, API_CALLBACK), astroConfig.trailingSlash);
 
           logger.info(`OAuth callback path: ${callback} on the host that serves the admin`);

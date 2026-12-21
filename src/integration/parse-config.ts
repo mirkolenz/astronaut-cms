@@ -62,13 +62,6 @@ export function parseConfig(
 
   if (originError) throw new Error(originError);
 
-  // Local storage has no sign-in and runs in Node only, so it is never deployed.
-  if (config.admin && configuredLocal) {
-    throw new Error(
-      "astronaut-cms: 'admin' needs a Git backend, local storage only serves the admin in \"astro dev\". Configure 'storage' or remove 'admin'.",
-    );
-  }
-
   if (config.config && !existsSync(resolve(rootDir, config.config))) {
     throw new Error(
       `CMS config file not found at "${resolve(rootDir, config.config)}" (specified as "${config.config}")`,

@@ -206,7 +206,7 @@ Only available during development.
   type: "github";
   repo: string;
   branch?: string;
-  clientId: string;
+  clientId?: string;
   publishMode?: "direct" | "pull-request";
 }
 ```
@@ -215,7 +215,7 @@ Only available during development.
 | ------------- | ---------------------------- | ---------- | -------------------------------------------------------------- |
 | `repo`        | `string`                     | required   | Repository in `owner/repo` format                              |
 | `branch`      | `string`                     | `"main"`   | Target branch                                                  |
-| `clientId`    | `string`                     | required   | GitHub **App** client ID. A classic OAuth App is not supported |
+| `clientId`    | `string`                     | admin only | GitHub **App** client ID. A classic OAuth App is not supported |
 | `publishMode` | `"direct" \| "pull-request"` | `"direct"` | Commit strategy                                                |
 
 The client secret goes in `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET`, see [Storage Backends](/astronaut-cms/guides/storage-backends/#setting-up-the-github-app).
@@ -227,7 +227,7 @@ The client secret goes in `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET`, see [Storage Bac
   type: "gitlab";
   project: string;
   branch?: string;
-  clientId: string;
+  clientId?: string;
   instanceUrl?: string;
   scopes?: string[];
   publishMode?: "direct" | "pull-request";
@@ -238,7 +238,7 @@ The client secret goes in `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET`, see [Storage Bac
 | ------------- | ---------------------------- | ---------------------- | ----------------------------------------------- |
 | `project`     | `string`                     | required               | Project in `group/project` format               |
 | `branch`      | `string`                     | `"main"`               | Target branch                                   |
-| `clientId`    | `string`                     | required               | GitLab OAuth application ID                     |
+| `clientId`    | `string`                     | admin only             | GitLab OAuth application ID                     |
 | `instanceUrl` | `string`                     | `"https://gitlab.com"` | GitLab instance URL                             |
 | `scopes`      | `string[]`                   | `["api"]`              | OAuth scopes (`api` is required for API writes) |
 | `publishMode` | `"direct" \| "pull-request"` | `"direct"`             | Commit strategy                                 |

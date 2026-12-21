@@ -233,13 +233,24 @@ export function resolveServerStorage(
 ): ServerStorageConfig {
   if (storage.type === "local") return { type: "local", rootDir };
 
+  const { clientId } = storage;
+
+  if (!clientId) {
+    throw new Error(
+      "astronaut-cms: the admin signs in with 'storage.clientId'. Set it, or build without the admin with 'admin: false'.",
+    );
+  }
+
   // How the branches build and where their deployments report.
-  const branches = { builds: deployments.builds, deploymentStatus: deployments.status };
+  const branches = { clientId, builds: deployments.builds, deploymentStatus: deployments.status };
 
   if (storage.type === "github") return { ...storage, ...parseRepo(storage.repo), ...branches };
 
   return { ...storage, ...branches };
 }
+
+/** Where everything the CMS serves lives, the site `base` joined with the `mountPoint`. */
+export const cmsRoot = (base: string, mountPoint: string): string => join("/", base, mountPoint);
 
 export function resolveServerConfig(
   config: ParsedCmsConfig,
@@ -250,7 +261,7 @@ export function resolveServerConfig(
   dev: boolean,
 ): CmsServerConfig {
   return {
-    root: join("/", base, config.mountPoint),
+    root: cmsRoot(base, config.mountPoint),
     trailingSlash,
     storage: resolveServerStorage(config, rootDir),
     media,

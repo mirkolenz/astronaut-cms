@@ -14,9 +14,7 @@ import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, relative } from "pathe";
 import { globFiles } from "@/integration/glob-files";
-import { resolveServerStorage } from "@/integration/resolve-config";
 import type { ParsedCmsConfig } from "@/integration/config-schema";
-import type { ServerStorageConfig } from "@/integration/types";
 import {
   gitPattern,
   githubLfs,
@@ -34,12 +32,16 @@ import { writeAtomic } from "@/server/storage/files";
 import { found } from "@/server/storage/types";
 import { unreachable } from "@/shared/unreachable";
 import { errorMessage } from "@/shared/errors";
+import { parseRepo } from "@/shared/repo";
 
 /** The LFS server of the repository the site is built from, as the configured backend names it. */
-function lfsRemote(storage: ServerStorageConfig, token?: string): LfsRemote | null {
+function lfsRemote(storage: ParsedCmsConfig["storage"], token?: string): LfsRemote | null {
   switch (storage.type) {
-    case "github":
-      return githubLfs(storage.owner, storage.repo, token);
+    case "github": {
+      const { owner, repo } = parseRepo(storage.repo);
+
+      return githubLfs(owner, repo, token);
+    }
     case "gitlab":
       return gitlabLfs(storage.instanceUrl, storage.project, token);
     case "local":
@@ -119,7 +121,7 @@ export async function fetchLfsObjects(
 
   if (pointers.length === 0) return { fetched: 0, skipped: 0 };
 
-  const remote = lfsRemote(resolveServerStorage(config, rootDir), token);
+  const remote = lfsRemote(config.storage, token);
 
   if (!remote) {
     throw new Error(guidance(pointers.length, "local storage names no remote repository"));

@@ -304,14 +304,16 @@ const storageSchema = z.discriminatedUnion("type", [
     type: z.literal("github"),
     repo: required('Expected the repository as "owner/repo"'),
     branch: z.string().min(1).default("main"),
-    clientId: required("Expected the GitHub App's client id"),
+    /** Required wherever the admin is served, a build with `admin: false` may omit it. */
+    clientId: z.string().optional(),
     publishMode: publishModeSchema.default("direct"),
   }),
   z.strictObject({
     type: z.literal("gitlab"),
     project: required('Expected the project as "group/project"'),
     branch: z.string().min(1).default("main"),
-    clientId: required("Expected the OAuth application's client id"),
+    /** Required wherever the admin is served, a build with `admin: false` may omit it. */
+    clientId: z.string().optional(),
     instanceUrl: httpUrl().default(GITLAB_CLOUD),
     /**
      * OAuth scopes (default: `["api"]`). Note that GitLab's API-based writes

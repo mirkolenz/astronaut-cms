@@ -59,6 +59,7 @@ The entry ID stays intact.
 
 A preview can run entirely on a static host.
 Set `admin: false` in the preview build's `cms()` options to omit the admin and API while keeping content checks and Git LFS downloads.
+Such a build needs no `clientId`, which only the admin signs in with.
 The admin on the main site links to the preview and reads build status from the Git provider.
 
 Publish only the generated static files to the branch URL.

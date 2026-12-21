@@ -56,7 +56,7 @@ cms({
 | ------------- | ---------------------------- | ---------- | ---------------------------------------- |
 | `repo`        | `string`                     | required   | GitHub repository in `owner/repo` format |
 | `branch`      | `string`                     | `"main"`   | Target branch for reading and writing    |
-| `clientId`    | `string`                     | required   | GitHub **App** client ID                 |
+| `clientId`    | `string`                     | admin only | GitHub **App** client ID                 |
 | `publishMode` | `"direct" \| "pull-request"` | `"direct"` | How changes are published                |
 
 ### Setting up the GitHub App
@@ -95,7 +95,7 @@ cms({
 | ------------- | ---------------------------- | ---------------------- | --------------------------------------------- |
 | `project`     | `string`                     | required               | GitLab project in `group/project` format      |
 | `branch`      | `string`                     | `"main"`               | Target branch                                 |
-| `clientId`    | `string`                     | required               | GitLab application ID                         |
+| `clientId`    | `string`                     | admin only             | GitLab application ID                         |
 | `instanceUrl` | `string`                     | `"https://gitlab.com"` | GitLab instance URL for self-hosted instances |
 | `scopes`      | `string[]`                   | `["api"]`              | OAuth scopes                                  |
 | `publishMode` | `"direct" \| "pull-request"` | `"direct"`             | How changes are published                     |
