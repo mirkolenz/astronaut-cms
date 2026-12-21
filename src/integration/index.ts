@@ -44,14 +44,6 @@ export type {
   SupportedLocale,
 } from "@/integration/config-schema";
 export type { ContentI18n } from "@/shared/i18n";
-export {
-  defineCollection,
-  defineComponent,
-  file,
-  imagePath,
-  libraryImage,
-  localized,
-} from "@/config";
 export type {
   CollectionOptions,
   CollectionSort,
