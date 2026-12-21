@@ -61,6 +61,13 @@ describe("coalesced calls", () => {
     await expect(shared.run("k", () => Promise.reject(new Error("down")))).rejects.toThrow("down");
     await expect(shared.run("k", () => Promise.resolve("up"))).resolves.toBe("up");
   });
+
+  it("keeps a failure only for its own window", async () => {
+    const shared = new Coalesced<string>(60_000, 60_000);
+
+    await expect(shared.run("k", () => Promise.reject(new Error("down")))).rejects.toThrow("down");
+    await expect(shared.run("k", () => Promise.resolve("up"))).rejects.toThrow("down");
+  });
 });
 
 // A reference scan has to see every write that landed before it was asked for.

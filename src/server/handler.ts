@@ -134,8 +134,8 @@ const apiPath = joinUrl(serverConfig.root, API_BASE);
 /** One of the CMS's cookies, scoped to its API, or the expired form of it without a value. */
 const apiCookie =
   (name: string, maxAgeMs: number, sameSite: "Strict" | "Lax" = "Strict") =>
-  (url: URL, value?: string): string =>
-    cmsCookie({ name, url, path: apiPath, value, maxAgeMs, sameSite });
+  (url: URL, value?: string, lifetimeMs = maxAgeMs): string =>
+    cmsCookie({ name, url, path: apiPath, value, maxAgeMs: lifetimeMs, sameSite });
 
 /** The session cookie, or the expired form of it that signing out sets. */
 const sessionCookie = apiCookie(SESSION_COOKIE, serverConfig.session.maxAgeMs);
@@ -146,14 +146,12 @@ const signedOutCookie = apiCookie(SIGNED_OUT_COOKIE, serverConfig.session.maxAge
 /** The sign-in cookie, or the expired form of it every callback sets, since a verifier is spent on one code. */
 const loginCookie = apiCookie(LOGIN_COOKIE, LOGIN_MAX_AGE_MS, "Lax");
 
-/** The token inside it, whose own `exp` matches the cookie's `Max-Age`. */
-const issueSession = (session: Session, secret: string): Promise<string> =>
-  issue(
-    "session",
-    session,
-    secret,
-    session.signedInAt + serverConfig.session.maxAgeMs - Date.now(),
-  );
+/** The session cookie carrying `session`, which lapses with the token inside it, however often it is renewed. */
+async function issueSession(url: URL, session: Session, secret: string): Promise<string> {
+  const lifetimeMs = session.signedInAt + serverConfig.session.maxAgeMs - Date.now();
+
+  return sessionCookie(url, await issue("session", session, secret, lifetimeMs), lifetimeMs);
+}
 
 /** The CMS's own path for a path under its root, which is what every redirect of the admin names. */
 const cmsPath = (path: string): string =>
@@ -316,8 +314,7 @@ async function authenticate(
     }
   }
 
-  const cookie =
-    session === stored ? undefined : sessionCookie(url, await issueSession(session, secret));
+  const cookie = session === stored ? undefined : await issueSession(url, session, secret);
 
   return { kind: "session", session, cookie };
 }
@@ -336,8 +333,14 @@ interface AccessCheck {
   at: number;
 }
 
-/** Token to its latest check, so a client replaying a cookie with a lapsed `checkedAt` cannot cost a provider round trip per request. */
-const checks = new Coalesced<AccessCheck>(serverConfig.session.accessCheckMs);
+/** How long a provider outage answers for a token, short since only definite answers deserve the full window. */
+const FAILURE_TTL_MS = 15_000;
+
+/**
+ * Token to its latest answer, so a client replaying a cookie with a lapsed `checkedAt` cannot cost a
+ * provider round trip per request. An outage is kept only briefly, so a recovered provider is asked again soon.
+ */
+const checks = new Coalesced<AccessCheck>(serverConfig.session.accessCheckMs, FAILURE_TTL_MS);
 
 /** How long a completed refresh answers for the token it consumed, outlasting a request that read the cookie just before. */
 const REFRESH_TTL_MS = 60_000;
@@ -346,16 +349,20 @@ const REFRESH_TTL_MS = 60_000;
 const refreshes = new Coalesced<Session | null>(REFRESH_TTL_MS);
 
 /** Whether this token may still be used. Only a definite refusal is an `error`, anything else a `failure`. */
-function checkAccess(provider: ProviderConfig, token: string): Promise<AccessCheck> {
-  return checks.run(token, async () => {
-    try {
-      return { at: Date.now(), actor: editorActor(await verifyAccess(provider, token)) };
-    } catch (err) {
-      if (err instanceof AccessDeniedError) return { error: err.message, at: Date.now() };
+async function checkAccess(provider: ProviderConfig, token: string): Promise<AccessCheck> {
+  try {
+    return await checks.run(token, async () => {
+      try {
+        return { at: Date.now(), actor: editorActor(await verifyAccess(provider, token)) };
+      } catch (err) {
+        if (err instanceof AccessDeniedError) return { error: err.message, at: Date.now() };
 
-      return { failure: err, at: Date.now() };
-    }
-  });
+        throw err;
+      }
+    });
+  } catch (failure) {
+    return { failure, at: Date.now() };
+  }
 }
 
 /** Whether there is a session and, if so, what this deployment is. The only route that answers without one. */
@@ -797,11 +804,7 @@ async function completeLogin(
     exchangeCode(provider, code, callbackUrl(url), login.verifier),
   );
 
-  return endSignIn(
-    url,
-    login.returnTo ?? cmsPath("/"),
-    sessionCookie(url, await issueSession(session, secret)),
-  );
+  return endSignIn(url, login.returnTo ?? cmsPath("/"), await issueSession(url, session, secret));
 }
 
 /** A page of the admin as a path and query, or undefined, so a sign-in link cannot redirect off the admin. */

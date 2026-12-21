@@ -66,27 +66,23 @@ export type Login = z.infer<typeof loginSchema>;
 /** Separates this key from whatever else the same secret is used for. */
 const KEY_INFO = new TextEncoder().encode("astronaut-cms session v2");
 
-// The secret is fixed for the instance, so deriving is not repeated per request.
-let cachedKey: { secret: string; key: Promise<CryptoKey> } | null = null;
+/** The key derived from `secret`, anew each time, since deriving costs microseconds. */
+async function sealingKey(secret: string): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    "HKDF",
+    false,
+    ["deriveKey"],
+  );
 
-function sealingKey(secret: string): Promise<CryptoKey> {
-  if (cachedKey?.secret !== secret) {
-    const key = crypto.subtle
-      .importKey("raw", new TextEncoder().encode(secret), "HKDF", false, ["deriveKey"])
-      .then((material) =>
-        crypto.subtle.deriveKey(
-          { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: KEY_INFO },
-          material,
-          { name: "AES-GCM", length: 256 },
-          false,
-          ["encrypt", "decrypt"],
-        ),
-      );
-
-    cachedKey = { secret, key };
-  }
-
-  return cachedKey.key;
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: KEY_INFO },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
 }
 
 /** Encrypts a payload so the browser can carry it but never read it. */
