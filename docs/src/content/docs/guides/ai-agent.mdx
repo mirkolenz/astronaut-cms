@@ -45,7 +45,7 @@ What that costs depends entirely on how your host bills a function that is waiti
 | -------------- | -------------------- | ------------------- | ------------------------------------------------------------------------------------------------------ |
 | **Cloudflare** | Workers, at the edge | CPU time            | Effectively nothing: waiting on the model is not CPU time, and there is no duration cap to plan around |
 | **Vercel**     | Serverless function  | Wall-clock duration | The full length of every model response, on every step                                                 |
-| **Netlify**    | Serverless function  | Wall-clock duration | The same, and capped at 10s on the free plan, which one long single-shot generation can hit            |
+| **Netlify**    | Serverless function  | Wall-clock duration | The same, and capped at 60s per streamed response, which one long reasoning step can hit               |
 
 The Astro adapters run on-demand routes at the edge only for Cloudflare.
 Netlify and Vercel run them in serverless functions (edge is for middleware only), which is why the three differ.
@@ -251,6 +251,7 @@ cms({
 How _often_ an editor may call is not configured, it follows from `maxSteps`.
 A turn is up to `maxSteps` relay requests, so the per-minute ceiling is four turns' worth and a raised `maxSteps` cannot make a single turn throttle itself halfway through.
 Concurrency is capped at four in flight per editor, each slot held until its stream ends.
+Gateways meter usage as well: Netlify limits a team's AI Gateway usage per minute in credits, 90 on the Free plan, which a few steps of a frontier model can use up.
 
 The browser keeps a conversation within `maxRequestBytes` itself.
 Long tool results are shortened, and once the history outgrows the budget, old reasoning, then old tool calls, then earlier attachments are dropped from what the model is sent.
