@@ -4,7 +4,6 @@
  */
 import type { QueryKey } from "@tanstack/react-query";
 import type { OperationInput, OperationName } from "@/server/operations";
-import config from "@/client/lib/config";
 import { queryClient } from "@/client/lib/query-client";
 import { isTransactionalMedia, type MediaLibraryId } from "@/shared/media";
 import type { DeploymentTarget } from "@/shared/types";
@@ -43,7 +42,7 @@ export const cmsKeys = {
 const mediaWrite = ({ library }: { library: MediaLibraryId }): QueryKey[] => [
   cmsKeys.media(library),
   cmsKeys.trash(library),
-  ...(isTransactionalMedia(config.media, library) ? [cmsKeys.changes] : []),
+  ...(isTransactionalMedia(library) ? [cmsKeys.changes] : []),
 ];
 
 /**

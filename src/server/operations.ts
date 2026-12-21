@@ -101,12 +101,10 @@ const mediaFile = z.object({ library, path: mediaPathSchema });
 
 /** Whether a change to `target` reaches the live site at once, outside the changeset. */
 const isLive = (target: Target): boolean =>
-  isMedia(target) && !isTransactionalMedia(client.media, target.library);
+  isMedia(target) && !isTransactionalMedia(target.library);
 
 /** Whether any library writes outside the changeset, which is what the published scan is for. */
-const hasLiveLibrary = mediaLibraries(client.media).some(
-  (id) => !isTransactionalMedia(client.media, id),
-);
+const hasLiveLibrary = mediaLibraries(client.media).some((id) => !isTransactionalMedia(id));
 
 /** The collections a field or component prop can declare a reference to, all a scan can find. */
 const referable = new Set(
@@ -385,8 +383,7 @@ export const operations = {
       await assertInLibrary(ctx, file);
 
       const edits = await renameEdits(ctx, file, to);
-      // Not `isTransactionalMedia`, which a dev run's object store in the working tree is too.
-      const repo = library === "repo";
+      const repo = isTransactionalMedia(library);
 
       if (!repo) await ctx.media(library).renameMedia(from, to);
 

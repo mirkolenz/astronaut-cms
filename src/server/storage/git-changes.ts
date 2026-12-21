@@ -16,7 +16,7 @@ import {
   type FileChange,
   type ReviewFile,
 } from "@/shared/types";
-import { mediaLibraries, mediaLibrary, type ClientMediaConfig } from "@/shared/media";
+import type { ClientMediaConfig } from "@/shared/media";
 import { stripMediaPrefix } from "@/shared/paths";
 import { libraryPathIssue } from "@/shared/validation";
 import { assertWithinBase } from "@/server/storage/paths";
@@ -214,8 +214,9 @@ export function managedPaths(options: {
   collections: CollectionManifest;
 }): ManagedPaths {
   const { media, collections } = options;
-  const libraries = mediaLibraries(media).map((id) => mediaLibrary(media, id));
-  const paths = new Set(libraries.flatMap(({ directory }) => directory || []));
+  // The object store's dev copy is live like the store, so it stays out of the changeset.
+  const { directory, extensions } = media.repo;
+  const paths = new Set([directory]);
   const entries = Object.values(collections);
 
   for (const col of entries) {
@@ -237,14 +238,15 @@ export function managedPaths(options: {
 
   return {
     paths: [...paths],
-    includes: (path) =>
-      entries.some((col) =>
-        col.loaderFileName ? path === col.loaderFileName : globEntry(col, path) !== null,
-      ) ||
-      libraries.some(({ directory, extensions }) => {
-        const file = directory && stripMediaPrefix(path, directory);
+    includes: (path) => {
+      const file = stripMediaPrefix(path, directory);
 
-        return !!file && libraryPathIssue(file, extensions) === null;
-      }),
+      return (
+        entries.some((col) =>
+          col.loaderFileName ? path === col.loaderFileName : globEntry(col, path) !== null,
+        ) ||
+        (file !== null && libraryPathIssue(file, extensions) === null)
+      );
+    },
   };
 }

@@ -102,9 +102,7 @@ export function ReferenceConfirmDialog<T extends Target>({
       description={
         <div className="grid gap-2">
           <p>{message}</p>
-          {media && !isTransactionalMedia(config.media, target.library) && (
-            <p>{t(($) => $.media.deleteLive)}</p>
-          )}
+          {media && !isTransactionalMedia(target.library) && <p>{t(($) => $.media.deleteLive)}</p>}
           <ReferenceSummary check={shown} />
         </div>
       }

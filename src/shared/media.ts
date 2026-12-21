@@ -94,10 +94,8 @@ export function libraryDirectories(media: ClientMediaConfig): string[] {
   return mediaLibraries(media).flatMap((id) => mediaLibrary(media, id).directory ?? []);
 }
 
-/** Whether a media write joins the pending changeset, as it does for a library in the project and not for a live store. */
-export function isTransactionalMedia(media: ClientMediaConfig, library: MediaLibraryId): boolean {
-  return mediaLibrary(media, library).directory != null;
-}
+/** Whether a media write joins the pending changeset, as the repository's does, an object store being live, its dev copy included. */
+export const isTransactionalMedia = (library: MediaLibraryId): boolean => library === "repo";
 
 const SIZE_UNITS = ["B", "KB", "MB", "GB"];
 

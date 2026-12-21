@@ -62,7 +62,7 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
   const { data, isLoading, error } = useMedia(library);
   const [filter, setFilter] = useState("");
   const [dir, setDir] = useState("");
-  const live = !isTransactionalMedia(config.media, library);
+  const live = !isTransactionalMedia(library);
   // A fresh upload is picked at once, unless it is not of the kind asked for.
   const upload = useMediaUpload(library, (uploaded) => {
     const picked = uploaded.findLast(({ path }) => !kind || mediaKind(path) === kind);

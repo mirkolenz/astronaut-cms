@@ -212,7 +212,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const deleteMutation = useOperation("deleteMedia");
   const renameMutation = useOperation("renameMedia");
   const upload = useMediaUpload(library);
-  const live = !isTransactionalMedia(config.media, library);
+  const live = !isTransactionalMedia(library);
 
   const [deleteTarget, setDeleteTarget] = useState<MediaLocation | null>(null);
   const [renameTarget, setRenameTarget] = useState<MediaLocation | null>(null);
