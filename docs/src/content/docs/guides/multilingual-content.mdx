@@ -33,6 +33,7 @@ src/content/posts/
 ```
 
 Entry ids become `en/hello-world` and `de/hello-world`.
+Astro lowercases ids, so name a regional locale by a lowercase path and keep its tag in `codes`, such as `{ path: "en-us", codes: ["en-US"] }`.
 The part after the language is the same across translations, and that is how the CMS pairs them up.
 
 Finally, mark the collection as localized in `cms.config.ts`:

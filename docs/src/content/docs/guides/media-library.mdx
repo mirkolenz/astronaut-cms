@@ -3,9 +3,7 @@ title: Media Library
 description: Manage images, videos, audio and other files in the CMS admin panel.
 ---
 
-import { Aside, Tabs, TabItem } from "@astrojs/starlight/components";
-import Steps from "@/components/Steps.astro";
-import StepItem from "@/components/StepItem.astro";
+import { Aside, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
 
 The admin panel includes a media library for uploading, renaming, replacing, and deleting media files.
 It holds any kind of file, in folders nested as deeply as you like, on every backend.
@@ -170,48 +168,48 @@ Content stores each of its files as its public URL under `publicUrl`, which astr
 ### What an object store needs
 
 <Steps>
-  <StepItem title="Set the credentials on the server">
-    On the server:
 
-    ```sh
-    ASTRONAUT_CMS_S3_ACCESS_KEY_ID=...
-    ASTRONAUT_CMS_S3_SECRET_ACCESS_KEY=...
-    # optional, for temporary credentials
-    ASTRONAUT_CMS_S3_SESSION_TOKEN=...
-    ```
+1. **Set the credentials on the server**
 
-    They are read by the CMS server alone and never reach the browser, and by
-    `astronaut-cms media pull` and `push`. The key needs `s3:ListBucket`,
-    `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the library's prefix. A build needs none
-    of them, since it reads the library through `publicUrl`.
+   On the server:
 
-  </StepItem>
+   ```sh
+   ASTRONAUT_CMS_S3_ACCESS_KEY_ID=...
+   ASTRONAUT_CMS_S3_SECRET_ACCESS_KEY=...
+   # optional, for temporary credentials
+   ASTRONAUT_CMS_S3_SESSION_TOKEN=...
+   ```
 
-  <StepItem title="Decide how the library is read, and set publicUrl to match">
-    Content stores public URLs, so a signed, expiring URL can never be written into an entry.
-    `publicUrl` is the base the library's keys are served from. See
-    [Reading the library](#reading-the-library) for the three ways to provide one, including
-    keeping the bucket itself closed.
+   They are read by the CMS server alone and never reach the browser, and by
+   `astronaut-cms media pull` and `push`. The key needs `s3:ListBucket`,
+   `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the library's prefix. A build needs none
+   of them, since it reads the library through `publicUrl`.
 
-    Whatever serves it must **not** share an origin with the admin, since uploaded files would then be
-    same-origin content in the admin. The integration refuses the configuration on the origin of
-    your `site`, and the server on the origin the admin is served from. See
-    [Security Model](/astronaut-cms/guides/security/#serve-the-library-from-its-own-origin).
+1. **Decide how the library is read, and set publicUrl to match**
 
-  </StepItem>
+   Content stores public URLs, so a signed, expiring URL can never be written into an entry.
+   `publicUrl` is the base the library's keys are served from. See
+   [Reading the library](#reading-the-library) for the three ways to provide one, including
+   keeping the bucket itself closed.
 
-<StepItem title="Allow browser uploads in the bucket's CORS policy">
-  A `PUT` from your admin's origin, with `content-type`, `cache-control`, `if-none-match` and
-  `content-disposition` among the allowed request headers: the server signs those terms into the
-  upload URL, so the browser has to send them. Uploads go straight from the browser to the store,
-  which is what keeps them clear of the 4.5 MB function body limit of Vercel and Netlify.
-</StepItem>
+   Whatever serves it must **not** share an origin with the admin, since uploaded files would then be
+   same-origin content in the admin. The integration refuses the configuration on the origin of
+   your `site`, and the server on the origin the admin is served from. See
+   [Security Model](/astronaut-cms/guides/security/#serve-the-library-from-its-own-origin).
 
-  <StepItem title="Set a lifecycle rule on the .trash/ prefix">
-    The library keeps it for itself: deletions are moved there rather than dropped, and the media
-    view restores them from it. The rule decides how long a deletion stays undoable, and is the only
-    thing that eventually removes the bytes. See [Deleting and restoring](#deleting-and-restoring).
-  </StepItem>
+1. **Allow browser uploads in the bucket's CORS policy**
+
+   A `PUT` from your admin's origin, with `content-type`, `cache-control`, `if-none-match` and
+   `content-disposition` among the allowed request headers: the server signs those terms into the
+   upload URL, so the browser has to send them. Uploads go straight from the browser to the store,
+   which is what keeps them clear of the 4.5 MB function body limit of Vercel and Netlify.
+
+1. **Set a lifecycle rule on the .trash/ prefix**
+
+   The library keeps it for itself: deletions are moved there rather than dropped, and the media
+   view restores them from it. The rule decides how long a deletion stays undoable, and is the only
+   thing that eventually removes the bytes. See [Deleting and restoring](#deleting-and-restoring).
+
 </Steps>
 
 ### Reading the library

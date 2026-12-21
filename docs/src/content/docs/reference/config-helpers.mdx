@@ -190,6 +190,7 @@ const CallToAction = defineComponent({
 Its value is the id without `#` and without spaces.
 A link to `#id`, in a `link()` field or a Markdown link, has to name an anchor of the same entry, a Markdown heading of it by the id astro derives from its text, or `#top`.
 Each anchor may occur only once in an entry.
+A link inside a `richText()` field is not checked this way.
 Saving refuses a link that matches none, `astro build` fails on one and `astro dev` warns about it.
 A prop that points at an anchor, such as the target of a jump navigation, is a `link()` holding `#id`.
 Links to another page, such as `/services/#heating`, are not checked, since the routes of the site decide which entry a URL renders.

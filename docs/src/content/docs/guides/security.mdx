@@ -3,9 +3,7 @@ title: Security Model
 description: What the CMS trusts, what it enforces, and what your deployment has to do.
 ---
 
-import { Aside } from "@astrojs/starlight/components";
-import Steps from "@/components/Steps.astro";
-import StepItem from "@/components/StepItem.astro";
+import { Aside, Steps } from "@astrojs/starlight/components";
 
 Astronaut CMS runs its repository session on the server.
 The admin panel is an untrusted user interface: it holds no token, speaks to no Git provider, and can ask your deployment for exactly the operations the CMS offers and nothing wider.
@@ -272,19 +270,21 @@ The dependencies of your site's own pages remain yours to credit.
 The bytes go straight from the browser to the store, and the server's decisions ride along in the signature rather than running beside it.
 
 <Steps>
-  <StepItem title="The browser asks where to put the bytes">
-    The server checks the path, the extension and the size, then signs a URL for that key, that byte
-    count and that content type. The type comes from the file extension, never from the uploader: a
-    store serves back whatever type it was given, so choosing the type is choosing how the bytes are
-    interpreted. Unless the editor explicitly chose to replace a file, an `If-None-Match: *` precondition is signed in too.
-  </StepItem>
 
-  <StepItem title="The browser uploads directly to the store">
-    The bytes never pass through a serverless function, which is what keeps large files working
-    across hosts with small request-body limits. Every term is part of the signature, so the URL is
-    usable for that file at that key and nothing else: an understated size, a different content type
-    or an occupied destination is refused by the store as the write happens.
-  </StepItem>
+1. **The browser asks where to put the bytes**
+
+   The server checks the path, the extension and the size, then signs a URL for that key, that byte
+   count and that content type. The type comes from the file extension, never from the uploader: a
+   store serves back whatever type it was given, so choosing the type is choosing how the bytes are
+   interpreted. Unless the editor explicitly chose to replace a file, an `If-None-Match: *` precondition is signed in too.
+
+1. **The browser uploads directly to the store**
+
+   The bytes never pass through a serverless function, which is what keeps large files working
+   across hosts with small request-body limits. Every term is part of the signature, so the URL is
+   usable for that file at that key and nothing else: an understated size, a different content type
+   or an occupied destination is refused by the store as the write happens.
+
 </Steps>
 
 Active types (SVG and friends) get `Content-Disposition: attachment` signed in as well, so the store serves them as downloads rather than as pages.
@@ -376,39 +376,41 @@ Request rate and concurrency are capped too, but follow from `ai.maxSteps` rathe
 ## Checklist
 
 <Steps>
-  <StepItem title="Register a GitHub App, not an OAuth App">
-    Install it only on the repository the CMS edits, grant Contents + Pull requests, and enable
-    expiring user tokens.
-  </StepItem>
 
-<StepItem title="Put the admin behind an access proxy">
-  Set [`access`](../../reference/configuration/#access), so only your team reaches the CMS and
-  revoking someone there ends their session at once.
-</StepItem>
+1. **Register a GitHub App, not an OAuth App**
 
-<StepItem title="Rate-limit sign-in at the edge">
-  Without a proxy, add a CDN rate-limiting rule for the `login` and `callback` routes below the API
-  path, such as a Cloudflare WAF rule or the Vercel or Netlify firewall. It counts across instances,
-  which the CMS's own limits do not.
-</StepItem>
+   Install it only on the repository the CMS edits, grant Contents + Pull requests, and enable
+   expiring user tokens.
 
-<StepItem title="Serve media from a separate origin">
-  A CDN subdomain, cookieless, with `nosniff`.
-</StepItem>
+1. **Put the admin behind an access proxy**
 
-<StepItem title="Keep dependencies updated">
-  Let Renovate or Dependabot update your lockfile, which covers the CMS's server dependencies too.
-</StepItem>
+   Set [`access`](../../reference/configuration/#access), so only your team reaches the CMS and
+   revoking someone there ends their session at once.
 
-<StepItem title="Cap AI spend at the gateway">
-  `ai.limits` is the brake, and the gateway budget is the ceiling.
-</StepItem>
+1. **Rate-limit sign-in at the edge**
 
-<StepItem title="Set a lifecycle rule on the media .trash/ prefix">
-  Long enough to undo a mistake, short enough not to keep deleted files forever.
-</StepItem>
+   Without a proxy, add a CDN rate-limiting rule for the `login` and `callback` routes below the API
+   path, such as a Cloudflare WAF rule or the Vercel or Netlify firewall. It counts across instances,
+   which the CMS's own limits do not.
 
-<StepItem title="Enable bucket versioning">
-  Recoverable deletion is in the CMS, while versioning is what survives a credential compromise.
-</StepItem>
+1. **Serve media from a separate origin**
+
+   A CDN subdomain, cookieless, with `nosniff`.
+
+1. **Keep dependencies updated**
+
+   Let Renovate or Dependabot update your lockfile, which covers the CMS's server dependencies too.
+
+1. **Cap AI spend at the gateway**
+
+   `ai.limits` is the brake, and the gateway budget is the ceiling.
+
+1. **Set a lifecycle rule on the media .trash/ prefix**
+
+   Long enough to undo a mistake, short enough not to keep deleted files forever.
+
+1. **Enable bucket versioning**
+
+   Recoverable deletion is in the CMS, while versioning is what survives a credential compromise.
+
 </Steps>
