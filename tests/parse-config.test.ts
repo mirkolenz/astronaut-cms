@@ -24,3 +24,10 @@ it("needs the client id only to serve the admin", () => {
 
   expect(() => resolveServerStorage(config, process.cwd())).toThrow(/storage\.clientId/);
 });
+
+it("skips access in dev, which has no proxy in front of it", () => {
+  const access = { type: "cloudflare", teamDomain: "", audience: "" } as const;
+
+  expect(() => parseConfig({ access }, context)).toThrow(/access\.teamDomain/);
+  expect(() => parseConfig({ access }, { ...context, dev: true })).not.toThrow();
+});
