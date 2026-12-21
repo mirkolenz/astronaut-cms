@@ -1,11 +1,6 @@
 /**
- * The one place the localized-entry convention lives: a localized collection
- * stores every entry under a leading locale segment (`en/about`, `de/about`),
- * the layout Astro's own i18n recipe recommends. The rest of the id is shared
- * across translations, which is what lets the admin pair them up.
- *
- * The admin UI and the AI assistant both derive every locale decision from these
- * helpers, so the convention is never restated (and cannot drift) at a second site.
+ * The one place the localized-entry convention lives: a localized collection stores every entry under
+ * a leading locale segment (`en/about`, `de/about`), the rest of the id being shared across translations.
  */
 
 /** The site's content languages, mirrored from `astro.config`'s own `i18n`. */
@@ -46,11 +41,7 @@ export interface Translation {
   exists: boolean;
 }
 
-/**
- * Every locale's counterpart of `slug`, with missing translations flagged.
- * Takes the collection's ids as a prepared set, because a listing calls this
- * once per row and would otherwise rebuild it for each of them.
- */
+/** Every locale's counterpart of `slug`, with missing translations flagged, from a prepared set of the ids. */
 export function translationsOf(
   ids: ReadonlySet<string>,
   slug: string,
@@ -66,13 +57,8 @@ export function translationsOf(
 const labels = new Map<string, string>();
 
 /**
- * Endonym for a locale ("Deutsch" for `de`), falling back to the raw code for a
- * tag the runtime cannot name. Used for every locale label in the admin, so no
- * hard-coded language list has to be maintained alongside the configured one.
- *
- * Endonyms never depend on the admin's own language, so they are cached for the
- * session: constructing an `Intl.DisplayNames` costs orders of magnitude more
- * than the lookup, and a listing asks for the same handful of labels per row.
+ * Endonym for a locale ("Deutsch" for `de`), falling back to the raw code for a tag the runtime cannot name.
+ * Cached for the session, since constructing an `Intl.DisplayNames` costs far more than the lookup.
  */
 export function localeLabel(locale: string): string {
   let label = labels.get(locale);

@@ -1,11 +1,6 @@
 /**
- * Addressing and reaching the CMS API.
- *
- * Both halves are here rather than in `api.ts` because the session probe needs
- * them before there is any config to read, and `api.ts` reads the config. The
- * routing facts are rendered onto the shell by `admin.astro` for the same
- * reason: the config is delivered by the probe, and the probe has to be
- * addressed first.
+ * Addressing and reaching the CMS API. Kept apart from `api.ts` as the session probe needs
+ * both before the config it delivers exists, so `admin.astro` renders the routing facts onto the shell.
  */
 import { ADMIN_ROOT_ID, ANSWER_HEADER, RETURN_PARAM, SIGNED_OUT } from "@/shared/auth";
 import { lapsedError, waitForSignIn, withSessionSignal } from "@/client/lib/reauth";
@@ -87,14 +82,11 @@ function send(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
 }
 
 /**
- * `fetch` for the CMS's own routes, which survives a lapsed session: the
- * request waits while the editor signs in again (see `reauth.ts`) and is then
- * sent once more, so nothing unsaved is lost to a reload. A body that cannot be
- * sent twice, a stream, fails instead, as does anything before the admin mounts.
+ * `fetch` for the CMS's own routes, which survives a lapsed session: the request waits while the
+ * editor signs in again (see `reauth.ts`) and is then sent once more. A stream body cannot be
+ * sent twice and fails instead, as does anything before the admin mounts.
  *
- * Sent once more before anyone is asked, after the requests sent before it:
- * one of them may have renewed the session, on a serverless host in another
- * instance, and its new cookie is what this one lacked.
+ * It is first sent again after the requests sent before it, as one of them may have renewed the session.
  */
 export const apiFetch: typeof fetch = async (input, init) => {
   const earlier = [...inFlight];

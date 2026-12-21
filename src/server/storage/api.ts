@@ -1,4 +1,4 @@
-/** A REST client for one Git provider, over `fetch` alone, since the provider SDKs are too heavy for Workers. */
+/** A REST client for one Git provider over `fetch` alone, since the SDKs are too heavy for Workers. */
 import { hasLinkRelation } from "@/shared/http";
 import { apiError, rateLimitWait } from "@/server/errors";
 import { upstreamFetch } from "@/server/upstream";
@@ -8,17 +8,17 @@ import { joinUrl } from "@/shared/url";
 const MAX_RETRY_WAIT = 10_000;
 
 interface ApiRequest {
-  /** Appended to the base URL. Interpolate and encode path segments before passing them. */
+  /** Appended to the base URL, with its segments already encoded. */
   path: string;
   method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
   query?: Record<string, string | number | boolean | readonly string[] | undefined>;
   body?: unknown;
-  /** Overrides the client's default, e.g. to select a provider media type. */
+  /** Overrides the client's default accept header. */
   accept?: string;
   headers?: Record<string, string>;
-  /** Failure statuses answered as a response rather than thrown, e.g. a 416 to relay. */
+  /** Failure statuses answered as a response rather than thrown. */
   allow?: number[];
-  /** Carries a file's bytes, so the upstream is given the upload timeout to receive them. */
+  /** Carries a file's bytes, so the upstream gets the upload timeout. */
   upload?: boolean;
 }
 
@@ -104,7 +104,7 @@ export class ApiClient {
     }
   }
 
-  /** A call made for its effect, whose body is of no interest. */
+  /** A call made for its effect, whose body is released unread. */
   async run(request: ApiRequest): Promise<void> {
     await this.send(request);
   }

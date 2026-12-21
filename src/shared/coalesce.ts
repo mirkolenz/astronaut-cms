@@ -1,16 +1,7 @@
 /**
- * One outbound call shared by everyone who would otherwise make it.
- *
- * In-memory and therefore per warm instance, like the rate limiters beside it:
- * the CMS holds no shared state, and adding a database would put one on the
- * request path. What it buys is that the several requests one admin navigation
- * fires make a single provider call between them, and, where that call spends
- * something single-use, that they cannot race each other for it.
- *
- * A TTL of zero joins callers to a call already on its way and keeps nothing
- * after it settles, which is what a caller wants when the answer's own lifetime
- * is recorded somewhere else. Anything larger also answers from the result for
- * that long.
+ * One outbound call shared by everyone who would otherwise make it, in memory and per warm instance.
+ * The several requests of one admin navigation make a single provider call and cannot race for a single-use result.
+ * A TTL of zero joins callers to a call on its way and keeps nothing after it settles, a larger one also answers from the result.
  */
 
 import { Sweeper } from "@/shared/sweep";
@@ -30,11 +21,7 @@ export class Coalesced<T> {
     this.ttlMs = ttlMs;
   }
 
-  /**
-   * The result for `key`, computing it only when nothing recent enough is
-   * already on its way. The *promise* is kept rather than its value, so a caller
-   * arriving mid-flight joins the call in progress instead of starting a second.
-   */
+  /** The result for `key`, computed only when nothing recent enough is on its way. The promise is kept, so a caller arriving mid-flight joins it. */
   run(key: string, work: () => Promise<T>): Promise<T> {
     const now = Date.now();
     const cached = this.entries.get(key);
@@ -56,9 +43,7 @@ export class Coalesced<T> {
       if (this.entries.get(key) === entry) this.entries.delete(key);
     };
 
-    // A failure must not become what every later caller reads, and without a
-    // window neither must a success: the next caller asks again rather than
-    // inheriting either.
+    // A failure must not become what later callers read, and without a window neither must a success.
     entry.value.then(() => {
       if (this.ttlMs <= 0) forget();
     }, forget);
@@ -103,11 +88,7 @@ interface Lane<T> {
   settled: Promise<void>;
 }
 
-/**
- * One call per key at a time. A caller joins the call queued behind the running
- * one, or queues its own, but never joins one already running, which may have
- * started before what the caller needs it to see.
- */
+/** One call per key at a time. A caller joins the call queued behind the running one, never one already running, which may predate what it needs to see. */
 export class Queued<T> {
   private readonly lanes = new Map<string, Lane<T>>();
 

@@ -1,15 +1,4 @@
-/**
- * Lowers a live Zod v4 schema into a serializable {@link FieldSchema}. Runs in
- * Node (content collections) and in the browser (CMS component props); the
- * resulting plain object is what crosses the boundary, so no Zod instance ever
- * does.
- *
- * Introspection goes through Zod's public surface: `instanceof` against the
- * exported schema classes, their public accessors (`.unwrap()`, `.options`,
- * `.element`, `.shape`, `.valueType`, `.meta()`), the public typed `.def`,
- * `z.toJSONSchema()` for declarative constraints (min/max, multipleOf, ...),
- * and the typed `_zod.def` of a string's checks for its patterns, flags included.
- */
+/** Lowers a live Zod v4 schema into a serializable {@link FieldSchema}, in Node and in the browser. */
 import { z } from "astro/zod";
 import type { ContentI18n } from "@/shared/i18n";
 import {
@@ -27,9 +16,7 @@ import {
   isRecord,
 } from "@/shared/field-schema";
 
-// Bounds recursion through `z.lazy` and pathologically deep schemas: a
-// self-referential schema would otherwise expand forever. Past this depth the
-// field degrades to "unknown" (raw editor) rather than blowing the stack.
+// Past this depth a field degrades to "unknown", so a self-referential schema cannot expand forever.
 const MAX_DEPTH = 10;
 
 /**
@@ -48,26 +35,25 @@ function lower(input: unknown, depth: number, i18n: ContentI18n | null): FieldSc
   const meta: FieldMeta = {};
   let schema: unknown = input;
 
-  // Peel wrappers via their public accessors, outermost first: every modifier
-  // records itself only if it is not already set, so the outermost occurrence of
-  // each is the one that wins. `.nonoptional()` is how a schema takes back an
-  // `.optional()` further in, which is why it writes the same flag. Only
-  // `readonly` is fully transparent. A pipe keeps its output side, unless that
-  // is a bare transform, whose input is the field then.
+  // Wrappers are peeled outermost first and each modifier keeps the first value it sees,
+  // so `.nonoptional()` takes back an `.optional()` further in.
   while (schema instanceof z.ZodType) {
     readMeta(schema, meta);
 
     if (schema instanceof z.ZodOptional) {
       if (!("optional" in mods)) mods.optional = true;
+
       schema = schema.unwrap();
     } else if (schema instanceof z.ZodNonOptional) {
       if (!("optional" in mods)) mods.optional = false;
+
       schema = schema.unwrap();
     } else if (schema instanceof z.ZodNullable) {
       mods.nullable = true;
       schema = schema.unwrap();
     } else if (schema instanceof z.ZodDefault || schema instanceof z.ZodPrefault) {
       if (!("default" in mods)) mods.default = schema.def.defaultValue;
+
       schema = schema.unwrap();
     } else if (schema instanceof z.ZodCatch) {
       mods.catch = true;
@@ -83,24 +69,30 @@ function lower(input: unknown, depth: number, i18n: ContentI18n | null): FieldSc
   }
 
   const base = convertBase(schema, depth, i18n);
+
   if (mods.optional) base.optional = true;
+
   if (mods.nullable) base.nullable = true;
+
   if ("default" in mods) base.default = mods.default;
+
   if (mods.catch) base.catch = true;
 
   return Object.assign(base, meta);
 }
 
-// The presentation keys of `.meta()`, outermost first like the modifiers, so
-// `z.string().meta({ title }).optional()` and `z.string().optional().meta({ title })`
-// read the same.
+// Outermost first like the modifiers, so `.meta()` reads the same before and after `.optional()`.
 function readMeta(schema: z.ZodType, meta: FieldMeta): void {
   const data = schema.meta();
 
   if (typeof data?.title === "string") meta.label ??= data.title;
+
   if (typeof data?.description === "string") meta.description ??= data.description;
+
   if (typeof data?.group === "string") meta.group ??= data.group;
+
   if (data?.multiline === true) meta.multiline ??= true;
+
   if (isStringRecord(data?.labels)) meta.labels ??= data.labels;
 }
 
@@ -121,11 +113,7 @@ const isFieldLiteral = (value: unknown): value is string | number | boolean | nu
   typeof value === "number" ||
   typeof value === "boolean";
 
-// Reads a schema's declarative constraints (min/max, regex, multipleOf, ...) via
-// Zod's public `toJSONSchema` projection rather than its internal check list, so
-// the lowering tracks the documented API. `unrepresentable: "any"` keeps an inner
-// type Zod can't project (a Date, a transform) from throwing, and any other
-// failure degrades to an empty schema, i.e. no constraints captured.
+// Declarative constraints come from the JSON Schema projection, and any type it cannot project yields none.
 function constraintsOf(schema: z.ZodType): Record<string, unknown> {
   try {
     return z.toJSONSchema(schema, { unrepresentable: "any" });
@@ -134,8 +122,7 @@ function constraintsOf(schema: z.ZodType): Record<string, unknown> {
   }
 }
 
-// `z.int()` advertises the JS safe-integer range as its bounds; those sentinels
-// are not real user constraints, so they are dropped.
+// `z.int()` advertises the safe-integer range as its bounds, which no user set.
 function realBound(value: unknown, sentinel: number): number | undefined {
   return typeof value === "number" && value !== sentinel ? value : undefined;
 }
@@ -144,30 +131,37 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
   if (!(schema instanceof z.ZodType)) return { type: "unknown" };
 
   const meta = schema.meta();
+
   if (meta?.[CMS_IMAGE] === "repo") return { type: "image", repoOnly: true };
+
   if (meta?.[CMS_IMAGE]) return { type: "image" };
+
   if (meta?.[CMS_FILE]) return { type: "file" };
+
   if (meta?.[CMS_LINK]) return { type: "string", format: "link" };
 
   const richText = meta?.[CMS_RICH_TEXT];
+
   if (richText === "block" || richText === "inline") return { type: "string", richText };
 
   const ref = meta?.[CMS_REFERENCE];
+
   if (typeof ref === "string") return { type: "reference", collection: ref };
 
   const next = depth + 1;
 
-  // `z.email()` / `z.url()` are dedicated `ZodStringFormat` classes; plain strings
-  // are `ZodString`. The JSON Schema projection surfaces length and the email/uri
-  // format, and the checks every `.regex()` (or startsWith/endsWith) with its flags.
   if (schema instanceof z.ZodString || schema instanceof z.ZodStringFormat) {
     const js = constraintsOf(schema);
     const field: FieldSchema = { type: "string" };
+
     if (js.format === "email") field.format = "email";
     else if (js.format === "uri") field.format = "url";
+
     if (typeof js.minLength === "number") field.minLength = js.minLength;
+
     if (typeof js.maxLength === "number") field.maxLength = js.maxLength;
-    // A formatted string implies its own pattern; only keep an explicit regex.
+
+    // A format implies its own pattern, kept unless the CMS names the format.
     const patterns = [schema.def, ...(schema.def.checks ?? []).map((check) => check._zod.def)]
       .flatMap((def) => ("pattern" in def && def.pattern instanceof RegExp ? [def.pattern] : []))
       .map(({ source, flags }) => ({ source, flags }));
@@ -176,23 +170,30 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
 
     // An anchor is plain text the CMS also reads as the target of a link.
     if (meta?.[CMS_ANCHOR]) field.format = "anchor";
+
     return field;
   }
 
-  // `ZodNumberFormat` (the integer variants z.int / int32 / int64 / safeint)
-  // extends `ZodNumber`, so this catches both. Integers project to JSON Schema
-  // `type: "integer"`; bounds and `multipleOf` project to the numeric keywords.
+  // `z.int()` and its variants extend `ZodNumber`.
   if (schema instanceof z.ZodNumber) {
     const js = constraintsOf(schema);
     const field: FieldSchema = { type: "number" };
+
     if (js.type === "integer") field.integer = true;
+
     const min = realBound(js.minimum, Number.MIN_SAFE_INTEGER);
     const max = realBound(js.maximum, Number.MAX_SAFE_INTEGER);
+
     if (min !== undefined) field.min = min;
+
     if (max !== undefined) field.max = max;
+
     if (typeof js.exclusiveMinimum === "number") field.exclusiveMin = js.exclusiveMinimum;
+
     if (typeof js.exclusiveMaximum === "number") field.exclusiveMax = js.exclusiveMaximum;
+
     if (typeof js.multipleOf === "number") field.multipleOf = js.multipleOf;
+
     return field;
   }
 
@@ -205,12 +206,11 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
   if (schema instanceof z.ZodNull) return { type: "literal", value: null };
 
   if (schema instanceof z.ZodLiteral) {
-    // A multi-value literal is just a union of single literals; lower it that
-    // way for a uniform shape.
     const values = schema.def.values;
 
     if (!values.every(isFieldLiteral)) return { type: "unknown" };
 
+    // A multi-value literal is a union of single literals.
     if (values.length > 1) {
       return { type: "union", variants: values.map((value) => ({ type: "literal", value })) };
     }
@@ -221,8 +221,11 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
   if (schema instanceof z.ZodArray) {
     const js = constraintsOf(schema);
     const field: FieldSchema = { type: "array", element: lower(schema.element, next, i18n) };
+
     if (typeof js.minItems === "number") field.minItems = js.minItems;
+
     if (typeof js.maxItems === "number") field.maxItems = js.maxItems;
+
     return field;
   }
 
@@ -235,7 +238,9 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
 
   if (schema instanceof z.ZodObject) {
     const shape: Record<string, FieldSchema> = {};
+
     for (const [key, value] of Object.entries(schema.shape)) shape[key] = lower(value, next, i18n);
+
     return schema.def.catchall instanceof z.ZodNever
       ? { type: "object", shape, strict: true }
       : { type: "object", shape };
@@ -258,23 +263,21 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
   }
 
   if (schema instanceof z.ZodUnion) {
-    // `ZodDiscriminatedUnion` extends `ZodUnion`; its discriminator drives the
-    // dedicated variant editor. A plain union has none.
+    // A discriminated union extends `ZodUnion`, and its discriminator drives the variant editor.
     const variants = schema.options.map((option) => lower(option, next, i18n));
     const discriminator =
       schema instanceof z.ZodDiscriminatedUnion ? schema.def.discriminator : undefined;
+
     return typeof discriminator === "string"
       ? { type: "union", discriminator, variants }
       : { type: "union", variants };
   }
 
   if (schema instanceof z.ZodIntersection) {
-    // Flatten an intersection of two object schemas into one merged object so
-    // both the form and the agent see a single field map. Non-object operands
-    // have no faithful flat shape, so they degrade to "unknown". The merged
-    // object refuses other keys only when both sides do.
+    // Only two objects merge into one field map, any other operands have no flat shape.
     const left = lower(schema.def.left, next, i18n);
     const right = lower(schema.def.right, next, i18n);
+
     if (left.type === "object" && right.type === "object") {
       return {
         type: "object",
@@ -282,6 +285,7 @@ function convertBase(schema: unknown, depth: number, i18n: ContentI18n | null): 
         ...(left.strict && right.strict && { strict: true }),
       };
     }
+
     return { type: "unknown" };
   }
 

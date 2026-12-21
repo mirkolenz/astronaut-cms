@@ -9,12 +9,7 @@ import { mediaUrl, uploadMedia } from "@/client/lib/media";
 import { useEntryContext } from "@/client/lib/entry-context";
 import type { MediaFile } from "@/shared/types";
 
-/**
- * The reference scan. Derived from entries, not from the library, so it
- * deliberately sits outside the media key that every upload and delete
- * invalidates. The server remembers each entry's references by its contents,
- * so a scan reads only the entries that changed.
- */
+/** The reference scan, derived from entries and so outside the media key every upload and delete invalidates. */
 export const referencesQuery = queryOptions({
   queryKey: cmsKeys.references,
   queryFn: () => call("getReferences", {}),
@@ -31,15 +26,9 @@ export function useMedia(library: MediaLibraryId) {
   return useQuery(mediaQuery(library));
 }
 
-// What a library write ages is stated once per operation in `lib/query-keys.ts`
-// and applied by `call`; the upload is the one write that does not finish inside
-// an operation, so `uploadMedia` invalidates for itself.
+// An upload does not finish inside an operation, so `uploadMedia` invalidates for itself.
 
-/**
- * What a restore could bring back. Empty for a repository library, whose
- * deletions git keeps, so the media view can ask without knowing which backend
- * it is talking to.
- */
+/** What a restore could bring back, empty for a repository library, whose deletions git keeps. */
 export const trashQuery = (library: MediaLibraryId) =>
   queryOptions({
     queryKey: cmsKeys.trash(library),
@@ -94,12 +83,8 @@ function useSettled<T>(value: T): T {
 }
 
 /**
- * The URL for an asset reference as content stores it, resolved against the
- * entry it is written in, the same base entry validation and the render-time
- * resolver use, so the preview shows exactly what the site will.
- *
- * The reference is an editable text field, so it settles first: every keystroke
- * would otherwise start an image load for a prefix of the path being typed.
+ * The URL for an asset reference as content stores it, resolved against the entry it is written in,
+ * as validation and the site do. It settles first, as typing would load an image per keystroke.
  */
 export function useAssetUrl(ref: string | undefined): string | undefined {
   const entryFile = useEntryContext();

@@ -31,10 +31,7 @@ export interface ScannedEntry {
   mentions: Mention[];
 }
 
-/**
- * A path-shaped run of prose. Bounded to a path-sized run: the leading class
- * contains `.` too, so an unbounded one backtracks quadratically over dots.
- */
+/** A path-shaped run of prose, bounded since the leading class contains `.` and would backtrack quadratically. */
 const PATH_RUN = /(?:https?:)?[\p{L}\p{N}_@.%/+~-]{1,200}\.[\p{L}\p{N}]+/gu;
 
 /** The literal text of a node: its prose or code, a link's URL, or a prop's string. */
@@ -100,8 +97,7 @@ export function entryMentions(col: CollectionManifestEntry, entry: EntryContent)
         ]
       : [],
   );
-  // Keyed by the library file a value resolves to, so a file is not counted
-  // again when the body also mentions it, however it is spelled.
+  // Keyed by the library file a value resolves to, so a file is counted once however it is spelled.
   const seen = new Set<string>();
 
   for (const { leaf, location } of declaredAssets(leaves, body.images, config.media, entry.path)) {
@@ -148,10 +144,7 @@ async function mentionsOf(
 /** Scans of each branch, one at a time, see {@link Queued}. */
 const scans = new Queued<ScannedEntry[]>();
 
-/**
- * Every entry of every collection with what it references, reading only contents not seen before.
- * Scans of one `branch` run one at a time, and a failed read fails the whole scan.
- */
+/** Every entry of every collection with what it references, reading only contents not seen before, one scan per `branch` at a time. */
 export function scanEntries(reader: EntryReader, branch: string): Promise<ScannedEntry[]> {
   return scans.run(branch, async () => {
     const listings = await Promise.all(
@@ -167,12 +160,7 @@ export function scanEntries(reader: EntryReader, branch: string): Promise<Scanne
   });
 }
 
-/**
- * The scanned entries filed under the targets they reach. The published scan
- * adds only the references to targets `isLive` admits, those a change outside
- * the changeset reaches, and marks them, so the live site's use of such a file
- * is what an action on it is checked against.
- */
+/** The scanned entries filed under the targets they reach. The published scan adds only references to targets `isLive` admits, marked live. */
 export function referenceIndex(
   draft: readonly ScannedEntry[],
   published: readonly ScannedEntry[],

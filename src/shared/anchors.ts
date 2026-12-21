@@ -1,12 +1,7 @@
 /**
- * Links within a page. An `anchor()` field names an id that a component renders,
- * a Markdown heading gets the id astro derives from its text, and a link to
- * `#id`, from a `link()` field or the Markdown, has to name one of them, since a
- * fragment that matches no element scrolls nowhere and nothing else would say so.
- *
- * Only the entry itself is searched. A link to another page, such as
- * `/services/#heating`, is not checked: which entry a URL renders is up to the
- * routes of the site, which the CMS does not know.
+ * Links within a page. An `anchor()` field names an id a component renders, a Markdown heading gets the
+ * id astro derives, and a link to `#id` has to name one of them. Only the entry itself is searched,
+ * since which entry a URL renders is up to the site's routes.
  */
 import type { z } from "astro/zod";
 import { diagnostic, type Diagnostic } from "@/shared/diagnostics";

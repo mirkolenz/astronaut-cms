@@ -114,6 +114,7 @@ const BODY_FORMATS: readonly TextFormatType[] = [...FIELD_FORMATS, "strikethroug
 // Markdown has no alignment or indentation of text, but that of a table's columns.
 function $dropLayout(node: ParagraphNode | HeadingNode): void {
   if (node.getFormatType() && !$isTableCellNode(node.getParent())) node.setFormat("");
+
   if (node.getIndent() > 0) node.setIndent(0);
 }
 
@@ -177,6 +178,7 @@ const TextExtension = defineExtension({
         const format = node.getFormat() & allowed;
 
         if (node.getFormat() !== format) node.setFormat(format);
+
         if (node.getStyle()) node.setStyle("");
       }),
       editor.registerNodeTransform(ParagraphNode, $dropLayout),

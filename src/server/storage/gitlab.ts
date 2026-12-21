@@ -48,11 +48,7 @@ export function gitlabClient(instanceUrl: string, token: string, api = "api/v4")
 /** A page of the repository tree API. */
 const treeSchema = z.array(z.object({ type: z.string(), path: z.string(), id: z.string() }));
 
-/**
- * The tree API reports no sizes, so they come from GraphQL, which names many
- * blobs per request. `rawSize` is the file itself where the blob is an LFS
- * pointer. Both are `BigInt` scalars, which GitLab serializes as strings.
- */
+/** The tree API reports no sizes, so they come from GraphQL. `rawSize` is the file itself for an LFS pointer. */
 const BLOB_SIZES = `query ($project: ID!, $ref: String!, $paths: [String!]!) {
   project(fullPath: $project) {
     repository { blobs(ref: $ref, paths: $paths) { nodes { path size rawSize } } }
@@ -144,7 +140,7 @@ export class GitLabStorage extends BranchedStorage {
     this.lfsRemote = gitlabLfs(config.instanceUrl, config.project, token);
   }
 
-  /** The `projects/<id>` prefix every call repeats; the id is a path, so it is encoded whole. */
+  /** The `projects/<id>` prefix every call repeats, with the path id encoded whole. */
   private get project(): string {
     return `projects/${encodeURIComponent(this.config.project)}`;
   }
@@ -157,11 +153,7 @@ export class GitLabStorage extends BranchedStorage {
     return this.config.branch;
   }
 
-  /**
-   * GitLab pages this endpoint and reports the next page in a header, so a
-   * repository larger than one page would otherwise be listed down to its first
-   * hundred files. A path that does not exist answers 404 rather than nothing.
-   */
+  /** A path that does not exist answers 404 rather than nothing. */
   protected async walkTree(path: string, ref: string, recursive: boolean): Promise<TreeFile[]> {
     const files: TreeFile[] = [];
     let page = "1";
@@ -194,10 +186,7 @@ export class GitLabStorage extends BranchedStorage {
     return `${this.project}/repository/files/${encodeURIComponent(path)}`;
   }
 
-  /**
-   * The JSON form rather than `/raw`: it carries `last_commit_id` beside the
-   * bytes, so a read costs one request and still knows what state it saw.
-   */
+  /** The JSON form carries `last_commit_id` beside the bytes, so one request reads the state too. */
   protected override async fetchFileContent(path: string): Promise<VersionedContent> {
     const file = await this.api.json<{
       content: string;
@@ -239,10 +228,7 @@ export class GitLabStorage extends BranchedStorage {
     return files.map((file) => ({ ...file, size: sizes.get(repoPath(file)) ?? 0 }));
   }
 
-  /**
-   * One batched blob lookup of the paths asked about, rather than the tree walk
-   * of the whole library a listing is, which GitLab pages a hundred at a time.
-   */
+  /** One batched blob lookup of the paths asked about, rather than a tree walk of the whole library. */
   override async existingMedia(paths: readonly string[]): Promise<Set<string>> {
     const valid = paths.filter(
       (path) => libraryPathError(path, this.options.library.extensions) == null,
@@ -322,8 +308,7 @@ export class GitLabStorage extends BranchedStorage {
     bytes: Uint8Array<ArrayBuffer>,
     overwrite: boolean,
   ): Promise<void> {
-    // GitLab spells create and replace as different actions. An upload that
-    // did not request replacement must use create even if the listing was stale.
+    // GitLab spells create and replace as different actions, so a stale listing must not turn a create into a replace.
     await this.commitUpsert(
       repoPath,
       bytes.toBase64(),
@@ -333,12 +318,7 @@ export class GitLabStorage extends BranchedStorage {
     );
   }
 
-  /**
-   * GitLab has no pre-signed download URL, so the bytes travel through this
-   * server, streamed and relayed through {@link fetchRange} exactly as GitHub's
-   * are when the route proxies its download URL. `lfs` has an LFS file answered
-   * with its object rather than its pointer, and is ignored for any other.
-   */
+  /** GitLab has no pre-signed download URL, so the bytes are streamed through this server. `lfs` answers an LFS object rather than its pointer. */
   protected async readRepoMedia(repoPath: string, range?: ByteRange): Promise<MediaContent> {
     const ref = await this.readRef();
     const { headers, ...bytes } = await fetchRange(
@@ -354,9 +334,7 @@ export class GitLabStorage extends BranchedStorage {
 
     return {
       ...bytes,
-      // Read off the response rather than asked for: GitLab documents this
-      // header on the file endpoints, and where it is absent, as it is for an
-      // LFS object, the route simply falls back to the short cache.
+      // Absent for an LFS object, whose route falls back to the short cache.
       version: headers.get("x-gitlab-blob-id") ?? undefined,
     };
   }
@@ -517,7 +495,6 @@ export class GitLabStorage extends BranchedStorage {
 
     if (!verify && !compare_timeout) return { base, changes: reported };
 
-    // GitLab can silently cap the file list. Only a complete tree comparison may authorize a write.
     const [before, after] = await Promise.all([this.reviewObjects(base), this.reviewObjects(ref)]);
     const changes = compareReviewTrees(before, after, reported);
 
@@ -604,11 +581,7 @@ export class GitLabStorage extends BranchedStorage {
     encoding?: "base64",
     precondition?: Precondition,
   ): Promise<string | undefined> {
-    // GitLab's commit API distinguishes create from update, so an upsert has to
-    // know whether the file is already there on the ref it is branching from.
-    // The precondition answers that on its own wherever it has one: a version
-    // can only have come from reading the file, and requiring absence is the
-    // create. Only a write with neither pays for the probe.
+    // GitLab tells create from update, which a precondition answers on its own. Only a write without one probes.
     const version = precondition && "version" in precondition ? precondition.version : undefined;
     const present =
       precondition === undefined
@@ -622,8 +595,7 @@ export class GitLabStorage extends BranchedStorage {
           file_path: path,
           content,
           encoding,
-          // Only on an update: a create has no prior state to have moved on, and
-          // GitLab rejects the field outright when the file is not there.
+          // GitLab rejects the field for a create.
           ...(present && version !== undefined && { last_commit_id: version }),
         },
       ],
@@ -662,8 +634,6 @@ export class GitLabStorage extends BranchedStorage {
       throw refused ?? err;
     }
 
-    // The commit that just landed, which is what `last_commit_id` for this file
-    // now is, so the editor that wrote it can write again without re-reading.
     return created.id;
   }
 
@@ -674,10 +644,7 @@ export class GitLabStorage extends BranchedStorage {
     return refusals.find(Boolean);
   }
 
-  /**
-   * Why an action's precondition no longer holds, if it does not. GitLab answers both a stale
-   * `last_commit_id` and an occupied path with a 400, so the files are looked at again.
-   */
+  /** GitLab answers a stale `last_commit_id` and an occupied path alike with a 400, so the files are looked at again. */
   private async actionRefusal({
     action,
     file_path,

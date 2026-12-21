@@ -5,14 +5,9 @@ import { isAbsoluteUrl, joinUrl, trimSlashes } from "@/shared/url";
 import type { ResolvedImageOptimization } from "@/integration/types";
 
 /**
- * How the media libraries are addressed. There are at most two: the repository
- * library, always present, and an object store beside it. Backends speak
- * library-relative paths, and content stores a reference that names the library
- * by its shape: a project path (`/src/assets/logo.svg`) for the repository, the
- * public URL (`https://cdn.example.com/photos/hero.png`) for the object store.
- * The URL is what astro itself resolves as a remote image, in a collection
- * `image()` field and a markdown body alike, so an object-store reference needs
- * nothing of the CMS to render.
+ * How the media libraries are addressed: the repository library and an optional object store.
+ * Content stores a reference naming the library by its shape, a project path for the repository
+ * and the public URL for the store, which astro itself resolves, so a reference needs nothing of the CMS.
  */
 
 export const S3_ACCESS_KEY_ID_ENV = "ASTRONAUT_CMS_S3_ACCESS_KEY_ID";
@@ -42,11 +37,7 @@ export interface ClientLibrary extends SizeLimits {
   extensions: string[] | null;
   /** How to reshape an image before uploading it here, or null when uploads go untouched. */
   imageOptimization: ResolvedImageOptimization | null;
-  /**
-   * Project-relative directory holding the library's bytes in the working tree
-   * or repository, without leading or trailing slashes, absent where they live
-   * in a store instead.
-   */
+  /** Project-relative directory of the library's bytes, without slashes at either end, absent for a store. */
   directory?: string;
 }
 
@@ -57,20 +48,9 @@ export type WorkingTreeLibrary = ClientLibrary & { directory: string };
 interface ClientS3Library extends ClientLibrary {
   /** The base the library's keys are publicly served under. */
   publicUrl: string;
-  /**
-   * Origin of the store's own S3 API, where presigned uploads go.
-   *
-   * The admin's CSP needs it to allow the upload the browser PUTs there. It
-   * says only where the store lives, which is what a signed URL reveals
-   * anyway.
-   */
+  /** Origin of the store's S3 API, where presigned uploads go, which the admin's CSP has to allow. */
   storeOrigin: string;
-  /**
-   * `astro dev` only: the directory holding the bytes instead of the store,
-   * while references keep the store's URL format. That split is the point, dev
-   * touches no bucket, and an entry edited here is spelled exactly as the build
-   * expects it.
-   */
+  /** `astro dev` only: the directory holding the bytes instead of the store, while references keep the store's URL format. */
   directory?: string;
 }
 
@@ -81,10 +61,7 @@ export interface ClientMediaConfig {
   s3: ClientS3Library | null;
 }
 
-/**
- * What spelling and reading a reference needs, and all the site's asset
- * resolver is handed, so a page resolving an asset carries no more of the config.
- */
+/** What spelling and reading a reference needs, and all the site's asset resolver is handed. */
 export interface MediaRefConfig {
   repo: Pick<WorkingTreeLibrary, "directory">;
   s3: Pick<ClientS3Library, "publicUrl" | "directory"> | null;
@@ -117,14 +94,7 @@ export function libraryDirectories(media: ClientMediaConfig): string[] {
   return mediaLibraries(media).flatMap((id) => mediaLibrary(media, id).directory ?? []);
 }
 
-/**
- * Whether a media write joins the pending changeset, and is therefore as
- * reviewable and as discardable as any other change.
- *
- * A library in the project *is* the storage backend: the repository library,
- * and the working tree a dev run puts in front of the object store. Only a live
- * store writes outside the changeset.
- */
+/** Whether a media write joins the pending changeset, as it does for a library in the project and not for a live store. */
 export function isTransactionalMedia(media: ClientMediaConfig, library: MediaLibraryId): boolean {
   return mediaLibrary(media, library).directory != null;
 }
@@ -138,6 +108,7 @@ type FileIssue = "type" | "tooLarge" | "tooSmall";
 /** Why a file of `size` bytes is refused by a library, or null when it fits. */
 function sizeIssue(size: number, limits: SizeLimits): Exclude<FileIssue, "type"> | null {
   if (size > limits.maxFileSize) return "tooLarge";
+
   if (limits.minFileSize != null && size < limits.minFileSize) return "tooSmall";
 
   return null;
@@ -184,22 +155,14 @@ export const libraryAdmits = (
   { library, path }: MediaLocation,
 ): boolean => isLibraryFile(path, mediaLibrary(media, library).extensions);
 
-/**
- * Whether a path ends in one of `extensions`. The configured list is already
- * lower-cased where the config is resolved, so a hot call, once per repository
- * blob and once per path-shaped token in a body, lowers only the path.
- */
+/** Whether a path ends in one of `extensions`, which the config has lower-cased already, so only the path is lowered. */
 export function hasAllowedExtension(path: string, extensions: readonly string[]): boolean {
   const lower = path.toLowerCase();
 
   return extensions.some((ext) => lower.endsWith(ext));
 }
 
-/**
- * Each segment encoded: a key may hold a space or a `#`, which would otherwise
- * address something other than the object the store actually holds. Shared by
- * the public URL and by an S3 `CopySource`, which is parsed rather than decoded.
- */
+/** Each segment encoded, since a key may hold a space or `#`, for the public URL and an S3 `CopySource`. */
 export const encodeKeyPath = (path: string): string =>
   trimSlashes(path).split("/").map(encodeURIComponent).join("/");
 
@@ -218,13 +181,8 @@ export function mediaRef({ library, path }: MediaLocation, media: MediaRefConfig
 }
 
 /**
- * The library file an asset reference names, or null when the reference does not
- * address a media library at all (a path outside the media directory, a URL
- * under some other host). Callers treat null as "this value cannot resolve",
- * which is exactly what it means at render time.
- *
- * `base` is the content file a relative reference is written in. Rebasing is a
- * repository-library rule: an object-store reference is an absolute URL.
+ * The library file an asset reference names, or null when it addresses no media library.
+ * `base` is the content file a relative reference is written in, which only a repository reference is rebased by.
  */
 export function mediaPath(ref: string, media: MediaRefConfig, base?: string): MediaLocation | null {
   if (isAbsoluteUrl(ref)) {
@@ -299,11 +257,7 @@ export function markdownImageUrl(
     : ref;
 }
 
-/**
- * A library path nothing occupies yet, numbering the name until it is free. An
- * upload that cannot ask a human what to do, an AI attachment called
- * `logo.png`, say, lands beside the existing file rather than replacing it.
- */
+/** A library path nothing occupies yet, numbering the name until it is free, for an upload nobody can ask. */
 export function uniqueMediaPath(path: string, taken: Pick<ReadonlySet<string>, "has">): string {
   const ext = extname(path);
 
@@ -335,11 +289,8 @@ export function s3BaseUrl(target: S3Target): URL {
 }
 
 /**
- * Why a library served from `origin` is refused, or nothing when it is not.
- * Uploaded files are attacker-influenced bytes the site serves back, and some of
- * the library's default types (SVG) are documents a browser will run. Serving
- * them from the admin's own origin would make every upload a candidate for
- * same-origin script in the CMS, so the two origins have to differ.
+ * Why a library served from `origin` is refused, or nothing when it is not. Uploads are attacker-influenced
+ * bytes and some default types (SVG) run as documents, so the library has to be served from another origin.
  */
 export function mediaOriginError(publicUrl: string, origin: string): string | undefined {
   if (new URL(publicUrl).origin !== origin) return undefined;
@@ -353,21 +304,14 @@ export function remoteMediaUrl(path: string, publicUrl: string): string {
 }
 
 /**
- * The content type a file is stored with, decided from its extension rather than
- * from what the uploader declares. A store serves back whatever type it was
- * given, so letting the caller choose it is letting the caller choose how the
- * bytes are interpreted. An extension the registry cannot name is stored as a
- * generic download, which is the safe reading of a file the CMS cannot name.
+ * The content type a file is stored with, decided from its extension rather than by the uploader,
+ * since the store serves back whatever it is given. An unknown extension is a generic download.
  */
 export function mediaContentType(path: string): string {
   return mime.getType(path) ?? "application/octet-stream";
 }
 
-/**
- * Whether a browser would run this type as a document, given the chance: HTML
- * and every XML dialect, SVG among them. SVG is harmless in an `<img>`, which
- * ignores the disposition, and a scriptable document when it is a page of its own.
- */
+/** Whether a browser would run this type as a document: HTML and every XML dialect, SVG included. */
 export function isActiveContentType(type: string): boolean {
   return (
     type === "text/html" ||
@@ -383,22 +327,14 @@ export function isActiveContentType(type: string): boolean {
 /** How the admin previews a library file. */
 export type MediaKind = "image" | "video" | "audio" | "file";
 
-/**
- * The kind a file is previewed as, read off the same content type it is stored
- * and served with, so a file the admin shows as a video is one a browser is
- * told is a video.
- */
+/** The kind a file is previewed as, read off the content type it is stored and served with. */
 export function mediaKind(path: string): MediaKind {
   const [type] = mediaContentType(path).split("/");
 
   return type === "image" || type === "video" || type === "audio" ? type : "file";
 }
 
-/**
- * The type the CMS serves a library file as from its own origin. Only what the
- * admin previews keeps its type, everything else goes out as opaque bytes, which
- * `nosniff` keeps a page from loading as a script or stylesheet.
- */
+/** The type served from the CMS's own origin: only what the admin previews keeps its type, the rest is opaque bytes. */
 export function servedContentType(path: string): string {
   return mediaKind(path) === "file" ? "application/octet-stream" : mediaContentType(path);
 }

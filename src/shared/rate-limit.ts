@@ -1,12 +1,7 @@
 /**
- * Per-caller request and concurrency ceilings for a relay that spends a shared
- * credential.
- *
- * Deliberately in-memory and therefore per warm instance, not per deployment:
- * an injected route holds no shared state, and adding one would mean a database
- * on the request path. What this stops is a runaway agent loop or a single
- * stolen token quietly draining a gateway budget; the hard ceiling belongs at
- * the gateway, where the budget actually lives.
+ * Per-caller request and concurrency ceilings for a relay that spends a shared credential.
+ * In memory and per warm instance, since a shared store would sit on the request path, which stops
+ * a runaway agent loop or a stolen token, while the hard ceiling belongs at the gateway.
  */
 
 import { Sweeper } from "@/shared/sweep";
@@ -59,6 +54,7 @@ export class RateLimiter {
     const state = this.caller(caller, Date.now());
 
     if (state.inFlight >= this.config.concurrency) return denial("concurrency");
+
     if (state.count + cost > this.config.requests) return denial("rate");
 
     state.count += cost;
@@ -72,7 +68,9 @@ export class RateLimiter {
     const state = this.caller(caller, Date.now());
 
     if (state.inFlight < this.config.concurrency) return this.acquire(caller, cost);
+
     if (state.waiting.length >= (this.config.queue ?? 0)) return denial("concurrency");
+
     if (state.count + cost > this.config.requests) return denial("rate");
 
     state.count += cost;
@@ -110,10 +108,7 @@ export class RateLimiter {
   }
 }
 
-/**
- * A slot held in `state`. Releasing it hands it straight to the next request in
- * line, if any, so nothing arriving later can take it first.
- */
+/** A slot held in `state`, which releasing hands straight to the next request in line. */
 function granted(state: Caller): Slot {
   let released = false;
 

@@ -23,17 +23,13 @@ import { errorMessage } from "@/shared/errors";
 import type { ContentI18n } from "@/shared/i18n";
 
 /**
- * The user's two config files, read in Node so the integration can see a live
- * `content.config.ts` and `cms.config.ts` without an Astro build around them.
- * Both lower to fully serializable manifests.
- *
- * They are loaded through Vite, as astro loads its own config, so an import
- * resolves exactly as it does in the site: tsconfig `paths` included.
+ * The user's two config files, read in Node and lowered to serializable
+ * manifests. They load through Vite, as astro loads its own config, so an import
+ * resolves as it does in the site, tsconfig `paths` included.
  */
 
-// The two build-time-only Astro modules a content config imports. Everything
-// else (third-party loaders and schemas) runs for real. Matched exactly, since
-// an alias otherwise also claims every subpath of its key.
+// The two build-time-only Astro modules a content config imports, matched exactly
+// since an alias also claims every subpath of its key. Everything else runs for real.
 const ALIASES: Alias[] = [/^astro:content$/, /^astro\/loaders$/].map((find) => ({
   find,
   replacement: "astronaut-cms/internal",
@@ -83,12 +79,9 @@ async function existingFile(
 const RUNNER = "astronaut_cms_config";
 
 /**
- * Runs `load` against one throwaway Vite runner, so the configs share one
- * resolved config and the modules they both import are evaluated once.
- *
- * A config that fails to load leaves the admin without collections and the
- * build without the assets they reference, so the error is the integration's
- * to raise rather than to degrade around.
+ * Runs `load` against one throwaway Vite runner, so the modules both configs
+ * import are evaluated once. A config that fails to load is an error to raise,
+ * not to degrade around.
  */
 async function withConfigImport<T>(
   rootDir: string,
@@ -324,10 +317,9 @@ interface LoadedConfigs {
 
 /**
  * Both configs, each empty when the site has none. The components are lowered
- * into the same {@link ComponentManifest} the admin bundle builds for itself at
- * runtime; the admin has to do its own pass because `icon` and `editor` are live
- * React refs, and a build wants nothing but the lowered prop schemas. What the
- * CMS can load but not mirror is reported through `warn`.
+ * into a {@link ComponentManifest} of prop schemas only, as `icon` and `editor`
+ * are live React refs the admin lowers itself. What the CMS can load but not
+ * mirror is reported through `warn`.
  */
 export async function loadConfigs(
   rootDir: string,
@@ -358,9 +350,8 @@ export async function loadConfigs(
 
 /**
  * Each component's file, resolved as an import of `cms.config` itself, so the
- * site's aliases apply. A missing one fails here rather than in the build of
- * the wrapper that imports it, and so does a component that points editors to
- * a collection the content config lacks, which would link nowhere.
+ * site's aliases apply. A missing file or a collection the content config lacks
+ * fails here rather than later.
  */
 async function resolveComponents(
   components: Record<string, ComponentDefinition>,

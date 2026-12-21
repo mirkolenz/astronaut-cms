@@ -19,10 +19,7 @@ interface EntryIdDialogProps {
   onCancel: () => void;
 }
 
-// Prompts for a new entry id of a glob collection, reused by rename and
-// duplicate. Enforces the same path rules as new-entry creation (slashes allowed
-// for nested folders, the id its own slug) and rejects ids already taken in the
-// collection, surfacing the reason inline.
+// Names an entry of a glob collection by the rules of a new entry, refusing ids already taken.
 export function EntryIdDialog({ existingIds, ...props }: EntryIdDialogProps) {
   const { t } = useTranslation();
   const refusal = usePathRefusal();

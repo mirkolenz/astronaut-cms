@@ -101,7 +101,7 @@ const UNREPORTED_WINDOW = 5 * 60_000;
 export interface BranchHead {
   sha: string;
   message: string;
-  /** When the head was committed, in milliseconds since the epoch. */
+  /** When the commit was made, in milliseconds since the epoch. */
   date: number;
   /** Commits nothing on top of the head, so the host builds what the branch holds. */
   commitEmpty(message: string): Promise<string>;
@@ -140,10 +140,7 @@ function childSchema(
   }
 }
 
-/**
- * Restore the dates lost when entry data passed through the JSON API, which
- * YAML and TOML write as dates, and as strings only what is no date.
- */
+/** Restores the dates lost in the JSON API, which YAML and TOML write as dates and as strings only what is no date. */
 function restoreDates<T>(
   value: T,
   previous: unknown,
@@ -233,11 +230,7 @@ const REFUSALS = {
 
 type Refusal = keyof typeof REFUSALS;
 
-/**
- * What the state of a declined change request means for the editor, by GitHub's
- * `mergeable_state` and GitLab's `detailed_merge_status`. Anything not listed
- * is a rule only the site owner can change.
- */
+/** What a declined change request's state means for the editor, by `mergeable_state` and `detailed_merge_status`. The rest is the site owner's rule. */
 const MERGE_STATES: Partial<Record<string, Refusal | "mergeConflict">> = {
   unknown: "pending",
   checking: "pending",
@@ -253,11 +246,7 @@ const MERGE_STATES: Partial<Record<string, Refusal | "mergeConflict">> = {
   conflict: "mergeConflict",
 };
 
-/**
- * What `load` answers for `key`, loaded at most once into `cache` and shared by
- * every caller. A failure is dropped rather than kept, so the next caller
- * retries instead of reading it.
- */
+/** What `load` answers for `key`, loaded at most once into `cache`. A failure is dropped, so the next caller retries. */
 export function memoized<K, V>(
   cache: Map<K, Promise<V>>,
   key: K,
@@ -286,11 +275,7 @@ export interface TreeFile {
   version?: string;
 }
 
-/**
- * What one commit does to one path: writes `content` there, or moves the file at
- * `from` there, rewritten with `content` where both are given. `version` is what
- * the file written, or moved, has to be at.
- */
+/** What one commit does to one path: writes `content`, or moves the file at `from` there, rewritten where both are given. `version` is what it has to be at. */
 export interface FileWrite {
   path: string;
   content?: string;
@@ -298,10 +283,7 @@ export interface FileWrite {
   version?: string;
 }
 
-/**
- * A file collection's container rewritten by `mutate`, at `version` where one is
- * named, which a rename changes along with the entries it updates.
- */
+/** A file collection's container rewritten by `mutate`, at `version` where one is named. */
 interface ContainerChange {
   collection: string;
   version?: string;
@@ -333,10 +315,7 @@ export interface StorageOptions {
   collections: CollectionManifest;
   /** Both libraries, which decide how an entry spells an asset. */
   media: ClientMediaConfig;
-  /**
-   * The library this instance serves: the repository library, or, in a dev
-   * run, the working-tree stand-in for the object store.
-   */
+  /** The library this instance serves: the repository library, or in a dev run the working-tree stand-in for the object store. */
   library: WorkingTreeLibrary;
   components: ComponentSchemaMap;
   /** The signed-in editor, which is what the draft branch is named after. */
@@ -352,10 +331,7 @@ export interface BranchOptions {
   deploymentChecks: readonly string[];
 }
 
-/**
- * The directories glob collections are listed from, one inside another folded
- * into it, so a subtree two collections read from is listed once.
- */
+/** The directories glob collections are listed from, nested ones folded in, so a shared subtree is listed once. */
 const foldedRoots = weakMemo((collections: CollectionManifest): string[] => {
   const dirs = new Set(
     Object.values(collections).flatMap((col) =>
@@ -372,12 +348,7 @@ const foldedRoots = weakMemo((collections: CollectionManifest): string[] => {
 const isMarked = (head: Pick<BranchHead, "message">): boolean =>
   head.message.startsWith(SKIP_BUILD);
 
-/**
- * The checks reporting a head's deployment reduced to one state: failed when
- * any failed, building while any runs. Without a report, a head that is only
- * built on request waits for an editor, and any other is queued until the
- * window for its first report has passed.
- */
+/** The checks of a head as one state: failed when any failed, building while any runs. Without a report, an on-demand head waits and any other is queued for a window. */
 export function deploymentOf(
   head: { onRequest: boolean; date: number },
   checks: readonly CommitCheck[],
@@ -487,14 +458,8 @@ export function compareReviewTrees(
 }
 
 /**
- * A Git storage backend is also the repository media library: media there is
- * committed to the same draft branch as content. Entry validation checks assets
- * against whichever library a reference names, which {@link useMediaLibraries}
- * hands it.
- *
- * One instance serves one request. Nothing here is cached across requests, which
- * is what makes it correct on a serverless runtime where an instance may be
- * shared between editors or discarded between clicks.
+ * A Git storage backend is also the repository media library, committed to the same draft branch as content.
+ * One instance serves one request and caches nothing across requests.
  */
 export abstract class StorageBase implements StorageBackend, MediaBackend {
   protected readonly options: StorageOptions;
@@ -502,17 +467,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   protected readonly mediaDirectory: string;
   private libraryOf: (library: MediaLibraryId) => MediaSource = () => this;
 
-  /**
-   * The container file of each file collection, read at most once per request.
-   * Every entry of one lives in the same file, so a reference scan over an
-   * N-entry collection would otherwise fetch and re-parse it N times.
-   */
+  /** The container file of each file collection, read at most once per request. */
   private readonly containers = new Map<string, Promise<FileCollection>>();
-  /**
-   * Each collection's listing, made at most once between writes. Every entry
-   * read and write looks its entry up in it, so a rename would otherwise list
-   * the collection three times.
-   */
+  /** Each collection's listing, made at most once between writes. */
   private readonly listings = new Map<string, Promise<StoredEntryMeta[]>>();
   /** Each file this request read, so a lookup that probed it and the read after it share one fetch. */
   private readonly reads = new Map<string, Promise<VersionedContent>>();
@@ -549,25 +506,16 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     });
   }
 
-  /**
-   * Repository paths at or below a glob collection's `globRoots`, of which the
-   * listing keeps the files its loader loads.
-   */
+  /** Repository paths at or below a glob collection's `globRoots`, of which the listing keeps the files its loader loads. */
   protected abstract globPaths(col: CollectionManifestEntry): Promise<Iterable<TreeFile>>;
   abstract listMedia(): Promise<MediaFile[]>;
-  /**
-   * All three take repository paths, lowered by the funnels below, and persist a
-   * write the library's limits have already been checked against.
-   */
+  /** All three take repository paths and persist a write already checked against the library's limits. */
   protected abstract writeMedia(
     repoPath: string,
     upload: MediaUpload,
     overwrite: boolean,
   ): Promise<void>;
-  /**
-   * Writes every one of `writes` in one atomic commit, refusing it whole where a
-   * file is no longer at its version or a move finds its destination occupied.
-   */
+  /** Writes every one of `writes` in one atomic commit, refusing it whole where a version or a move destination fails. */
   protected abstract commitFiles(writes: readonly FileWrite[], message: string): Promise<void>;
   /** The content of a repository file, by project-relative path. */
   protected abstract fetchFileContent(path: string): Promise<VersionedContent>;
@@ -603,13 +551,8 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   }
 
   /**
-   * The two file primitives every content write comes down to. Which file and
-   * what goes in it is decided here, uniformly, so a backend only has to know
-   * how to persist one.
-   *
-   * The `precondition` is what the write requires of the path at the instant it
-   * is claimed. A backend that can make the provider enforce it does; one that
-   * cannot ignores it, and the write takes the last word as it always did.
+   * The two file primitives every content write comes down to.
+   * The `precondition` is what the write requires of the path as it is claimed, which a backend that cannot enforce ignores.
    */
   protected abstract commitFile(
     path: string,
@@ -631,12 +574,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   abstract getChanges(): Promise<Draft>;
   abstract getChangeDetail(path: string, digest: string): Promise<ChangeDetail>;
 
-  /**
-   * The single funnel for content writes, and therefore where content validity is
-   * enforced: an entry that does not satisfy its collection's schema (or points
-   * at an asset or reference that does not exist) breaks the site's content sync,
-   * so it never reaches storage. Every other write composes this one.
-   */
+  /** The single funnel for content writes, where content validity is enforced so an invalid entry never reaches storage. */
   async saveEntry(
     collection: string,
     id: string,
@@ -691,14 +629,8 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
         )
       : serializeContent(values, data.body, format, source);
 
-    // A new entry claims its path by requiring it to be absent. In a file
-    // collection the path is the container, which may well exist already.
-    // The entry inside it is what has to be new, and the rewrite above checked
-    // that, so the claim there is on the container's version instead.
-    //
-    // That version is only ever adopted for a new entry: an ordinary save of a
-    // file collection carries the version the editor was given or none at all,
-    // and none means last-write-wins, as it does everywhere else.
+    // A new entry in a file collection claims the container's version, since the container may exist already.
+    // That version is only adopted for a new entry, and none means last-write-wins.
     const version = data.expectedVersion ?? (data.createOnly ? container?.version : undefined);
     const precondition: Precondition | undefined =
       version !== undefined ? { version } : data.createOnly ? { absent: true } : undefined;
@@ -729,11 +661,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     await this.invalidating(() => this.removeFile(stored.path, message, expectedVersion));
   }
 
-  /**
-   * Only a collection sorted by file order has an order to change, which only a
-   * file collection can be: a glob collection's entries are separate files. Any
-   * other order is the site's, so a rewrite would change nothing it renders.
-   */
+  /** Only a file collection sorted by file order has an order to change, any other order being the site's. */
   async reorderEntries(collection: string, ids: string[], expectedVersion?: string): Promise<void> {
     if (this.schemas[collection]?.sort.by !== "file") {
       throw new Error(`Collection is not sorted by file order: ${collection}`);
@@ -792,11 +720,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     await this.saveEntry(collection, targetId, { data, body, format, createOnly: true }, entry);
   }
 
-  /**
-   * In a glob collection the entry's file is moved in one atomic step. In a file
-   * collection both entries share one container, so it is one rewrite that keeps
-   * the entry where it was, since its position may be the collection's order.
-   */
+  /** A glob entry's file moves atomically. A file collection rewrites its one container, keeping the entry's position. */
   async renameEntry(
     collection: string,
     oldId: string,
@@ -924,11 +848,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     if (writes.length > 0) await this.invalidating(() => this.commitFiles(writes, message));
   }
 
-  /**
-   * The entry as stored, or undefined when there is none. A glob entry is
-   * nearly always at the path its id spells, which is probed first, so only a
-   * miss (a new entry, or a file astro slugged into the id) lists the collection.
-   */
+  /** The entry as stored, or undefined. A glob entry's id-spelled path is probed first, so only a miss lists the collection. */
   private async storedEntry(collection: string, id: string): Promise<EntryMeta | undefined> {
     const col = this.schemas[collection];
     const listed = async () =>
@@ -964,11 +884,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return join(this.mediaDirectory, path);
   }
 
-  /**
-   * A repository library has no URL to hand out: its bytes become a commit, so
-   * they have to arrive here. The checks still run now rather than on arrival,
-   * so an oversized or occupied upload is refused before it is sent.
-   */
+  /** A repository library has no URL to hand out, so the bytes arrive here, checked first so an oversized or occupied upload is refused before it is sent. */
   async beginUpload(
     path: string,
     size: number,
@@ -998,10 +914,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     if (error) throw new HttpError(error, "invalid");
   }
 
-  /**
-   * Where a repository library's own writes are checked before bytes reach a backend.
-   * Every backend claims a new path atomically, so no listing is needed here.
-   */
+  /** Where a repository library's writes are checked before bytes reach a backend, every backend claiming a path atomically. */
   async uploadMedia(path: string, upload: MediaUpload, overwrite: boolean): Promise<void> {
     const repoPath = this.assertUploadable(path, upload.size);
 
@@ -1018,13 +931,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     await this.invalidating(() => this.removeFile(repoPath, `Delete ${repoPath}`));
   }
 
-  /**
-   * A repository library has no trash, and needs none: a deletion here is a
-   * commit on the draft branch, so the file is still in git, recoverable by
-   * discarding the changeset before it publishes, and in history for good
-   * afterwards. An object store keeps no history, which is the whole reason the
-   * other library has a trash at all.
-   */
+  /** A repository library needs no trash, since a deletion is a commit that git keeps. */
   async listTrash(): Promise<TrashedFile[]> {
     return [];
   }
@@ -1058,11 +965,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     );
   }
 
-  /**
-   * Lowers repository paths into library files, dropping strays in the media
-   * directory. Takes the backend's own listing shape rather than `MediaFile`s, so
-   * a whole-repository tree costs no allocation for the paths it discards.
-   */
+  /** Lowers repository paths into library files, dropping strays, from the backend's own listing shape so discarded paths cost nothing. */
   protected mediaFiles(
     files: Iterable<{ path: string; size?: number; version?: string }>,
   ): MediaFile[] {
@@ -1134,11 +1037,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return this.schemas[collection]?.loaderType === "file";
   }
 
-  /**
-   * The container file as it stands, or an empty one when it does not exist yet
-   * (or is not a file collection at all). Every read of one goes through here,
-   * so the listing, the layout and a write all see the same parse.
-   */
+  /** The container file as it stands, or an empty one when it does not exist yet, parsed once per request. */
   private readFileCollection(collection: string): Promise<FileCollection> {
     return memoized(this.containers, collection, () => this.loadFileCollection(collection));
   }
@@ -1166,10 +1065,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       : empty;
   }
 
-  /**
-   * How a file collection stores its entries, which decides whether they can be
-   * reordered, and the version a reorder has to be based on.
-   */
+  /** How a file collection stores its entries, which decides whether they can be reordered, and the version a reorder is based on. */
   async getFileLayout(collection: string): Promise<FileCollectionInfo> {
     const { layout, version } = await this.readFileCollection(collection);
 
@@ -1244,11 +1140,7 @@ export abstract class BranchedStorage extends StorageBase {
       .find((file) => file.path === path)?.version;
   }
 
-  /**
-   * The listings this request made, keyed by ref, depth and path. Every
-   * collection and the media library walk their own roots, so a reference scan
-   * would otherwise list the same subtree once per collection.
-   */
+  /** The listings this request made, keyed by ref, depth and path, so a scan lists a shared subtree once. */
   private readonly trees = new Map<string, Promise<TreeFile[]>>();
 
   /** Every blob below `path` on `ref`, or only those directly in it, none where there is no such directory. */
@@ -1262,10 +1154,7 @@ export abstract class BranchedStorage extends StorageBase {
     );
   }
 
-  /**
-   * Only the roots a collection reads from, filtered from the listing of the
-   * directory they lie in, or a literal pattern's file from its directory's own blobs.
-   */
+  /** Only the roots a collection reads from, filtered from its directory's listing, or a literal pattern's file from its directory's blobs. */
   protected async globPaths(col: CollectionManifestEntry): Promise<TreeFile[]> {
     const trees = await Promise.all(
       globRoots(col).map(async ({ path }) => {
@@ -1291,9 +1180,7 @@ export abstract class BranchedStorage extends StorageBase {
 
   // --- Git LFS ---
   //
-  // The provider stores what it is given, so a media path `.gitattributes`
-  // routes through LFS is encoded here: its bytes go to the LFS server and the
-  // commit carries the pointer, exactly what `git lfs` does on a push.
+  // A media path `.gitattributes` routes through LFS goes to the LFS server and the commit carries the pointer.
 
   /** The git host's LFS server, reached with the editor's own token. */
   protected abstract readonly lfsRemote: LfsRemote;
@@ -1326,10 +1213,7 @@ export abstract class BranchedStorage extends StorageBase {
     }
   }
 
-  /**
-   * The git host's own LFS server, whatever `.lfsconfig` names: a server a
-   * repository file names is one anybody who can push gets to point the CMS at.
-   */
+  /** The git host's own LFS server, whatever `.lfsconfig` names, since anybody who can push could point the CMS elsewhere. */
   private lfs(): LfsClient {
     return (this.lfsClient ??= new LfsClient(this.lfsRemote));
   }
@@ -1415,11 +1299,7 @@ export abstract class BranchedStorage extends StorageBase {
       : head.sha;
   }
 
-  /**
-   * Why the provider declined to merge the draft, by the state it reports for the
-   * change request. GitHub's `blocked` covers missing approvals and required
-   * checks alike, so the checks of the revision tell them apart.
-   */
+  /** Why the provider declined to merge the draft by the state it reports, the revision's checks telling GitHub's `blocked` apart. */
   protected async mergeRefusal(
     error: unknown,
     state: string | undefined,

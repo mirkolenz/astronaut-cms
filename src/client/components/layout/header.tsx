@@ -60,11 +60,8 @@ export function Header() {
     // A singleton's one entry is the collection, so there is no listing to link to.
     segments.push({ label: collectionLabel(collection) });
   } else if (collection) {
-    // Folder trail: the entry's parent folders when editing an entry, otherwise
-    // the directory currently being browsed on the collection index. Its leading
-    // segment is the language, which the collection page shows as tabs rather
-    // than a folder, so it is dropped here but kept in every link, otherwise
-    // going up would silently land in the default language.
+    // Its leading segment is the language, shown as tabs rather than a folder,
+    // so it is dropped from the trail but kept in every link.
     const dir = params.entry ? parentDir(params.entry) : (search.dir ?? "");
     const { locale, slug } = splitLocale(dir, collectionI18n(collection)?.locales ?? []);
     const dirLink = (path: string) => ({

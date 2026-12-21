@@ -94,12 +94,7 @@ export function rateLimitWait({ status, headers }: Response): number | undefined
   return Number.isFinite(wait) ? Math.max(wait, 0) : Infinity;
 }
 
-/**
- * The failure an upstream's non-OK response stands for. Both Git providers and
- * an LFS server answer with `{ message }`, anything else, an object store's XML
- * included, reads as its status line rather than as a body to relay. A rate
- * limit is a 429 whatever status it came as.
- */
+/** The failure an upstream's non-OK response stands for, a rate limit being a 429 whatever its status. Other bodies read as the status line. */
 export async function apiError(response: Response, label?: string): Promise<ApiError> {
   const body = failureSchema.safeParse(await response.json().catch(() => null)).data;
   const message = body?.message ?? body?.error ?? `${response.status} ${response.statusText}`;

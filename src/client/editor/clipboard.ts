@@ -1,7 +1,4 @@
-/**
- * Content moving in and out of the body as MDX. It is read with the editor's own
- * grammar, so a copy reads back exactly as the file would.
- */
+/** Content moving in and out of the body as MDX, read with the editor's own grammar. */
 import i18n from "i18next";
 import type { Blockquote, RootContent } from "mdast";
 import type { MdxJsxFlowElement } from "mdast-util-mdx";

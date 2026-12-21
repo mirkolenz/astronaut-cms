@@ -22,13 +22,9 @@ export function componentSchema(
 }
 
 /**
- * Parses a component's attributes by its name, so every `.default()` and
- * transform applies. An attribute the schema does not declare is refused in
- * the body, as every prop has to be. Every `image()` prop is resolved with `resolveImage` on the way,
- * so a component receives its images as a collection's `image()` field arrives:
- * as `ImageMetadata`, or an object-store URL. MDX hands a component its
- * attributes verbatim, which is why the generated wrappers run this before
- * rendering it. Every schema is built once.
+ * Parses a component's attributes by its name, so every `.default()` and transform applies and every
+ * `image()` prop is resolved with `resolveImage`. MDX hands a component its attributes verbatim, so the
+ * generated wrappers run this before rendering. Every schema is built once.
  */
 export function propsResolver(
   components: Record<string, ComponentDefinition>,
@@ -89,11 +85,7 @@ type SchemaProps<T extends z.ZodType<object>, Side extends PropsSide> =
       : SideOf<T, Side>
     : SideOf<T, Side>;
 
-/**
- * The props of every component by name, the children of each included. The
- * output is what a component renders with, every default applied, and the
- * input what MDX writes, where a prop with a `.default()` is optional.
- */
+/** The props of every component by name, children included, as it renders (`output`) or as MDX writes them (`input`). */
 export type InferComponentProps<
   Components extends Record<string, ComponentDefinition>,
   Side extends PropsSide = "output",

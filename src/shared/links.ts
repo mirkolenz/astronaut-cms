@@ -1,21 +1,14 @@
 /**
- * The one policy for URLs in content. A URL may only be written where the schema
- * declares one, a `link()` or `z.url()` field or a Markdown link, and has to be
- * one a visitor can safely follow. Every other string may not act as a link at
- * all, since a component can render any prop as an `href` and nothing in its
- * schema would say so.
- *
- * Both checks resolve a value the way a browser resolves an `href`, which drops
- * tabs and newlines, trims control characters and ignores case, so no spelling
- * of a scheme gets past a plain string comparison.
+ * The one policy for URLs in content: one may only be written where the schema declares it, a `link()`
+ * or `z.url()` field or a Markdown link, and has to be one a visitor can safely follow. Any other string
+ * may not act as a link, since a component can render any prop as an `href`.
+ * Values resolve as a browser resolves an `href`, so no spelling of a scheme gets past a comparison.
  */
 import { z } from "astro/zod";
 
 const LINK_PROTOCOLS = ["http:", "https:", "mailto:", "tel:"];
 
-// Every scheme a browser acts on by itself: the ones a link may use, the ones
-// that run or embed content, and the rest it navigates to or fetches. Any other
-// scheme ("isbn:", "re:") is at most handed to an external app, with a prompt.
+// Every scheme a browser acts on by itself. Any other scheme ("isbn:", "re:") is at most handed to an external app.
 const NAVIGABLE_PROTOCOLS: ReadonlySet<string> = new Set([
   ...LINK_PROTOCOLS,
   "javascript:",
@@ -62,6 +55,7 @@ export function normalizeLink(text: string): string | undefined {
   const link = text.trim();
 
   if (!link || (/\s/.test(link) && !/^[/#?.]/.test(link) && !URL.canParse(link))) return undefined;
+
   if (z.regexes.email.test(link)) return `mailto:${link}`;
 
   return isAllowedLink(link) ? link : undefined;
@@ -76,11 +70,9 @@ export function allowedLinks<T extends z.ZodType<string>>(schema: T): T {
 const SCRIPT_PROTOCOLS: ReadonlySet<string> = new Set(["javascript:", "vbscript:"]);
 
 /**
- * Whether plain text would act as a link if rendered as an `href`: it resolves
- * off the page, to a scheme a browser acts on or to another host. Prose that
- * merely contains a colon ("ISBN:978", "Update: new pricing") does not, and
- * neither does a scheme followed by a space ("Data: what we collect"), unless
- * it is one a browser runs as script.
+ * Whether plain text would act as a link if rendered as an `href`: it resolves off the page, to a scheme
+ * a browser acts on or to another host. Prose with a colon ("Update: new pricing") does not, unless
+ * the scheme is one a browser runs as script.
  */
 export function isLinkLike(value: string): boolean {
   const text = linkText(value);
@@ -92,7 +84,9 @@ export function isLinkLike(value: string): boolean {
   const url = resolve(value);
 
   if (!url || !NAVIGABLE_PROTOCOLS.has(url.protocol)) return false;
+
   if (networkPath(text)) return true;
+
   if (url.origin === BASE.origin && !URL.canParse(value)) return false;
 
   const scheme = url.protocol.length;
@@ -113,7 +107,9 @@ export const isAddress = (text: string): boolean =>
 /** Whether any string inside a value of unknown shape acts as a link. */
 export function containsLink(value: unknown): boolean {
   if (typeof value === "string") return isLinkLike(value);
+
   if (Array.isArray(value)) return value.some(containsLink);
+
   if (value && typeof value === "object") return Object.values(value).some(containsLink);
 
   return false;

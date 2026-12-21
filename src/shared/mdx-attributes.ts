@@ -1,16 +1,7 @@
 /**
- * Reading and writing the value of an MDX component prop.
- *
- * An attribute is either a string literal (`title="x"`) or a braced JavaScript
- * expression (`title={'x'}`, `items={['a', 'b']}`). The second form is ordinary
- * JS, not JSON. Single quotes, unquoted keys and trailing commas are all valid,
- * so it is parsed as such. Everything that reads a prop goes through here: the
- * schema-driven walk that validates a body and collects its assets, and the prop
- * editor in the admin, so the two cannot disagree about what a body says.
- *
- * Only literal data is evaluated. An expression that needs a runtime, such as
- * an identifier, a call or a template with substitutions,
- * is reported as unknown, which is what lets a caller leave it unchecked instead of guessing.
+ * Reading and writing the value of an MDX component prop, shared by the body walk and the admin's prop editor.
+ * An attribute is a string literal (`title="x"`) or a braced JavaScript expression (`items={['a']}`), which is
+ * ordinary JS and not JSON. Only literal data is evaluated, anything needing a runtime is reported as unknown.
  */
 import { parseExpressionAt } from "acorn";
 import type { Expression, Property } from "estree";
@@ -91,6 +82,7 @@ function evaluate(node: Expression): StaticValue {
       const argument = evaluate(node.argument);
 
       if (!argument.known) return UNKNOWN;
+
       if (node.operator === "-") {
         return typeof argument.value === "number"
           ? { known: true, value: -argument.value }
@@ -148,6 +140,7 @@ function evaluate(node: Expression): StaticValue {
 
 function propertyKey(property: Property): string | null {
   if (property.key.type === "Identifier") return property.key.name;
+
   if (property.key.type === "Literal") return String(property.key.value);
 
   return null;

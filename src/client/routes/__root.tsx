@@ -8,9 +8,7 @@ import { SidebarInset, SidebarProvider } from "@/client/components/ui/sidebar";
 import { PAGE_ID } from "@/client/lib/page-focus";
 import { readCookie } from "@/shared/http";
 
-// Every route renders inside its own error boundary (the router's default
-// error component), so a page that fails leaves the sidebar, the header and the
-// publish bar in place, and navigating away starts the next page afresh.
+// Each route has its own error boundary, so a failing page leaves the layout in place.
 export const Route = createRootRoute({
   component: RootLayout,
 });
@@ -28,8 +26,7 @@ function RootLayout() {
     [router],
   );
 
-  // The sidebar writes its state to this cookie on every toggle, but only server rendering reads it back,
-  // and the admin renders in the browser alone.
+  // Only server rendering reads the sidebar's cookie back, so the admin does it itself.
   const sidebarOpen = readCookie(document.cookie, "sidebar_state") !== "false";
 
   return (

@@ -1,7 +1,4 @@
-/**
- * Where the CMS server lives and what it needs from the environment. Shared so
- * the browser addresses exactly the routes the integration injects.
- */
+/** Where the CMS server lives and what it needs from the environment, shared so the browser addresses the injected routes. */
 import type { CmsClientConfig } from "@/integration/types";
 
 /** The element the shell renders and the admin mounts into, carrying the site's routing. */
@@ -13,10 +10,7 @@ export const ADMIN_SIGNIN_ID = "astronaut-cms-signin";
 /** Where the CMS is mounted unless `mountPoint` says otherwise, relative to the site `base`. */
 export const DEFAULT_MOUNT_POINT = "/cms";
 
-/*
- * Every path below is relative to the CMS root, the site `base` joined with the
- * `mountPoint`, so everything the CMS serves lives under that one prefix.
- */
+// Every path is relative to the CMS root, the site `base` joined with the `mountPoint`.
 
 /** Base of the CMS API, which takes precedence over the admin's own routes. */
 export const API_BASE = "/api";
@@ -27,11 +21,7 @@ export const API_PATTERN = `${API_BASE}/[...path]`;
 /** Injected-route pattern covering every route of the admin, which routes in the browser. */
 export const ADMIN_PATTERN = "/[...path]";
 
-/**
- * The API's paths. Everything except the session probe and the sign-in dance is
- * one operation on {@link API_RPC}, so the surface a compromised browser can
- * reach is the operation registry and nothing wider.
- */
+/** The API's paths: all but the session probe and the sign-in dance are one operation on {@link API_RPC}. */
 export const API_SESSION = `${API_BASE}/session`;
 
 export const API_LOGIN = `${API_BASE}/login`;
@@ -42,33 +32,18 @@ export const API_RPC = `${API_BASE}/rpc`;
 /** Path of the notices of the packages the admin bundles. */
 export const LICENSES_PATH = "/THIRD_PARTY_LICENSES.txt";
 
-/**
- * Operations one {@link API_RPC} request may carry. Part of the protocol rather
- * than either side's preference: the browser fills batches up to it and the
- * server refuses one over it, so a disagreement would turn a client convenience
- * into a refusal of calls that had nothing wrong with them.
- */
+/** Operations one {@link API_RPC} request may carry, which the browser and the server have to agree on. */
 export const MAX_BATCH_OPS = 20;
 /** Media bytes, addressed as `${API_MEDIA}/<library>/<library path>`. */
 export const API_MEDIA = `${API_BASE}/media`;
 /** Upload bytes, for a store the server cannot hand the browser a URL to. */
 export const API_UPLOAD = `${API_BASE}/upload`;
-/**
- * Requests of the site's pages, addressed as `${API_PAGES}/<key>/<path>`. They
- * run in the adapter's runtime, where the site's own server code does, even
- * when the dev server answers the rest of the API.
- */
+/** Requests of the site's pages as `${API_PAGES}/<key>/<path>`, run in the adapter's runtime. */
 export const API_PAGES = `${API_BASE}/pages`;
 
 /**
- * What {@link API_SESSION} answers: the one question the admin shell can ask
- * without a session. Declared here rather than beside the handler so the client
- * can name the shape without importing the server, whose module graph reaches
- * the deployment's credentials.
- *
- * `config` doubles as the answer to "am I signed in": it is present for a
- * recognised editor and absent for everyone else, so there is no second field to
- * keep in agreement with it.
+ * What {@link API_SESSION} answers, declared here so the client can name the shape without the server.
+ * `config` is present for a recognised editor and absent for everyone else, which doubles as "signed in".
  */
 export interface SessionState {
   /** Where the sign-in link goes. */
@@ -83,10 +58,7 @@ export interface SessionState {
   config?: CmsClientConfig;
 }
 
-/**
- * The OAuth client secret of the configured GitHub App or GitLab application,
- * which the session cookie's key is also derived from.
- */
+/** The OAuth client secret of the configured GitHub App or GitLab application, which also derives the session cookie's key. */
 export const GITHUB_CLIENT_SECRET_ENV = "ASTRONAUT_CMS_GITHUB_CLIENT_SECRET";
 export const GITLAB_CLIENT_SECRET_ENV = "ASTRONAUT_CMS_GITLAB_CLIENT_SECRET";
 
@@ -96,29 +68,18 @@ export const RETURN_PARAM = "return";
 /** Why a sign-in failed, as a parameter of the admin page it returns to. */
 export const ERROR_PARAM = "error";
 
-/**
- * Marks the admin page a sign-in started from another tab returns to, which
- * tells the tab that asked over {@link SESSION_CHANNEL} rather than staying open.
- */
+/** Marks the admin page a sign-in started from another tab returns to, which then tells the asking tab over {@link SESSION_CHANNEL}. */
 export const SIGNED_IN_PARAM = "signed-in";
 
 export const SESSION_CHANNEL = "astronaut-cms-session";
 
-/**
- * Carried by every response the CMS itself sends, so the admin can tell one from
- * whatever an access proxy in front of the site answered in its place. Its value
- * says whether the CMS refused the request for want of a session.
- */
+/** Carried by every CMS response, so the admin can tell it from an access proxy's, and says whether the CMS refused for want of a session. */
 export const ANSWER_HEADER = "x-astronaut-cms";
 
 export const ANSWERED = "answered";
 export const SIGNED_OUT = "signed-out";
 
-/**
- * Every reason a sign-in can fail, and the text the sign-in screen shows for it.
- * A closed set, so the admin only ever shows text it ships, and a link cannot
- * put words of its own on the CMS's origin.
- */
+/** Every reason a sign-in can fail with the text shown for it, a closed set so a link cannot put words on the CMS's origin. */
 const SIGN_IN_ERRORS = {
   expired: "The sign-in link expired. Try again.",
   denied: "Sign-in was cancelled at the provider.",

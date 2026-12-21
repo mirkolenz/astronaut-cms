@@ -1,8 +1,4 @@
-/**
- * Everything one request is allowed to touch, assembled from the session it
- * carries. An operation receives this and nothing else, so it cannot reach a
- * credential, an environment variable or a store the request did not earn.
- */
+/** Everything one request is allowed to touch, so an operation cannot reach a credential or a store it did not earn. */
 import { getSecret } from "astro:env/server";
 import { client, server as serverConfig } from "virtual:astronaut-cms/server";
 import { S3Store, s3Credentials } from "@/media/s3-store";
@@ -17,24 +13,13 @@ import type { MediaLibraryId } from "@/shared/media";
 export interface RequestContext {
   session: Session;
   storage: StorageBackend;
-  /**
-   * One media library: the repository backend itself, or the object store
-   * configured beside it.
-   *
-   * Resolved on first use rather than per request: reaching an object store
-   * means reading credentials, and most requests,
-   * the assistant's above all, never touch media at all.
-   */
+  /** One media library, resolved on first use since most requests never touch an object store. */
   media: (library: MediaLibraryId) => MediaBackend;
   /** The default branch's entries, which the live site is built from, opened on first use. */
   published: () => EntryReader;
 }
 
-/**
- * The object store for this request: the bucket in a build, and in a dev run,
- * which never reaches the bucket, a second working-tree backend rooted at the
- * store's dev directory.
- */
+/** The bucket in a build, and in a dev run a working-tree backend rooted at the store's dev directory. */
 function openObjectStore(session: Session): MediaBackend {
   const s3 = client.media.s3;
 
@@ -56,8 +41,6 @@ export function createContext(session: Session): RequestContext {
   const media = (library: MediaLibraryId): MediaBackend =>
     library === "repo" ? storage : (objectStore ??= openObjectStore(session));
 
-  // A repository library *is* the storage backend; entry validation checks an
-  // object-store reference against the store's own listing.
   storage.useMediaLibraries(media);
 
   let published: EntryReader | null = null;

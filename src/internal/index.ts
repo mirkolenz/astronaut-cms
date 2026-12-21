@@ -1,19 +1,14 @@
 /**
- * Machine-only entry points, exported as the single `astronaut-cms/internal`
- * scope. Not part of the public API: these are reached only by generated code
- * and build-time aliasing.
+ * Machine-only entry points, not part of the public API: reached only by
+ * generated code and build-time aliasing.
  *
- * - `loader-stubs`: aliased in for `astro:content` / `astro/loaders` when
- *   the integration loads the user's content config in Node.
- * - `user-config`: the `cms.config.ts` normalizer, run in Node by the
- *   integration and in the admin by the generated
- *   `virtual:astronaut-cms/user-config` module, which resolves this entry
- *   under the `astronaut-cms-admin` condition to the admin's build of it alone.
- * - `propsResolver` and `InferComponentProps`: what the generated component
- *   wrappers and their declarations read.
- * - `http` and `auth`: the response hardening and the root element id the
- *   injected routes, the admin page and the admin share, reached from
- *   `admin.astro`, which can only import package entry points.
+ * - `loader-stubs`: aliased in for `astro:content` and `astro/loaders` when the
+ *   integration loads the content config in Node.
+ * - `user-config`: the `cms.config.ts` normalizer, run in Node and in the admin,
+ *   where the `astronaut-cms-admin` condition resolves the admin's build of it.
+ * - `propsResolver` and `InferComponentProps`: what generated wrappers read.
+ * - `http` and `auth`: what `admin.astro`, which can only import package entry
+ *   points, shares with the injected routes and the admin.
  */
 export * from "@/internal/loader-stubs";
 export * from "@/internal/user-config";

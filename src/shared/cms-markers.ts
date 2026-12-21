@@ -1,13 +1,6 @@
 /**
- * The single source of the CMS asset/reference marker factories. A marker is a
- * Zod string tagged with one of the `CMS_*` meta keys from `field-schema.ts`,
- * which `zodToFieldSchema` reads back to produce an image/file/reference field.
- *
- * Used by the public `astronaut-cms/config` helpers (`file`/`link`/`anchor`), the
- * `astro:content` stub (`reference`), and the content-config schema helper bag.
- *
- * The admin uses the same repository picker for `imagePath()` and Astro's
- * collection `image()`. Only the latter imports the image at collection load.
+ * The CMS asset and reference marker factories. A marker is a Zod string tagged with a `CMS_*` meta key,
+ * which `zodToFieldSchema` reads back. The admin uses one repository picker for `imagePath()` and astro's `image()`.
  */
 import { z } from "astro/zod";
 import type { ResolvedImage } from "@/site/images";
@@ -32,12 +25,8 @@ export type ImageResolver = (path: string) => Promise<ResolvedImage>;
 export const imagePathMarker = () => z.string().meta({ [CMS_IMAGE]: "repo" });
 
 /**
- * A collection image field that takes a file from either media library: an
- * object-store URL as it is, or anything else through astro's own `image()`,
- * which imports a repository file as ever. Typed as what arrives, so rendering a
- * URL where only `ImageMetadata` is handled is a compile error rather than a
- * failed build. The URL is left to astro, which optimizes it as a remote image,
- * and whether it names a library file is checked when content is written.
+ * A collection image field taking a file from either library: an object-store URL as it is, anything
+ * else through astro's `image()`. Typed as what arrives, so handling only `ImageMetadata` is a compile error.
  *
  * @example
  * ```ts
@@ -51,19 +40,10 @@ export function libraryImage<T extends z.ZodType>(image: () => T) {
 /** A Zod string naming a file in the media library, resolved to a bundled URL. */
 export const fileMarker = () => z.string().meta({ [CMS_FILE]: true });
 
-/**
- * A Zod string holding a URL: relative, http, https, mailto or tel. The only
- * field a URL may be written into, since plain text is refused as one. The check
- * is part of the schema itself, so the site's own content validation enforces it
- * too, not only the CMS.
- */
+/** A Zod string holding a relative, http, https, mailto or tel URL, the only field a URL may be written into. */
 export const linkMarker = () => allowedLinks(z.string()).meta({ [CMS_LINK]: true });
 
-/**
- * A Zod string holding an element id that the component or layout renders, such
- * as a section's `id`. Declaring it is what lets a `#id` link in the same entry
- * be checked, since the CMS cannot tell which prop ends up as an id otherwise.
- */
+/** A Zod string holding an element id the component renders, which lets a `#id` link in the entry be checked. */
 export const anchorMarker = () => anchorIds(z.string()).meta({ [CMS_ANCHOR]: true });
 
 /** Markdown in Git, validated HTML on the site. Inline mode omits the wrapping paragraph. */
@@ -78,12 +58,7 @@ export const richTextMarker = ({ mode = "block" }: { mode?: RichTextMode } = {})
       .meta({ [CMS_RICH_TEXT]: mode }),
   );
 
-/**
- * One value per content language, such as a translated title in an otherwise
- * language-neutral entry. Stored as `{ de: "…", en: "…" }` and read with
- * `pickLocale` from `astronaut-cms/content`. The admin switches all localized
- * fields of an entry together. Saves and builds require the default language.
- */
+/** One value per content language, stored as `{ de: "…", en: "…" }` and read with `pickLocale`. Saves and builds require the default language. */
 export const localizedMarker = <T extends z.ZodType>(schema: T) =>
   z.record(z.string(), schema).meta({ [CMS_LOCALIZED]: true });
 
@@ -91,18 +66,11 @@ export const localizedMarker = <T extends z.ZodType>(schema: T) =>
 export const referenceMarker = (collection: string) =>
   z.string().meta({ [CMS_REFERENCE]: collection });
 
-/**
- * What a component's props function is handed, mirroring the `({ image })` bag
- * astro gives a collection schema. Handing them in rather than exporting them is
- * what keeps an `image()` meant for a component prop out of a `content.config.ts`,
- * where astro's own helper is the only one that resolves.
- */
+/** What a component's props function is handed, mirroring astro's `({ image })` bag and keeping a component's `image()` out of a `content.config.ts`. */
 export function schemaHelpers(resolveImage: ImageResolver) {
   return {
-    // A Zod string naming an image in either media library, resolved when the
-    // props are parsed. The marker sits on the transform, the side of the pipe
-    // that `zodToFieldSchema` lowers. A lambda, since a transform also hands
-    // over its context, which `resolveImage` would take for its `base`.
+    // The marker sits on the transform, the side of the pipe that `zodToFieldSchema` lowers.
+    // A lambda, since a transform also hands over its context, which `resolveImage` would take for its `base`.
     image: (): z.ZodPipe<z.ZodString, z.ZodTransform<ResolvedImage, string>> =>
       z
         .string()

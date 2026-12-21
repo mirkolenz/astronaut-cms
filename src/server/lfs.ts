@@ -1,11 +1,6 @@
 /**
- * Git LFS, as the CMS needs it: reading and writing pointer files, deciding from
- * `.gitattributes` which paths are tracked, and moving objects through the
- * batch API with the basic transfer
- * (https://github.com/git-lfs/git-lfs/tree/main/docs/api).
- *
- * Runtime-neutral, over `fetch` and web streams, so the same client serves a
- * Workers request, a Node request and the build.
+ * Git LFS, as the CMS needs it: pointer files, `.gitattributes` tracking and the batch API with the basic transfer.
+ * Runtime-neutral, over `fetch` and web streams.
  */
 import picomatch from "picomatch/posix.js";
 import { z } from "astro/zod";
@@ -72,13 +67,7 @@ export function parsePointer(text: string): LfsObject | null {
 export const formatPointer = ({ oid, size }: LfsObject): string =>
   `version ${POINTER_VERSION}\noid sha256:${oid}\nsize ${size}\n`;
 
-/**
- * Whether `.gitattributes` routes a repository path through LFS, decided as git
- * decides it: a pattern without a slash matches a name at any depth, one with a
- * slash is anchored at the root, a directory pattern matches no file, and the
- * last line that mentions `filter` wins. Null when no line routes anything
- * through LFS, so a caller can skip the paths altogether.
- */
+/** Whether `.gitattributes` routes a path through LFS as git decides it, the last `filter` line winning. Null when nothing is routed. */
 export function lfsMatcher(gitattributes: string): ((path: string) => boolean) | null {
   const rules = gitattributes.split("\n").flatMap((line) => {
     const text = line.trim();
@@ -133,11 +122,7 @@ export function lfsMatcher(gitattributes: string): ((path: string) => boolean) |
 /** Picomatch reduced to git's wildmatch, which knows no braces, extglobs or leading `!`. */
 const WILDMATCH = { dot: true, nobrace: true, noextglob: true, nonegate: true };
 
-/**
- * A git wildmatch pattern: one with a slash before its end is anchored at the
- * root, any other matches a name at any depth. With `subtree`, as gitignore(5)
- * reads it, it also matches every path below a directory it matches.
- */
+/** A git wildmatch pattern, anchored at the root if it has a slash before its end. With `subtree` it also matches below a directory. */
 export function gitPattern(pattern: string, subtree = false): (path: string) => boolean {
   const name = pattern.endsWith("/") ? pattern.slice(0, -1) : pattern;
   const anchored = name.startsWith("/") ? name.slice(1) : name;
@@ -213,10 +198,7 @@ export class LfsClient {
     this.remote = remote;
   }
 
-  /**
-   * Stores `body` as `object` unless the server has it already. The server
-   * holds the bytes to the object's size, and verifies them where it can.
-   */
+  /** Stores `body` as `object` unless the server has it already. */
   async upload(object: LfsObject, body: ReadableStream<Uint8Array>): Promise<void> {
     const entries = await this.batch("upload", [object]);
     const entry = entries.find(({ oid }) => oid === object.oid);
@@ -252,11 +234,7 @@ export class LfsClient {
     }
   }
 
-  /**
-   * Asks where `objects` download from in batches, each named once however
-   * often it is given. Answers a lookup of an object's download, which throws
-   * where the server refused that object alone.
-   */
+  /** Where `objects` download from, asked in batches. The lookup throws where the server refused that object alone. */
   async downloads(objects: readonly LfsObject[]): Promise<(object: LfsObject) => LfsAction> {
     const unique = [...new Map(objects.map((object) => [object.oid, object])).values()];
     const batches = await Promise.all(

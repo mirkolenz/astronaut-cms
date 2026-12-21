@@ -68,6 +68,8 @@ export const loadSiteMediaHook = ${
       };
 export const handlers = ${lazyImports(files((page) => page.handler))};`,
     }),
+    // The filesystem backend is Node-only, so it is linked in exactly where it runs:
+    // the dev API, which runs in Node whatever the adapter.
     "virtual:astronaut-cms/local-storage": ({ devApi }) =>
       generateLocalStorageModule(options, devApi),
     "virtual:astronaut-cms/content": ({ watch }) =>
@@ -105,9 +107,8 @@ export const handlers = ${lazyImports(files((page) => page.handler))};`,
       });
     },
 
-    // The asset maps import library files lazily, only so a render loads no
-    // more than it shows. A file the site also imports statically stays in its
-    // chunk, which is fine, so the warning that it does says nothing to act on.
+    // The asset maps import files lazily, so a file the site also imports statically
+    // warns of an ineffective dynamic import, which says nothing to act on.
     onLog(_level, log) {
       return !(
         log.code === "INEFFECTIVE_DYNAMIC_IMPORT" &&
@@ -118,12 +119,10 @@ export const handlers = ${lazyImports(files((page) => page.handler))};`,
     },
   };
 
-  // A server environment that discovers dependencies, such as one in workerd,
-  // never scans the API route or the generated components and
-  // asset helpers that resolve media, so finding them while rendering would
-  // reload the server mid-request. Only there, since an `include` alone turns the
-  // optimizer on, and Node's SSR would then load a second copy of astro.
-  // Last, so that the adapter has opted its environment into discovery.
+  // A server environment that discovers dependencies, such as workerd, never scans
+  // the API route and the generated helpers, so finding them mid-request reloads
+  // the server. Only there, since an `include` alone turns the optimizer on and
+  // Node's SSR would load a second copy of astro. Last, after the adapter opted in.
   const optimizeDepsPlugin: Plugin = {
     name: "astronaut-cms:optimize-deps",
     configEnvironment: {

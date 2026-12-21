@@ -1,13 +1,9 @@
 /**
- * Reading content in the site the way the admin edits it: entry order, and the
- * language of localized collections and fields, and the keys incremental
- * builds skip unchanged pages by, which follow references the way the admin
- * reads them off the schemas.
- *
- * Entry order is the same the admin shows. Astro's content store
- * returns a collection sorted by id and keeps no trace of the order a `file()`
- * collection's file holds, so a collection with a `sort` option is ordered here,
- * from what the integration read off the content.
+ * Reading content in the site the way the admin edits it: entry order, the
+ * language of localized collections and fields, and the keys incremental builds
+ * skip unchanged pages by. Astro's content store returns a collection sorted by
+ * id and keeps no trace of a `file()` collection's order, so a collection with a
+ * `sort` option is ordered here from what the integration read off the content.
  */
 import { type CollectionEntry, type CollectionKey, getEntry } from "astro:content";
 import { contentI18n, fileOrder, references, sorts } from "virtual:astronaut-cms/content";

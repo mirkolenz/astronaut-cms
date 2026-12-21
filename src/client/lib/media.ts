@@ -1,17 +1,9 @@
 /**
- * The media library from the admin's side: a URL for every file, and the upload
- * that is the one thing here with more than one step.
+ * The media library from the admin's side: a URL for every file, and the upload.
  *
- * Reading is a plain URL, and where that URL points is settled here rather than
- * by a round trip. A library served from a public base needs no server at all:
- * the key *is* the URL, so a grid of thumbnails costs nothing. Everything else,
- * a repository library or a dev run reading the working tree, goes through
- * `GET .../media/<path>`, which answers with the bytes, never with a redirect to
- * wherever they really live, so the admin's CSP need not name the Git host. Either
- * way an `<img>` addresses a library file the same way, with no fetch, no object
- * URL and no lifetime to manage.
- *
- * Versioned URLs let private media revalidate with an ETag and keep public CDN objects distinct.
+ * A library served from a public base needs no server, as the key is the URL. Any other
+ * goes through `GET .../media/<path>`, which answers with the bytes, never a redirect to the Git host,
+ * so the CSP need not name it. Versioned URLs let private media revalidate and keep CDN objects distinct.
  */
 import config from "@/client/lib/config";
 // The shared instance `@/client/i18n` initializes, without the browser storage that module reads on import.
@@ -205,14 +197,10 @@ export async function uploadPath(location: MediaLocation): Promise<string> {
 }
 
 /**
- * Uploads a file, straight to an object store or through the server into a
- * repository library, as the server says.
+ * Uploads a file, straight to an object store or through the server into a repository library, as the server says.
  *
- * The direct route is the object store's: the server signs a URL for this exact file
- * at this exact key, and the browser sends the bytes straight to the store. The
- * bytes never pass through a serverless function, and the library's rules travel
- * with the signature, so the store applies them to the write itself rather than
- * this server having to check afterwards what arrived.
+ * The direct route is the object store's: the server signs a URL for this exact file and key, and the
+ * browser sends the bytes to the store, which applies the library's rules signed into it.
  */
 export async function uploadMedia(
   location: MediaLocation,
@@ -256,10 +244,8 @@ async function putDirect(
 }
 
 /**
- * Through `unwrap` like every other CMS call: the route answers in the same
- * envelope, so a refused destination reads the same way here as it does
- * everywhere else. A file Git LFS stores carries its SHA-256, which
- * names the object before the server has seen a byte of it.
+ * Through `unwrap` like every other CMS call, so a refusal reads as everywhere else.
+ * A file Git LFS stores carries its SHA-256, which names the object before the server has seen a byte of it.
  *
  * A 413 is the host refusing the body before the CMS saw it, which only whoever
  * runs the site can get past.

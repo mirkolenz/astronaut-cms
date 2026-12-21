@@ -1,8 +1,4 @@
-/**
- * What can be done to the blocks of the body from outside the text. Each is one
- * undo step, and the node is found by its key, so an action on a block that is
- * gone does nothing.
- */
+/** What can be done to the blocks of the body from outside the text, each as one undo step. */
 import { $handleListInsertParagraph, $isListNode } from "@lexical/list";
 import { $createTableNodeWithDimensions } from "@lexical/table";
 import {
@@ -96,7 +92,7 @@ export function $createComponent(name: string, def: ClientComponentDef): Lexical
 }
 
 /**
- * Inserts a node after the block `at`, or at the selection. A block goes after
+ * Inserts a node after the block `at`, or at the selection, and returns its key. A block goes after
  * the one there, in place of an empty line, and what sits within a line gets one.
  */
 export function insertBlock(

@@ -1,11 +1,6 @@
 /**
- * The access proxy in front of the site, as the CMS checks it.
- *
- * A proxy only guards the hostnames it was told about, while the same
- * deployment usually answers on others too: a `*.workers.dev` or preview
- * address, or the origin itself. So the CMS does not take the proxy's presence
- * on trust. Every request has to carry the identity the proxy signs, and a
- * session is bound to the one it was started under (see `handler.ts`).
+ * The access proxy in front of the site, as the CMS checks it. A proxy only guards the hostnames it knows,
+ * so every request has to carry the identity it signs, and a session is bound to the one it started under.
  */
 import { createRemoteJWKSet } from "jose/jwks/remote";
 import { jwtVerify } from "jose/jwt/verify";
@@ -15,18 +10,13 @@ import { errorMessage } from "@/shared/errors";
 
 const { access } = serverConfig;
 
-// The keys are fetched on first use, kept for the instance, and fetched again
-// when a token names a key the proxy has since rotated in.
+// The keys are fetched on first use and again when a token names a rotated one.
 const proxy = access && { ...access, keys: createRemoteJWKSet(new URL(access.jwksUrl)) };
 
 const refused = () =>
   new HttpError("The CMS only answers requests that come through its access proxy.", "forbidden");
 
-/**
- * Who the proxy says is asking, or null where no proxy is configured. Refuses a
- * request whose token is missing, forged, expired, issued for another
- * application, or names nobody, such as a proxy's machine credential.
- */
+/** Who the proxy says is asking, null where none is configured. Refuses a missing, forged, expired, foreign or nameless token. */
 export async function proxySubject(request: Request): Promise<string | null> {
   if (!proxy) return null;
 

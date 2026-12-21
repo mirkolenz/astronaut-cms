@@ -92,11 +92,7 @@ export async function assertSourceWritable(
   }
 }
 
-/**
- * What the checks need to look things up. The storage backend is passed in
- * rather than taken from `getStorage()` so that the backend itself can validate
- * its own writes without depending on the module that constructs it.
- */
+/** What the checks need to look things up, passed in so a backend can validate its own writes. */
 export interface MediaSource {
   /** Which of `paths` the library holds, which is all a check needs. */
   existingMedia(paths: readonly string[]): Promise<Set<string>>;
@@ -201,20 +197,13 @@ async function checkAssets(source: ContentSource, assets: ReturnType<typeof chec
 interface EntryWrite {
   col: CollectionManifestEntry;
   id: string;
-  /** Project-relative path of the file the entry is written to. */
   path: string;
   data: Record<string, unknown>;
   body: string;
   format: EntryFormat;
 }
 
-/**
- * Everything that has to hold before an entry may be written: a slug-safe id,
- * the rules of {@link checkEntry}, and every asset and reference, from the
- * frontmatter and from the component props alike, resolving to something that
- * exists. The two leaf sources are resolved together so the media library and
- * each referenced collection are listed once per write.
- */
+/** Everything that has to hold before an entry is written: a slug-safe id, {@link checkEntry}, and every asset and reference existing. */
 export async function assertEntryWritable(source: ContentSource, write: EntryWrite): Promise<void> {
   const { col, id, path, data, body, format } = write;
   const parsed = validateBody(body, format, source.components);

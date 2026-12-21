@@ -1,8 +1,4 @@
-/**
- * The Markdown of the editors. This module alone knows how their content is
- * read and written. Content the editor has no node for becomes a raw node with
- * its source text, so nothing is lost.
- */
+/** The Markdown of the editors. Content without a node becomes a raw node, so nothing is lost. */
 import type {
   Delete,
   Emphasis,
@@ -142,6 +138,7 @@ function trimEdge(children: PhrasingContent[], edge: 0 | -1): PhrasingContent[] 
   const rest = edge === 0 ? children.slice(1) : children.slice(0, -1);
 
   if (child?.type === "break") return trimEdge(rest, edge);
+
   if (child?.type !== "text") return children;
 
   const value = child.value.replace(edge === 0 ? /^[ \t\n]+/ : /[ \t\n]+$/, "");

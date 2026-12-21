@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-/**
- * The `astronaut-cms` command. It reads the site's `astro.config` for the CMS
- * config and the project's `.env` files for the credential, as a build does.
- */
+/** The `astronaut-cms` command, reading the CMS config from `astro.config` and the credential from `.env` as a build does. */
 import { parseArgs } from "node:util";
 import { join, resolve } from "pathe";
 import { loadEnv, runnerImport } from "vite";
@@ -56,7 +53,7 @@ async function media(
   root: string,
   options: SyncOptions,
 ): Promise<number> {
-  // Like `astro dev`, the media commands reach no backend, whose credentials need not be set.
+  // No backend is reached, so its credentials need not be set.
   const { media } = parseConfig(await loadCmsConfig(root), {
     rootDir: root,
     site: undefined,

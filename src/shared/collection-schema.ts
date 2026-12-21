@@ -6,20 +6,9 @@ import { zodDiagnostics, type Diagnostic } from "@/shared/diagnostics";
 import { weakMemo } from "@/shared/memo";
 
 /**
- * Collection-shaped Zod schemas, built on the shared {@link fieldSchemaToZod}
- * reconstruction: the full frontmatter schema for an overwrite, the all-optional
- * one for a patch, and the small helpers the editor and the agent tools need
- * around them.
- */
-
-/**
- * The names a collection may be called, as a schema. The set is fixed at build
- * time, so an unknown name is refused wherever one is accepted, at the server's
- * operation boundary and in the tools an agent sees, where it is also the list
- * of what exists.
- *
- * Takes the manifest rather than importing it, because this module is reached
- * from the integration, which runs before the virtual module exists.
+ * The names a collection may be called, as a schema, so an unknown name is
+ * refused at the server's operation boundary and listed in the agent's tools.
+ * Takes the manifest, since the integration runs before the virtual module exists.
  */
 export function collectionEnum(manifest: CollectionManifest): z.ZodType<string, string> {
   const names = Object.keys(manifest);
@@ -27,8 +16,8 @@ export function collectionEnum(manifest: CollectionManifest): z.ZodType<string, 
   return names.length ? z.enum(names as [string, ...string[]]) : z.never();
 }
 
-// In a patch every field is optional (omitted = unchanged) and nullable (null =
-// remove); its default is dropped so an omitted field is never silently auto-filled.
+// In a patch every field is optional (omitted = unchanged) and nullable (null = remove),
+// and its default is dropped so an omitted field is never auto-filled.
 function patchField(field: FieldSchema): z.ZodType {
   return fieldSchemaToZod({ ...field, default: undefined })
     .nullable()
@@ -50,10 +39,8 @@ function perSchema(
 }
 
 /**
- * Full data/frontmatter schema for a collection, as an agent writes it: a
- * complete overwrite, which refuses a top-level key the schema lacks, so a typo
- * is reported rather than dropped. Falls back to a free record, still
- * link-checked, only when the collection declares no schema.
+ * Full data/frontmatter schema for a collection, as an agent writes it: a complete
+ * overwrite that refuses a top-level key the schema lacks. Without a schema it is a link-checked record.
  */
 export const collectionDataSchema = perSchema(
   (schema) =>
@@ -62,8 +49,7 @@ export const collectionDataSchema = perSchema(
 
 /**
  * Patch schema for a collection, as an agent writes it: every top-level field
- * is optional and nullable, and any other key refused. Falls back to a free
- * record when the collection has no object schema to derive fields from.
+ * is optional and nullable, and any other key refused.
  */
 export const collectionPatchSchema = perSchema((schema) =>
   schema.type === "object"
@@ -76,10 +62,8 @@ export const collectionPatchSchema = perSchema((schema) =>
 );
 
 /**
- * Starting data for a new entry: the defaults the schema declares and nothing
- * else. Required fields are deliberately left empty. A synthesized value would
- * either be wrong (a reference or asset has to name something that exists) or
- * silently satisfy a check the editor is meant to prompt for.
+ * Starting data for a new entry: the defaults the schema declares and nothing else.
+ * Required fields stay empty, since a synthesized value would be wrong or silence a prompt.
  */
 export function schemaDefaults(
   shape: Record<string, FieldSchema> | undefined,
@@ -95,12 +79,7 @@ export function schemaDefaults(
   );
 }
 
-/**
- * Recursively replaces `Date` instances with ISO strings, the form the parsers
- * produce for every other format. Only TOML yields real dates, so an entry read
- * back from storage has to be normalized before it can be checked against the
- * reconstructed (string-based) schema.
- */
+/** Replaces `Date` instances with ISO strings, since only TOML yields real dates and the schema reads strings. */
 function normalizeDates(value: unknown): unknown {
   if (value instanceof Date) return value.toISOString();
 
@@ -119,15 +98,10 @@ function normalizeDates(value: unknown): unknown {
 const cmsIssueWords = z.locales.en().localeError;
 
 /**
- * The data must satisfy the collection's own schema. Writing an entry that does
- * not is the one CMS mistake the site cannot survive: Astro's content sync
- * throws on it, and the full sync it runs at startup is uncaught, so the dev
- * server exits and will not come back until the file is fixed by hand.
- *
- * The reconstructed schema is never stricter than the original (see
- * `fieldSchemaToZod`) except for links and for empty file names and ids, so this catches
- * every structural violation while blocking nothing else the real schema would
- * have accepted.
+ * The data must satisfy the collection's own schema, since Astro's content sync
+ * throws on an entry that does not and the dev server will not come back until
+ * the file is fixed by hand. The reconstructed schema is never stricter than the
+ * original (see `fieldSchemaToZod`), so this blocks nothing the site would accept.
  */
 export function validateAgainstSchema(
   col: CollectionManifestEntry,

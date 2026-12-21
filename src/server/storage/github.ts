@@ -47,7 +47,7 @@ export function githubClient(token: string): ApiClient {
     authorization: `Bearer ${token}`,
     accept: "application/vnd.github+json",
     "x-github-api-version": "2022-11-28",
-    // Required by the API; browsers override it with their own, which is also accepted.
+    // Required by the API, and a browser's own is accepted too.
     "user-agent": "astronaut-cms",
   });
 }
@@ -90,8 +90,7 @@ const FILE_STATUS: Record<string, ChangeKind> = {
   copied: "added",
 };
 
-// A completed check run's conclusion. A skipped one ran nothing and so says
-// nothing about the preview, which is why it has no state.
+// A skipped run says nothing about the preview, so it has no state.
 const CONCLUSION_STATE: Record<string, CommitCheck["state"]> = {
   success: "success",
   neutral: "success",
@@ -274,12 +273,7 @@ export class GitHubStorage extends BranchedStorage {
     return { content: fromBase64(blob.content, path), version: file.sha };
   }
 
-  /**
-   * The blob hash at `path` on one commit, or undefined when it holds no such
-   * file. Read against the commit the write will be based on rather than against
-   * the branch, so what is checked and what is committed cannot be two different
-   * states.
-   */
+  /** The blob hash at `path` on one commit, so what is checked is what the write is based on. */
   private async blobShaAt(path: string, ref: string): Promise<string | undefined> {
     return (await found(this.getRepoFile(path, false, ref)))?.sha;
   }
@@ -325,13 +319,8 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   /**
-   * A repository file has no public URL. The contents API answers with a
-   * `download_url` carrying its own short-lived token for a private repository,
-   * which the route fetches the bytes from. The blob hash comes back from the
-   * same call, so naming it costs nothing.
-   *
-   * An LFS file comes back as its pointer, which this call carries inline, and
-   * is served from the LFS server instead.
+   * The `download_url` carries its own short-lived token for a private repository.
+   * An LFS file comes back as its pointer, which is served from the LFS server instead.
    */
   protected async readRepoMedia(repoPath: string, range?: ByteRange): Promise<MediaContent> {
     const { download_url, sha, content } = await this.getRepoFile(repoPath, true);
@@ -359,11 +348,7 @@ export class GitHubStorage extends BranchedStorage {
     );
   }
 
-  /**
-   * The tree entries of one write, and what it requires of the paths it touches.
-   * A file moved as it is keeps its blob, whose hash is the version read where
-   * the caller has one.
-   */
+  /** The tree entries of one write and what it requires of its paths. A moved file keeps its blob. */
   private async planWrite({ path, content, from, version }: FileWrite): Promise<{
     entries: TreeEntry[];
     preconditions: PathPrecondition[];
@@ -575,8 +560,7 @@ export class GitHubStorage extends BranchedStorage {
       await this.api.run({
         path: `${path}/merge`,
         method: "PUT",
-        // Its own message, since GitHub's default lists the branch's commits and
-        // with them the build marker, which would skip the deploy of the site.
+        // GitHub's default message lists the build marker, which would skip the site deploy.
         body: {
           merge_method: "squash",
           commit_title: `${PUBLISH_TITLE} (#${number})`,
@@ -606,11 +590,7 @@ export class GitHubStorage extends BranchedStorage {
     });
   }
 
-  /**
-   * A file's new content, uploaded as a blob and committed in one tree entry.
-   * The upload and the parent lookup are independent, so they overlap: this is
-   * the path every content save and every repository media upload takes.
-   */
+  /** A file's new content, uploaded as a blob and committed in one tree entry. */
   private async commitBlob(
     path: string,
     content: string,
@@ -635,8 +615,6 @@ export class GitHubStorage extends BranchedStorage {
       preconditionsFor(path, precondition),
     );
 
-    // The blob that was just committed, which is exactly what a read of this
-    // path would now report as its version.
     return blob.sha;
   }
 
@@ -653,10 +631,7 @@ export class GitHubStorage extends BranchedStorage {
     return { sha: object.sha, create: true };
   }
 
-  /**
-   * The commit every write comes down to, its preconditions checked on its parent
-   * and the ref moved without `force`, so a branch that moved is rebuilt on its new tip.
-   */
+  /** Preconditions are checked on the parent and the ref moves without `force`, so a moved branch is rebuilt. */
   private async commitTree(
     treeEntries: TreeEntry[],
     message: string,

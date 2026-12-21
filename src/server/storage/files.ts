@@ -4,7 +4,7 @@ import { copyFile, link, mkdir, readdir, rename, rm, writeFile } from "node:fs/p
 import { basename, dirname, join, relative } from "pathe";
 import { found, isErrnoCode } from "@/server/storage/types";
 
-/** Every file below `directory`, relative to it, and none for a directory that does not exist. */
+/** Every file below `directory`, relative to it, a symlink by what it points to. A missing directory throws. */
 export async function listFiles(directory: string): Promise<string[]> {
   const entries = await found(readdir(directory, { withFileTypes: true, recursive: true }));
 
@@ -25,10 +25,7 @@ export async function md5File(path: string): Promise<string> {
 /** Errors of a filesystem that cannot hard link, or not across the two paths. */
 const LINKLESS = ["EPERM", "EXDEV", "ENOTSUP", "ENOSYS"];
 
-/**
- * Puts the file at `source` at `target` too, refusing an occupied target with `EEXIST` in the
- * same step. A hard link is that step, an exclusive copy stands in where there is none.
- */
+/** Puts the file at `source` at `target` too, refusing an occupied target with `EEXIST` in one step. */
 export async function claim(source: string, target: string): Promise<void> {
   try {
     await link(source, target);
@@ -39,10 +36,7 @@ export async function claim(source: string, target: string): Promise<void> {
   }
 }
 
-/**
- * Writes `content` beside `path` and moves it into place whole, so a failed write leaves `path`
- * as it was. `exclusive` refuses an existing `path` with `EEXIST`.
- */
+/** Writes `content` beside `path` and moves it into place whole. `exclusive` refuses an existing `path` with `EEXIST`. */
 export async function writeAtomic(
   path: string,
   content: Parameters<typeof writeFile>[1],

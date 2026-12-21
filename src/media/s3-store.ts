@@ -1,8 +1,4 @@
-/**
- * The object store a media library lives in, reached through its S3 API with
- * plain `fetch` requests signed by `aws4fetch`, which is small enough to load
- * with the route itself.
- */
+/** The object store a media library lives in, reached through its S3 API with `fetch` signed by `aws4fetch`. */
 import { AwsClient } from "aws4fetch";
 import { z } from "astro/zod";
 import { ensureOk } from "@/server/errors";
@@ -19,16 +15,7 @@ import {
 } from "@/shared/media";
 import { parseXml, xmlList } from "@/shared/xml";
 
-/**
- * What an upload is allowed to be, decided by the route and never by its caller.
- * Every one of these is signed into the upload URL, so the store enforces it
- * rather than a check around it: the length because the URL is signed for it,
- * the type because the store serves back what it was given, the disposition
- * because it is what stops an uploaded SVG from becoming a page of its own, the
- * cache policy because it bounds how long a replaced file is served stale, and
- * the precondition because a destination checked beforehand can be taken in
- * between.
- */
+/** What an upload is allowed to be, decided by the route and signed into the upload URL so the store enforces it. */
 export interface UploadTerms {
   /** Exact byte count. */
   length: number;
@@ -42,12 +29,7 @@ export interface UploadTerms {
   ifAbsent: boolean;
 }
 
-/**
- * A delegated upload: where the browser may PUT, and the headers it has to send
- * because they are signed into that URL. The browser reproduces them verbatim
- * or the store rejects the signature, which is what makes them terms rather
- * than suggestions.
- */
+/** A delegated upload: where the browser may PUT, and the signed headers it has to send verbatim. */
 export interface PresignedUpload {
   url: string;
   headers: Record<string, string>;
@@ -57,12 +39,7 @@ export interface PresignedUpload {
 interface StoredObject {
   key: string;
   size: number;
-  /**
-   * The store's entity tag for these bytes, which is what lets the library
-   * address a file by its contents: the URL changes when the object is
-   * replaced, so a browser or a CDN holding the old one stops being asked for
-   * it. Absent when the store does not report one.
-   */
+  /** The store's entity tag, so a replaced object gets a new URL. Absent when the store reports none. */
   version?: string;
 }
 
@@ -70,13 +47,7 @@ interface StoredObject {
 export interface MediaStore {
   list(prefix: string): Promise<StoredObject[]>;
   head(key: string): Promise<StoredObject | null>;
-  /**
-   * A URL the browser may PUT these exact terms to. The terms are signed into
-   * it, so a declared size is a promise the caller has to keep rather than a
-   * number to be trusted, an upload cannot choose how the store will serve it
-   * back, and an occupied destination is refused by the store as the write
-   * happens.
-   */
+  /** A URL the browser may PUT these exact terms to, an occupied destination being refused by the store. */
   presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload>;
   /** The object's bytes from the store itself, which a CDN in front may serve stale, as they stream. */
   get(key: string): Promise<ReadableStream<Uint8Array>>;
@@ -211,22 +182,9 @@ export class S3Store implements MediaStore {
     };
   }
 
-  /**
-   * Bytes go browser-to-store, so an upload is not bounded by the platform's
-   * request-body limit (4.5 MB on Vercel, 6 MB on Netlify). Every term is signed
-   * into the URL, which is what makes the route's decisions bind the upload the
-   * browser actually makes rather than merely precede it: the URL is usable for
-   * that byte count, that type and that precondition and no other. A caller can
-   * neither understate a file's size to get an unrestricted PUT, nor choose how
-   * the store will serve the bytes back, nor take a destination the route
-   * refused it.
-   *
-   * A type a browser would run as a document gets `Content-Disposition:
-   * attachment` signed in too, which the store keeps and serves back.
-   */
+  /** Bytes go browser-to-store, so no platform body limit applies. The URL is usable for these exact terms only. */
   async presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload> {
-    // Signed, so the store applies it; sent back for the browser to reproduce,
-    // since a signed header the request omits invalidates the signature.
+    // A signed header the request omits invalidates the signature, so the browser gets them back.
     const headers = {
       "content-type": terms.contentType,
       "cache-control": terms.cacheControl,
@@ -239,11 +197,9 @@ export class S3Store implements MediaStore {
 
     const signed = await this.client.sign(url, {
       method: "PUT",
-      // `content-length` is set by the browser from the body itself, so it is
-      // signed but never listed in `headers` for the caller to send.
+      // The browser sets `content-length` itself, so it is signed but not listed.
       headers: { ...headers, "content-length": String(terms.length) },
-      // aws4fetch otherwise skips `content-type` and `content-length`, the two
-      // terms that matter most. Only the headers given here are signed.
+      // aws4fetch otherwise skips `content-type` and `content-length`.
       aws: { signQuery: true, allHeaders: true },
     });
 

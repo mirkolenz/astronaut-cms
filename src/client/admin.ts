@@ -1,10 +1,6 @@
 /**
- * What a page that a site adds to the admin is built with, see `definePage` in
- * `astronaut-cms/config`. Its UI components are those of the admin, each its
- * own entry below `astronaut-cms/ui/`, such as `astronaut-cms/ui/button`.
- *
- * Everything here addresses the page that renders it, and none of it exposes
- * how the admin routes, caches or reaches the server.
+ * What a page that a site adds to the admin is built with, see `definePage` in `astronaut-cms/config`.
+ * Everything here addresses the page that renders it, and none of it exposes how the admin routes or caches.
  */
 export type { PageProps } from "@/config";
 export {

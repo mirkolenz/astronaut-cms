@@ -1,13 +1,8 @@
 /**
- * Signing in again without leaving the page.
- *
- * A session can lapse with the tab open, the CMS's own or that of an access
- * proxy in front of the site, and reloading would throw away whatever the
- * editor has not saved. So the request that found out waits instead, while the
- * admin has the editor sign in again in another tab, which a click has to open.
- * Every admin tab announces its editor over {@link SESSION_CHANNEL} as it loads.
- * The same editor resumes a waiting tab, another one closes it, since the cookie
- * the tab would send now belongs to someone else.
+ * Signing in again without leaving the page, as reloading would throw away unsaved edits.
+ * The request that found the session lapsed waits while the editor signs in in another tab.
+ * Every admin tab announces its editor over {@link SESSION_CHANNEL}: the same editor resumes
+ * a waiting tab, another one closes it, as its cookie now belongs to someone else.
  *
  * Kept free of dependencies, since the bootstrap reaches it through `apiFetch`.
  */

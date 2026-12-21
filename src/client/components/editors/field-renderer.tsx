@@ -320,8 +320,7 @@ export function FieldRenderer({
       );
 
     case "union":
-      // Only discriminated unions get the variant selector; a plain union has no
-      // selector key, so it degrades to the raw editor.
+      // A plain union has no selector key, so it degrades to the raw editor.
       if (schema.discriminator === undefined) {
         return <FallbackField {...common} value={resolved} />;
       }

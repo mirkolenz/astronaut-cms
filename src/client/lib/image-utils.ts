@@ -46,16 +46,10 @@ function sourceFormat(file: File): OptimizableExtension | undefined {
 }
 
 /**
- * Optimize an image file by resizing, converting and/or compressing it, as the
- * target library's `optimizeImages` configures.
- *
- * - With optimization disabled, every file is returned as-is.
- * - Non-optimizable files (SVG, GIF, non-images) are returned as-is.
- * - Images already within every limit, in the target format, are returned as-is.
- * - Lossy output is encoded at decreasing quality until it fits `maxFileSize`.
- * - PNG output is resized but not quality-compressed (Canvas has no lossy PNG).
- * - If the target format is unsupported by the browser (AVIF, typically), the
- *   original is returned.
+ * Optimizes an image by resizing, converting and compressing it, as the library's `optimizeImages` says.
+ * With optimization disabled, for non-optimizable files and for images already within every limit,
+ * the file is returned as-is, as it is where the browser cannot encode the target format (AVIF, typically).
+ * Lossy output is encoded at decreasing quality until it fits `maxFileSize`, PNG is only resized.
  */
 export async function optimizeImage(
   file: File,
@@ -139,6 +133,7 @@ function scaledDimensions(
 ): { width: number; height: number } {
   const ratio = Math.min(maxWidth / width, maxHeight / height, 1);
 
+  // An extreme aspect ratio would round one side to nothing, which cannot be encoded.
   return {
     width: Math.round(width * ratio),
     height: Math.round(height * ratio),

@@ -35,10 +35,9 @@ export interface ContentEntry {
 type LoadedFile = Pick<GlobEntry, "path" | "format">;
 
 /**
- * The files a glob collection's loader loads in a
- * format the CMS reads, exactly the ones the storage listing reports. Only the
- * static prefix of each pattern is walked, and no dot directory, whose files
- * astro never loads.
+ * The files a glob collection's loader loads in a format the CMS reads, exactly
+ * the ones the storage listing reports. Only the static prefix of each pattern
+ * is walked, and no dot directory.
  */
 function loadedFiles(rootDir: string, collection: CollectionManifestEntry): LoadedFile[] {
   return globRoots(collection)
@@ -52,7 +51,8 @@ function loadedFiles(rootDir: string, collection: CollectionManifestEntry): Load
 
 /**
  * Every entry of every collection, each file read and each body walked once,
- * and a problem naming each file that does not parse, so one cannot hide the rest.
+ * and a problem naming each file that does not parse or holds an item that is
+ * no entry, so one cannot hide the rest. The unreadable files are listed too.
  */
 export function contentEntries(
   rootDir: string,

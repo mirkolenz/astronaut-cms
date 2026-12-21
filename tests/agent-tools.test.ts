@@ -43,9 +43,6 @@ const unreachable: CmsCall = () => Promise.reject(new Error("the server should n
 const catalog = (call: CmsCall = unreachable): CmsToolSet => createCmsTools({ call, config });
 
 describe("the tool catalog", () => {
-  // The WebMCP binding registers whatever is in the catalog. A collection whose
-  // schema cannot be lowered to JSON Schema, or whose name the API refuses,
-  // would otherwise only surface as a console warning in somebody's browser.
   it("keeps live media read only for agents", () => {
     const tools = createCmsTools({ call: unreachable, config: { ...config, media: s3Media() } });
 
@@ -58,6 +55,9 @@ describe("the tool catalog", () => {
     }
   });
 
+  // The WebMCP binding registers whatever is in the catalog. A collection whose
+  // schema cannot be lowered to JSON Schema, or whose name the API refuses,
+  // would otherwise only surface as a console warning in somebody's browser.
   it("is registrable, tool by tool", () => {
     for (const [name, tool] of Object.entries(catalog())) {
       expect(name).toMatch(TOOL_NAME_PATTERN);

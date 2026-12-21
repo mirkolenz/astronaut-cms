@@ -1,20 +1,9 @@
-/**
- * What every CMS-owned response and every CMS-owned request body has in common,
- * so no injected route has to restate it.
- */
+/** What every CMS-owned response and request body has in common, so no injected route restates it. */
 
 /**
- * Hardening headers carried by every response the CMS serves. `nosniff` keeps a
- * body from being interpreted as something other than the type it declares, and
- * `no-referrer` keeps repository, entry and media paths out of the `Referer` of
- * everything the admin reaches. The cross-origin policies keep other sites from
- * embedding what the CMS serves or holding a handle on the admin's window, which
- * the admin needs neither of, since it opens nothing it talks back to.
- *
- * Deliberately no `Permissions-Policy`: WebMCP is gated by the `tools` feature,
- * which is allowed for a document's own origin only while nothing says
- * otherwise. Adding a policy here has to name `tools=(self)`, or the admin's
- * tool registration starts failing with `NotAllowedError`.
+ * Hardening headers of every response the CMS serves: `nosniff`, `no-referrer` to keep paths out of the
+ * `Referer`, and cross-origin policies against embedding.
+ * Deliberately no `Permissions-Policy`, since WebMCP needs `tools=(self)`, which a policy here would have to name.
  */
 export const HARDENING_HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
@@ -25,11 +14,7 @@ export const HARDENING_HEADERS: Record<string, string> = {
   "x-robots-tag": "noindex, nofollow",
 };
 
-/**
- * Marks a request that is about to change content, for the dev server's reload
- * suppression. Set by the admin rather than inferred from the method, because
- * every operation is a POST and only the caller knows which one it is sending.
- */
+/** Marks a request that changes content, for the dev server's reload suppression, since every operation is a POST. */
 export const WRITE_HEADER = "x-astronaut-cms-write";
 
 /** Thrown by {@link readBody} when a request body exceeds a route's limit. */
@@ -49,14 +34,8 @@ export class IncompleteBodyError extends Error {
 }
 
 /**
- * The body as it arrives, refusing anything over `maxBytes`. A route that
- * forwards a body to a paid upstream, spends a secret on it, or holds it in a
- * serverless instance's memory cannot let the caller choose its size, and
- * `content-length` is only a claim, so the stream is measured as it is read and
- * abandoned the moment it goes over.
- *
- * Yields the chunks rather than a body, so the two readers below each build the
- * shape they want without either paying for the other's.
+ * The body chunks as they arrive, refusing anything over `maxBytes`. `content-length` is only a claim,
+ * so the stream is measured as it is read and abandoned the moment it goes over.
  */
 async function* chunks(
   request: Pick<Request, "headers" | "body">,
@@ -78,11 +57,7 @@ async function* chunks(
   }
 }
 
-/**
- * The body as a stream of exactly `size` bytes, for an upload relayed as it
- * arrives rather than held. A body that ends short errors the stream, so what
- * it feeds never commits a truncated file.
- */
+/** The body as a stream of exactly `size` bytes, which errors when it ends short so no truncated file is committed. */
 export function readStream(request: Request, size: number): ReadableStream<Uint8Array> {
   const source = chunks(request, size);
   let received = 0;
@@ -115,12 +90,7 @@ declare global {
   var FixedLengthStream: FixedLengthStreamConstructor | undefined;
 }
 
-/**
- * A request body of a known length, which storage behind a presigned URL
- * commonly insists on rather than a chunked one. Node takes the length from the
- * `content-length` header, Workers ignore that header and take it from their own
- * fixed-length stream.
- */
+/** A request body of a known length, which presigned storage insists on, as a fixed-length stream on Workers and a header on Node. */
 export function withLength(
   stream: ReadableStream<Uint8Array>,
   length: number,
@@ -137,11 +107,7 @@ export function withLength(
 export const basicAuthorization = (user: string, password: string): string =>
   `Basic ${btoa(`${user}:${password}`)}`;
 
-/**
- * The body as text, for the routes whose bodies are JSON. Decoded as it arrives,
- * so a multi-byte character split across two chunks survives and the bytes are
- * never held twice.
- */
+/** The body as text, decoded as it arrives so a multi-byte character split across chunks survives. */
 export async function readBody(
   request: Pick<Request, "headers" | "body">,
   maxBytes: number,
@@ -172,10 +138,7 @@ export function readCookie(cookies: string | null, name: string): string | undef
 /** An entity tag without the `W/` that marks a weak one. */
 export const strongTag = (etag: string): string => (etag.startsWith("W/") ? etag.slice(2) : etag);
 
-/**
- * Whether an `If-None-Match` list names `etag`. Weak comparison, which is what
- * RFC 9110 prescribes for this header, so a `W/` prefix a proxy added still matches.
- */
+/** Whether an `If-None-Match` list names `etag`, by weak comparison as RFC 9110 prescribes. */
 export function matchesEtag(header: string | null, etag: string): boolean {
   return (
     header?.split(",").some((entry) => {
@@ -201,11 +164,7 @@ export interface PartialContent {
   span?: { start: number; end: number };
 }
 
-/**
- * A single `bytes=` range, which is all a media element asks for. Anything else
- * reads as no range at all, and is answered with the whole file, exactly as a
- * server that ignores the header would.
- */
+/** A single `bytes=` range, which is all a media element asks for. Anything else reads as no range. */
 export function parseByteRange(header: string | null): ByteRange | null {
   const { start, end } = header?.match(/^bytes=(?<start>\d*)-(?<end>\d*)$/)?.groups ?? {};
 

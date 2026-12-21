@@ -31,7 +31,8 @@ export type RunMutation = <TData, TVariables, TContext>(
 /**
  * Runs a write the way every action does, one toast following it from start to outcome.
  * The outcome shows even once the page that started the write is left,
- * while the callbacks are dropped with it. */
+ * while the callbacks are dropped with it. The promise settles with the write and never rejects.
+ */
 export function useRunMutation(subject?: WriteSubject): RunMutation {
   const { t } = useTranslation();
   const writeError = useWriteError(subject);

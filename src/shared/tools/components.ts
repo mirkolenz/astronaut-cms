@@ -1,10 +1,6 @@
 /**
- * The MDX components a body may use, as an agent learns them.
- *
- * The overview (what each component is for and where it may be written) is
- * small, so it is part of the content model and reaches the assistant's prompt
- * and `getContentModel` alike. Prop schemas are not, so `getComponents` hands
- * them out on demand, reconstructed exactly as a collection's write tool is.
+ * The MDX components a body may use, as an agent learns them. The overview is part of the content model,
+ * and `getComponents` hands out the prop schemas on demand.
  */
 import { z } from "astro/zod";
 import { componentEntries } from "@/shared/component-lookup";

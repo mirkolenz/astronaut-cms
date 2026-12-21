@@ -1,8 +1,6 @@
 /**
- * The components of an MDX body. One with content is an element whose children
- * are its MDX children, a block of its own or within a line of text. One
- * without is a decorator. All keep the name and the attributes of the file, so
- * an attribute nobody edits keeps its text.
+ * The components of an MDX body. One with content is an element, one without a
+ * decorator. All keep the name and the attributes of the file as they are.
  */
 import { z } from "astro/zod";
 import {

@@ -12,10 +12,7 @@ import { errorMessage } from "@/shared/errors";
 import { readBody } from "@/shared/http";
 import { z } from "astro/zod";
 
-/**
- * The chat completion fields the admin's model client sends. Anything else is dropped, so a field
- * that multiplies what a request costs, `n` say, cannot get past the limits below.
- */
+/** The chat completion fields the admin's model client sends. Anything else is dropped, so `n` cannot multiply the cost. */
 const FORWARDED = [
   "messages",
   "tools",
@@ -40,10 +37,7 @@ const requestBodySchema = z.object({
   stream: z.boolean().optional(),
 });
 
-/**
- * Assistant turns one editor may start per minute.
- * The request ceiling derives from `maxSteps`, so the two cannot contradict.
- */
+/** Assistant turns one editor may start per minute. The request ceiling derives from `maxSteps`. */
 const TURNS_PER_MINUTE = 4;
 
 /** Requests one editor may have in flight at once. Streaming, so each is held for a while. */
@@ -52,12 +46,7 @@ const CONCURRENCY = 4;
 const OUTPUT_FIELDS = ["max_tokens", "max_completion_tokens"] as const;
 const MAX_ERROR_BYTES = 16 * 1024;
 
-/**
- * The request as it is forwarded: the caller's own body with an output ceiling
- * imposed on every field that sets one, or on `max_tokens` when none does. A
- * completion the caller sizes is a bill the caller sizes, so the limit is
- * applied whether or not one was asked for.
- */
+/** The request as forwarded, with an output ceiling imposed on every field that sets one, or on `max_tokens`. */
 export function bounded(
   body: Record<string, unknown>,
   maxOutputTokens: number,
@@ -89,12 +78,7 @@ function gatewayErrorCode(detail: string): string | undefined {
   }
 }
 
-/**
- * A gateway refusal as the browser sees it. The credential is the server's, so
- * a refused one is the deployment's to fix and must not read as a lapsed
- * session. Only rate limits and server errors keep a status the AI SDK
- * retries, since asking again cannot fix anything else.
- */
+/** A gateway refusal as the browser sees it. The credential is the server's, so a refused one is no lapsed session. */
 function gatewayFailure(status: number, detail: string): HttpError {
   if (status === 413 || gatewayErrorCode(detail) === "context_length_exceeded") {
     return new HttpError(
@@ -125,10 +109,7 @@ function gatewayFailure(status: number, detail: string): HttpError {
   );
 }
 
-/**
- * The relay of a deployment's assistant, answering the request of a signed-in
- * editor, the `caller` its per-editor ceilings bind to.
- */
+/** The relay of a deployment's assistant, with per-editor ceilings bound to `caller`. */
 export function createRelay(
   ai: AiServerConfig,
 ): (request: Request, caller: string) => Promise<Response> {
@@ -155,8 +136,7 @@ async function relay(
     );
   }
 
-  // A cancelled request never reaches the stream's end, so the slot is freed
-  // from here too. `release` is idempotent, so both paths may run.
+  // A cancelled request never reaches the stream's end, so the slot is freed from here too.
   request.signal.addEventListener("abort", slot.release, { once: true });
 
   let response: Response;
@@ -239,9 +219,7 @@ async function forward(request: Request, ai: AiServerConfig): Promise<Response> 
         method: "POST",
         headers: { "content-type": "application/json", ...gateway.headers },
         body: JSON.stringify(bounded(body, limits.maxOutputTokens)),
-        // Tie the upstream call to the browser's request: when the user stops a
-        // run or navigates away, the gateway request is cancelled with it instead
-        // of streaming on into a response nobody is reading.
+        // Cancelled with the browser's request instead of streaming on unread.
         signal: request.signal,
       },
       { slow: true },

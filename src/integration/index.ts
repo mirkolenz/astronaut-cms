@@ -60,18 +60,14 @@ export type {
   SchemaHelpers,
 } from "@/config";
 
-// This module, which the package's watch build rewrites on every server rebuild.
+// The module the package's watch build rewrites on every server rebuild.
 const INTEGRATION_PATH = fileURLToPath(import.meta.url);
 
 /** The names as a TypeScript union of string literals, `never` for none. */
 const typeUnion = (names: string[]) =>
   names.map((name) => JSON.stringify(name)).join(" | ") || "never";
 
-/**
- * Narrows `resolveImage` to the libraries the site configures, so the call
- * sites of a site without an object store never handle a URL they cannot receive,
- * and names the collections `cms.config` may point to.
- */
+/** Narrows `resolveImage` to the configured libraries and names the collections `cms.config` may point to. */
 function registryTypes(s3: boolean, collections: string[]): string {
   return `declare module "astronaut-cms/images" {
   interface MediaRegistry {
@@ -217,26 +213,24 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           join(codegenDir, "components"),
           componentModules(userConfigPath, componentFiles),
         );
-        // Astro imports a route by its file, which skips the dependencies Vite
-        // prebundled, so a runtime without CommonJS, such as workerd, could not
-        // run the API. This route imports it by name, and so prebundled.
+        // Imported by name, so Vite prebundles its dependencies for runtimes without CommonJS, such as workerd.
         writeModules(join(codegenDir, "routes"), {
           "endpoint.ts": 'export { GET, POST, PUT } from "astronaut-cms/endpoint";\n',
           "collections.js": serverModule,
         });
 
-        // The integration reads both configs and what they import at startup, so an
-        // edit restarts the dev server. So does a rebuild of the integration itself,
-        // which only a linked checkout sees, since the dev server watches nothing
-        // below `node_modules`.
+        // An edit of either config or what it imports restarts the dev server, as does a
+        // rebuild of the integration itself, which the server only sees in a linked checkout.
         watched = [...dependencies, INTEGRATION_PATH];
 
         for (const path of watched) addWatchFile(path);
 
         // What the admin and the rest of this hook both read.
         const clientConfig = resolveClientConfig(options, astroConfig, dev, collections, platform);
+
         if (clientConfig.contentI18n) {
           const { locales, defaultLocale } = clientConfig.contentI18n;
+
           logger.info(
             `Multilingual content enabled for locales ${locales.join(", ")} (default: ${defaultLocale})`,
           );
@@ -371,12 +365,9 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
               licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
               ...(devApi ? [cmsDevPlugin(root)] : []),
             ],
-            // Every entry ships bundled already, and a site's pages import the
-            // admin's components, which have to be its own module instances.
-            // Pre-bundled, an entry would be a copy of what it shares.
-            // The admin imports the CMS config, which Astro's client scan skips
-            // as a `.ts` file. Its dependencies would then be optimized late,
-            // and the reload that follows 504s modules already served.
+            // Pre-bundled, an entry would be a copy of what a site's pages share with it.
+            // Astro's client scan skips the `.ts` CMS config, whose dependencies would be
+            // optimized late, and the reload that follows 504s modules already served.
             optimizeDeps: {
               exclude: ["astronaut-cms"],
               ...(userConfigPath && { entries: [userConfigPath] }),
@@ -398,10 +389,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           return;
         }
 
-        // Everything the admin does is a server request now, so the admin page
-        // and the API are rendered on demand together. An adapter is what makes
-        // that possible, `astro dev` renders on demand regardless, which is why
-        // this is a warning there and an error in a build.
+        // The admin page and the API render on demand, which needs an adapter in a build.
         if (command === "build" && !astroConfig.adapter) {
           throw new Error(
             "astronaut-cms needs an SSR adapter: the CMS holds the repository session on the server, so its API routes have to render on demand. Add one (e.g. @astrojs/node, @astrojs/cloudflare, @astrojs/vercel, @astrojs/netlify) to astro.config.",

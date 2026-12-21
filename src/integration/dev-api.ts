@@ -1,11 +1,7 @@
 /**
- * The CMS API served from Node by `astro dev` itself, for local storage.
- *
- * An adapter may render on demand in a runtime other than Node, such as workerd
- * for `@astrojs/cloudflare`, where `node:fs` cannot see the project. The working
- * tree is only reachable from Node, so the API runs in a Node environment of its
- * own and answers before the adapter's handler sees the request. Every adapter
- * takes this path, so the demo exercises the one a Workers site runs.
+ * The CMS API served from Node by `astro dev` itself, for local storage. An
+ * adapter may render in a runtime such as workerd, which cannot see the working
+ * tree, so the API answers from a Node environment before the adapter's handler.
  */
 import { createRequestFromNodeRequest, writeResponse } from "astro/app/node";
 import { join } from "pathe";
@@ -82,6 +78,7 @@ function serveDevApi(server: ViteDevServer, root: string): void {
       res
         .writeHead(403, { "Content-Type": "text/plain" })
         .end("The local CMS API only accepts loopback connections.");
+
       return;
     }
 
@@ -95,14 +92,13 @@ function serveDevApi(server: ViteDevServer, root: string): void {
       writing++;
       res.once("close", () => {
         writing--;
+
         if (res.statusCode < 400) suppressUntil = Date.now() + 5000;
       });
     }
 
-    // Astro's own bridge, the one its Node adapter serves production with, so
-    // a browser that goes away aborts `request.signal` and cancels the body.
-    // Created before the import resolves, since a body stream aborted meanwhile
-    // can no longer become a `Request`.
+    // Astro's own bridge, so an aborted browser cancels `request.signal`.
+    // Created before the import resolves, since a body aborted meanwhile can no longer become a `Request`.
     const request = createRequestFromNodeRequest(req, {
       allowedDomains: [{ hostname: host.hostname, ...(host.port && { port: host.port }) }],
     });

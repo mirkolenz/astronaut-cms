@@ -1,14 +1,8 @@
 /**
- * What the admin page actually loads.
+ * What the admin page actually loads. The shell reads no session, so this asks the server
+ * who the admin belongs to and only then imports the admin, which an anonymous visitor never fetches.
  *
- * The page itself is a static shell that reads no session, so this is where the
- * admin finds out who it belongs to. It asks the server, and only then imports
- * the admin: an anonymous visitor fetches this file and stops, rather than
- * pulling down the whole admin bundle and the deployment's configuration with
- * it.
- *
- * Keep this module small and keep its static imports trivial. Anything imported
- * at the top lands in the shell's chunk and is served to anyone who asks.
+ * Keep its static imports trivial, as they land in the shell's chunk, served to anyone.
  */
 import {
   ADMIN_ROOT_ID,

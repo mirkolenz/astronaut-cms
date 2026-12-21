@@ -1,8 +1,4 @@
-/**
- * The rules an entry has to satisfy that need nothing but the entry itself,
- * shared by the build, which refuses what is on disk, and a save, which refuses
- * what would be written, so that both hold content to the same rules.
- */
+/** The rules an entry has to satisfy that need nothing but the entry, shared by the build and a save. */
 import { validateAgainstSchema } from "@/shared/collection-schema";
 import { checkAnchors } from "@/shared/anchors";
 import type { BodyValidation } from "@/shared/body-validation";
@@ -24,12 +20,9 @@ interface EntryCheck {
 }
 
 /**
- * A glob loader reads only the files its pattern matches, each under the id
- * astro derives from it, which a localized collection starts with a language.
- * A write anywhere else, or to a file astro names differently, adds an entry
- * the site never sees under this id. A `slug` that
- * renames the entry is refused too, since the CMS lists entries by their files
- * without reading each and would know it under an id astro does not.
+ * A glob loader reads only the files its pattern matches, each under the id astro derives from it.
+ * A write anywhere else, to a file astro names differently, or with a `slug` that renames the entry
+ * adds an entry the site never sees under this id.
  */
 function checkLoaded(
   col: CollectionManifestEntry,
@@ -79,10 +72,8 @@ function checkLoaded(
 }
 
 /**
- * Every finding about an entry that its own content decides: data matching the
- * collection's schema, a body within the allowed subset, every link to `#id`
- * naming an anchor of the entry, and a file astro loads under its id. `id` is
- * the one a save names the entry by, omitted for a file read from disk.
+ * Every finding about an entry that its own content decides: schema, body subset, `#id` links and the id
+ * astro loads the file under. `id` is the one a save names the entry by, omitted for a file read from disk.
  */
 export function checkEntry(
   col: CollectionManifestEntry,

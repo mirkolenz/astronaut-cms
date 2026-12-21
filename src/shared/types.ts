@@ -34,23 +34,15 @@ export function dataFormatOf(path: string): DataFormat | null {
 type CollectionType = "content" | "data";
 export type FileEntryLayout = "array" | "object";
 /**
- * How a collection's loader reads it: a file per entry (`glob`), every entry in
- * one JSON, YAML or TOML file (`file`), or one file in a format of the site's
- * own, which its parser reads (`source`). The CMS edits the file of a source
- * collection as text and never reads its entries.
+ * How a loader reads a collection: a file per entry (`glob`), every entry in one data file (`file`),
+ * or one file in the site's own format, edited as text (`source`).
  */
 type LoaderType = "glob" | "file" | "source";
 
 /**
- * How a collection's entries are ordered, for the site (see
- * `astronaut-cms/content`) and in the admin alike.
- *
- * - `id`: by id, as astro's content store returns them.
- * - `natural`: by id, with digit runs compared as numbers (`2` before `10`).
- * - `file`: in the order the file of a `file()` collection holds them, which the
- *   admin then lets editors change.
- * - `field`: by the value of a top-level `field`, compared like `natural`,
- *   then by id, with entries lacking a value last.
+ * How entries are ordered on the site and in the admin: by `id` as astro stores them, `natural`
+ * (digit runs as numbers), `file` order of a `file()` collection, or a top-level `field`
+ * (like `natural`, then by id, entries lacking a value last).
  */
 export type CollectionSort = { by: "id" | "natural" | "file" } | { by: "field"; field: string };
 
@@ -59,6 +51,7 @@ export const DEFAULT_SORT: CollectionSort = { by: "id" };
 
 const naturalCollator = new Intl.Collator(undefined, { numeric: true });
 
+// The host's locale, which astro sorts its store with.
 const compareAsAstro = (a: string, b: string): number => a.localeCompare(b);
 
 /** Compares two entry ids or folder names under `sort`, as astro does unless it is natural. */
@@ -68,7 +61,7 @@ export function compareIds(sort: CollectionSort): (a: string, b: string) => numb
 
 type SortKey = number | string | undefined;
 
-/** A value as a sort compares it: a date by its time, a boolean as text, anything not scalar as missing. */
+/** A value as a sort compares it: a date by its time, a reference by its id, a boolean as text, anything not scalar as missing. */
 function sortKey(value: unknown): SortKey {
   if (value instanceof Date) return value.getTime();
 
@@ -85,11 +78,7 @@ function compareKeys(a: SortKey, b: SortKey): number {
     : naturalCollator.compare(String(a), String(b));
 }
 
-/**
- * Entries in `sort` order. A field order compares what `value` reads off each
- * entry, a file order the position in `fileOrder`, each with entries lacking
- * one last and ties by id as astro orders them.
- */
+/** Entries in `sort` order, ties by id as astro orders them and entries lacking a key last. */
 export function orderEntries<E extends { id: string }>(
   entries: readonly E[],
   sort: CollectionSort,
@@ -112,10 +101,7 @@ export function orderEntries<E extends { id: string }>(
     .map(({ entry }) => entry);
 }
 
-/**
- * Fully-resolved description of one content collection, extracted from the
- * user's `content.config.ts` in Node and serialized into the admin bundle.
- */
+/** One content collection, extracted from the user's `content.config.ts` in Node and shipped to the admin. */
 export interface CollectionManifestEntry {
   name: string;
   type: CollectionType;
@@ -207,6 +193,7 @@ export function singletonEntry(col: CollectionManifestEntry | undefined): GlobEn
   const [first] = fixedEntries;
 
   if (fixedEntries.length === 1) return first;
+
   if (!first || !i18n) return;
 
   const { slug } = splitLocale(first.id, i18n.locales);
@@ -241,11 +228,7 @@ const globPatterns = weakMemo((col: Pick<CollectionManifestEntry, "loaderPattern
   };
 });
 
-/**
- * Whether astro's `glob()` loader of `col` loads a project-relative `path`,
- * decided as astro decides it: `!` patterns ignore what the others match, and
- * dotfiles and paths outside the base never match.
- */
+/** Whether astro's `glob()` loader of `col` loads a project-relative `path`, by its `!` patterns, dotfiles and base. */
 export const globMatcher = weakMemo((col: GlobCollection) => {
   // Astro's walk skips an ignored directory whole, so a pattern ignores what lies below it too.
   const { include, exclude } = globPatterns(col);
@@ -260,11 +243,7 @@ export const globMatcher = weakMemo((col: GlobCollection) => {
   };
 });
 
-/**
- * Where a walk for a glob collection's files has to look: the static prefix of
- * each pattern, a directory to descend into or, for a literal pattern, the one
- * file it names. None lies inside another.
- */
+/** Where a walk for a glob collection's files has to look: the static prefix of each pattern, or its literal file. */
 export const globRoots = weakMemo((col: GlobCollection): GlobRoot[] => {
   const roots = globPatterns(col).include.map((p) => {
     const { base, isGlob } = picomatch.scan(p, { unescape: true });
@@ -279,11 +258,7 @@ export const globRoots = weakMemo((col: GlobCollection): GlobRoot[] => {
   );
 });
 
-/**
- * The id astro's default `generateId` gives the file at the base-relative
- * `entry`: the `slug` its data sets, or else its path without the extension,
- * each segment slugged and a trailing `/index` dropped.
- */
+/** The id astro's default `generateId` gives the base-relative `entry`: its `slug`, else its slugged path without the extension and `/index`. */
 function astroEntryId(entry: string, data?: Record<string, unknown>): string {
   // Astro stringifies whatever the slug holds.
   // oxlint-disable-next-line no-base-to-string
@@ -301,11 +276,7 @@ export function globEntryId(
   return astroEntryId(relative(collectionBase(col), path), data);
 }
 
-/**
- * The entry a glob collection's loader makes of the file at the project-relative
- * `path`, or null for a file it does not load or the CMS cannot read. The one
- * rule the storage listing, the changeset and the build map files with.
- */
+/** The entry a glob loader makes of the file at `path`, or null for one it does not load or the CMS cannot read. */
 export function globEntry(col: GlobCollection, path: string): GlobEntry | null {
   const format = asEntryFormat(getFileExtension(path));
 
@@ -321,11 +292,8 @@ export function collectionBase(col: Pick<CollectionManifestEntry, "loaderBase">)
 }
 
 /**
- * Project-relative path of the file an entry's content goes to: the shared
- * container in a file collection, and in a glob collection the file a literal
- * pattern names for its id or else the id with the format's extension, whose
- * astro id is the id itself whenever the id is slugged already. An existing
- * entry's file is the one the listing reports, which astro may name differently.
+ * Project-relative path an entry's content goes to: the shared container of a file collection,
+ * else the file a literal pattern names for the id, else the id with the format's extension.
  */
 export function entryFilePath(
   collection: CollectionManifestEntry,
@@ -368,10 +336,7 @@ export interface EntryMeta {
 /** A file collection's container, as the admin needs to know it. */
 export interface FileCollectionInfo {
   layout: FileEntryLayout;
-  /**
-   * The container's version, which every entry in it shares. Reordering is a
-   * rewrite of the whole file, so this is what a reorder is based on.
-   */
+  /** The version shared by every entry of the container, which a reorder of the whole file is based on. */
   version?: string;
 }
 
@@ -382,11 +347,7 @@ export interface EntryContent {
   data: Record<string, unknown>;
   body: string;
   format: EntryFormat;
-  /**
-   * What this read saw, as the backend names it. Opaque, and the only thing a
-   * caller may do with it is hand it back to the save that follows (see
-   * {@link SaveEntryRequest.expectedVersion}).
-   */
+  /** What this read saw, opaque and only to be handed back to the save that follows. */
   version?: string;
 }
 
@@ -397,14 +358,8 @@ export interface SaveEntryRequest {
   /** Refuse the write if the entry already exists. */
   createOnly?: boolean;
   /**
-   * The {@link EntryContent.version} this edit was made against, so a write
-   * cannot silently discard one that landed while the editor was open. Absent
-   * means "whatever is there now", which is what a write with nothing to compare
-   * against can honestly claim.
-   *
-   * Deliberately opaque: it is compared, never dereferenced, so it stays a token
-   * the caller echoes back rather than the repository ref that the operation
-   * registry exists to keep out of a caller's hands.
+   * The {@link EntryContent.version} this edit was made against, so a write cannot silently
+   * discard one that landed meanwhile. Opaque, and absent means "whatever is there now".
    */
   expectedVersion?: string;
 }
@@ -427,11 +382,7 @@ export interface MediaFile {
   version?: string;
 }
 
-/**
- * A deletion that can still be undone. Only an object-store library has these: a
- * repository library's deletions are a commit on the draft branch, which git
- * keeps whether or not the CMS does.
- */
+/** A deletion that can still be undone, which only an object-store library has. */
 export interface TrashedFile {
   /** Opaque to the caller, and what restoring or purging addresses. */
   id: string;
@@ -467,11 +418,7 @@ export interface FileChange {
   version?: string;
 }
 
-/**
- * One commit status or check run, as a host reports a deployment or a CI job.
- * Reduced to what deciding whether a preview is ready needs, the same for
- * every provider.
- */
+/** One commit status or check run, reduced to what deciding whether a preview is ready needs. */
 export interface CommitCheck {
   name: string;
   state: "pending" | "success" | "failure";
@@ -484,9 +431,8 @@ export const DEPLOYMENT_TARGETS = ["preview", "production"] as const;
 export type DeploymentTarget = (typeof DEPLOYMENT_TARGETS)[number];
 
 /**
- * Where the deployment of a branch's head stands, the same for the preview and
- * the site. `idle` when the head is only built on request, `queued` while no
- * host has reported on it yet, and `unknown` when none ever did.
+ * Where the deployment of a branch's head stands: `idle` when it is only built on request,
+ * `queued` while no host has reported on it, and `unknown` when none ever did.
  */
 export interface Deployment {
   revision?: string;
@@ -498,6 +444,7 @@ export interface Deployment {
 /** Paths that the loader would read back under this id. */
 export function entryCandidates(col: CollectionManifestEntry, id: string): GlobEntry[] {
   if (!id) return [];
+
   if (col.fixedEntries) return col.fixedEntries.filter((entry) => entry.id === id);
 
   return ALL_FORMATS.map((format) => globEntry(col, entryFilePath(col, id, format))).filter(
@@ -516,6 +463,7 @@ export function entryFormats(col: CollectionManifestEntry, id?: string): EntryFo
   }
 
   if (id !== undefined) return entryCandidates(col, id).map((entry) => entry.format);
+
   if (col.fixedEntries) return [...new Set(col.fixedEntries.map((entry) => entry.format))];
 
   return [...ALL_FORMATS];

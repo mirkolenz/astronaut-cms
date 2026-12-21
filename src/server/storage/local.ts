@@ -1,14 +1,6 @@
 /**
  * The working tree as a storage backend, used by `astro dev`.
- *
- * It is a peer of the Git backends rather than a separate API: the same
- * operations reach it, validated the same way, so nothing above the storage
- * layer knows which one it is talking to. Writes are bounded to the paths the
- * CMS manages, so a crafted entry id or media path cannot reach the developer's
- * own files.
- *
- * Node-only. The integration substitutes a stub for it in any build that is not
- * a dev run, so `node:fs` never enters a Workers or edge bundle.
+ * Node-only, the integration substitutes a stub in any build that is not a dev run.
  */
 import { openAsBlob, type Stats } from "node:fs";
 import { mkdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
@@ -55,7 +47,7 @@ export interface LocalConfig {
 export class LocalStorage extends StorageBase {
   private readonly rootDir: string;
   private readonly managed: ManagedPaths;
-  /** The roots as the filesystem actually names them. Fixed, so resolved once. */
+  /** The roots as the filesystem names them, resolved once. */
   private canonicalRoots?: Promise<{
     root: string;
     managed: Map<string, string>;
@@ -86,11 +78,7 @@ export class LocalStorage extends StorageBase {
     return this.canonicalRoots;
   }
 
-  /**
-   * A project-relative path lowered to an absolute one the CMS is allowed to
-   * touch. Joining first means a crafted `..` cannot smuggle a path out of the
-   * project, and the allowlist then bounds it to the content model.
-   */
+  /** A project-relative path as an absolute one the CMS may touch, bounded to the managed directories. */
   private async resolve(path: string): Promise<string> {
     const fullPath = join(this.rootDir, path);
 
@@ -159,12 +147,7 @@ export class LocalStorage extends StorageBase {
     return { content, version: await sha256(content) };
   }
 
-  /**
-   * The working tree has nothing that names a file's state, so the state is
-   * named by its contents. A dev run is one editor, but the assistant writes
-   * here too, and the check being exercised in development is how it is known to
-   * work in production.
-   */
+  /** The working tree has no file state to name, so a version is the contents' hash. */
   protected async commitFile(
     path: string,
     content: string,
@@ -191,7 +174,6 @@ export class LocalStorage extends StorageBase {
     await rm(await this.resolve(path), { force: true });
   }
 
-  /** The working tree names a file's state by its contents, so this reads them back. */
   private async assertVersion(path: string, expectedVersion: string): Promise<void> {
     const current = await found(this.fetchFileContent(path));
 
@@ -212,10 +194,7 @@ export class LocalStorage extends StorageBase {
     await this.writeFileAt(repoPath, body, !overwrite);
   }
 
-  /**
-   * One write after another, a working tree having no commit to make them one.
-   * Every version and move destination is checked first, so a refusal comes before anything is written.
-   */
+  /** One write after another, with every version and move destination checked first. */
   protected async commitFiles(writes: readonly FileWrite[]): Promise<void> {
     await Promise.all(
       writes.map(async ({ path, from, version }) => {
@@ -273,8 +252,7 @@ export class LocalStorage extends StorageBase {
 
     if (partial && !partial.span) return { ...base, body: null };
 
-    // A file-backed blob reads nothing until it is sent, and a slice of one
-    // reads only its own bytes.
+    // A file-backed blob reads nothing until it is sent.
     const blob = await openAsBlob(fullPath);
 
     return {
@@ -283,8 +261,7 @@ export class LocalStorage extends StorageBase {
     };
   }
 
-  // Nothing to publish into: the working tree is the published state. Discard is
-  // still meaningful, and is git restoring the files the CMS manages.
+  // The working tree is the published state, so only discard does anything.
   async publish(): Promise<void> {}
   async update(): Promise<void> {}
 
@@ -337,9 +314,5 @@ async function canonical(path: string): Promise<string> {
   }
 }
 
-/**
- * A media file's version, read off its metadata so neither a listing nor a read
- * has to hash the bytes. A write changes the modification time, which is all
- * the admin's cache needs to notice a replaced file.
- */
+/** A version read off the metadata, so no listing has to hash the bytes. */
 const statVersion = ({ size, mtimeMs }: Stats): string => `${size}-${mtimeMs}`;

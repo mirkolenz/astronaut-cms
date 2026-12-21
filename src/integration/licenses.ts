@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "pathe";
 import type { Plugin, Rolldown } from "vite";
 
-/** An entry of the JSON that `build.license` writes. */
+/** The license of an installed package. */
 export interface License {
   name: string;
   version: string;
@@ -38,7 +38,7 @@ export async function packageLicense(dir: string): Promise<License> {
   return { name, version, identifier: license, text };
 }
 
-/** The notices as Markdown, each package once and sorted by name. */
+/** The notices as Markdown sections, each package once and sorted by name. */
 function render(entries: License[]): string {
   const unique = new Map(entries.map((e) => [`${e.name}@${e.version}`, e]));
   const sections = [...unique.values()]
@@ -98,10 +98,9 @@ function reachable(
 }
 
 /**
- * Serves the notices of everything the admin ships at the root-relative `path` under `base`.
- * Those are the ones the package's build compiled in,
- * and in a site's build also those of the packages it bundles into the admin itself,
- * such as React, the package itself, and what `cms.config` imports.
+ * Serves the notices of everything the admin ships at `path` under `base`: those
+ * the package's build compiled in, and in a site's build the packages it bundles
+ * into the admin, such as React and what `cms.config` imports.
  */
 export function licensesPlugin(path: string, base: string): Plugin {
   const own = async () => {

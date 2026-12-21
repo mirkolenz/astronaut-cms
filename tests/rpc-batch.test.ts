@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RateLimiter } from "@/shared/rate-limit";
 
 // Calls made in the same tick travel as one request, which is what turns a
-// navigation's five queries into one function invocation. These pin the two
-// things that has to get right: everyone in the batch gets their own answer, and
-// batching is not a way around the per-editor budget.
+// navigation's five queries into one function invocation. These pin what has to
+// get right: everyone in the batch gets their own answer, and a batch is sent
+// unchanged. The per-editor budget is charged per operation, see relay-limits.
 
 const requests: Array<{ body: unknown; headers: Headers }> = [];
 

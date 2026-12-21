@@ -1,11 +1,8 @@
 /**
- * `astro dev` keeps the object store in its dev directory and never reaches the
- * bucket. Components and `Image.astro` resolve a reference there through
- * the asset resolvers, but a markdown image or link belongs to the markdown
- * processor, so this rewrites one under `publicUrl` before astro collects it:
- * an image into a path relative to the entry, which astro then imports and
- * optimizes like any local image, and a link into the URL the dev server
- * serves the file under.
+ * `astro dev` keeps the object store in its dev directory. A markdown image or
+ * link under `publicUrl` belongs to the markdown processor, so it is rewritten
+ * before astro collects it: an image into a path relative to the entry, which
+ * astro optimizes like any local image, and a link into the dev server's URL.
  */
 import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "pathe";
@@ -74,11 +71,7 @@ const HOOKS = new Map<string, { key: string; plugin: (rewrite: DevMediaRewrite) 
   ["unified", { key: "remarkPlugins", plugin: remarkPlugin }],
 ]);
 
-/**
- * Adds the rewrite to astro's markdown processor, which `.mdx` shares unless
- * configured otherwise. The processor reads its options when it renders, so
- * they are extended in place. False for a processor this does not know.
- */
+/** Extends the options of astro's markdown processor in place, as it reads them when it renders. False for an unknown processor. */
 export function addDevMediaPlugin(
   processor: { name: string; options: object },
   rewrite: DevMediaRewrite,

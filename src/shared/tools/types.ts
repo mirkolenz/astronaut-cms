@@ -1,12 +1,6 @@
 /**
- * What the CMS offers an agent, stated once and bound to a protocol elsewhere.
- *
- * The in-app assistant reaches these tools through the AI SDK, an agent in the
- * browser reaches them through WebMCP, and an MCP server would reach them
- * through the official SDK. None of those vocabularies appears here: a tool is a
- * name, a description, a Zod schema and a function, and each binding projects
- * that into its own shape. Adding a protocol is a new binding and no change to
- * the tools.
+ * What the CMS offers an agent, stated once and bound to a protocol elsewhere: a tool is a name,
+ * a description, a Zod schema and a function, which each binding projects into its own shape.
  */
 import type { z } from "astro/zod";
 import type { CmsCall } from "@/server/operations";
@@ -15,11 +9,7 @@ import type { ContentI18n } from "@/shared/i18n";
 import type { ClientMediaConfig } from "@/shared/media";
 import type { CollectionManifest } from "@/shared/types";
 
-/**
- * How a tool reaches the CMS, which is the operation registry and nothing else.
- * Re-exported so a binding needs only this module, and a type-only import so
- * none of the server reaches a browser bundle.
- */
+/** How a tool reaches the CMS, which is the operation registry alone, as a type-only import so no server code reaches the browser. */
 export type { CmsCall };
 
 /** What the tools need to know about the deployment beyond what they can ask it. */
@@ -35,11 +25,7 @@ export interface ToolContext {
   config: ToolConfig;
 }
 
-/**
- * What an agent learns about a tool before calling one, in the CMS's own terms
- * rather than a protocol's: WebMCP spells the second one `consequentialHint` and
- * MCP spells it `destructiveHint`, and only the binding needs to know that.
- */
+/** What an agent learns about a tool before calling it, in the CMS's terms rather than a protocol's, which the binding maps. */
 export interface ToolAnnotations {
   /** Calling it changes nothing, so trying it is always safe. */
   readOnly?: boolean;
@@ -59,13 +45,8 @@ interface CmsTool<Schema extends z.ZodType = z.ZodType> {
   /** The collection a per-collection entry tool writes to, and how. */
   entry?: EntryTool;
   /**
-   * Declared as a method rather than a property so a tool with a narrow input
-   * stays assignable to the erased {@link AnyCmsTool} the bindings iterate over.
-   * Every binding parses its input through `inputSchema` before calling, which
-   * is what makes that sound.
-   *
-   * The result is `unknown` because no binding reads it as anything else: WebMCP
-   * serializes it, the AI SDK hands it back to the model.
+   * A method rather than a property, so a tool with a narrow input stays assignable to the erased
+   * {@link AnyCmsTool}. Every binding parses its input through `inputSchema` first, which makes that sound.
    */
   execute(input: z.output<Schema>): Promise<unknown>;
 }
@@ -105,11 +86,7 @@ export interface ToolRefusal {
 export const isRefusal = (value: unknown): value is ToolRefusal =>
   typeof value === "object" && value !== null && "error" in value;
 
-/**
- * Identity, for its inference: it pins `Schema` from `inputSchema` so `execute`
- * receives that schema's parsed output instead of an implicit `any`. Mirrors
- * `defineComponent` in the public config.
- */
+/** Identity, for its inference: it pins `Schema` from `inputSchema` so `execute` receives the parsed output. */
 export function defineTool<Schema extends z.ZodType>(tool: CmsTool<Schema>): CmsTool<Schema> {
   return tool;
 }

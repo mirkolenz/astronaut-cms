@@ -1,22 +1,9 @@
 /**
- * The sign-in dance, run entirely on the server. The browser never sees an
- * authorization code, a client secret or the resulting token: it is redirected
- * out, redirected back, and handed a sealed cookie.
- *
- * Both providers run the same authorization-code flow with PKCE, so only the
- * endpoints, the identity lookup and the write-access check differ. PKCE is not
- * here to stand in for a client secret, since the CMS is a confidential client
- * and both providers still demand the secret at the exchange,
- * but because it binds a code to the browser that asked for it,
- * which a confidential client gets no other way. The verifier never leaves the server: it travels in a short-lived
- * sealed cookie rather than in `sessionStorage`, where script could read it or
- * plant one.
- *
- * That binding is also the whole of the callback's CSRF defence, which is why
- * there is no separate `state` secret to keep in step with it. `state` carries
- * the challenge, so a callback can be refused against the cookie before any
- * authorization code is spent; the verifier behind it is what makes the refusal
- * mean something.
+ * The sign-in dance, run entirely on the server: the browser never sees an authorization code,
+ * a client secret or the token, only a sealed cookie.
+ * Both providers run the authorization-code flow with PKCE, which binds a code to the browser that asked
+ * for it and is the callback's whole CSRF defence. `state` carries the challenge so a callback is refused
+ * before any code is spent.
  */
 import { encode as base64url } from "jose/base64url";
 import { z } from "astro/zod";
@@ -79,11 +66,7 @@ export class OAuthError extends Error {}
 /** A sign-in by someone the provider knows but who may not write to the target. */
 export class AccessDeniedError extends OAuthError {}
 
-/**
- * The OAuth client secret, which is also what the session cookie's key is
- * derived from (see `sessionSecret`). Missing, it names itself rather than
- * failing somewhere downstream.
- */
+/** The OAuth client secret, which the session cookie's key is derived from. Missing, it names itself. */
 export function clientSecret(config: ProviderConfig): string {
   const { secretEnv } = endpoints(config);
   const secret = getSecret(secretEnv);
@@ -95,18 +78,12 @@ export function clientSecret(config: ProviderConfig): string {
   return secret;
 }
 
-/**
- * A fresh PKCE verifier: 32 random bytes, which encode to the 43 characters both
- * providers accept, and the only secret the sign-in cookie carries.
- */
+/** A fresh PKCE verifier: 32 random bytes, which encode to the 43 characters both providers accept. */
 export function createVerifier(): string {
   return base64url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-/**
- * What a verifier proves. `S256` is the only method either provider implements,
- * so there is nothing to negotiate and nothing to read back off the callback.
- */
+/** What a verifier proves, by `S256`, the only method either provider implements. */
 export async function challengeFor(verifier: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
 
@@ -127,8 +104,6 @@ export function authorizationUrl(
   url.searchParams.set("response_type", "code");
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
-  // The challenge again, so the callback can be refused against the sign-in
-  // cookie before an authorization code is spent at the provider.
   url.searchParams.set("state", challenge);
 
   if (config.provider === "github") {
@@ -143,8 +118,7 @@ export function authorizationUrl(
   return url.href;
 }
 
-// GitHub answers a failed exchange with HTTP 200 and an `error` member, so the
-// body decides rather than the status.
+// GitHub answers a failed exchange with HTTP 200 and an `error` member, so the body decides.
 const tokenSchema = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().optional(),
@@ -175,8 +149,7 @@ async function postToken(
     body,
   });
 
-  // An outage or a rate limit says nothing about the grant, so it fails as
-  // itself rather than as a refusal.
+  // An outage or a rate limit says nothing about the grant.
   if (response.status === 429 || response.status >= 500) throw await apiError(response, "Sign-in");
 
   const answer: unknown = await response.json().catch(() => ({}));
@@ -199,10 +172,7 @@ function toSession(token: TokenResponse, editor: EditorIdentity, signedInAt: num
   };
 }
 
-/**
- * Redeems the callback's code, then refuses an editor who cannot write to the
- * target. The session starts confirmed, so its first request asks nothing again.
- */
+/** Redeems the callback's code, then refuses an editor who cannot write to the target, revoking the token. */
 export async function exchangeCode(
   config: ProviderConfig,
   code: string,
@@ -226,10 +196,7 @@ export async function exchangeCode(
   return { ...toSession(token, editor, now), checkedAt: now };
 }
 
-/**
- * Refuses the token of a classic OAuth App, which GitHub refuses the
- * installations only a GitHub App's user token may list.
- */
+/** Refuses the token of a classic OAuth App, which may not list the installations of a GitHub App. */
 async function requireGitHubApp(token: string): Promise<void> {
   const installations = await optional(
     githubClient(token).json<unknown>({ path: "user/installations" }),
@@ -239,17 +206,9 @@ async function requireGitHubApp(token: string): Promise<void> {
 }
 
 /**
- * A lapsed token replaced in place, so an open tab never has to sign in again.
- * Write access is not re-checked here: the provider enforces it on every call
- * this token makes, which is a stronger check than asking it once.
- *
- * The refresh token is a parameter rather than something read off the session
- * because both providers rotate it: spending one invalidates it, so the caller
- * has to hold it to keep two requests from spending the same one (see
- * `refreshes` in `handler.ts`).
- *
- * Null when the provider refused the token, which ends the session. Any other
- * failure, an outage say, is thrown, since the token may still be good.
+ * A lapsed token replaced in place. The refresh token is a parameter since both providers rotate it,
+ * so the caller has to keep two requests from spending the same one (see `refreshes` in `handler.ts`).
+ * Null when the provider refused it, which ends the session. Any other failure is thrown.
  */
 export async function refreshSession(
   config: ProviderConfig,
@@ -318,15 +277,11 @@ export async function revokeSession(config: ProviderConfig, session: Session): P
       body,
     });
   } catch {
-    // Nothing to do about it, and nothing the editor could act on.
+    // Nothing the editor could act on.
   }
 }
 
-/**
- * What a provider answers to a target it will not let this token at. A 401 is
- * the token itself being dead, and a rate limit arrives as a 429 whatever its
- * status was (see `apiError`), so neither reads as a refusal of access.
- */
+/** What a provider answers to a target it will not let this token at. A 401 or a 429 is no refusal of access. */
 const REFUSED = new Set([403, 404]);
 
 /** A lookup whose refusal means "not permitted", while anything else, an outage say, stays a failure. */
@@ -337,13 +292,7 @@ const optional = <T>(lookup: Promise<T>): Promise<T | null> =>
     throw err;
   });
 
-/**
- * The editor's username, once it is established they may write to the target.
- *
- * At sign-in this turns "every write fails" into one clear message at the door.
- * It is also what a live session is re-checked against, for the reason given by
- * `checkAccess` in `handler.ts`.
- */
+/** The editor's username, once it is established they may write to the target. Live sessions are re-checked against it. */
 export async function verifyAccess(config: ProviderConfig, token: string): Promise<EditorIdentity> {
   const editor =
     config.provider === "github"

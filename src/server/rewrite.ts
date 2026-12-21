@@ -22,10 +22,7 @@ import type { CollectionManifestEntry, EntryContent } from "@/shared/types";
 import { applyEdits, type TextEdit } from "@/shared/text-edits";
 import type { EntryEdit } from "@/server/storage/types";
 
-/**
- * What a leaf naming `from` holds once it is renamed to `to`, a new id or a path
- * in the same library. A file reference keeps its form, relative where it was.
- */
+/** What a leaf naming `from` holds once renamed to `to`, a file reference keeping its form, relative where it was. */
 export function renamed(from: Target, to: string, base: string): LeafVisitor {
   if (!isMedia(from)) {
     return (leaf) =>
@@ -84,10 +81,7 @@ function destination(url: string): string {
   ).trimEnd();
 }
 
-/**
- * `body` with every image, definition and component prop `visit` replaces a
- * leaf of respelled in place, and everything around them as it was.
- */
+/** `body` with every image, definition and component prop `visit` replaces respelled in place. A body that does not parse is left as it is. */
 function rewriteBody(entry: EntryContent, visit: LeafVisitor): string {
   const destinations = new WeakMap<object, Omit<TextEdit, "text">>();
   const capture: Handle = function (token) {
@@ -136,10 +130,7 @@ function rewriteBody(entry: EntryContent, visit: LeafVisitor): string {
   return applyEdits(entry.body, edits);
 }
 
-/**
- * `entry` with every leaf `visit` replaces respelled, null where it replaces none:
- * {@link renamed} for a rename of what it references, {@link rebased} for a move of the entry itself.
- */
+/** `entry` with every leaf `visit` replaces respelled, null where it replaces none. */
 export function rewriteEntry(
   col: CollectionManifestEntry,
   entry: EntryContent,

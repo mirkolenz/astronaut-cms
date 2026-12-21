@@ -82,41 +82,22 @@ const MAX_RPC_BYTES = 4 * 1024 * 1024;
 const LOGIN_COOKIE = "astronaut_cms_login";
 const LOGIN_MAX_AGE_MS = 10 * 60_000;
 
-/**
- * Set by signing out and cleared by the next sign-in, so the admin shows the
- * sign-in button instead of signing the editor straight back in.
- */
+/** Set by signing out and cleared by the next sign-in, so the admin does not sign the editor straight back in. */
 const SIGNED_OUT_COOKIE = "astronaut_cms_signed_out";
 
-/**
- * Sign-in, the only work an unauthenticated caller can cause, per client
- * address. Generous against real use: one sign-in per editor per session.
- */
+/** Sign-in, the only work an unauthenticated caller can cause, per client address. */
 const signIn = new RateLimiter({ requests: 20, windowMs: 60_000, concurrency: 4 });
 
-/**
- * Code exchanges, which call the provider, charged to everybody at once so a
- * flood cannot get the deployment's address rate-limited there. Behind
- * {@link signIn}, so no single caller can spend it.
- */
+/** Code exchanges, which call the provider, charged to everybody at once and behind {@link signIn}. */
 const exchanges = new RateLimiter({ requests: 120, windowMs: 60_000, concurrency: 16 });
 
-/**
- * Operations per editor, well above what a person produces, to bound a runaway
- * agent loop or a compromised tab.
- */
+/** Operations per editor, well above what a person produces, to bound a runaway agent loop. */
 const rpc = new RateLimiter({ requests: 300, windowMs: 60_000, concurrency: 12 });
 
-/**
- * Uploads per editor, apart from {@link rpc}, so a long upload never holds a slot
- * operations need, and queued like {@link mediaReads}, since a drop of many files sends them in a burst.
- */
+/** Uploads per editor, apart from {@link rpc} and queued since a drop of many files is a burst. */
 const uploads = new RateLimiter({ requests: 300, windowMs: 60_000, concurrency: 4, queue: 100 });
 
-/**
- * Media reads per editor, higher since a media page asks for a thumbnail per
- * file, and queued rather than refused, since a grid asks for them all at once.
- */
+/** Media reads per editor, queued since a grid asks for every thumbnail at once. */
 const mediaReads = new RateLimiter({
   requests: 1200,
   windowMs: 60_000,
@@ -155,13 +136,7 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
 const fail = (message: string, code: ErrorCode): Response =>
   toResponse(new HttpError(message, code));
 
-/**
- * Path of the CMS API, which is also where the CMS's cookies apply: its own API
- * routes and nothing else, so they are never attached to a request for the
- * site's own pages or the admin's. The admin page is a static shell that reads
- * no session (see `astro/admin.astro`), which is what lets the scope stay this
- * narrow.
- */
+/** Path of the CMS API, which is also where its cookies apply, so they never reach the site's or the admin's pages. */
 const apiPath = joinUrl(serverConfig.root, API_BASE);
 
 /** One of the CMS's cookies, scoped to its API, or the expired form of it without a value. */
@@ -176,11 +151,7 @@ const sessionCookie = apiCookie(SESSION_COOKIE, serverConfig.session.maxAgeMs);
 /** The signed-out marker, or the expired form of it that signing in sets. */
 const signedOutCookie = apiCookie(SIGNED_OUT_COOKIE, serverConfig.session.maxAgeMs);
 
-/**
- * The sign-in cookie, or the expired form of it every callback sets. A verifier
- * is spent on the one code it was minted for, so it is torn up whichever way the
- * callback ends rather than left to time out.
- */
+/** The sign-in cookie, or the expired form of it every callback sets, since a verifier is spent on one code. */
 const loginCookie = apiCookie(LOGIN_COOKIE, LOGIN_MAX_AGE_MS, "Lax");
 
 /** The token inside it, whose own `exp` matches the cookie's `Max-Age`. */
@@ -198,10 +169,7 @@ const cmsPath = (path: string): string =>
 
 const site = serverConfig.siteOrigin ? new URL(serverConfig.siteOrigin) : null;
 
-/**
- * The request's URL with the scheme `site` gives its host, since a TLS-terminating
- * proxy may have handed the request on as plain http. Any other host keeps its own.
- */
+/** The request's URL with the scheme `site` gives its host, since a TLS-terminating proxy may pass on plain http. */
 function adminUrl(url: URL): URL {
   if (!site || !provider || site.host !== url.host) return url;
 
@@ -214,10 +182,7 @@ function adminUrl(url: URL): URL {
 
 const callbackUrl = (url: URL): string => new URL(cmsPath(API_CALLBACK), url.origin).href;
 
-/**
- * What the session cookie's key is derived from: the OAuth client secret, so rotating it ends every session,
- * bound to this deployment and access proxy identity. JSON, so no combination can collide with another.
- */
+/** What the session cookie's key is derived from, so rotating the client secret ends every session. JSON, so no combination collides. */
 function sessionSecret(provider: ProviderConfig, subject: string | null): string {
   return JSON.stringify([
     clientSecret(provider),
@@ -258,23 +223,13 @@ function providerConfig(): ProviderConfig | null {
 /** The configured provider, fixed for the life of the instance. */
 const provider = providerConfig();
 
-/**
- * `astro dev` against the working tree has no provider and therefore no sign-in:
- * the editor is whoever can reach the dev server on a loopback name. Any other
- * host is refused, since a DNS name can be rebound to this machine by a page
- * the developer happens to have open.
- */
+/** `astro dev` has no provider and so no sign-in: the editor is whoever reaches it on a loopback name, since a DNS name can be rebound. */
 const LOCAL_SESSION: Session = { id: 0, token: "", login: "local", signedInAt: 0 };
 
 /** A request without a usable session, told apart for the same reason as in {@link Authenticated}. */
 type Unauthenticated = { kind: "anonymous" } | { kind: "misconfigured"; error: string };
 
-/**
- * What a request turned out to be. `misconfigured` is kept distinct from
- * `anonymous` because the two are answered in different places: the API treats
- * both as "not signed in", while the sign-in page is the one screen where an
- * operator will see why nobody can sign in at all.
- */
+/** What a request turned out to be. `misconfigured` stays apart from `anonymous` so the sign-in page can say why nobody can sign in. */
 type Authenticated =
   | {
       kind: "session";
@@ -286,10 +241,7 @@ type Authenticated =
   | { kind: "revoked"; error: string }
   | Unauthenticated;
 
-/**
- * The session the cookie carries as it was sealed, with the secret it was sealed
- * under, before anything asks the provider about it. All that signing out needs.
- */
+/** The session the cookie carries as sealed, before the provider is asked about it, which is all signing out needs. */
 async function unseal(
   request: Request,
   provider: ProviderConfig,
@@ -297,31 +249,23 @@ async function unseal(
 ): Promise<{ kind: "sealed"; session: Session; secret: string } | Unauthenticated> {
   const raw = readCookie(request.headers.get("cookie"), SESSION_COOKIE);
 
-  // No cookie, no work: an anonymous request costs a header lookup and nothing
-  // else, no environment read, no key derivation, and no way to learn from the
-  // answer whether the deployment is configured.
+  // No cookie, no work, and no way to learn from the answer whether the deployment is configured.
   if (!raw) return { kind: "anonymous" };
 
   let secret: string;
   try {
     secret = sessionSecret(provider, subject);
   } catch (err) {
-    // A deployment that cannot reach its secret cannot have issued this cookie
-    // either, so whoever sent one is told nothing more than "not signed in".
+    // A deployment without its secret cannot have issued this cookie, so the sender learns nothing.
     return { kind: "misconfigured", error: describeFailure(err) };
   }
 
-  // A cookie another deployment or proxy identity sealed does not decrypt here,
-  // see `sessionSecret`.
   const session = await verify("session", raw, secret, sessionSchema);
 
   return session ? { kind: "sealed", session, secret } : { kind: "anonymous" };
 }
 
-/**
- * Who a request is from, and whether they may still act: the session read, renewed
- * where its token lapsed, and re-checked where that is due, its cookie re-issued once for whatever changed.
- */
+/** Who a request is from and whether they may still act: the session renewed and re-checked where due, its cookie re-issued once. */
 async function authenticate(
   request: Request,
   url: URL,
@@ -347,17 +291,14 @@ async function authenticate(
 
     if (!refreshToken) return { kind: "anonymous" };
 
-    // Shared, because both providers rotate the refresh token: the several
-    // requests one navigation fires would otherwise each spend the same one, the
-    // first would win, and the rest would be handed a token already invalidated.
+    // Shared, since both providers rotate the refresh token and one navigation fires several requests.
     const renewed = await refreshes.run(refreshToken, () =>
       refreshSession(provider, refreshToken, session),
     );
 
     if (!renewed) return { kind: "anonymous" };
 
-    // The confirmation carries over: it says this editor still has repository
-    // access, which a new token for the same editor does not change.
+    // The access confirmation carries over, a new token not changing it.
     session = { ...renewed, ...(session.checkedAt != null && { checkedAt: session.checkedAt }) };
   }
 
@@ -370,8 +311,7 @@ async function authenticate(
     if (check.error) return { kind: "revoked", error: check.error };
 
     if ("failure" in check) {
-      // A token the provider no longer knows is a lapsed session. An outage keeps
-      // the last good check for one more window, and only past that is the answer.
+      // An unknown token is a lapsed session. An outage keeps the last good check for one more window.
       if (check.failure instanceof ApiError && check.failure.status === 401) {
         return { kind: "anonymous" };
       }
@@ -384,8 +324,6 @@ async function authenticate(
     }
   }
 
-  // Only when something actually changed, which is a renewed token, a fresh
-  // confirmation, or both.
   const cookie =
     session === stored ? undefined : sessionCookie(url, await issueSession(session, secret));
 
@@ -406,28 +344,16 @@ interface AccessCheck {
   at: number;
 }
 
-/**
- * Token to its latest check, kept for the window so a client replaying a cookie
- * with a lapsed `checkedAt` cannot make every request a provider round trip.
- * The session takes the check's own time, so the window is not doubled.
- */
+/** Token to its latest check, so a client replaying a cookie with a lapsed `checkedAt` cannot cost a provider round trip per request. */
 const checks = new Coalesced<AccessCheck>(serverConfig.session.accessCheckMs);
 
-/**
- * How long a completed refresh answers for the token it consumed. Long enough to
- * outlast a request that read the cookie just before another request spent it,
- * short enough that no session is served from here for its own sake.
- */
+/** How long a completed refresh answers for the token it consumed, outlasting a request that read the cookie just before. */
 const REFRESH_TTL_MS = 60_000;
 
 /** Refresh token to the session that replaced it, or null where the provider refused it. */
 const refreshes = new Coalesced<Session | null>(REFRESH_TTL_MS);
 
-/**
- * Whether this token may still be used, which guards what spends the deployment's
- * own credentials, the assistant and an object store. Only a definite refusal is an
- * `error`, anything else a `failure`, never mistaken for lost access.
- */
+/** Whether this token may still be used. Only a definite refusal is an `error`, anything else a `failure`. */
 function checkAccess(provider: ProviderConfig, token: string): Promise<AccessCheck> {
   return checks.run(token, async () => {
     try {
@@ -446,15 +372,9 @@ function sessionState(request: Request, authenticated: Authenticated): SessionSt
 
   return {
     loginUrl: cmsPath(API_LOGIN),
-    // A provider sends an editor who already granted the app straight back, so
-    // the redirect costs no click. Suppressed once a sign-in is in flight, so a
-    // browser that drops the session cookie lands on the page rather than in a
-    // redirect loop, and after a sign-out. The shell suppresses it too after an error.
+    // Suppressed while a sign-in is in flight and after a sign-out, so a browser dropping the cookie finds no redirect loop.
     autoLogin:
       readCookie(cookies, LOGIN_COOKIE) == null && readCookie(cookies, SIGNED_OUT_COOKIE) == null,
-    // A deployment that cannot reach its own secret, or an editor who has lost
-    // access, is the one thing worth reporting: both leave someone staring at a
-    // sign-in button that will not work.
     ...("error" in authenticated && { error: authenticated.error }),
     ...(authenticated.kind === "session" && {
       config: clientConfig,
@@ -465,19 +385,12 @@ function sessionState(request: Request, authenticated: Authenticated): SessionSt
 
 const hardening = Object.entries(HARDENING_HEADERS);
 
-/**
- * The whole API for one request. `clientAddress` is the caller's address as the
- * adapter determined it, which trusts a forwarded header only where the
- * platform sets one.
- */
+/** The whole API for one request, `clientAddress` being the caller's as the adapter determined it. */
 export async function handle(request: Request, clientAddress?: string): Promise<Response> {
   const response = await answer(request, clientAddress).catch(toResponse);
 
-  // On every answer, whichever route built it, so no route can leave them out.
   for (const [name, value] of hardening) response.headers.set(name, value);
 
-  // An answer concerns the signed-in editor, so no cache may keep it unless its
-  // route says otherwise, and a host may rely on every answer saying so.
   if (!response.headers.has("cache-control")) {
     response.headers.set("cache-control", "private, no-store");
   }
@@ -495,16 +408,12 @@ async function answer(request: Request, clientAddress?: string): Promise<Respons
 
   if (originError) return fail(originError, "internal");
 
-  // The injected route only matches below the API path, so it is a prefix.
   const path = withoutTrailingSlash(url.pathname.slice(apiPath.length));
 
-  // Before anything else, the sign-in included, so a request that went around
-  // the proxy reaches nothing at all.
+  // Before anything else, so a request that went around the proxy reaches nothing.
   const subject = await proxySubject(request);
 
-  // Both halves of the sign-in dance share a budget: the redirect out mints a
-  // state cookie, and only a caller holding one can reach the exchange. Both are
-  // navigations, so a failure lands on the admin rather than on a JSON error.
+  // Both sign-in steps share a budget and are navigations, so a failure lands on the admin, not on JSON.
   const signingIn = (step: () => Promise<Response>): Promise<Response> =>
     limited(signIn, clientAddress ?? "anonymous", tooManySignIns, step).catch((err: unknown) =>
       endSignIn(
@@ -513,8 +422,7 @@ async function answer(request: Request, clientAddress?: string): Promise<Respons
       ),
     );
 
-  // The provider sending the editor back is the one request another site
-  // causes that the CMS takes, since the sign-in cookie vouches for it instead.
+  // The one cross-site request taken, since the sign-in cookie vouches for it.
   if (path === "/callback" && request.method === "GET") {
     return signingIn(() => completeLogin(request, url, subject));
   }
@@ -527,16 +435,13 @@ async function answer(request: Request, clientAddress?: string): Promise<Respons
   if (path === "/login" && request.method === "GET")
     return signingIn(() => startLogin(url, subject));
 
-  // A POST, so a third-party page cannot sign an editor out with a top-level
-  // navigation. Ahead of `authenticate`, so signing out needs nothing of the
-  // provider and still works for a session the CMS has stopped honouring.
+  // A POST, so no page can sign an editor out by navigation, and ahead of `authenticate` so it works for any session.
   if (path === "/logout" && request.method === "POST") return signOut(request, url, subject);
 
   const authenticated = await authenticate(request, url, subject);
   const response = await route(path, request, url, authenticated).catch(toResponse);
 
-  // A long streaming answer is exactly when a token lapses mid-request, so the
-  // renewal cannot be the one response, a failed one included, that drops it.
+  // A long stream is when a token lapses mid-request, so even a failed answer carries the renewal.
   if (authenticated.kind === "session" && authenticated.cookie) {
     response.headers.append("set-cookie", authenticated.cookie);
   }
@@ -554,11 +459,7 @@ function signInFailure(err: unknown): SignInError {
   return "failed";
 }
 
-/**
- * Either half of the sign-in dance, ended with a redirect. However it ends, the
- * verifier is spent: every answer tears up the cookie carrying it, so one code
- * can be redeemed against it and no more.
- */
+/** Either half of the sign-in dance, ended with a redirect that tears up the verifier cookie, so one code redeems once. */
 function endSignIn(url: URL, location: string, session?: string): Response {
   const headers = new Headers({ location });
 
@@ -596,8 +497,7 @@ async function route(
   url: URL,
   authenticated: Authenticated,
 ): Promise<Response> {
-  // Answered for anyone, signed in or not: it is the question the shell asks to
-  // find out which it is.
+  // Answered for anyone, being how the shell asks whether it is signed in.
   if (path === "/session" && request.method === "GET") {
     return json(sessionState(request, authenticated));
   }
@@ -610,8 +510,7 @@ async function route(
 
   const { session } = authenticated;
 
-  // Before the context, which the site's handlers have no use for, and which a
-  // runtime without the working tree could not build for local storage.
+  // Before the context, which the site's handlers have no use for.
   const page = PAGE_ROUTE.exec({ pathname: path })?.pathname.groups;
 
   if (page) {
@@ -665,10 +564,7 @@ const MEDIA_ROUTE = new URLPattern({ pathname: "/media/:library/*" });
 const isUnsafeSegment = (segment: string): boolean =>
   segment === "." || segment === ".." || ["/", "\\", "\0"].some((char) => segment.includes(char));
 
-/**
- * What a site's page handler may answer with. Caching, cookies and the CMS's own
- * signals stay the CMS's, whatever a handler or a service it fetched from sends.
- */
+/** What a site's page handler may answer with, caching, cookies and the CMS's own signals staying the CMS's. */
 const PAGE_HEADERS = [
   "content-type",
   "content-language",
@@ -746,25 +642,14 @@ async function serveMedia(
   }
 
   const library = ctx.media(libraryId);
-  // A range is what lets a browser play and seek a video or audio file, and
-  // Safari will not play one at all without it.
+  // Safari will not play audio or video without a range.
   const range = parseByteRange(request.headers.get("range"));
   const content = await library.readMedia(filePath, range ?? undefined);
-  // Kept for good only when the URL names the bytes that came back. The
-  // version is what makes the address change with the file, so honouring a `v`
-  // the file does not have would pin the wrong bytes in a browser for a year,
-  // and a backend that cannot name its bytes gets the short cache rather than
-  // a policy resting on the caller's word.
+  // Kept for good only when the URL names the bytes that came back, else a stale `v` would pin wrong bytes for a year.
   const addressed = content.version != null && url.searchParams.get("v") === content.version;
-
-  // The version is an entity tag in the word's exact sense: two answers
-  // carrying the same one are the same bytes. Sending it is what makes the
-  // short cache cheap as well, since the revalidation it ends in comes back
-  // as a 304 with no body rather than as the file again.
+  // Two answers with one version are the same bytes, so a revalidation ends in a bodiless 304.
   const etag = content.version == null ? undefined : `"${content.version}"`;
-  // The library is the editor's own repository or bucket, so it is cached per
-  // browser and never by a shared proxy. Only the whole file is promised for
-  // good, a range or a refusal of one is not the bytes the URL names.
+  // Cached per browser and never by a shared proxy, and only the whole file is promised for good.
   const caching = (status: number) =>
     status === 416
       ? {}
@@ -783,9 +668,7 @@ async function serveMedia(
     return new Response(null, { status: 304, headers: caching(200) });
   }
 
-  // Fetched here rather than redirected to, so the admin's CSP names no git host
-  // and the answer can carry the immutable promise, which a destination the
-  // provider expires could not. Given up on when the browser is.
+  // Fetched rather than redirected to, so the CSP names no git host and the answer can be immutable.
   const source =
     "download" in content
       ? await fetchRange(
@@ -802,9 +685,7 @@ async function serveMedia(
       "content-type": servedContentType(filePath),
       "accept-ranges": "bytes",
       ...(source.partial?.contentRange && { "content-range": source.partial.contentRange }),
-      // These bytes are served same-origin with the admin's own cookie, so a
-      // file opened as a page of its own, an SVG say, gets an opaque origin
-      // and no scripts. Embedding ignores this, so previews are unaffected.
+      // Same-origin bytes opened as a page of their own, an SVG say, get an opaque origin and no scripts.
       "content-security-policy": "sandbox",
       ...caching(status),
     },
@@ -840,8 +721,7 @@ async function upload(ctx: RequestContext, request: Request, url: URL): Promise<
     return fail("This library takes uploads directly.", "invalid");
   }
 
-  // The library checks the declared size against its limits before reading
-  // any of the body, which is then held to that size as it streams through.
+  // The declared size is checked against the limits before the body is read, and held to as it streams.
   await library.uploadMedia(
     params.path,
     {
@@ -867,8 +747,6 @@ async function startLogin(url: URL, subject: string | null): Promise<Response> {
     status: 302,
     headers: [
       ["location", authorizationUrl(provider, redirectUri, await challengeFor(verifier), reauth)],
-      // The verifier lives in its own short-lived sealed cookie rather than in
-      // `sessionStorage`, so script in the admin can neither read it nor plant one.
       [
         "set-cookie",
         loginCookie(
@@ -897,10 +775,7 @@ async function completeLogin(
   const login = cookie ? await verify("oauth-login", cookie, secret, loginSchema) : null;
   const params = url.searchParams;
 
-  // The callback has to belong to the sign-in this browser started, and the
-  // challenge is what says so, for a refusal as much as for a code. Checked
-  // first, so a forged callback costs a hash instead of an outbound request
-  // against the budget that bounds them.
+  // The callback has to belong to the sign-in this browser started, checked first so a forged one costs a hash.
   if (!login || params.get("state") !== (await challengeFor(login.verifier))) {
     throw new SignInFailure("expired");
   }
@@ -921,10 +796,7 @@ async function completeLogin(
   );
 }
 
-/**
- * A page of the admin as a path and query, or undefined for anything else, so
- * that a sign-in link can never make the callback redirect off the admin.
- */
+/** A page of the admin as a path and query, or undefined, so a sign-in link cannot redirect off the admin. */
 function adminPage(value: string | null, url: URL): string | undefined {
   if (!value?.startsWith("/")) return undefined;
 
@@ -969,12 +841,7 @@ async function runOne(ctx: RequestContext, { op, input }: BatchCall): Promise<Op
   }
 }
 
-/**
- * How a thrown failure reads, whether it ends the request or one operation
- * inside a batch. The code is part of it either way: it is what the admin
- * branches on (a merge conflict, a lapsed session), and inside a batch there is
- * no HTTP status left to carry it.
- */
+/** How a thrown failure reads, ending the request or one operation of a batch, whose code is what the admin branches on. */
 function failureOf(err: unknown): Failure {
   const failure = classify(err);
 
@@ -990,8 +857,6 @@ function classify(err: unknown): Failure {
     return { code: err.code, message: err.message };
   }
 
-  // A precondition the caller sent did not hold, which is a different thing
-  // from a branch the provider could not merge.
   if (err instanceof StaleWriteError) return { code: "staleVersion", message: err.message };
   if (err instanceof MergeConflictError) return { code: "mergeConflict", message: err.message };
 
@@ -1019,7 +884,6 @@ function toResponse(err: unknown): Response {
   const failure = failureOf(err);
   const response = json({ error: failure }, ERROR_STATUS[failure.code]);
 
-  // What sends the admin to sign in again, see `apiFetch`.
   if (failure.code === "signedOut") response.headers.set(ANSWER_HEADER, SIGNED_OUT);
 
   return response;

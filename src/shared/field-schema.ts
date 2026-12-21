@@ -1,13 +1,6 @@
 /**
- * Serializable form-field description shared between the Node integration and
- * the browser admin. Zod schemas are introspected once (in Node for content
- * collections, in the browser for CMS component props) and lowered into this
- * plain, JSON-serializable shape via `zodToFieldSchema` (see `zod-to-field.ts`).
- * The admin form renderer consumes `FieldSchema` exclusively, so no live Zod
- * instance ever has to cross the Node/browser boundary.
- *
- * This module is the pure contract: types plus the marker keys, free of any Zod
- * import so it stays trivially usable from both Node and the browser.
+ * Serializable form-field description shared by the Node integration and the browser admin, so no
+ * live Zod instance crosses the boundary. A pure contract of types and marker keys, free of any Zod import.
  */
 
 export interface FieldMods {
@@ -17,12 +10,7 @@ export interface FieldMods {
   nullable?: boolean;
   /** Default value from Zod `.default()`, used when the value is missing. */
   default?: unknown;
-  /**
-   * Set by Zod `.catch()`: the field accepts anything, because the real schema
-   * repairs what it cannot parse rather than rejecting it. Only that fact is
-   * recorded. The CMS never reads the fallback value, and reading it would mean
-   * running the author's catch handler against a fabricated parse failure.
-   */
+  /** Set by Zod `.catch()`: the field accepts anything, since the real schema repairs what it cannot parse. */
   catch?: true;
 }
 
@@ -42,20 +30,13 @@ export interface FieldMeta {
 
 export type RichTextMode = "inline" | "block";
 
-// Declarative Zod checks that lower losslessly (a serializable number / string /
-// regex source). Capturing them keeps the browser-reconstructed validator as
-// faithful as possible without shipping the original schema. Arbitrary
-// `.refine()` / `.transform()` predicates are functions and cannot be serialized,
-// so they remain the one residual gap.
+// Declarative checks lower losslessly, while `.refine()` and `.transform()` predicates cannot be serialized.
 export type FieldSchema = FieldMods &
   FieldMeta &
   (
     | {
         type: "string";
-        /**
-         * `url` is `z.url()`, `link` the CMS `link()` helper, which also takes a
-         * relative URL, and `anchor` its `anchor()`, an element id a link may target.
-         */
+        /** `url` is `z.url()`, `link` the CMS `link()` helper, which also takes a relative URL, and `anchor` an element id a link may target. */
         format?: "email" | "url" | "link" | "anchor";
         richText?: RichTextMode;
         minLength?: number;
@@ -100,12 +81,7 @@ export type FieldSchema = FieldMods &
     | { type: "unknown" }
   );
 
-/**
- * The serializable half of a CMS component definition: its lowered prop schema
- * and what may nest inside it. `cms.config`'s live definitions add the admin's
- * React refs (`icon`, `editor`) on top of this, which is why the shared MDX walk
- * and the build take this narrower shape and never the admin's.
- */
+/** The serializable half of a component definition, which the shared MDX walk and the build take rather than the admin's React refs. */
 export interface ComponentSchema {
   props: FieldSchema;
   children?: "markdown" | Record<string, this>;
@@ -125,12 +101,7 @@ export interface DescribedComponent extends ComponentSchema {
   collections: string[];
 }
 
-/**
- * Whether a value has to be written for this field. Every modifier that supplies
- * one of its own answers no: an absent optional, an explicit null, a `.default()`
- * and a `.catch()` fallback all satisfy the real schema, so demanding a value
- * would refuse content the site itself accepts.
- */
+/** Whether a value has to be written, which no optional, null, `.default()` or `.catch()` fallback demands. */
 export function isRequired(field: FieldSchema): boolean {
   return !field.optional && !field.nullable && field.default === undefined && !field.catch;
 }
@@ -146,9 +117,7 @@ export function objectShape(
   return schema?.type === "object" ? schema.shape : undefined;
 }
 
-// Zod `.meta()` keys that tag a string field as a CMS asset / cross-reference.
-// Writers (see `cms-markers.ts`) tag with these keys; `zod-to-field.ts` reads
-// them back when lowering a schema.
+// Zod `.meta()` keys that tag a string field, written by `cms-markers.ts` and read back by `zod-to-field.ts`.
 /** `true` for an image from either library, `"repo"` for one from the repository alone. */
 export const CMS_IMAGE = "x-cms-image";
 export const CMS_FILE = "x-cms-file";

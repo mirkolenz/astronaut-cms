@@ -1,11 +1,6 @@
 /**
- * `astronaut-cms media pull` and `push`: moves object-store files between the
- * bucket the build reads and the dev directory `astro dev` reads, the only two
- * places they live. Both directions are additive unless asked otherwise: a
- * missing file is copied, a differing one is reported and left alone without
- * `overwrite`, and nothing is deleted without `delete`. A push uploads exactly
- * as the admin does, through the same signed terms and size limits, and
- * deletes into the trash.
+ * `astronaut-cms media pull` and `push`: moves object-store files between the bucket and the dev directory.
+ * Both directions are additive unless asked otherwise, and a push deletes into the trash.
  */
 import { openAsBlob } from "node:fs";
 import { rm, stat } from "node:fs/promises";
@@ -26,7 +21,7 @@ export interface SyncOptions {
   dryRun: boolean;
 }
 
-/** One side's view of a file: its size, and its MD5 where that side knows it. */
+/** One side's view of a file: its size, and its MD5 where known. */
 interface SyncFile {
   size: number;
   md5?: string;
@@ -45,7 +40,6 @@ interface SyncPlan {
   remove: string[];
 }
 
-/** Whether two files are the same, which equal sizes alone cannot say. */
 function compare(a: SyncFile, b: SyncFile): "same" | "differs" | "unknown" {
   if (a.size !== b.size) return "differs";
 
@@ -78,12 +72,7 @@ export function planSync(
   return plan;
 }
 
-/**
- * The entity tag as an MD5 digest, which it is for an object uploaded in one
- * piece, and undefined for any other (multipart, encrypted). MD5 only because
- * that is what the store reports for free in its listing: it detects a change,
- * it secures nothing.
- */
+/** The entity tag as an MD5 digest, which it is for an object uploaded in one piece. Detects change only. */
 function md5Of(etag: string | undefined): string | undefined {
   if (!etag) return undefined;
 
@@ -96,11 +85,7 @@ function md5Of(etag: string | undefined): string | undefined {
   }
 }
 
-/**
- * The library files under `directory`, keyed by library path, by size alone.
- * A file is only hashed where that decides something: its counterpart has
- * the same size and a digest to compare against.
- */
+/** Sizes by library path, hashing a file only where its counterpart has the same size and a digest. */
 async function localFiles(
   directory: string,
   library: ObjectStoreLibrary,
@@ -146,7 +131,7 @@ async function each(paths: string[], step: (path: string) => Promise<void>): Pro
   return failures;
 }
 
-/** Streams one file from the bucket into the dev directory, moved into place once complete. */
+/** Streams one file from the bucket into the dev directory, a new one never replacing a file created since planning. */
 async function pullFile(
   library: ObjectStoreLibrary,
   directory: string,
@@ -162,7 +147,6 @@ async function pushFile(
   path: string,
   overwrite: boolean,
 ): Promise<void> {
-  // A file-backed blob streams from disk as it is sent.
   const body = await openAsBlob(join(directory, path));
   const ticket = await library.beginUpload(path, body.size, overwrite);
   const response = await fetch(ticket.url, { method: "PUT", headers: ticket.headers, body });
@@ -171,8 +155,8 @@ async function pushFile(
 }
 
 /**
- * Plans a sync between the library and its dev directory, and carries it out
- * unless `dryRun`. Returns the plan and every failed step.
+ * Plans a sync between the library and its dev directory, and carries it out unless `dryRun`.
+ * A push needs the directory to exist, so a missing one never plans deletions.
  */
 export async function syncMedia(
   direction: SyncDirection,

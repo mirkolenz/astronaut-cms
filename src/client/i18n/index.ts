@@ -27,8 +27,7 @@ i18n.on("languageChanged", (lng) => {
 
 void i18n.use(initReactI18next).init({
   resources,
-  // The configured `locale` is the default; a language picked in the header wins
-  // from then on, so a shared deployment does not force one language on everyone.
+  // The configured `locale` is the default, a language picked in the header wins from then on.
   lng: stored && uiLocales.includes(stored) ? stored : config.locale,
   fallbackLng: "en",
   interpolation: { escapeValue: false },

@@ -15,8 +15,6 @@ import { parseRichText } from "@/shared/rich-text";
 // The name of a file or an entry, which an empty text never is.
 const NAME = z.string().min(1, "Expected a value, not an empty text.");
 
-// Hoisted out of the refinement below so the check reuses one validator instead
-// of building a fresh one per value.
 const EMAIL = z.email();
 
 // A value of no known shape can still hold text a component renders as a link.
@@ -33,42 +31,40 @@ function regExp(source: string, flags: string): RegExp | undefined {
 
 /**
  * Rebuilds a live Zod validator from a serialized {@link FieldSchema}, the inverse
- * of `zodToFieldSchema`. The integration lowers each collection's schema in Node
- * and ships it in the manifest; here the browser reconstructs the schema so the
- * per-collection entry tools expose the real content model to the model as JSON
- * Schema and validate the agent's writes natively.
+ * of `zodToFieldSchema`, so the browser can expose the content model to an agent
+ * as JSON Schema and validate its writes. What the lowering could not capture
+ * (refinements, transforms) collapses to the base type, so it is never stricter
+ * than the original, except for the link policy of `links.ts`, a `localized()`
+ * value taking no language the site lacks, and a file or reference that is empty.
  *
- * Details the lowering could not capture (refinements, transforms) collapse to
- * their base type, so the reconstruction is a faithful view of the original
- * schema, stricter only by the link policy of `links.ts` that every string is
- * held to, by a `localized()` value taking no language the site lacks, and by
- * a file or reference that is an empty text, which names nothing.
+ * It keeps what it accepts as it came, since the tools write that output:
+ * objects let unknown keys through and a `.catch()` keeps the input.
  */
 function base(field: FieldSchema): z.ZodType {
   switch (field.type) {
     case "string": {
       let s = field.format === "url" ? z.url() : z.string();
+
       if (typeof field.minLength === "number") s = s.min(field.minLength);
+
       if (typeof field.maxLength === "number") s = s.max(field.maxLength);
+
       for (const { source, flags } of field.patterns ?? []) {
         const pattern = regExp(source, flags);
 
         if (pattern) s = s.regex(pattern);
       }
 
-      // Zod's own email check, wrapped so the schema stays a plain string: its
-      // lowered form is a ~130-character regex that no model needs to read and
-      // that grammar-constrained samplers cannot compile. `url` lowers to a bare
-      // `format`, so it passes through as it is.
+      // Zod's own email check, wrapped to stay a plain string, since its regex is too long for a model to read.
       if (field.format === "email") {
         return s
           .refine((value) => EMAIL.safeParse(value).success, "Expected an email address.")
           .describe("Email address.");
       }
 
-      // A declared URL has to be one a visitor may follow, and only a declared
-      // one may be a URL at all (see `links.ts`).
+      // A declared URL has to be one a visitor may follow, and only a declared one may be a URL at all.
       if (field.format === "url") return allowedLinks(s);
+
       if (field.format === "link") return allowedLinks(s).describe(LINK_DESCRIPTION);
 
       const { richText } = field;
@@ -93,10 +89,15 @@ function base(field: FieldSchema): z.ZodType {
 
     case "number": {
       let n = field.integer ? z.int() : z.number();
+
       if (typeof field.min === "number") n = n.min(field.min);
+
       if (typeof field.max === "number") n = n.max(field.max);
+
       if (typeof field.exclusiveMin === "number") n = n.gt(field.exclusiveMin);
+
       if (typeof field.exclusiveMax === "number") n = n.lt(field.exclusiveMax);
+
       if (typeof field.multipleOf === "number") n = n.multipleOf(field.multipleOf);
 
       return n;
@@ -125,9 +126,7 @@ function base(field: FieldSchema): z.ZodType {
     case "literal":
       return z.literal(field.value);
 
-    // Assets and references are stored as string paths / entry ids, so the field
-    // alone tells the model nothing about what makes one valid. A short note
-    // costs a few dozen bytes and saves the round trip a rejected write costs.
+    // A stored path or id says nothing about what makes one valid, so a short note saves a rejected write.
     case "image":
     case "file":
       return NAME.describe(
@@ -141,7 +140,9 @@ function base(field: FieldSchema): z.ZodType {
 
     case "array": {
       let a = z.array(fieldSchemaToZod(field.element));
+
       if (typeof field.minItems === "number") a = a.min(field.minItems);
+
       if (typeof field.maxItems === "number") a = a.max(field.maxItems);
 
       return a;
@@ -154,6 +155,7 @@ function base(field: FieldSchema): z.ZodType {
 
     case "object": {
       const shape: Record<string, z.ZodType> = {};
+
       for (const [key, value] of Object.entries(field.shape)) shape[key] = fieldSchemaToZod(value);
       return field.strict ? z.strictObject(shape) : z.object(shape);
     }
@@ -166,10 +168,7 @@ function base(field: FieldSchema): z.ZodType {
 
       if (variants.length < 2) return variants[0] ?? z.unknown();
 
-      // A discriminated union round-trips back to one: it gives the model (and
-      // validation errors) the discriminant the original schema declared, which
-      // a plain union erases. The discriminator is only set for unions whose
-      // variants are all objects, so the cast is sound.
+      // The discriminator is only set for unions whose variants are all objects, so the cast is sound.
       if (field.discriminator !== undefined) {
         return z.discriminatedUnion(
           field.discriminator,
@@ -185,9 +184,8 @@ function base(field: FieldSchema): z.ZodType {
   }
 }
 
-// The field's `.meta()` title and description, so an agent reading the JSON
-// Schema sees what the form shows. A hint the base type carries, such as what
-// a media `ref` is, follows the author's description rather than giving way to it.
+// The field's `.meta()` title and description, so an agent reading the JSON Schema sees what the form shows.
+// A hint the base type carries follows the author's description rather than giving way to it.
 function withMeta(schema: z.ZodType, { label, description }: FieldSchema): z.ZodType {
   const meta: { title?: string; description?: string } = {};
 
@@ -198,16 +196,17 @@ function withMeta(schema: z.ZodType, { label, description }: FieldSchema): z.Zod
   return Object.keys(meta).length ? schema.meta(meta) : schema;
 }
 
-// A FieldSchema is immutable serialized data, so the validator built from one is
-// reusable for as long as it is reachable. That matters because reconstruction
-// costs orders of magnitude more than the parse it enables, and the build walks
-// the same handful of prop schemas once per component occurrence in every entry.
-/** Reconstructs a Zod schema for a single field, applying its modifier flags. */
+/**
+ * Reconstructs a Zod schema for a single field, applying its modifier flags.
+ * Memoized, since reconstruction costs far more than the parse it enables.
+ */
 export const fieldSchemaToZod = weakMemo((field: FieldSchema): z.ZodType => {
   let schema = withMeta(base(field), field);
 
   if (field.nullable) schema = schema.nullable();
+
   if (field.optional) schema = schema.optional();
+
   if (field.default !== undefined) schema = schema.default(field.default);
   // Outermost, so it covers every other modifier: a caught field never fails,
   // which is the whole point of representing `.catch()` rather than peeling it.

@@ -1,16 +1,11 @@
 /**
- * Schema-driven walk of an entry body, shared by the three places that need to
- * read a body the way the component registry defines it: the admin (and the AI
- * assistant) validating a write, the build refusing content the admin could not
- * save, and the build deciding which assets an entry actually reaches. All get
- * the same answer because all run this walk against the same `cms.config`
- * component manifest.
+ * Schema-driven walk of an entry body, shared by the admin validating a write, the
+ * build refusing content the admin could not save, and the build deciding which
+ * assets an entry reaches, so all get the same answer from the same component manifest.
  *
- * A body is held to a small, fixed subset of what its format allows, since the
- * build compiles it and the site serves the result to every visitor. An MDX body
- * may import registered components, give them literal props, and wrap content in
- * a few plain HTML elements. Every other element, expression, handler or script
- * is code, and code belongs in a registered component, not in content.
+ * A body is held to a small subset of its format, since the site serves the result to
+ * every visitor: registered components with literal props and a few plain HTML wrappers.
+ * Any other element, expression, handler or script is code, which belongs in a component.
  */
 import type { Root } from "mdast";
 import type { Program } from "estree";

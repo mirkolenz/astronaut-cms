@@ -1,14 +1,6 @@
 /**
- * The media library of an object store, as a control plane rather than a data
- * plane. Policy, credentials and every decision about what an upload is allowed
- * to be live here; the bytes themselves go browser-to-store, because a serverless
- * function is a poor file server.
- *
- * Handing out that URL is the whole of an upload, because every decision made
- * here is signed into it: the exact byte count, the content type the store will
- * serve back, and the precondition that refuses an occupied destination. The
- * store enforces all three as the write happens, so there is nothing left for a
- * second call to check and no window in which a check could go stale.
+ * The media library of an object store, as a control plane.
+ * Every upload decision is signed into the URL the browser sends the bytes to.
  */
 import type { MediaBackend, MediaContent, UploadTicket } from "@/server/storage/types";
 import type { MediaFile, TrashedFile } from "@/shared/types";
@@ -29,40 +21,17 @@ import type { MediaStore, UploadTerms } from "@/media/s3-store";
 import { assertLibraryPath, assertSize, occupied } from "@/server/library-path";
 
 /**
- * Where a deletion goes instead of being dropped, and what `listTrash` reads
- * back out.
- *
- * An object store keeps no history, so a delete is final in a way a repository
- * delete is not. What may safely be deleted also depends on what content
- * references it, and that is a precondition the store cannot check, so rather
- * than pretend the check is airtight, the operation is made undoable: a stale
- * reference scan, a mis-click or an assistant that read the wrong thing costs a
- * restore rather than the file.
- *
- * The prefix cannot be addressed as a library path, since `toKey` refuses every
- * hidden segment, so it is reachable only through the three methods below.
- * Give it a lifecycle rule to decide how long a deletion stays undoable. Note
- * that a public bucket serves these keys too, so a deleted file stays readable
- * to anyone who knows one until that rule expires it.
+ * Where a deletion goes instead of being dropped, since an object store keeps no history.
+ * It is no library path, since `toKey` refuses hidden segments. A lifecycle rule decides how long a
+ * deletion stays undoable, and a public bucket serves these keys until then.
  */
 const TRASH_SEGMENT = ".trash";
 
-/**
- * A trash id is `.trash/<deleted-at>-<original path>`, which carries everything
- * a restore needs without a second place to look it up. The timestamp is all
- * digits and a path cannot start with `-`, so the split is unambiguous even for
- * a file named `2024-notes.png`.
- */
+/** A trash id is `.trash/<deleted-at>-<original path>`, and the all-digit timestamp keeps the split unambiguous. */
 const trashId = (path: string, at: number): string => `${TRASH_SEGMENT}/${at}-${path}`;
 
-/**
- * The deletion an id names, or null for anything `trashId` could not have
- * issued. The path has to be one a library file could have had, so a stored key
- * or a caller's id cannot traverse, or point back into a hidden prefix, and the
- * id has to be the exact spelling `trashId` produces for it.
- */
+/** The deletion an id names, or null for anything `trashId` could not have issued. */
 function parseTrashId(id: string): { path: string; deletedAt: number } | null {
-  // Read as `trashId` writes it, the spelling then checked by writing it again.
   const entry = id.slice(TRASH_SEGMENT.length + 1);
   const dash = entry.indexOf("-");
   const deletedAt = Number(entry.slice(0, dash));
@@ -94,11 +63,7 @@ export class ObjectStoreLibrary implements MediaBackend {
     return `${this.config.prefix}${path}`;
   }
 
-  /**
-   * What an upload is allowed to be, settled from the path alone. A store serves
-   * back whatever type it was given, so letting the caller choose it is letting
-   * the caller choose how the bytes are interpreted.
-   */
+  /** What an upload is allowed to be, settled from the path alone. */
   private terms(path: string, length: number, overwrite: boolean): UploadTerms {
     assertSize(length, this.library);
 
@@ -113,12 +78,7 @@ export class ObjectStoreLibrary implements MediaBackend {
     };
   }
 
-  /**
-   * Moves an object onto a library key without replacing what is there. Checked
-   * first, because not every store honours a precondition on a copy, and
-   * conditional too, so where the store does, a destination taken in between
-   * refuses rather than being quietly replaced.
-   */
+  /** Moves an object onto a library key without replacing what is there, checked first since not every store honours the copy condition. */
   private async moveInto(from: string, key: string, path: string): Promise<void> {
     if (await this.store.head(key)) throw occupied(path);
 
@@ -160,11 +120,7 @@ export class ObjectStoreLibrary implements MediaBackend {
       .filter((file) => isLibraryFile(file.path, this.library.extensions));
   }
 
-  /**
-   * The public URL a library file is served under. The admin addresses it there
-   * directly (see `client/lib/media.ts`), so this only answers a caller that
-   * asked the route anyway.
-   */
+  /** The public URL a library file is served under, which the admin addresses directly. */
   async readMedia(path: string): Promise<MediaContent> {
     // Checked exactly as a write is, so no read reaches the trash or leaves the library.
     this.toKey(path);
@@ -185,10 +141,7 @@ export class ObjectStoreLibrary implements MediaBackend {
     const key = this.toKey(path);
     const presigned = await this.store.presignUpload(key, this.terms(path, size, overwrite));
 
-    // No check on the destination here: the precondition is signed into the URL,
-    // so the store refuses an occupied key as the browser writes it, and the
-    // admin says so from that refusal. A HEAD first would cost a round trip on
-    // every upload to reach the same answer slightly sooner.
+    // No HEAD first, the signed precondition makes the store refuse an occupied key.
     return { direct: true, ...presigned };
   }
 
@@ -227,12 +180,9 @@ export class ObjectStoreLibrary implements MediaBackend {
 
   async restoreMedia(id: string): Promise<void> {
     const { path } = this.parsed(id);
-    // Back through the same admission every write takes: an extension the
-    // library no longer allows does not get in by way of the trash.
+    // Through the same admission as a write, so the trash is no way around the extensions.
     const key = this.toKey(path);
 
-    // Restoring onto a name taken since the deletion refuses rather than
-    // quietly replacing the newer file.
     await this.moveInto(`${this.config.prefix}${id}`, key, path);
   }
 

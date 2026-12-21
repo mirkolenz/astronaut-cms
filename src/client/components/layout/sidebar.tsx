@@ -21,9 +21,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/client/components/ui/sidebar";
-// `?url` forces a URL string in both the standalone Vite lib build (where assets
-// inline as data URIs) and the Astro dev/build runtime, where a bare image import
-// would otherwise resolve to an `astro:assets` ImageMetadata object ([object]).
+// `?url` keeps this a URL string, as a bare image import resolves to Astro's ImageMetadata.
 import logoUrl from "@/brand/logo-64.webp?url";
 
 const LIBRARY_ICONS = { repo: Image, s3: Cloud } satisfies Record<MediaLibraryId, ComponentIcon>;

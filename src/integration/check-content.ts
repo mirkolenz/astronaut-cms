@@ -25,11 +25,9 @@ export interface ContentCheck {
 }
 
 /**
- * The entries on disk that the admin would refuse to save, their data or their
- * body, and the library files they reference. A developer can commit anything,
- * but an editor who opens such an entry could not save it again without first
- * removing what they did not write, so the build refuses it where the developer
- * sees it instead.
+ * The entries on disk that the admin would refuse to save, and the library files
+ * they reference. An editor could not save such an entry without removing what
+ * they did not write, so the build refuses it where its author sees it.
  */
 export async function checkContent(
   entries: ContentEntry[],
@@ -79,11 +77,7 @@ export async function checkContent(
   return { problems, referenced };
 }
 
-/**
- * The object-store files among `locations` that the bucket serves, asked of
- * `publicUrl` itself, which is what a build reads them from and needs no
- * credential. Empty in dev, whose store is a directory of the project.
- */
+/** The object-store files among `locations` that `publicUrl` serves, which needs no credential. Empty in dev. */
 async function remoteFiles(
   locations: MediaLocation[],
   media: ClientMediaConfig,
@@ -117,6 +111,7 @@ function isRegularFile(path: string): boolean {
   }
 }
 
+/** The fixed entries no file provides, an unreadable file being reported already for what it is. */
 export function missingFixedEntries(
   collections: CollectionManifest,
   entries: ContentEntry[],

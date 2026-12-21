@@ -1,10 +1,4 @@
-/**
- * The content model as something to read rather than something to infer.
- *
- * The in-app assistant is handed it in its system prompt. An agent arriving over
- * WebMCP has no prompt of ours at all, so it gets the same answer from a tool,
- * built here, once, so the two can never describe different sites.
- */
+/** The content model as something to read, handed to the assistant's prompt and to an agent over WebMCP by one tool. */
 import { entryFormats, fixedIds, loaderPatterns, type EntryFormat } from "@/shared/types";
 import { describeMediaRef } from "@/shared/media";
 import { collectionLabel } from "@/shared/labels";

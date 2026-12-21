@@ -1,10 +1,8 @@
 /**
- * Browser-side normalization of the user's `cms.config.ts`. Runs inside the
- * admin bundle (it must, since a component's `icon` is a live React ref)
- * and lowers each component's Zod `props` into a serializable `FieldSchema`
- * via {@link zodToFieldSchema}, so the form renderer never sees a live Zod
- * instance. This module is intentionally free of any `astro:*` / `astro/*`
- * import, so nothing Node-only leaks into the client.
+ * Normalization of the user's `cms.config.ts`, which also runs in the admin bundle
+ * since a component's `icon` is a live React ref. Lowers each component's Zod
+ * `props` via {@link zodToFieldSchema}. Free of `astro:*` imports, so nothing
+ * Node-only leaks into the client.
  */
 import type {
   CollectionOptions,

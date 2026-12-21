@@ -155,6 +155,7 @@ function Handle({
 
   const insertLabel = t(($) => $.editors.insertBelow);
 
+  // The block is the same object until what it says changes, which may move its first line.
   useLayoutEffect(() => {
     const dom = editor.getElementByKey(key);
 

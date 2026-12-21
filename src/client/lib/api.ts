@@ -1,17 +1,9 @@
 /**
- * The CMS server, as the admin sees it: one typed call per operation and nothing
- * else. There is no provider SDK here, no token, and no way to name a repository
- * path. The browser can ask for exactly what the operation registry offers.
+ * The CMS server, as the admin sees it: one typed call per operation, typed by the
+ * operation registry itself so the two cannot drift.
  *
- * The types come from the registry itself (`import type`, so none of the server
- * reaches this bundle), which is what keeps the two from drifting: adding an
- * operation makes it callable here, and changing its input breaks the call site.
- *
- * Calls made in the same tick travel together. Opening an entry asks for the
- * listing, the entry, the file layout and the state of the changeset, and those
- * are four queries React Query starts at once. As four requests they were four
- * function invocations, four cold starts and four repository trees. As one they
- * are one of each, because the server runs a batch against a single context.
+ * Calls made in the same tick travel together, as the server runs a batch against
+ * a single context, which saves cold starts and repository reads.
  */
 import type {
   OperationInput,
@@ -29,14 +21,9 @@ import { invalidate, keysFor, type QueryKey } from "@/client/lib/query-keys";
 import { announceSignedOut, waitForSignIn } from "@/client/lib/reauth";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
 
-/**
- * A refusal as the thing the caller catches. One place, so a refusal that ended
- * the whole request and one that ended a single operation inside a batch reach
- * the UI as the same error.
- */
+/** A refusal as the error the caller catches, the same for a whole request and for one operation of a batch. */
 function toError(failure: Failure): Error {
-  // A refusal the content itself caused keeps its findings, so the editor and
-  // the assistant both learn what to fix rather than that something failed.
+  // A refusal the content caused keeps its findings, so the caller learns what to fix.
   if (failure.validation?.length) return new ContentValidationError(failure.validation);
 
   return new CmsError(failure);
@@ -52,11 +39,7 @@ async function refusal(response: Response): Promise<Error> {
   );
 }
 
-/**
- * The CMS's own response envelope, unwrapped. Used by the routes that answer one
- * thing, the media upload proxy, so a refusal the content caused reads there
- * exactly as it does for an operation.
- */
+/** The CMS's own response envelope, unwrapped, for a route that answers one thing such as the upload proxy. */
 export async function unwrap<T>(response: Response): Promise<T> {
   if (response.ok) return response.json() as Promise<T>;
 
@@ -75,19 +58,13 @@ interface Queued {
 
 const queue: Queued[] = [];
 
-/**
- * A macrotask rather than a microtask: React Query starts a mounted view's
- * queries across the render and the effects that follow it, and a microtask
- * would close the batch in between.
- */
+/** A macrotask rather than a microtask, as a microtask would close the batch between a render and its effects. */
 function schedule(): void {
   if (queue.length === 1) setTimeout(flush);
 }
 
 function flush(): void {
-  // Taken out of the queue rather than copied, so what did not fit is simply
-  // what is left. That needs its own tick claimed, because `schedule` only ever
-  // fires on an empty queue.
+  // What did not fit stays queued and needs a tick of its own, as `schedule` only fires on an empty queue.
   const batch = queue.splice(0, MAX_BATCH_OPS);
 
   if (queue.length) setTimeout(flush);
@@ -101,8 +78,7 @@ async function send(batch: Queued[]): Promise<void> {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        // Only the caller knows whether this POST changes anything; `astro dev`
-        // reads it to keep a save from reloading the page out from under you.
+        // `astro dev` reads this to keep a save from reloading the page.
         ...(batch.some(({ op }) => isWriteOperation(op)) && { [WRITE_HEADER]: "1" }),
       },
       body: JSON.stringify(batch.map(({ op, input }) => ({ op, input }))),

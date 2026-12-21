@@ -22,7 +22,7 @@ interface NewEntryDialogProps {
   collection: string;
   /** Ids already in the collection, which a new entry may not take. */
   existingIds: readonly string[];
-  /** Folder the entry is created in, below any locale; the typed id is appended to it. */
+  /** Folder the entry is created in, below any locale, which the typed id is appended to. */
   basePath?: string;
   /** Content languages, when the collection is localized. */
   locales?: string[];

@@ -1,8 +1,6 @@
 /**
- * The pages a site adds to the admin through the `sidebar` export of `cms.config`,
- * and what their components are built with: the hooks and the link that
- * `astronaut-cms/admin` exports. Each addresses the page that renders it, so a
- * page never names its own key, the admin's routes or the CMS API.
+ * The pages a site adds through the `sidebar` export of `cms.config`, and the hooks and link of
+ * `astronaut-cms/admin` they are built with. Each addresses its own page, never a key, route or the API.
  */
 import { createContext, lazy, use, type ComponentProps } from "react";
 import { Link } from "@tanstack/react-router";

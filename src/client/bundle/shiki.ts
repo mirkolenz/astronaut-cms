@@ -1,9 +1,6 @@
 /**
- * What the admin build resolves `shiki/langs` and `shiki/themes` to, which
- * Lexical highlights code with. The languages are those of the highlighter of
- * the code blocks elsewhere, and the one theme takes its colors from the
- * stylesheet, so that it follows the mode of the page. The notices in
- * `vite.config.ts` name whom the languages are from.
+ * What the admin build resolves `shiki/langs` and `shiki/themes` to for Lexical's code highlighting.
+ * The one theme takes its colors from the stylesheet, so it follows the mode of the page.
  */
 import { createCssVariablesTheme } from "shiki/core";
 

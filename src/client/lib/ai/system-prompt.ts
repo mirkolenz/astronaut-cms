@@ -2,11 +2,8 @@ import { contentModel } from "@/shared/tools/content-model";
 import config from "@/client/lib/config";
 import { toolConfig } from "@/client/lib/tools";
 
-// Compact view of the content model: which collections exist, their kind, and the
-// loader patterns and formats, plus the MDX components and where each may go. Field
-// and prop schemas are not repeated here, because `writeEntry_<collection>` and
-// `getComponents` expose them as JSON Schema. The same description is what
-// `getContentModel` answers with, for an agent that arrives without this prompt.
+// A compact content model, without field and prop schemas, which `writeEntry_<collection>` and
+// `getComponents` expose. `getContentModel` answers with the same, for an agent without this prompt.
 const model = contentModel(toolConfig);
 
 const componentSection = Object.keys(model.components).length
@@ -37,8 +34,7 @@ const attachments =
 
 const mediaGuideline = `- List files with listMedia. Only repository files can be moved or deleted. Cloud media is read only. Update references before deleting. ${attachments}`;
 
-// The content model is a static build-time import, so the prompt is invariant
-// for the life of the page and is built once here rather than per turn.
+// The content model is static, so the prompt is built once rather than per turn.
 export const SYSTEM_PROMPT = [
   "You are the assistant built into Astronaut CMS, a git-based content management system.",
   "You manage the user's content by calling the provided tools. Never invent file paths or ids; discover them with listEntries/getEntry first.",

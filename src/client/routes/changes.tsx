@@ -13,9 +13,7 @@ export const Route = createFileRoute("/changes")({
   component: ChangesPage,
 });
 
-// Review screen for the pending changeset: what the assistant (or anyone else)
-// has written since the last publish, file by file. Publishing and discarding
-// it is the publish bar's, which stays below this page as below every other.
+// The pending changeset file by file, which the publish bar publishes or discards.
 function ChangesPage() {
   const { t } = useTranslation();
   const { data, error, refetch } = useChanges();

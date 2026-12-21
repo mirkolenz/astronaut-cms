@@ -1,7 +1,4 @@
-/**
- * What the reference scan produces and how the admin reads it. The index is built on the server
- * (see `server/references.ts`) and travels as JSON, so it is a record keyed by {@link targetKey}.
- */
+/** What the reference scan produces and how the admin reads it: a JSON record keyed by {@link targetKey}, built by `server/references.ts`. */
 import type { EntryReference } from "@/shared/entry-references";
 import type { MediaLibraryId, MediaLocation } from "@/shared/media";
 
@@ -43,11 +40,7 @@ export const targetKey = (target: Target): string =>
 export const referencesTo = (index: ReferenceIndex, target: Target): Reference[] =>
   index[targetKey(target)]?.references ?? [];
 
-/**
- * The references that refuse an action on their target. A deletion is refused
- * by every one but an entry's own to itself, a rename only by those the live
- * site holds, since the changeset updates the rest.
- */
+/** The references that refuse an action on their target: any for a deletion but an entry's own, only the live site's for a rename. */
 export function blockingReferences(
   target: Target,
   references: Reference[],
@@ -89,13 +82,8 @@ interface StaleReference extends Reference {
 }
 
 /**
- * References into one library pointing at nothing. Only schema-declared ones are
- * reported: a textual match is good enough to stop a deletion but not to accuse
- * an entry of being broken, since prose can hold a path-shaped string that names
- * no asset.
- *
- * With the repository library the build catches these, with an object store
- * nothing else does, which is why the admin reports them.
+ * References into one library pointing at nothing, only schema-declared ones, since a textual match
+ * can stop a deletion but not accuse an entry, as prose can hold a path-shaped string.
  */
 export function staleReferences(
   index: ReferenceIndex,

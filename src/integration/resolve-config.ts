@@ -1,9 +1,7 @@
 /**
  * The one place the parsed config is split in two: what the admin bundle may
  * hold ({@link CmsClientConfig}) and what only the injected route may
- * ({@link CmsServerConfig}). The schema applies the static defaults, this the
- * ones that depend on the site, so nothing server-only can reach the browser by
- * accident.
+ * ({@link CmsServerConfig}), so nothing server-only reaches the browser.
  */
 import type { AstroConfig } from "astro";
 import type { RemotePattern } from "astro/assets/utils";
@@ -79,12 +77,7 @@ export function resolvePlatform(
   };
 }
 
-/**
- * Content languages, taken from the site's own `astro.config` `i18n` block so a
- * multilingual site needs no second declaration. A locale entry may be a bare
- * code or a `{ path, codes }` pair, whose `path` is the URL (and therefore the
- * content directory) segment, which is what entry ids are built from.
- */
+/** The site's own `astro.config` `i18n` block. A locale is a bare code or a `{ path, codes }` pair, whose `path` entry ids are built from. */
 type AstroI18n = Pick<NonNullable<AstroConfig["i18n"]>, "locales" | "defaultLocale">;
 
 type AstroLocale = AstroI18n["locales"][number];
@@ -189,11 +182,7 @@ function resolveLibrary(library: ParsedMedia["repo"] | ParsedS3): ClientLibrary 
   };
 }
 
-/**
- * The repository library held to the host's limits: its uploads pass through
- * the host and its files deploy with the site, so neither can be configured
- * away. An object store is subject to neither.
- */
+/** The repository library held to the host's limits, which its uploads and deployed files cannot escape. An object store is subject to neither. */
 function withHostLimits(media: ClientMediaConfig, platform: ResolvedPlatform): ClientMediaConfig {
   const hostLimit = Math.min(...Object.values(platform).filter((limit) => limit !== null));
 
@@ -203,12 +192,7 @@ function withHostLimits(media: ClientMediaConfig, platform: ResolvedPlatform): C
   };
 }
 
-/**
- * Enough for the admin to address a file, and nothing an object store could be
- * reached with. A dev run keeps the store's bytes in its dev directory, but the
- * reference format is the store's either way, so it cannot differ between a
- * dev run and the build.
- */
+/** Enough for the admin to address a file, and nothing an object store could be reached with. */
 export function resolveClientMedia({ repo, s3 }: ParsedMedia, dev: boolean): ClientMediaConfig {
   return {
     repo: { ...resolveLibrary(repo), directory: repo.directory },
@@ -224,10 +208,7 @@ export function resolveClientMedia({ repo, s3 }: ParsedMedia, dev: boolean): Cli
   };
 }
 
-/**
- * Server-only, imported by the injected route alone, so a bucket or endpoint
- * never reaches the client.
- */
+/** Server-only, so a bucket or endpoint never reaches the client. */
 export function resolveMediaServer({ s3 }: ParsedMedia): MediaServerConfig | null {
   if (!s3) return null;
 
@@ -304,10 +285,7 @@ export function resolveServerConfig(
   };
 }
 
-/**
- * A setting only a served admin needs, so a build without one may leave it
- * unset, such as when the environment that supplies it is not there.
- */
+/** A setting only a served admin needs, so a build without the admin may leave it unset. */
 function adminSetting(value: string | undefined, path: string): string {
   if (value) return value;
 

@@ -1,13 +1,8 @@
 /**
- * Git LFS objects, fetched before anything reads the project.
- *
- * A host that clones without LFS leaves pointer files where the media should
- * be, and the image pipeline then fails on a "corrupt" image far from the
- * cause. Fetching here makes every host build the same site: a public
- * repository needs nothing, a private one a read-only token, and a checkout
- * that already has its objects costs one scan of the files LFS tracks.
- * `.lfsconfig` is not read: its servers are ones anybody who can push gets to
- * point the build at, and its fetch filters are `CmsConfig.lfs`.
+ * Git LFS objects, fetched before anything reads the project, since a host that
+ * clones without LFS leaves pointer files that the image pipeline reports as
+ * corrupt images. `.lfsconfig` is not read, as anybody who can push gets to
+ * point its servers at the build, and its fetch filters are `CmsConfig.lfs`.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";

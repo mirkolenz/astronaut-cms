@@ -4,10 +4,8 @@ import { z } from "astro/zod";
 import { cmsConfigSchema, type CmsConfig, type ParsedCmsConfig } from "@/integration/config-schema";
 import { mediaOriginError } from "@/shared/media";
 
-// The oldest Node the server code runs on, as `engines` declares it. It uses
-// `Uint8Array#toHex` and `#toBase64`, which older versions lack, and npm only
-// warns about `engines`, so the mismatch would otherwise surface as a TypeError
-// on the first entry the admin loads.
+// The oldest Node the server code runs on, as `engines` declares it. npm only warns
+// about `engines`, so `Uint8Array#toHex` would otherwise fail on the first entry loaded.
 const MIN_NODE_MAJOR = 26;
 
 function validateNode(): void {

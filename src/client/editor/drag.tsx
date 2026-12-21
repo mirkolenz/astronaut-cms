@@ -1,8 +1,4 @@
-/**
- * The one drag layer of the body's blocks, around the canvas and the outline.
- * Both find the place for a block by the same rule and leave moving it to the
- * provider. dnd-kit only ever moves the overlay, never what Lexical renders.
- */
+/** The one drag layer of the body's blocks, around the canvas and the outline. */
 import { useEffect, useId, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";

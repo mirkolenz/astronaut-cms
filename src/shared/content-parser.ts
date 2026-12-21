@@ -134,7 +134,7 @@ function splitFrontmatter(raw: string): { frontmatter?: Frontmatter; body: strin
   };
 }
 
-/** The data a YAML, TOML or JSON file holds. */
+/** The data a YAML, TOML or JSON file holds, a malformed one being a validation error. */
 function parseData(raw: string, format: DataFormat): unknown {
   switch (format) {
     case "yaml":
@@ -161,6 +161,7 @@ function sameData(a: unknown, b: unknown): boolean {
     const iso = a.toISOString();
 
     if (b instanceof Date) return iso === b.toISOString();
+
     if (typeof b !== "string") return false;
 
     return iso === b || (isTimestamp(b) && iso === contentDate(b)?.toISOString());
@@ -209,6 +210,7 @@ function stripUndefined(value: unknown, parents = new Set<unknown>()): unknown {
 
 function storedAs(data: unknown, parsed: unknown, text: string, format: DataFormat): boolean {
   if (!(data instanceof Map)) return sameData(data, parsed);
+
   if (!isRecord(parsed) || !sameData(Object.fromEntries(data), parsed)) return false;
 
   const entryKeys = (keys: Iterable<string>) =>
@@ -641,7 +643,9 @@ export function serializeMultiEntryFile(
 /** Anonymous list items have no stable id. Compare their contents independent of key order. */
 function itemKey(value: unknown): string {
   if (typeof value === "number") return Object.is(value, -0) ? "-0" : String(value);
+
   if (Array.isArray(value)) return `[${value.map(itemKey).join(",")}]`;
+
   if (!isRecord(value)) return JSON.stringify(value);
 
   const keys = Object.keys(value).sort();

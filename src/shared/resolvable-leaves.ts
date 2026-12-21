@@ -136,11 +136,7 @@ function mapArray(value: unknown[], map: (item: unknown, index: number) => unkno
   return mapped.some((item, i) => item !== value[i]) ? mapped : value;
 }
 
-/**
- * The assets and references an entry's data points at. A schema that is not an
- * object holds no fields to walk, which is the only shape a collection's data
- * can take.
- */
+/** The assets and references an entry's data points at, whatever the root of its schema is. */
 export function dataLeaves(
   schema: FieldSchema | null | undefined,
   data: Record<string, unknown>,

@@ -23,6 +23,7 @@ export function imageUrls(tree: Nodes): string[] {
 
   for (const node of descendants(tree)) {
     if (node.type === "image") urls.push(node.url);
+
     if (node.type === "imageReference") referenced.add(node.identifier);
     if (node.type === "definition") definitions.set(node.identifier, node.url);
   }

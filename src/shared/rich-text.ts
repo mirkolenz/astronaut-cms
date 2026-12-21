@@ -67,6 +67,7 @@ export function parseRichText(
   if (!message) return tree;
 
   ctx.issues.push({ code: "custom", message, input: text });
+
   return undefined;
 }
 

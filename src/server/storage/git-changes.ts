@@ -1,14 +1,7 @@
 /**
- * Git-backed changeset for the local (dev) storage backend.
- *
- * The remote backends get their changeset for free: everything on the user's
- * draft branch is pending, and publishing merges it. Local storage writes
- * straight into the working tree, so the equivalent comes from git itself: what
- * the working tree holds beyond the index. The index is the developer's own
- * checkpoint, so whatever they staged is theirs, and neither listed nor
- * discarded. Every command is scoped to the paths the CMS manages (collection
- * directories, file-collection files, the media directory), so a discard can
- * never touch the developer's source edits either.
+ * Git-backed changeset for the local (dev) storage backend: what the working tree holds beyond the index.
+ * Whatever the developer staged is theirs, and neither listed nor discarded.
+ * Every command is scoped to the paths the CMS manages.
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -47,10 +40,8 @@ async function git(rootDir: string, args: string[]): Promise<string> {
 }
 
 /**
- * The project's position inside the repository (`""` at its root), or null when
- * there is no repository, which git reports as exit status 128. Porcelain paths
- * are repository-relative while the rest of the CMS is project-relative, so this
- * prefix is what translates between them.
+ * The project's position inside the repository (`""` at its root), or null outside one (exit status 128).
+ * Porcelain paths are repository-relative, so this prefix makes them project-relative.
  */
 async function repositoryPrefix(rootDir: string): Promise<string | null> {
   try {
@@ -62,8 +53,7 @@ async function repositoryPrefix(rootDir: string): Promise<string | null> {
   }
 }
 
-// The working-tree column of a status record, which compares against the index.
-// Git only detects renames between HEAD and the index, so none shows here.
+// The working-tree column of a status record. Git detects no renames there.
 function toKind(worktree: string): ChangeKind {
   if (worktree === "?") return "added";
   if (worktree === "D") return "deleted";
@@ -77,13 +67,7 @@ interface StatusEntry {
   untracked: boolean;
 }
 
-/**
- * Parses `git status --porcelain=v1 -z`: NUL-terminated records of `XY <path>`,
- * where a staged rename or copy is followed by a second record holding the old
- * path. Only records whose working tree differs from the index are kept, since
- * whatever the developer staged is theirs. Paths are made project-relative by
- * stripping the repository prefix.
- */
+/** Parses `git status --porcelain=v1 -z`, keeping the records whose working tree differs from the index. */
 function parseStatus(stdout: string, prefix: string): StatusEntry[] {
   const records = stdout.split("\0").filter(Boolean).values();
   const entries: StatusEntry[] = [];
@@ -113,13 +97,10 @@ async function readStatus(
 
   const prefix = await repositoryPrefix(rootDir);
 
-  // Outside a repository there is no committed state to compare against, so
-  // nothing counts as pending.
+  // Outside a repository there is nothing to compare against.
   if (prefix === null) return [];
 
-  // `--untracked-files=all` is what keeps a newly created directory from
-  // collapsing into a single `?? dir/` record: the changeset has to name the
-  // files it contains, both to show them and to delete them when discarding.
+  // `-uall` keeps a new directory from collapsing into one `?? dir/` record.
   return parseStatus(
     await git(rootDir, ["status", "--porcelain=v1", "-z", "-uall", "--", ...paths]),
     prefix,
@@ -163,7 +144,7 @@ export async function readChangeDetail(
 }
 
 async function stagedFile(rootDir: string, path: string): Promise<ReviewFile> {
-  // `./` makes the index path relative to the project rather than the repository.
+  // `./` makes the index path project-relative.
   const object = `:./${path}`;
   const size = Number(await git(rootDir, ["cat-file", "-s", object]));
 
@@ -207,8 +188,7 @@ export async function discardChanges(
       const filePath = join(rootDir, entry.path);
       assertWithinBase(filePath, rootDir);
 
-      // `force` so a file that vanished between the status and here (a save, a
-      // watcher, a second discard) does not abort the rest of the discard.
+      // `force` so a file that vanished since the status does not abort the rest.
       return rm(filePath, { force: true });
     }),
   );

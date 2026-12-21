@@ -99,8 +99,7 @@ export const INVALIDATIONS: { [K in OperationName]?: (input: OperationInput<K>) 
   deleteMedia: mediaWrite,
   restoreMedia: mediaWrite,
   purgeTrash: mediaWrite,
-  // Hands out a ticket; the bytes land afterwards, so `uploadMedia` is what ages
-  // the library once they have.
+  // The bytes land afterwards, so `uploadMedia` is what ages the library.
   beginUpload: () => [],
 };
 

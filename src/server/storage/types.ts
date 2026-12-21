@@ -28,15 +28,10 @@ export interface Draft {
 }
 
 /**
- * A file as it was read, with whatever the backend calls that state.
- *
- * The token a write hands back to say which state it was based on: a commit id
- * on GitLab, a blob hash on GitHub, a content digest against the working tree.
- * Opaque, and compared only against itself. A backend with nothing to name a
- * state by returns none, and the write then takes the last word as it always
- * did. ({@link MediaFile.version} serves the other purpose a version can, naming
- * bytes so a URL can address them; the two are read from the same listings but
- * are not interchangeable.)
+ * A file as it was read, with the state a write is based on: a commit id on GitLab,
+ * a blob hash on GitHub, a content digest locally.
+ * Opaque, compared only against itself, and absent where a backend has none.
+ * Not interchangeable with {@link MediaFile.version}, which names bytes for a URL.
  */
 export interface VersionedContent {
   content: string;
@@ -93,12 +88,7 @@ export async function found<T>(lookup: Promise<T>): Promise<T | undefined> {
   }
 }
 
-/**
- * What a write requires of the path it is claiming, as one value: the state it
- * was based on, or that there was no state at all. Two separate parameters could
- * say both at once, which means nothing and left each backend to invent its own
- * precedence for the pair.
- */
+/** What a write requires of the path it claims: the state it was based on, or that there was none. */
 export type Precondition = { version: string } | { absent: true };
 
 /** The precondition an optional version stands for: none at all when it is absent. */
@@ -115,21 +105,9 @@ export function satisfies(actual: string | undefined, precondition: Precondition
 export const failedPrecondition = (path: string, precondition: Precondition): Error =>
   "absent" in precondition ? occupied(path) : new StaleWriteError(path);
 
-/**
- * Where the bytes of one library file come from: a URL they can be downloaded
- * from, which the route fetches with the range it was asked for, or the body
- * itself. The route never redirects to the URL, so the admin's CSP need not
- * name the git host.
- */
+/** Where the bytes of a library file come from: a URL the route fetches with the range asked for, or the body itself. */
 export type MediaContent = {
-  /**
-   * What this file's contents are, where the backend knows it without asking for
-   * it. The route serves an immutable cache only when the URL's version matches
-   * this one, so the policy comes from the file rather than from whatever a
-   * caller appended, and a backend that cannot say degrades to the short cache
-   * rather than to a wrong one. It is also the answer's entity tag, which is
-   * what makes that short cache end in a 304 rather than in the bytes again.
-   */
+  /** Names the contents where the backend knows it. The route caches immutably only when the URL's version matches, and it is the entity tag. */
   version?: string;
 } & (
   | { download: string }
@@ -146,17 +124,10 @@ export type StoredEntryMeta = EntryMeta & { blob?: string };
 /** What a reference scan reads, from the draft branch or the published one alike. */
 export type EntryReader = Pick<StorageBackend, "listEntries" | "readEntry">;
 
-/**
- * An entry rewritten by a rename of something it references, written only where
- * the file is still at the version it was read at.
- */
+/** An entry rewritten by a rename of something it references. */
 export type EntryEdit = EntryContent & { collection: string };
 
-/**
- * Content storage, as the operation registry addresses it. The media library is
- * part of it for a repository backend and configured separately for an object
- * store (see `server/media.ts`), which is why the two halves are declared apart.
- */
+/** Content storage, as the operation registry addresses it. An object store's media library is declared apart, see `server/media.ts`. */
 export interface StorageBackend {
   listEntries(collection: string): Promise<StoredEntryMeta[]>;
   getEntry(collection: string, id: string): Promise<EntryContent>;
@@ -168,12 +139,7 @@ export interface StorageBackend {
    * names no versions.
    */
   saveEntry(collection: string, id: string, data: SaveEntryRequest): Promise<string | undefined>;
-  /**
-   * Each takes the {@link VersionedContent} version its caller read, so a write
-   * cannot silently discard one that landed in between. Absent means "whatever
-   * is there now", which is what a caller with nothing to compare against can
-   * honestly claim.
-   */
+  /** Takes the {@link VersionedContent} version its caller read, so a write cannot discard one that landed in between. Absent means whatever is there. */
   deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void>;
   /** Moves the entry, writing `edits`, the entries referencing it, in the same commit. */
   renameEntry(
@@ -197,21 +163,14 @@ export interface StorageBackend {
   getFileLayout(collection: string): Promise<FileCollectionInfo>;
   /** The file of a source collection as text, empty where it does not exist yet. */
   getSource(collection: string): Promise<SourceContent>;
-  /**
-   * Writes the whole file of a source collection, answering with its new
-   * version as {@link saveEntry} does. Refused where the file is no longer at
-   * `expectedVersion`.
-   */
+  /** Writes the whole file of a source collection, refused where it is no longer at `expectedVersion`. */
   saveSource(
     collection: string,
     content: string,
     expectedVersion?: string,
   ): Promise<string | undefined>;
 
-  /**
-   * Publishes the changeset `digest` names (see `changesetDigest`), and nothing
-   * written after the editor reviewed it.
-   */
+  /** Publishes the changeset `digest` names, and nothing written after the editor reviewed it. */
   publish(digest: string): Promise<void>;
   update(): Promise<void>;
   discard(digest: string): Promise<void>;
@@ -224,11 +183,7 @@ export interface StorageBackend {
   getChangeDetail(path: string, digest: string): Promise<ChangeDetail>;
 }
 
-/**
- * Where an upload's bytes go: straight to an object store, or through the route
- * into a repository. A repository path Git LFS tracks takes its SHA-256 along,
- * since the object is named by it before the first byte is sent.
- */
+/** Where an upload's bytes go: straight to an object store, or through the route into a repository, an LFS path taking its SHA-256 along. */
 export type UploadTicket = ({ direct: true } & PresignedUpload) | { direct: false; lfs: boolean };
 
 /** Bytes on their way through the route, as they arrive rather than gathered first. */
@@ -240,34 +195,20 @@ export interface MediaUpload {
   sha256?: string;
 }
 
-/**
- * The media library, whether it is the repository itself or an object store.
- * One contract for both, so nothing above this layer branches on which it is.
- */
+/** The media library, the repository itself or an object store, under one contract. */
 export interface MediaBackend {
   listMedia(): Promise<MediaFile[]>;
   /** Which of `paths` the library holds, answered however is cheapest for it. */
   existingMedia(paths: readonly string[]): Promise<Set<string>>;
-  /**
-   * Where to put the bytes for `path`, decided before any of them exist. Nothing
-   * is reserved by this call: a ticket says only that the request is allowed in
-   * principle, and the destination is claimed on arrival.
-   */
+  /** Where to put the bytes for `path`. Nothing is reserved, the destination is claimed on arrival. */
   beginUpload(path: string, size: number, overwrite: boolean): Promise<UploadTicket>;
   /** Takes the bytes through this server, present only for a repository library, which hands out no URL. */
   uploadMedia?(path: string, upload: MediaUpload, overwrite: boolean): Promise<void>;
   renameMedia(from: string, to: string): Promise<void>;
   deleteMedia(path: string): Promise<void>;
-  /**
-   * A backend handing over bytes honours `range` and says so with `partial`, so
-   * a seek in a large video never reads the whole file. A download URL leaves
-   * the range to the route, which asks the URL for it.
-   */
+  /** A backend handing over bytes honours `range` and says so with `partial`, a download URL leaving it to the route. */
   readMedia(path: string, range?: ByteRange): Promise<MediaContent>;
-  /**
-   * Deletions that can still be undone. Empty for a library whose deletions are
-   * a commit, since git keeps those whether or not the CMS offers a trash.
-   */
+  /** Deletions that can still be undone, none for a library whose deletions are a commit. */
   listTrash(): Promise<TrashedFile[]>;
   restoreMedia(id: string): Promise<void>;
   purgeTrash(id: string): Promise<void>;

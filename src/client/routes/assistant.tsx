@@ -9,10 +9,7 @@ export const Route = createFileRoute("/assistant")({
   component: AssistantPage,
 });
 
-// A full-screen chat surface, reached from the sidebar menu. The conversation
-// itself lives in the shared Chat behind useCmsChat(), so leaving and returning
-// to this route resumes it. A centered column keeps lines readable on wide
-// screens.
+// The conversation lives in the shared Chat, so leaving and returning resumes it.
 function AssistantPage() {
   const chat = useCmsChat();
 

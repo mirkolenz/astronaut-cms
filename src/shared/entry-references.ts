@@ -1,9 +1,6 @@
 /**
- * The entries an entry references, read off its loaded data along the part of
- * its collection schema that leads to a reference. The integration prunes the
- * schemas at build time, so the site walks only the fields that can hold one.
- * It mirrors `collectResolvableLeaves`, which walks raw data along the full
- * schema and picks a union's variant with zod, neither of which a site has.
+ * The entries an entry references, read off its loaded data along the part of its collection schema
+ * that leads to a reference, which the integration prunes at build time. Mirrors `collectResolvableLeaves`.
  */
 import { type FieldSchema, isRecord } from "@/shared/field-schema";
 
@@ -104,11 +101,7 @@ function items(value: unknown): unknown[] {
   return isRecord(value) || Array.isArray(value) ? Object.values(value) : [];
 }
 
-/**
- * The entries `value` references. Astro loads a `reference()` as an object
- * naming the entry, a CMS `reference` marker as a plain id. Every variant of a
- * union is walked, since loaded data no longer tells which one it parsed as.
- */
+/** The entries `value` references, as an astro `reference()` object or a plain id, over every variant of a union. */
 export function entryReferences(schema: ReferenceSchema, value: unknown): EntryReference[] {
   switch (schema.type) {
     case "reference": {

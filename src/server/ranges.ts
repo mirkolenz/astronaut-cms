@@ -1,10 +1,4 @@
-/**
- * Reading a range of a file from an upstream source, shared by every backend
- * that streams its bytes through the media route (GitLab's raw endpoint) and by
- * the route itself when it proxies a download URL (GitHub). One policy for
- * forwarding the range, refusing a failed answer and relaying what came back,
- * so the forges cannot drift apart.
- */
+/** Reading a range of a file from an upstream, one policy for every backend and the media route. */
 import { HttpError } from "@/server/errors";
 import { partialContent, rangeHeader, type ByteRange, type PartialContent } from "@/shared/http";
 
@@ -14,11 +8,7 @@ export interface RelayedBytes {
   partial?: PartialContent;
 }
 
-/**
- * Sends a request with `range` forwarded and relays the answer, along with the
- * answer's headers for whatever else the caller reads off them. `send` makes
- * the request with the headers it is handed, and may add its own credentials.
- */
+/** Sends a request with `range` forwarded and relays the answer with its headers. `send` may add its own credentials. */
 export async function fetchRange(
   send: (headers: Record<string, string>) => Promise<Response>,
   range: ByteRange | null | undefined,
@@ -55,8 +45,7 @@ function sliceStream(
   let position = 0;
 
   return new ReadableStream({
-    // Reads on past the chunks before `start` within one pull, since a pull
-    // that enqueues nothing is never called again.
+    // Reads on past the chunks before `start`, since a pull that enqueues nothing is not called again.
     async pull(controller) {
       for (;;) {
         const { done, value } = await reader.read();
@@ -84,12 +73,7 @@ function sliceStream(
   });
 }
 
-/**
- * An upstream answer to a request that forwarded `range`, as the media route
- * relays it. A source that honoured the range is passed through. One that sent
- * the whole file is cut here while streaming, so memory stays at one chunk
- * whether or not the source supports ranges.
- */
+/** An upstream answer to a request that forwarded `range`. A source that ignored it is cut here while streaming. */
 function relayRange(response: Response, range: ByteRange | null): RelayedBytes {
   const { body, status } = response;
   const contentRange = response.headers.get("content-range");

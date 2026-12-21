@@ -43,13 +43,8 @@ import type { Failure } from "@/shared/errors";
 import { isTransactionalMedia, mediaLibraries, type MediaLocation } from "@/shared/media";
 
 /**
- * One operation: a schema for what the caller may send and a handler that runs
- * with the request's context.
- *
- * The input *type* is a phantom, so the browser can type a call from this
- * module's type alone without importing any of it. The schema is kept as a value
- * beside it because it describes the operation to something that has no types at
- * all: it is what an MCP adapter would publish as a tool's input schema.
+ * One operation: a schema for what the caller may send and a handler that runs with the request's context.
+ * The input type is a phantom, so the browser can type a call without importing the module.
  */
 export interface Operation<I, O> {
   readonly input?: I;
@@ -66,8 +61,7 @@ function op<S extends z.ZodType, O>(
     run: (ctx, raw) => {
       const parsed = schema.safeParse(raw);
 
-      // Reported as findings rather than as a Zod dump: the assistant reads
-      // these back to correct itself, and the editor reads them in a dialog.
+      // Findings rather than a Zod dump, which the assistant reads back to correct itself.
       if (!parsed.success) {
         throw new ContentValidationError(zodDiagnostics(parsed.error.issues));
       }
@@ -85,11 +79,7 @@ const collection = collectionEnum(client.collections);
 
 const entryRef = z.object({ collection, id: z.string() });
 
-/**
- * The version the caller read, echoed back so a write cannot silently discard
- * one that landed in between. Opaque here: it is handed straight to the backend,
- * which compares it, so nothing in between ever treats it as a ref.
- */
+/** The version the caller read, echoed back so a write cannot silently discard one that landed in between. */
 const expectedVersion = z.string().optional();
 
 const rename = entryRef.extend({ newId: z.string() });
@@ -166,11 +156,7 @@ async function assertUnreferenced(ctx: RequestContext, target: Target): Promise<
   assertUnblocked(target, await findReferences(ctx, target), "delete");
 }
 
-/**
- * The entries declaring a reference to `from`, rewritten to name `to`, a new id
- * or path, for the rename to commit along with itself. A textual mention is
- * left as it is, the admin lists it as one the rename breaks.
- */
+/** The entries declaring a reference to `from`, rewritten to name `to`. A textual mention is left as it is. */
 async function renameEdits(ctx: RequestContext, from: Target, to: string): Promise<EntryEdit[]> {
   const index = await findReferences(ctx, from);
 
@@ -207,11 +193,7 @@ function refuse(message: string): never {
   throw new ContentValidationError([diagnostic(message)]);
 }
 
-/**
- * The path names a file the library actually holds. Both callers are about to
- * act on it destructively, and "no such key" from a store reads as a failure
- * rather than as the correctable mistake it usually is.
- */
+/** The path names a file the library holds, since "no such key" from a store reads as a failure rather than a mistake. */
 async function assertInLibrary(
   ctx: RequestContext,
   { library, path }: MediaLocation,
@@ -227,10 +209,7 @@ export async function assertSiteMediaEditable(file: MediaLocation): Promise<void
   if (isSiteMedia?.(file)) refuse(`"${file.path}" is used directly by the site.`);
 }
 
-/**
- * A collection's entries in its order, so no client sorts them again. A field
- * order or a title field needs every entry read, and a file() collection lists in file order.
- */
+/** A collection's entries in its order. A field order or a title field needs every entry read. */
 async function listInOrder(ctx: RequestContext, collection: string): Promise<EntryMeta[]> {
   const entries = await ctx.storage.listEntries(collection);
   const col = client.collections[collection];
@@ -266,12 +245,7 @@ export const operations = {
 
   getEntry: op(entryRef, (ctx, { collection, id }) => ctx.storage.getEntry(collection, id)),
 
-  /**
-   * Answers with the entry's new version rather than a bare acknowledgement, so
-   * the editor that saved can save again without re-reading: without it, its
-   * next write would carry the version from before this one and be refused as
-   * stale.
-   */
+  /** Answers with the new version, so the editor can save again without re-reading. */
   saveEntry: op(entryRef.extend({ entry: saveRequest }), async (ctx, { collection, id, entry }) => {
     const version = await ctx.storage.saveEntry(collection, id, entry);
 
@@ -298,12 +272,7 @@ export const operations = {
     },
   ),
 
-  /**
-   * No `expectedVersion`: the copy lands at an id nothing has read, so there is
-   * no version a caller could honestly name. What a duplicate has to be safe
-   * against is an occupied destination, which the backend checks. (A rename is
-   * the case where one *is* meaningful, and it carries its own.)
-   */
+  /** No `expectedVersion`, the copy landing at an id nothing has read. The backend checks for an occupied destination. */
   duplicateEntry: op(rename, async (ctx, { collection, id, newId }) => {
     await ctx.storage.duplicateEntry(collection, id, newId);
 
@@ -363,8 +332,7 @@ export const operations = {
     ),
   ),
 
-  // The digest names the changeset the editor reviewed, so anything written
-  // after the review, by an agent or another tab, blocks the publish.
+  // The digest names the reviewed changeset, so anything written since blocks the publish.
   publish: op(z.object({ digest: z.string() }), async (ctx, input) => {
     await ctx.storage.publish(input.digest);
 
@@ -445,10 +413,7 @@ export const operations = {
     return ok;
   }),
 
-  /**
-   * The deletions still undoable. A repository library answers with none, so the
-   * admin can ask unconditionally and show a trash only where there is one.
-   */
+  /** The deletions still undoable, none for a repository library. */
   listTrash: op(z.object({ library }), async (ctx, input) => ctx.media(input.library).listTrash()),
 
   restoreMedia: op(z.object({ library, id: z.string() }), async (ctx, { library, id }) => {
@@ -457,11 +422,7 @@ export const operations = {
     return ok;
   }),
 
-  /**
-   * Deleting for good, which is the one media call nothing undoes. Offered to
-   * the media view alone: the assistant's tools are enumerated by hand, and this
-   * is not among them.
-   */
+  /** Deleting for good, offered to the media view alone and not among the assistant's tools. */
   purgeTrash: op(z.object({ library, id: z.string() }), async (ctx, { library, id }) => {
     await ctx.media(library).purgeTrash(id);
 
@@ -480,12 +441,7 @@ export type OperationName = keyof Operations;
 export type OperationInput<K extends OperationName> = NonNullable<Operations[K]["input"]>;
 export type OperationOutput<K extends OperationName> = Awaited<ReturnType<Operations[K]["run"]>>;
 
-/**
- * One operation, as whoever is hosting a projection of this registry performs
- * it: the admin's batched RPC client in the browser, a `dispatch` bound to a
- * request context on the server. Declared here beside the input and output
- * types, so a projection needs this module's types and nothing else.
- */
+/** One operation as a host performs it, the admin's batched RPC client or a `dispatch` bound to a context. */
 export type CmsCall = <K extends OperationName>(
   op: K,
   input: OperationInput<K>,

@@ -1,8 +1,7 @@
 /**
  * The tools, each a single call into the server's operation registry, bound by the same rules as the UI.
  * A refusal the content caused comes back as a result the agent can correct, a real failure as a failed call.
- * Nothing publishes, and the server refuses to remove or move anything still referenced,
- * which is what makes the catalog safe for an agent we did not write.
+ * Nothing publishes and the server refuses to remove what is still referenced, which keeps the catalog safe.
  */
 import { z } from "astro/zod";
 import {
@@ -102,10 +101,7 @@ const SOURCE_STALE =
 
 type TextEdit = z.infer<typeof textEdit>;
 
-/**
- * Merges a partial patch into existing data: provided fields are set, `null` (or
- * `undefined`) removes the field, and absent fields are left untouched.
- */
+/** Merges a partial patch into existing data: provided fields are set, `null` removes one, and absent fields stay. */
 function applyDataPatch(
   current: Record<string, unknown>,
   patch: Record<string, unknown>,
@@ -237,8 +233,7 @@ function createSourceTools(call: CmsCall, names: string[]): CmsToolSet {
 
 /**
  * The catalog, bound to one runtime. Everything a tool needs beyond its own
- * arguments arrives in {@link ToolContext}, which is what lets the same
- * definitions serve the browser and, in time, an MCP server.
+ * arguments arrives in {@link ToolContext}, so the same definitions serve any binding.
  */
 export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
   // A source collection has no entries the CMS reads, so its file has tools of its own.
@@ -276,11 +271,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
   const saveAt = (collection: string, id: string, entry: SaveEntryRequest) =>
     call("saveEntry", { collection, id, entry }).catch(refuseAs("staleVersion", STALE));
 
-  /**
-   * One full-overwrite tool per collection, carrying that collection's exact
-   * data schema and format set. The two kinds differ only in the markdown
-   * `body`, so everything they say about themselves is built once above them.
-   */
+  /** One full-overwrite tool per collection with its exact data schema and format set, a markdown `body` where a format has one. */
   function writeEntryTool(name: string, col: CollectionManifestEntry) {
     const content = col.type === "content";
     const fields = content ? "frontmatter" : "fields";
@@ -333,11 +324,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     });
   }
 
-  /**
-   * One partial-update tool per collection. `data` is a patch (every field
-   * optional, null removes one), and a content collection also accepts an edit
-   * to the markdown `body`, which is what makes its patch optional in turn.
-   */
+  /** One partial-update tool per collection: `data` is a patch (null removes a field) and a body edit is optional. */
   function editEntryTool(name: string, col: CollectionManifestEntry) {
     const content = col.type === "content";
     const fields = content ? "frontmatter fields" : "fields";
@@ -381,10 +368,8 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     });
   }
 
-  // A collection the integration already warned about is left out rather than
-  // offered and then refused: a gateway rejects a request over one bad tool
-  // name, so including it would cost the whole catalog rather than that one
-  // collection. Reading it still works, through the tools that take a name.
+  // A collection the integration warned about is left out, since a gateway rejects a request over
+  // one bad tool name. Reading it still works through the tools that take a name.
   const entryTools: CmsToolSet = Object.fromEntries(
     Object.entries(entryCollections)
       .filter(([name, col]) => unexposable(name, col) === null)

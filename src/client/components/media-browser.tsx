@@ -19,11 +19,6 @@ import { LabelTooltip } from "@/client/components/icon-button";
 import { MediaThumbnail } from "@/client/components/media-thumbnail";
 import { PathDialog } from "@/client/components/path-dialog";
 
-/**
- * The pieces the media library view and the media picker share: walking the
- * library's folders and files, creating a folder, and uploading into the one that is open.
- */
-
 export function MediaBreadcrumbs({
   library,
   dir,
