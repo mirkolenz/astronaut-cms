@@ -158,9 +158,28 @@ export const gitlabLfs = (instanceUrl: string, project: string, token?: string):
     token && basicAuthorization("oauth2", token),
   );
 
+/** Headers of one connection, which the fetch sets itself, such as the `Transfer-Encoding` GitLab hands out for its uploads. */
+const HOP_BY_HOP = new Set([
+  "connection",
+  "content-length",
+  "host",
+  "keep-alive",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+
 const actionSchema = z.object({
   href: z.string(),
-  header: z.record(z.string(), z.string()).optional(),
+  header: z
+    .record(z.string(), z.string())
+    .transform((header) =>
+      Object.fromEntries(
+        Object.entries(header).filter(([name]) => !HOP_BY_HOP.has(name.toLowerCase())),
+      ),
+    )
+    .optional(),
 });
 
 type LfsAction = z.infer<typeof actionSchema>;

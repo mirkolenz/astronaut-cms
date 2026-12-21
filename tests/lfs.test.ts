@@ -114,7 +114,11 @@ describe("LfsClient", () => {
     const calls = stubFetch({
       [BATCH]: () =>
         batchAnswer({
-          upload: { href: "https://storage.example/put" },
+          // GitLab asks for a chunked upload, which is the fetch's to decide.
+          upload: {
+            href: "https://storage.example/put",
+            header: { "Transfer-Encoding": "chunked", "x-amz-acl": "private" },
+          },
           verify: { href: "https://github.com/acme/site.git/info/lfs/verify" },
         }),
       "https://storage.example/put": () => new Response(null, { status: 200 }),
@@ -129,6 +133,8 @@ describe("LfsClient", () => {
     );
     expect(calls[1]?.headers.get("content-length")).toBe(String(object.size));
     expect(calls[1]?.headers.has("authorization")).toBe(false);
+    expect(calls[1]?.headers.has("transfer-encoding")).toBe(false);
+    expect(calls[1]?.headers.get("x-amz-acl")).toBe("private");
     expect(calls[1]?.body).toBe("hello lfs");
     expect(calls[2]?.headers.get("authorization")).toBe(
       `Basic ${btoa("x-access-token:ghu_token")}`,
