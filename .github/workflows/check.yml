@@ -1,4 +1,5 @@
 name: check
+permissions: {}
 on:
   pull_request:
   workflow_call:
@@ -16,12 +17,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
-      - uses: DeterminateSystems/nix-installer-action@v23
         with:
-          extra-conf: |
-            accept-flake-config = true
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@v23
       - uses: cachix/cachix-action@v18
         with:
           name: mirkolenz
-          authToken: ${{ secrets.CACHIX_TOKEN }}
+          authToken: ${{ github.event_name == 'push' && secrets.CACHIX_TOKEN || '' }}
+          skipPush: ${{ github.event_name != 'push' }}
       - run: nix flake check --show-trace
