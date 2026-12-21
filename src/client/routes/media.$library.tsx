@@ -284,7 +284,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   if (!files) return failure || <MediaSkeleton />;
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto">
+    <div className="-m-1 min-h-0 flex-1 overflow-auto p-1">
       <PageHeader
         title={libraryLabel(library)}
         // An object store has no draft branch: what is uploaded or deleted here

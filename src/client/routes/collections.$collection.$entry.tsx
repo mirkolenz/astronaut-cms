@@ -346,7 +346,7 @@ function EntryEditor() {
           <div aria-busy={saving} className="flex min-h-0 flex-1 gap-6">
             {/* Padded, so scrolling does not cut off the focus ring of a control,
                 and what is at the end comes out from under the inspector as a drawer. */}
-            <div className="-mx-1 min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto px-1 in-[body:has([data-slot=drawer-content])]:scroll-pb-[55dvh] in-[body:has([data-slot=drawer-content])]:pb-[55dvh]">
+            <div className="-m-1 min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto p-1 in-[body:has([data-slot=drawer-content])]:scroll-pb-[55dvh] in-[body:has([data-slot=drawer-content])]:pb-[55dvh]">
               {failure}
               {shape && <EntryFields form={form} />}
               {!isDataFormat(format) && (

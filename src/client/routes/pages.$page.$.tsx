@@ -24,7 +24,7 @@ function SitePage() {
   const segments = _splat.split("/").filter(Boolean);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto print:overflow-visible">
+    <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1 print:overflow-visible">
       <PageKeyContext value={page}>
         <Suspense fallback={<ListSkeleton />}>
           <site.Page segments={segments} />
