@@ -25,7 +25,13 @@ export const NO_STEPS = { undo: false, redo: false };
 
 export const usePageStore = create<{
   forms: Record<string, Form>;
-  draftTitle?: { collection: string; id: string; key: string; value: string };
+  draftTitle?: {
+    collection: string;
+    id: string;
+    key: string;
+    /** A localized title holds the default language alone. */
+    value: string | Record<string, string>;
+  };
   /** The file collection draft locked until its first save completes. */
   creating?: string;
   /** Whether the page's body, which no form holds, has unsaved edits. */

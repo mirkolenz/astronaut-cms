@@ -16,6 +16,7 @@ import {
   DEFAULT_SORT,
   dataFormatOf,
   findFixedEntries,
+  singletonEntry,
   type CollectionManifest,
   type CollectionManifestEntry,
 } from "@/shared/types";
@@ -266,15 +267,6 @@ function withOptions(
       );
     }
 
-    if (
-      titleField !== undefined &&
-      objectShape(collection.schema)?.[titleField]?.type !== "string"
-    ) {
-      fail(
-        `"${name}" cannot take its titles from "${titleField}", which needs a top-level string field.`,
-      );
-    }
-
     if (localized && collection.loaderType !== "glob") {
       fail(
         `"${name}" cannot be localized, which needs a glob() collection. The entries of a file() collection share one file.`,
@@ -292,6 +284,19 @@ function withOptions(
       );
     }
 
+    const field =
+      titleField === undefined ? undefined : objectShape(collection.schema)?.[titleField];
+    // A localized() field titles an entry in the default language.
+    const titleLocale =
+      field?.type === "object" && field.localized ? i18n?.defaultLocale : undefined;
+    const title = titleLocale === undefined ? field : objectShape(field)?.[titleLocale];
+
+    if (titleField !== undefined && title?.type !== "string") {
+      fail(
+        `"${name}" cannot take its titles from "${titleField}", which needs a top-level string field or a localized() one.`,
+      );
+    }
+
     // The icon is a live component, which the admin reads off `cms.config` itself.
     const resolved = {
       ...collection,
@@ -300,10 +305,19 @@ function withOptions(
       description,
       preview,
       titleField,
+      titleLocale,
       i18n: localized ? i18n : null,
     };
 
-    return [name, { ...resolved, fixedEntries: findFixedEntries(resolved) }] as const;
+    const entry = { ...resolved, fixedEntries: findFixedEntries(resolved) };
+
+    if (titleField !== undefined && singletonEntry(entry)) {
+      fail(
+        `"${name}" has a single entry, which the admin titles by the collection's label, so it takes no titleField.`,
+      );
+    }
+
+    return [name, entry] as const;
   });
 
   return Object.fromEntries(manifest);

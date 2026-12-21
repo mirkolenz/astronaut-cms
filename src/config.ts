@@ -108,8 +108,9 @@ export interface CollectionOptions {
    */
   preview?: string;
   /**
-   * The top-level string field that titles an entry, such as `"title"`. The admin
-   * lists entries and changes by it, and suggests a new entry's id from it.
+   * The top-level string or `localized()` field that titles an entry, such as `"title"`.
+   * The admin lists entries and changes by it, a localized one in the default language,
+   * and suggests a new entry's id from it. A collection of a single entry takes none.
    */
   titleField?: string;
   /**

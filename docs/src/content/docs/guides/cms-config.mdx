@@ -62,7 +62,9 @@ The `label` (default: the name, title-cased), `description` and `icon` are what 
 Agents read the `label` and `description` to learn what the collection is for.
 The `preview` path names an entry's page on the site, with `{id}` standing for the entry's id, see [Branch Previews](/astronaut-cms/guides/branch-previews/).
 The `titleField` names a top-level string field that titles each entry: the admin lists entries and changes by it, and suggests a new entry's id from it.
+A `localized()` field titles an entry in the default language.
 Without it, entries are listed by their ids.
+A collection of a single entry takes no `titleField`, since the admin opens that entry under the collection's label.
 Set `localized: true` for a collection that keeps one directory per language, see [Multilingual Content](/astronaut-cms/guides/multilingual-content/#which-collections-are-localized).
 
 ## Sidebar

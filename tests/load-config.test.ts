@@ -2,6 +2,8 @@ import { join } from "pathe";
 import { expect, it } from "vitest";
 import { findConfig } from "@/integration/config-files";
 import { loadConfigs } from "@/integration/load-config";
+import { CMS_LOCALIZED } from "@/shared/field-schema";
+import { entryTitle } from "@/shared/types";
 import { project } from "@tests/fixtures/project";
 
 const warn = () => {};
@@ -117,6 +119,36 @@ it("rejects a component that points editors to an unknown collection", async () 
   });
 
   await expect(loadConfigs(root, paths(root), null, warn)).rejects.toThrow('Jobs lists "projects"');
+});
+
+/** Loads a `jobs` collection of `pattern` with `schema` and the CMS `options`, zod imported from ours. */
+const loadJobs = (pattern: string, schema: string, options: string) => {
+  const root = project({
+    "src/content.config.ts": `import { z } from "${import.meta.resolve("astro/zod")}";
+export const collections = { jobs: { loader: { __cmsPattern: "${pattern}" }, schema: ${schema} } };`,
+    "src/cms.config.ts": `export const collections = { jobs: ${options} };`,
+  });
+
+  return loadConfigs(root, paths(root), { locales: ["en", "de"], defaultLocale: "de" }, warn);
+};
+
+it("titles entries by a localized field in the default language", async () => {
+  const { collections } = await loadJobs(
+    "*.yaml",
+    `z.object({ name: z.record(z.string(), z.string()).meta({ "${CMS_LOCALIZED}": true }) })`,
+    '{ titleField: "name" }',
+  );
+
+  expect(entryTitle({ name: { en: "Red", de: "Rot" } }, collections.jobs)).toBe("Rot");
+});
+
+it("rejects a title field that is no string and one on a single entry", async () => {
+  await expect(
+    loadJobs("*.yaml", "z.object({ tags: z.array(z.string()) })", '{ titleField: "tags" }'),
+  ).rejects.toThrow('cannot take its titles from "tags"');
+  await expect(
+    loadJobs("home.yaml", "z.object({ title: z.string() })", '{ titleField: "title" }'),
+  ).rejects.toThrow('"jobs" has a single entry');
 });
 
 it("resolves each component's file like the site's imports, and refuses a missing one", async () => {

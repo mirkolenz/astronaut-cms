@@ -128,6 +128,8 @@ export interface CollectionManifestEntry {
   preview?: string;
   /** The field that titles an entry, see `CollectionOptions.titleField`. */
   titleField?: string;
+  /** The language a `localized()` title field is read in, the default content language. */
+  titleLocale?: string;
 }
 
 export type CollectionManifest = Record<string, CollectionManifestEntry>;
@@ -329,14 +331,15 @@ export function entryFilePath(
   return literal?.path ?? join(collectionBase(collection), `${id}.${format}`);
 }
 
-/** An entry's title, the value of its collection's `titleField`. */
+/** An entry's title, the value of its collection's `titleField`, in `titleLocale` for a localized one. */
 export function entryTitle(
   data: Record<string, unknown> | undefined,
-  { titleField }: Pick<CollectionManifestEntry, "titleField">,
+  col: Pick<CollectionManifestEntry, "titleField" | "titleLocale"> | undefined,
 ): string | undefined {
-  const value = titleField === undefined ? undefined : data?.[titleField];
+  const value = col?.titleField === undefined ? undefined : data?.[col.titleField];
+  const text = col?.titleLocale !== undefined && isRecord(value) ? value[col.titleLocale] : value;
 
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+  return typeof text === "string" && text.trim() ? text.trim() : undefined;
 }
 
 export interface EntryMeta {

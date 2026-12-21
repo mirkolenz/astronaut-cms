@@ -106,7 +106,7 @@ function EntryEditor() {
   const singleton = isSingleton(collection);
   const shape = objectShape(meta?.schema);
   const form = entryKey(collection, entryId);
-  const label = entryLabel(entryId, meta && entryTitle(entry?.data, meta));
+  const label = entryLabel(entryId, entryTitle(entry?.data, meta));
   const bodyRef = useRef<BodyHandle>(null);
   const [dropSession, setDropSession] = useState(0);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);

@@ -64,7 +64,7 @@ function NewEntryForm({
     Object.keys(components).length ? "mdx" : undefined,
   );
   const input = useId();
-  const key = col.titleField;
+  const { titleField: key, titleLocale } = col;
   const suggestion = key
     ? slugId(title.trim().replaceAll("/", " ").split(/\s+/).join("-"))
     : undefined;
@@ -98,7 +98,13 @@ function NewEntryForm({
         usePageStore.setState({
           draftTitle:
             key && title.trim()
-              ? { collection, id: fullId(id), key, value: title.trim() }
+              ? {
+                  collection,
+                  id: fullId(id),
+                  key,
+                  // A localized title starts out in the default language.
+                  value: titleLocale ? { [titleLocale]: title.trim() } : title.trim(),
+                }
               : undefined,
         });
         onSubmit(fullId(id), format);

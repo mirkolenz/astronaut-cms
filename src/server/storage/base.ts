@@ -1095,7 +1095,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
         collection,
         format,
         path,
-        title: entryTitle(data, this.schemas[collection] ?? {}),
+        title: entryTitle(data, this.schemas[collection]),
         ...(version && { blob: version }),
       }))
       .toArray();
