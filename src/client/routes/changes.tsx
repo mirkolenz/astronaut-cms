@@ -18,11 +18,14 @@ export const Route = createFileRoute("/changes")({
 // it is the publish bar's, which stays below this page as below every other.
 function ChangesPage() {
   const { t } = useTranslation();
-  const { data, error } = useChanges();
+  const { data, error, refetch } = useChanges();
 
   const failure = error && (
     <ErrorBanner className="mb-4">
-      {t(($) => $.changes.failedLoad, { message: error.message })}
+      {t(($) => $.changes.failedLoad)}
+      <button className="underline" onClick={() => void refetch()}>
+        {t(($) => $.common.retry)}
+      </button>
     </ErrorBanner>
   );
 
@@ -33,7 +36,7 @@ function ChangesPage() {
     <div className="-m-1 min-h-0 flex-1 overflow-y-auto p-1">
       <PageHeader title={t(($) => $.changes.title)} />
       {failure}
-      <ChangeList changes={data} />
+      <ChangeList {...data} />
     </div>
   );
 }

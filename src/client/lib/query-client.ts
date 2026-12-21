@@ -1,5 +1,6 @@
 import { QueryClient, type EnsureQueryDataOptions, type QueryKey } from "@tanstack/react-query";
 import { isTransient } from "@/client/lib/errors";
+import { errorCode } from "@/shared/errors";
 
 // Module-level rather than created in the provider because `lib/api.ts` ages the
 // cache itself after every write, and it is reached from far outside React: the
@@ -10,6 +11,12 @@ export const queryClient = new QueryClient({
       staleTime: 30_000,
       // Once, and only where asking again could help: a refusal answers the same.
       retry: (failures, error) => failures < 1 && isTransient(error),
+    },
+    // A write the provider holds back, such as a merge waiting for its checks,
+    // succeeds once they finish, so it is asked again for up to ten minutes.
+    mutations: {
+      retry: (failures, error) => failures < 40 && errorCode(error) === "pending",
+      retryDelay: 15_000,
     },
   },
 });

@@ -1,5 +1,9 @@
 import { useId, useState } from "react";
-import type { ReactNode } from "react";
+import { usePageStore } from "@/client/stores/page-store";
+import { Input } from "@/client/components/ui/input";
+import { slugId } from "@/shared/validation";
+import { objectShape } from "@/shared/field-schema";
+import { toLabel } from "@/shared/labels";
 import { useTranslation } from "react-i18next";
 import { join } from "pathe";
 import { components } from "virtual:astronaut-cms/user-config";
@@ -51,9 +55,15 @@ function NewEntryForm({
   const col = config.collections[collection]!;
   const nested = col.loaderType === "glob";
   const [entryLocale, setEntryLocale] = useState(locale ?? "");
+  const [title, setTitle] = useState("");
   const [preferred, setPreferred] = useState<EntryFormat | undefined>(
     Object.keys(components).length ? "mdx" : undefined,
   );
+  const input = useId();
+  const key = col.titleField;
+  const suggestion = key
+    ? slugId(title.trim().replaceAll("/", " ").split(/\s+/).join("-"))
+    : undefined;
 
   // The stored id is `<locale>/<folder>/<name>`, so picking a language here is
   // what puts the file in the right content directory.
@@ -70,6 +80,7 @@ function NewEntryForm({
       placeholder={t(($) => $.newEntryDialog.placeholder)}
       hint={nested ? t(($) => $.validation.nestedCharacters) : t(($) => $.validation.characters)}
       prefix={prefix}
+      suggestion={suggestion}
       confirmLabel={t(($) => $.common.create)}
       validate={(id) =>
         refusal.id(id, { nested, slugged: nested }, (value) => taken.has(fullId(value))) ??
@@ -78,7 +89,15 @@ function NewEntryForm({
       onSubmit={(id) => {
         const format = selected(formatsFor(id));
 
-        if (format) onSubmit(fullId(id), format);
+        if (!format) return;
+
+        usePageStore.setState({
+          draftTitle:
+            key && title.trim()
+              ? { collection, id: fullId(id), key, value: title.trim() }
+              : undefined,
+        });
+        onSubmit(fullId(id), format);
       }}
       onCancel={onCancel}
     >
@@ -88,58 +107,48 @@ function NewEntryForm({
 
         return (
           <>
-            <SelectField
-              label={t(($) => $.i18n.language)}
-              value={entryLocale}
-              options={locales ?? []}
-              optionLabel={localeLabel}
-              onChange={setEntryLocale}
-            />
-            {format && (
-              <SelectField
-                label={t(($) => $.newEntryDialog.format)}
-                value={format}
-                options={formats}
-                optionLabel={(f) => `.${f}`}
-                onChange={setPreferred}
-              />
+            {key && (
+              <Field>
+                <FieldLabel htmlFor={input}>
+                  {objectShape(col.schema)?.[key]?.label ?? toLabel(key)}
+                </FieldLabel>
+                <Input
+                  id={input}
+                  autoFocus
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                />
+              </Field>
+            )}
+            {locales && locales.length > 1 && (
+              <Field>
+                <FieldLabel>{t(($) => $.i18n.language)}</FieldLabel>
+                <OptionSelect
+                  aria-label={t(($) => $.i18n.language)}
+                  className="w-full"
+                  value={entryLocale}
+                  options={locales}
+                  optionLabel={localeLabel}
+                  onChange={setEntryLocale}
+                />
+              </Field>
+            )}
+            {format && formats.length > 1 && (
+              <Field>
+                <FieldLabel>{t(($) => $.newEntryDialog.format)}</FieldLabel>
+                <OptionSelect
+                  aria-label={t(($) => $.newEntryDialog.format)}
+                  className="w-full"
+                  value={format}
+                  options={formats}
+                  optionLabel={(option) => `.${option}`}
+                  onChange={setPreferred}
+                />
+              </Field>
             )}
           </>
         );
       }}
     </PathForm>
-  );
-}
-
-/** A labeled choice among `options`, shown only when there is more than one. */
-function SelectField<T extends string>({
-  label,
-  value,
-  options,
-  optionLabel,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: readonly T[];
-  optionLabel: (option: T) => ReactNode;
-  onChange: (value: T) => void;
-}) {
-  const id = useId();
-
-  if (options.length < 2) return null;
-
-  return (
-    <Field>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <OptionSelect
-        id={id}
-        className="w-full"
-        value={value}
-        options={options}
-        optionLabel={optionLabel}
-        onChange={onChange}
-      />
-    </Field>
   );
 }

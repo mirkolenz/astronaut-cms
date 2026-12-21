@@ -1,4 +1,4 @@
-import { defineCollection, defineComponent, defineLink, definePage } from "astronaut-cms/config";
+import { defineCollection, defineComponent, definePage } from "astronaut-cms/config";
 import { z } from "astro/zod";
 import {
   Sparkles,
@@ -9,7 +9,6 @@ import {
   Image as ImageIcon,
   Building2,
   ChartColumn,
-  Globe,
 } from "lucide-react";
 
 // A small, curated palette of blocks. Editors compose pages by inserting these
@@ -107,8 +106,13 @@ export const collections = {
     label: "Blog",
     description: "Articles from the studio.",
     preview: "/blog/{id}/",
+    titleField: "title",
   }),
-  team: defineCollection({ sort: { by: "file" }, description: "The people on the about page." }),
+  team: defineCollection({
+    sort: { by: "file" },
+    description: "The people on the about page.",
+    titleField: "name",
+  }),
   studio: defineCollection({
     label: "Studio",
     description: "Contact details shown in the footer.",
@@ -124,5 +128,4 @@ export const sidebar = {
     component: "@/admin/stats/Page.tsx",
     handler: "@/admin/stats/handler.ts",
   }),
-  website: defineLink({ label: "Website", href: "/", icon: Globe }),
 };

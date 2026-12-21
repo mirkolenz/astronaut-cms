@@ -56,20 +56,29 @@ type TokenAudience = "session" | "oauth-login";
  * already restrict usernames to these characters, so this only rules out a
  * name that would make an invalid or unexpected ref.
  */
-export const editorLogin = z
+const editorLogin = z
   .string()
   .regex(/^\w[\w.-]*$/)
   .refine((login) => !login.includes("..") && !login.endsWith(".") && !login.endsWith(".lock"));
 
-export const sessionSchema = z.object({
+export const editorIdentity = z.object({
+  /** The provider's numeric account id survives a username change. */
+  id: z.int().nonnegative(),
+  /** Also part of the actor because it names the editor's draft branch. */
+  login: editorLogin,
+});
+
+export type EditorIdentity = z.infer<typeof editorIdentity>;
+
+export const editorActor = ({ id, login }: EditorIdentity): string => `${id}:${login}`;
+
+export const sessionSchema = editorIdentity.extend({
   /** The provider API credential. The only thing here worth protecting. */
   token: z.string(),
   /** Present when the provider issues expiring tokens (a GitHub App always does). */
   refreshToken: z.string().optional(),
   /** Epoch milliseconds, absent when the token does not expire. */
   expiresAt: z.number().optional(),
-  /** Provider username. Cached here so the draft branch costs no round trip. */
-  login: editorLogin,
   /**
    * When the editor's repository access was last confirmed, in epoch
    * milliseconds. Carried in the cookie rather than in instance memory so the
@@ -79,6 +88,11 @@ export const sessionSchema = z.object({
    * one of them. See `checkAccess` in `handler.ts`.
    */
   checkedAt: z.number().optional(),
+  /**
+   * When the editor signed in, in epoch milliseconds. A renewal carries it on,
+   * so a session ends `maxAgeSeconds` after sign-in however often it is used.
+   */
+  signedInAt: z.number(),
 });
 
 export type Session = z.infer<typeof sessionSchema>;
@@ -158,6 +172,7 @@ export async function verify<T>(
     const { payload } = await jwtDecrypt(token, await sealingKey(secret), {
       issuer: ISSUER,
       audience,
+      requiredClaims: ["exp"],
     });
 
     return schema.parse(payload);
@@ -175,23 +190,27 @@ interface CookieOptions {
   value?: string;
   /** How long a cookie with a value lasts. */
   maxAgeMs: number;
+  /**
+   * `Strict` unless the cookie has to arrive with the top-level redirect back
+   * from the provider, which only the sign-in cookie has to.
+   */
+  sameSite: "Strict" | "Lax";
 }
 
 /**
- * A `Set-Cookie` for one of the CMS's own cookies. `SameSite=Lax` so it survives
- * the top-level redirect back from the provider but not a cross-site form post.
+ * A `Set-Cookie` for one of the CMS's own cookies.
  *
  * `path` is the caller's to decide; both callers scope it to the CMS API, so the
  * cookie is never attached to a request for the site's own pages. That is only
  * possible because the admin page reads no session (see `astro/admin.astro`): a
  * page that had to would need the cookie scoped wide enough to reach it.
  */
-export function cmsCookie({ name, url, path, value, maxAgeMs }: CookieOptions): string {
+export function cmsCookie({ name, url, path, value, maxAgeMs, sameSite }: CookieOptions): string {
   const attributes = [
     `${name}=${value ?? ""}`,
     `Path=${path}`,
     "HttpOnly",
-    "SameSite=Lax",
+    `SameSite=${sameSite}`,
     `Max-Age=${value ? Math.floor(maxAgeMs / 1000) : 0}`,
   ];
 
@@ -216,18 +235,19 @@ const SAFE_METHODS = new Set(["GET", "HEAD"]);
  * Refuses a request that a third-party page made on the editor's behalf.
  *
  * Cookie authentication is ambient: the browser attaches the cookie to any
- * request to this origin, whoever caused it, and `SameSite=Lax` still sends it
- * with a cross-site top-level `GET`. So every CMS request is held to this, not
+ * request to this origin, whoever caused it, and the sign-in cookie's
+ * `SameSite=Lax` still sends it with a cross-site top-level `GET`. So every CMS request is held to this, not
  * only the ones that change something. A direct navigation may only read.
  */
 export function isSameOrigin(request: Request, url: URL): boolean {
   const site = request.headers.get("sec-fetch-site");
+  const origin = request.headers.get("origin");
+
+  if (origin != null && origin !== url.origin) return false;
 
   // Sent by every current browser. `none` is a navigation the user started,
   // which only ever reads.
   if (site) return site === "same-origin" || (site === "none" && SAFE_METHODS.has(request.method));
 
-  const origin = request.headers.get("origin");
-
-  return origin === url.origin || (origin == null && SAFE_METHODS.has(request.method));
+  return origin != null || SAFE_METHODS.has(request.method);
 }

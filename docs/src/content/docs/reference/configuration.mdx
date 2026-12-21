@@ -29,24 +29,24 @@ interface CmsConfig {
 }
 ```
 
-| Property            | Type                   | Default                 | Description                                                                                                           |
-| ------------------- | ---------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `config`            | `string`               | auto-discovered         | Path to the CMS config file, absolute or relative to the project root, default `cms.config.*` in `srcDir`             |
-| `mountPoint`        | `string`               | `"/cms"`                | URL path of the admin panel and its API                                                                               |
-| `admin`             | `boolean`              | `true` for Git storage  | Ship the admin and its API in `astro build`, `false` builds a purely static site. `astro dev` always serves the admin |
-| `storage`           | `StorageConfig`        | `{ type: "local" }`     | Storage backend configuration                                                                                         |
-| `localStorageInDev` | `boolean`              | `true`                  | Edit the working tree during `astro dev` instead of the configured backend. Required with `media.s3`                  |
-| `media`             | `MediaConfig`          | `{}`                    | Media libraries configuration                                                                                         |
-| `locale`            | `"en" \| "de"`         | `"en"`                  | Default admin panel UI language                                                                                       |
-| `i18n`              | `ContentI18n \| false` | the site's `astro` i18n | Content languages                                                                                                     |
-| `deployments`       | `DeploymentsConfig`    | -                       | How your host deploys the site and each draft branch, see [`deployments`](#deployments)                               |
-| `ai`                | `AiConfig`             | disabled                | Built-in assistant, see [AI Assistant](/astronaut-cms/guides/ai-agent/)                                               |
-| `webmcp`            | `WebmcpConfig`         | disabled                | Expose the CMS tools to agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/)   |
-| `contact`           | `string`               | -                       | Who editors send what the CMS cannot take, such as a file larger than the host accepts: an email address or a URL     |
-| `platform`          | `PlatformConfig`       | from the adapter        | The host's limits, see [`platform`](#platform)                                                                        |
-| `access`            | `AccessConfig`         | -                       | The access proxy in front of the site, see [`access`](#access)                                                        |
-| `session`           | `SessionConfig`        | -                       | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                     |
-| `lfs`               | `LfsConfig`            | -                       | Which Git LFS objects a build fetches, see [`lfs`](#lfs)                                                              |
+| Property            | Type                   | Default                   | Description                                                                                                           |
+| ------------------- | ---------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `config`            | `string`               | auto-discovered           | Path to the CMS config file, absolute or relative to the project root, default `cms.config.*` in `srcDir`             |
+| `mountPoint`        | `string`               | `"/cms"`                  | URL path of the admin panel and its API                                                                               |
+| `admin`             | `boolean`              | `true` for Git storage    | Ship the admin and its API in `astro build`, `false` builds a purely static site. `astro dev` always serves the admin |
+| `storage`           | `StorageConfig`        | `{ type: "local" }`       | Storage backend configuration                                                                                         |
+| `localStorageInDev` | `boolean`              | `true`                    | Edit the working tree during `astro dev` instead of the configured backend. Required with `media.s3`                  |
+| `media`             | `MediaConfig`          | `{}`                      | Media libraries configuration                                                                                         |
+| `locale`            | `"en" \| "de"`         | site's language or `"en"` | Default admin panel UI language, the language of the site's `i18n.defaultLocale` where the admin speaks it            |
+| `i18n`              | `ContentI18n \| false` | the site's `astro` i18n   | Content languages                                                                                                     |
+| `deployments`       | `DeploymentsConfig`    | -                         | How your host deploys the site and each draft branch, see [`deployments`](#deployments)                               |
+| `ai`                | `AiConfig`             | disabled                  | Built-in assistant, see [AI Assistant](/astronaut-cms/guides/ai-agent/)                                               |
+| `webmcp`            | `WebmcpConfig`         | disabled                  | Expose the CMS tools to agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/)   |
+| `contact`           | `string`               | -                         | Who editors send what the CMS cannot take, such as a file larger than the host accepts: an email address or a URL     |
+| `platform`          | `PlatformConfig`       | from the adapter          | The host's limits, see [`platform`](#platform)                                                                        |
+| `access`            | `AccessConfig`         | -                         | The access proxy in front of the site, see [`access`](#access)                                                        |
+| `session`           | `SessionConfig`        | -                         | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                     |
+| `lfs`               | `LfsConfig`            | -                         | Which Git LFS objects a build fetches, see [`lfs`](#lfs)                                                              |
 
 ### `i18n`
 
@@ -72,16 +72,16 @@ After publishing, it follows the deployment of Astro's [`site`](https://docs.ast
 ```ts
 {
   preview?: string;
-  status?: string;
+  checks?: string[];
   builds?: "on-demand" | "every-save";
 }
 ```
 
-| Property  | Type                          | Default       | Description                                                                                                                     |
-| --------- | ----------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `preview` | `string`                      | -             | URL pattern of a draft branch's deployment, with `{branch}` (e.g. `cms/alice`) or `{slug}` (`cms-alice`)                        |
-| `status`  | `string`                      | all checks    | Name of the commit status or check run that reports the preview and the site, or its start up to a separator such as `/` or `:` |
-| `builds`  | `"on-demand" \| "every-save"` | `"on-demand"` | When the host builds the draft branch                                                                                           |
+| Property  | Type                          | Default               | Description                                                                                                                    |
+| --------- | ----------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `preview` | `string`                      | -                     | URL pattern of a draft branch's deployment, with `{branch}` (e.g. `cms/alice`) or `{slug}` (`cms-alice`)                       |
+| `checks`  | `string[]`                    | required with preview | Exact names of the commit statuses or check runs that report the preview and the site, such as the names of the deploy CI jobs |
+| `builds`  | `"on-demand" \| "every-save"` | `"on-demand"`         | When the host builds the draft branch                                                                                          |
 
 See the [Branch Previews](../../guides/branch-previews/) guide.
 
@@ -112,6 +112,7 @@ Cloudflare's request limit is that of the Free and Pro plans, set `maxRequestSiz
 The access proxy in front of the site, which signs who is asking into a header as a JWT.
 A build then refuses every CMS request without a valid token, and binds each session to the identity it started under, see [Security Model](../../guides/security/#behind-an-access-proxy).
 `astro dev` checks nothing, since nothing stands in front of it.
+`teamDomain` and `audience` may be unset, such as when they come from an environment that is not there, and only a build that serves the admin fails without them.
 
 ```ts
 // Cloudflare Access
@@ -163,7 +164,7 @@ How long an editor stays signed in and how often the provider confirms that they
 
 | Property             | Default          | Description                                                                                                 |
 | -------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------- |
-| `maxAgeSeconds`      | `2592000` (30 d) | How long a session lasts since it was last renewed                                                          |
+| `maxAgeSeconds`      | `2592000` (30 d) | How long a session lasts after sign-in, however often it is renewed                                         |
 | `accessCheckSeconds` | `300` (5 min)    | How long a confirmation stands, and so how quickly a revoked editor is signed out. `0` checks every request |
 
 A shorter check costs one provider request per editor and window.
@@ -207,16 +208,14 @@ Only available during development.
   repo: string;
   branch?: string;
   clientId?: string;
-  publishMode?: "direct" | "pull-request";
 }
 ```
 
-| Property      | Type                         | Default    | Description                                                    |
-| ------------- | ---------------------------- | ---------- | -------------------------------------------------------------- |
-| `repo`        | `string`                     | required   | Repository in `owner/repo` format                              |
-| `branch`      | `string`                     | `"main"`   | Target branch                                                  |
-| `clientId`    | `string`                     | admin only | GitHub **App** client ID. A classic OAuth App is not supported |
-| `publishMode` | `"direct" \| "pull-request"` | `"direct"` | Commit strategy                                                |
+| Property   | Type     | Default    | Description                                                    |
+| ---------- | -------- | ---------- | -------------------------------------------------------------- |
+| `repo`     | `string` | required   | Repository in `owner/repo` format                              |
+| `branch`   | `string` | `"main"`   | Target branch                                                  |
+| `clientId` | `string` | admin only | GitHub **App** client ID. A classic OAuth App is not supported |
 
 The client secret goes in `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET`, see [Storage Backends](/astronaut-cms/guides/storage-backends/#setting-up-the-github-app).
 
@@ -230,18 +229,16 @@ The client secret goes in `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET`, see [Storage Bac
   clientId?: string;
   instanceUrl?: string;
   scopes?: string[];
-  publishMode?: "direct" | "pull-request";
 }
 ```
 
-| Property      | Type                         | Default                | Description                                     |
-| ------------- | ---------------------------- | ---------------------- | ----------------------------------------------- |
-| `project`     | `string`                     | required               | Project in `group/project` format               |
-| `branch`      | `string`                     | `"main"`               | Target branch                                   |
-| `clientId`    | `string`                     | admin only             | GitLab OAuth application ID                     |
-| `instanceUrl` | `string`                     | `"https://gitlab.com"` | GitLab instance URL                             |
-| `scopes`      | `string[]`                   | `["api"]`              | OAuth scopes (`api` is required for API writes) |
-| `publishMode` | `"direct" \| "pull-request"` | `"direct"`             | Commit strategy                                 |
+| Property      | Type       | Default                | Description                                     |
+| ------------- | ---------- | ---------------------- | ----------------------------------------------- |
+| `project`     | `string`   | required               | Project in `group/project` format               |
+| `branch`      | `string`   | `"main"`               | Target branch                                   |
+| `clientId`    | `string`   | admin only             | GitLab OAuth application ID                     |
+| `instanceUrl` | `string`   | `"https://gitlab.com"` | GitLab instance URL                             |
+| `scopes`      | `string[]` | `["api"]`              | OAuth scopes (`api` is required for API writes) |
 
 ## `MediaConfig`
 
@@ -260,7 +257,7 @@ Every library takes these options:
 | Property            | Type                               | Default    | Description                                                                                                   |
 | ------------------- | ---------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------- |
 | `label`             | `string`                           | translated | The library's name in the admin                                                                               |
-| `allowedExtensions` | `string[]`                         | any file   | Restricts the library to these extensions (with leading dot)                                                  |
+| `allowedExtensions` | `string[]`                         | varies     | Restricts the library to these extensions (with leading dot)                                                  |
 | `minFileSize`       | `number`                           | none       | Smallest upload in bytes, checked in the admin and again on the server                                        |
 | `maxFileSize`       | `number`                           | see below  | Largest upload in bytes, checked in the admin, signed into an object-store upload URL, and checked on arrival |
 | `optimizeImages`    | `ImageOptimizationConfig \| false` | enabled    | How the browser reshapes an image before uploading it here, or `false` to upload originals untouched          |

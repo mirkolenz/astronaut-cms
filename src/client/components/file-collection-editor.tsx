@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import { FileText, Trash2 } from "lucide-react";
 import { ItemTitle } from "@/client/components/ui/item";
 import { CollapsibleItem } from "@/client/components/collapsible-item";
@@ -36,7 +37,13 @@ import { NO_FIELDS, useEntryForm } from "@/client/hooks/use-entry-form";
 import { sameJson } from "@/shared/json";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { useWriteError } from "@/client/hooks/use-write-error";
-import { collectionDescription, collectionLabel } from "@/client/lib/collections";
+import {
+  collectionDescription,
+  collectionLabel,
+  entryLabel,
+  matchesEntry,
+} from "@/client/lib/collections";
+import { SearchInput } from "@/client/components/search-input";
 import { Button } from "@/client/components/ui/button";
 import { Badge } from "@/client/components/ui/badge";
 import config from "@/client/lib/config";
@@ -69,6 +76,7 @@ export function FileCollectionEditor({
   const contentFilePath = meta?.loaderFileName ?? undefined;
   const format = dataFormatOf(contentFilePath ?? "") ?? "json";
   // Only file order is the editors' to change: any other is derived from the ids or a field.
+  const [search, setSearch] = useState("");
   const isOrderable = meta?.sort.by === "file";
 
   const deleteMutation = useDeleteEntry(collection);
@@ -83,6 +91,17 @@ export function FileCollectionEditor({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // Leaving the page drops the history, so unsaved changes are confirmed first.
   const blocker = useUnsavedChangesBlocker(useUnsavedChanges());
+  const dirty = usePageStore(
+    useShallow(
+      ({ forms }) =>
+        new Set(Object.keys(forms).filter((key) => forms[key]?.values !== forms[key]?.saved)),
+    ),
+  );
+  const canPreview = (id: string, isNew: boolean) =>
+    dirty.size === 0 || (dirty.size === 1 && dirty.has(formId(collection, id, isNew)));
+  const visible = entries.filter(
+    (entry) => dirty.has(formId(collection, entry.id, false)) || matchesEntry(entry, search),
+  );
 
   // Keyed by the collection, so the entries and their history start over with each.
   useLayoutEffect(() => () => resetForms(), []);
@@ -148,7 +167,10 @@ export function FileCollectionEditor({
         <div className="-m-1 min-h-0 min-w-0 flex-1 overflow-auto p-1">
           <PageHeader
             title={collectionLabel(collection)}
-            description={`${collectionDescription(collection)} · ${t(($) => $.collection.entries, { count: entries.length })}`}
+            description={
+              collectionDescription(collection) ??
+              t(($) => $.collection.entries, { count: entries.length })
+            }
             actions={
               <>
                 <HistoryControls />
@@ -158,6 +180,15 @@ export function FileCollectionEditor({
               </>
             }
           />
+
+          {entries.length > 0 && (
+            <SearchInput
+              label={t(($) => $.collection.search)}
+              value={search}
+              onChange={setSearch}
+              className="mb-4"
+            />
+          )}
 
           {entries.length === 0 && !draft && (
             <Empty>
@@ -170,18 +201,21 @@ export function FileCollectionEditor({
             </Empty>
           )}
 
+          {search && !visible.length && <p>{t(($) => $.editors.nothingFound)}</p>}
           <SortableList
-            items={entries}
+            items={visible}
             getKey={(entry) => entry.id}
-            label={(entry) => entry.id}
+            label={(entry) => entryLabel(entry.id, entry.title)}
             onMove={isOrderable ? handleMove : undefined}
-            disabled={reorderMutation.isPending}
+            disabled={reorderMutation.isPending || !!search}
             className="space-y-2"
           >
             {(entry, _, handle) => (
               <FileEntryCard
                 collection={collection}
                 entryId={entry.id}
+                canPreview={canPreview(entry.id, false)}
+                title={entry.title}
                 shape={shape}
                 expanded={expandedEntries.has(entry.id)}
                 handle={handle}
@@ -199,6 +233,7 @@ export function FileCollectionEditor({
                 key={draft.id}
                 collection={collection}
                 entryId={draft.id}
+                canPreview={canPreview(draft.id, true)}
                 shape={shape}
                 newFormat={format}
                 expanded={draft.expanded}
@@ -250,6 +285,8 @@ export function FileCollectionEditor({
 
 function FileEntryCard({
   collection,
+  title,
+  canPreview,
   entryId,
   shape,
   newFormat,
@@ -261,6 +298,8 @@ function FileEntryCard({
 }: {
   collection: string;
   entryId: string;
+  title?: string;
+  canPreview: boolean;
   shape: Record<string, FieldSchema>;
   /** File format, needed for a draft that has nothing stored to read it from. */
   newFormat?: EntryFormat;
@@ -296,7 +335,6 @@ function FileEntryCard({
   useLayoutEffect(() => () => closeForm(form), [form]);
 
   const creating = draft && saving;
-
   useLayoutEffect(() => {
     if (!creating) return;
 
@@ -311,7 +349,17 @@ function FileEntryCard({
   };
 
   // A draft can be saved untouched, since saving is what creates it.
-  const actions = { dirty: draft || isDirty, saving, onSave: () => save({ onSuccess: onCreated }) };
+  const actions = {
+    dirty: draft || isDirty,
+    saving,
+    onSave: (afterSave?: () => void) =>
+      save({
+        onSuccess: () => {
+          afterSave?.();
+          onCreated?.();
+        },
+      }),
+  };
 
   return (
     <CollapsibleItem
@@ -322,7 +370,8 @@ function FileEntryCard({
       onKeyDown={(event) => saveOnKey(event, actions)}
       label={
         <ItemTitle>
-          {entryId}
+          {entryLabel(entryId, title)}
+          <span className="text-xs text-muted-foreground">{entryId}</span>
           {isDirty && <Badge variant="outline">{t(($) => $.entry.modified)}</Badge>}
         </ItemTitle>
       }
@@ -349,8 +398,14 @@ function FileEntryCard({
             )}
           </>
         )}
-        <div className="flex justify-end gap-2">
-          <SaveActions {...actions} onCancel={handleCancel} shortcut="none" />
+        <div className="flex flex-wrap justify-end gap-2">
+          <SaveActions
+            {...actions}
+            canPreview={canPreview}
+            confirmCancel={!draft}
+            onCancel={handleCancel}
+            shortcut="none"
+          />
         </div>
       </div>
     </CollapsibleItem>

@@ -41,14 +41,14 @@ describe("batched calls", () => {
 
     const { call } = await import("@/client/lib/api");
     const answers = await Promise.all([
-      call("getStatus", {}),
+      call("getDeployment", { target: "preview" }),
       call("getChanges", {}),
       call("listMedia", { library: "repo" }),
     ]);
 
     expect(requests).toHaveLength(1);
     expect(requests[0]?.body).toEqual([
-      { op: "getStatus", input: {} },
+      { op: "getDeployment", input: { target: "preview" } },
       { op: "getChanges", input: {} },
       { op: "listMedia", input: { library: "repo" } },
     ]);
@@ -70,7 +70,7 @@ describe("batched calls", () => {
     const { errorCode } = await import("@/shared/errors");
     const [failed, succeeded] = await Promise.allSettled([
       call("publish", { digest: "" }),
-      call("discard", {}),
+      call("discard", { digest: "" }),
     ]);
 
     expect(failed.status).toBe("rejected");

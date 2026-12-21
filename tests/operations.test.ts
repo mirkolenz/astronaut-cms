@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "astro/zod";
 import { dispatch, operations } from "@/server/operations";
 import type { RequestContext } from "@/server/context";
@@ -17,7 +17,7 @@ function context(overrides: Partial<RequestContext> = {}): RequestContext {
   };
 
   return {
-    session: { token: "", login: "test" },
+    session: { id: 1, token: "", login: "test", signedInAt: 0 },
     storage: new Proxy({}, { get: () => unreachable }) as RequestContext["storage"],
     media: () => new Proxy({}, { get: () => unreachable }) as never,
     published: unreachable,
@@ -66,15 +66,21 @@ describe("dispatch", () => {
     });
   });
 
-  it("runs the operation once its input is valid", async () => {
-    const listed = [{ id: "hello", collection: "posts", format: "md" as const }];
+  it("keeps available titles without reading files or exposing blob ids", async () => {
+    const listed = [
+      { id: "hello", collection: "posts", path: "posts/hello.md", format: "md", title: "Hello" },
+      { id: "world", collection: "posts", path: "posts/world.md", format: "md" },
+    ];
+    const readEntry = vi.fn();
     const ctx = context({
       storage: {
-        listEntries: () => Promise.resolve(listed),
+        listEntries: () => Promise.resolve(listed.map((entry) => ({ ...entry, blob: "private" }))),
+        readEntry,
       } as unknown as RequestContext["storage"],
     });
 
     await expect(dispatch(ctx, "listEntries", { collection: "posts" })).resolves.toEqual(listed);
+    expect(readEntry).not.toHaveBeenCalled();
   });
 
   // `READ_ONLY_OPERATIONS` lives in shared/ because the browser cannot import the
@@ -133,7 +139,11 @@ describe("media references", () => {
       existingMedia: async () => new Set(["cover.png"]),
       deleteMedia: async () => void writes.push(["delete"]),
     } as unknown as ReturnType<RequestContext["media"]>;
-    const ctx = context({ session: { token: "", login: name }, storage, media: () => media });
+    const ctx = context({
+      session: { id: 1, token: "", login: name, signedInAt: 0 },
+      storage,
+      media: () => media,
+    });
 
     return { ctx, writes };
   }

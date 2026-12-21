@@ -45,19 +45,17 @@ cms({
     repo: "owner/repo",
     branch: "main",
     clientId: "your-github-app-client-id",
-    publishMode: "pull-request",
   },
 });
 ```
 
 ### Configuration
 
-| Option        | Type                         | Default    | Description                              |
-| ------------- | ---------------------------- | ---------- | ---------------------------------------- |
-| `repo`        | `string`                     | required   | GitHub repository in `owner/repo` format |
-| `branch`      | `string`                     | `"main"`   | Target branch for reading and writing    |
-| `clientId`    | `string`                     | admin only | GitHub **App** client ID                 |
-| `publishMode` | `"direct" \| "pull-request"` | `"direct"` | How changes are published                |
+| Option     | Type     | Default    | Description                              |
+| ---------- | -------- | ---------- | ---------------------------------------- |
+| `repo`     | `string` | required   | GitHub repository in `owner/repo` format |
+| `branch`   | `string` | `"main"`   | Target branch for reading and writing    |
+| `clientId` | `string` | admin only | GitHub **App** client ID                 |
 
 ### Setting up the GitHub App
 
@@ -84,21 +82,19 @@ cms({
     branch: "main",
     clientId: "your-gitlab-application-id",
     instanceUrl: "https://gitlab.com",
-    publishMode: "pull-request",
   },
 });
 ```
 
 ### Configuration
 
-| Option        | Type                         | Default                | Description                                   |
-| ------------- | ---------------------------- | ---------------------- | --------------------------------------------- |
-| `project`     | `string`                     | required               | GitLab project in `group/project` format      |
-| `branch`      | `string`                     | `"main"`               | Target branch                                 |
-| `clientId`    | `string`                     | admin only             | GitLab application ID                         |
-| `instanceUrl` | `string`                     | `"https://gitlab.com"` | GitLab instance URL for self-hosted instances |
-| `scopes`      | `string[]`                   | `["api"]`              | OAuth scopes                                  |
-| `publishMode` | `"direct" \| "pull-request"` | `"direct"`             | How changes are published                     |
+| Option        | Type       | Default                | Description                                   |
+| ------------- | ---------- | ---------------------- | --------------------------------------------- |
+| `project`     | `string`   | required               | GitLab project in `group/project` format      |
+| `branch`      | `string`   | `"main"`               | Target branch                                 |
+| `clientId`    | `string`   | admin only             | GitLab application ID                         |
+| `instanceUrl` | `string`   | `"https://gitlab.com"` | GitLab instance URL for self-hosted instances |
+| `scopes`      | `string[]` | `["api"]`              | OAuth scopes                                  |
 
 ### Setting up the GitLab application
 
@@ -147,14 +143,26 @@ So does the page to return to, which the server only accepts below the admin's r
 
 The admin shows a sign-in button instead of redirecting after a sign-out, and when a sign-in failed, where redirecting again would only loop.
 
-## Publish Modes
+## Publishing
 
-Both GitHub and GitLab backends support two publish modes:
+Editors review their saved changes in the CMS and choose **Publish**.
+The live site is updated by your deployment host.
 
-- **`"direct"`**: Changes are committed to the editor's draft branch and merged into the configured branch when they publish.
-- **`"pull-request"` / `"merge-request"`**: Publishing opens a pull/merge request for review instead of merging.
+### Repository settings
 
-Either way the draft branch (`cms/<username>`) is the changeset: everything on it is pending, and publish and discard act on all of it at once.
+Each editor's draft is a branch, for example `cms/alice`, created on the first save.
+Reserve `cms/*` for these drafts and use the same pattern for [preview builds](/astronaut-cms/guides/branch-previews/).
+
+Publish opens a GitHub pull request or GitLab merge request, squash-merges exactly the reviewed revision and deletes the branch.
+A save that lands after the review makes the merge fail, so nothing unreviewed is published.
+Discard deletes the branch.
+**Bring up to date** merges the production branch into the draft through a merge request on GitLab.
+
+The editor needs permission to merge into the production branch.
+Repository rules still apply.
+The CMS waits for required checks by itself.
+When an approval is missing, the draft has to be brought up to date first, or another rule declines the merge, the editor is told in plain words and pointed to [`contact`](/astronaut-cms/reference/configuration/#cmsconfig), and the reason is logged on the server.
+Allow squash merging on GitHub, and squashing on GitLab.
 
 ## Access proxies
 

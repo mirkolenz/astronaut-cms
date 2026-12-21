@@ -1,9 +1,11 @@
+import { useEntries } from "@/client/queries/use-entries";
 import { basename } from "pathe";
 import { useTranslation } from "react-i18next";
 import type { ReferenceCheck } from "@/client/hooks/use-reference-check";
 import config from "@/client/lib/config";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { describeReference, isMedia, type Reference, type Target } from "@/shared/references";
+import { isTransactionalMedia } from "@/shared/media";
 
 function ReferenceList({ title, references }: { title: string; references: Reference[] }) {
   return (
@@ -77,13 +79,17 @@ export function ReferenceConfirmDialog<T extends Target>({
   const { t } = useTranslation();
   const { target } = check;
   const media = target && isMedia(target);
+  const { data: entries } = useEntries(target && !media ? target.collection : "");
+  const name = target && !media && entries?.find(({ id }) => id === target.id)?.title;
   const title = media ? t(($) => $.media.deleteFile) : t(($) => $.entry.deleteEntry);
   const message = media
     ? t(($) => $.media.deleteFileMessage, { name: basename(target.path) })
     : t(
         ($) =>
-          config.capabilities.publish ? $.entry.deleteEntryOnPublish : $.entry.deleteEntryMessage,
-        { id: target?.id ?? "" },
+          config.storageType !== "local"
+            ? $.entry.deleteEntryOnPublish
+            : $.entry.deleteEntryMessage,
+        { id: name && target ? `${name} (${target.id})` : (target?.id ?? "") },
       );
 
   return (
@@ -93,6 +99,9 @@ export function ReferenceConfirmDialog<T extends Target>({
       description={
         <div className="grid gap-2">
           <p>{message}</p>
+          {media && !isTransactionalMedia(config.media, target.library) && (
+            <p>{t(($) => $.media.deleteLive)}</p>
+          )}
           <ReferenceSummary check={check} />
         </div>
       }

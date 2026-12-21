@@ -24,10 +24,12 @@ export function EntryLink({ collection, entryId }: { collection: string; entryId
 
 /** Opens an entry's page on the preview at `base`, where its collection names one. */
 export function EntryPreviewLink({
+  fallback = false,
   base,
   collection,
   entryId,
 }: {
+  fallback?: boolean;
   base: string;
   collection: string;
   entryId: string;
@@ -35,17 +37,18 @@ export function EntryPreviewLink({
   const { t } = useTranslation();
   const col = config.collections[collection];
 
-  if (!col?.preview) return null;
+  const links = col?.preview
+    ? entryPreviewLinks({
+        base,
+        path: col.preview,
+        id: entryId,
+        entryLocales: col.i18n?.locales,
+        siteLocales: config.contentI18n?.locales,
+      })
+    : [];
+  const previews = fallback && links.length === 0 ? [{ href: base, locale: null }] : links;
 
-  const links = entryPreviewLinks({
-    base,
-    path: col.preview,
-    id: entryId,
-    entryLocales: col.i18n?.locales,
-    siteLocales: config.contentI18n?.locales,
-  });
-
-  return links.map(({ href, locale }) => (
+  return previews.map(({ href, locale }) => (
     <a key={href} href={href} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
       {t(($) => $.publish.preview)}
       {locale && ` (${localeLabel(locale)})`}

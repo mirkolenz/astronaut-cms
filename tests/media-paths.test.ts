@@ -17,6 +17,7 @@ import {
 import { takenPaths } from "@/client/lib/media";
 import { ObjectStoreLibrary } from "@/server/media";
 import type { MediaStore } from "@/media/s3-store";
+import { repoMediaWriteError } from "@/shared/validation";
 
 import { repoMedia, s3Media } from "@tests/fixtures/media";
 
@@ -54,6 +55,9 @@ describe("media paths", () => {
 
     expect(url).toBe("https://cdn.example.com/photos/a%20b.png");
     expect(mediaPath(url, both)).toEqual({ library: "s3", path: "photos/a b.png" });
+    // An encoded slash or traversal names a key other than the one the URL serves.
+    expect(mediaPath("https://cdn.example.com/photos%2Fa.png", both)).toBeNull();
+    expect(mediaPath("https://cdn.example.com/a%2F..%2Flogo.png", both)).toBeNull();
     expect(
       markdownImageUrl({ library: "s3", path: "photos/a b.png" }, both, "src/content/blog/post.md"),
     ).toBe(url);
@@ -160,6 +164,13 @@ describe("media types", () => {
     expect(servedContentType("teaser.mp4")).toBe("video/mp4");
     expect(servedContentType("app.js")).toBe("application/octet-stream");
     expect(servedContentType("page.html")).toBe("application/octet-stream");
+  });
+
+  it("refuses new active repository media and filenames that fail at build time", () => {
+    expect(repoMediaWriteError("logo.svg")).toMatch(/file type/);
+    expect(repoMediaWriteError("component.astro")).toMatch(/file type/);
+    expect(repoMediaWriteError("brief #2.pdf")).toMatch(/file or folder name/);
+    expect(repoMediaWriteError("brief (2).pdf")).toBeNull();
   });
 });
 

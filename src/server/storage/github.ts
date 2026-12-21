@@ -1,26 +1,27 @@
-import type { ChangeKind, CommitCheck, FileChange, MediaFile } from "@/shared/types";
+import { basename, dirname } from "pathe";
+import type { ChangeKind, CommitCheck, FileChange, MediaFile, ReviewFile } from "@/shared/types";
 import {
   BranchedStorage,
-  changedAfterReview,
   incompleteComparison,
+  compareReviewTrees,
+  MAX_REVIEW_BYTES,
   base64Text,
   fromBase64,
+  reviewFile,
   type BranchHead,
+  type DraftComparison,
+  type Revision,
   type BranchOptions,
   type FileWrite,
+  type ReviewObject,
   type StorageOptions,
   type TreeFile,
+  PUBLISH_TITLE,
 } from "@/server/storage/base";
-import type {
-  ChangeRequestSummary,
-  MediaContent,
-  Precondition,
-  VersionedContent,
-} from "@/server/storage/types";
+import type { MediaContent, Precondition, VersionedContent } from "@/server/storage/types";
 import {
   MergeConflictError,
   StaleWriteError,
-  exists,
   found,
   getErrorStatus,
   failedPrecondition,
@@ -82,16 +83,11 @@ interface PathPrecondition {
   precondition: Precondition;
 }
 
-// GitHub reports "copied" and "changed" alongside the familiar statuses; both
-// read as an ordinary modification to a content editor.
 const FILE_STATUS: Record<string, ChangeKind> = {
   added: "added",
   removed: "deleted",
-  modified: "modified",
   renamed: "renamed",
   copied: "added",
-  changed: "modified",
-  unchanged: "modified",
 };
 
 // A completed check run's conclusion. A skipped one ran nothing and so says
@@ -123,12 +119,24 @@ interface CheckRuns {
   }>;
 }
 
-/** A changed file, as both the compare and the pull request files API report it. */
+/** A changed file from the compare API. */
 interface ChangedFile {
   filename: string;
   status: string;
   previous_filename?: string;
-  patch?: string;
+}
+
+interface Comparison {
+  behind_by: number;
+  merge_base_commit: { sha: string };
+  files?: ChangedFile[];
+}
+
+interface TreeObject {
+  type: string;
+  path: string;
+  mode: string;
+  size?: number;
   sha: string;
 }
 
@@ -144,12 +152,12 @@ interface RepoFile {
   content?: string;
   encoding?: string;
   download_url?: string | null;
+  size?: number;
 }
 
 interface PullRequest {
   number: number;
   title: string;
-  html_url: string;
   head: { ref: string; repo: { id: number } | null };
   base: { ref: string; repo: { id: number } };
 }
@@ -175,15 +183,15 @@ export class GitHubStorage extends BranchedStorage {
     return this.config.branch;
   }
 
-  protected async checkBranchExists(branch: string): Promise<boolean> {
-    return exists(this.api.send({ path: `${this.repo}/git/ref/heads/${encodeKeyPath(branch)}` }));
-  }
-
-  /** The tree at `ref:path`, which names a subtree directly, so only the roots asked for are listed. */
-  protected async walkTree(path: string, ref: string, recursive: boolean): Promise<TreeFile[]> {
+  private async tree(
+    path: string,
+    ref: string,
+    recursive: boolean,
+    complete = false,
+  ): Promise<TreeObject[]> {
     const listing = await found(
       this.api.json<{
-        tree: Array<{ type: string; path: string; size?: number; sha: string }>;
+        tree: TreeObject[];
         truncated?: boolean;
       }>({
         path: `${this.repo}/git/trees/${encodeKeyPath(ref)}${path ? `:${encodeKeyPath(path)}` : ""}`,
@@ -192,9 +200,39 @@ export class GitHubStorage extends BranchedStorage {
       }),
     );
 
-    if (listing?.truncated) throw new Error(`GitHub returned an incomplete tree of "${path}".`);
+    if (!listing && complete) throw incompleteComparison();
 
-    return (listing?.tree ?? [])
+    if (listing?.truncated) {
+      if (recursive && complete) return this.walkReviewTree(ref);
+
+      throw new Error(`GitHub returned an incomplete tree of "${path}".`);
+    }
+
+    return listing?.tree ?? [];
+  }
+
+  /** GitHub caps recursive trees. Read their subtrees individually for a complete comparison. */
+  private async walkReviewTree(ref: string): Promise<TreeObject[]> {
+    const objects: TreeObject[] = [];
+    const pending = [{ ref, parent: "" }];
+
+    while (pending.length) {
+      const current = pending.pop()!;
+
+      for (const object of await this.tree("", current.ref, false, true)) {
+        const path = `${current.parent}${object.path}`;
+
+        if (object.type === "tree") pending.push({ ref: object.sha, parent: `${path}/` });
+        else objects.push({ ...object, path });
+      }
+    }
+
+    return objects;
+  }
+
+  /** The tree at `ref:path`, which names a subtree directly, so only the roots asked for are listed. */
+  protected async walkTree(path: string, ref: string, recursive: boolean): Promise<TreeFile[]> {
+    return (await this.tree(path, ref, recursive))
       .filter((item) => item.type === "blob")
       .map((item) => ({
         path: path ? `${path}/${item.path}` : item.path,
@@ -347,13 +385,13 @@ export class GitHubStorage extends BranchedStorage {
     return { entries, preconditions };
   }
 
-  protected async doUpdate(branch: string, message: string): Promise<void> {
+  protected async doUpdate(message: string): Promise<void> {
     try {
       await this.api.run({
         path: `${this.repo}/merges`,
         method: "POST",
         body: {
-          base: branch,
+          base: this.branch,
           head: this.config.branch,
           commit_message: message,
         },
@@ -365,61 +403,63 @@ export class GitHubStorage extends BranchedStorage {
     }
   }
 
-  private async compare(ref: string) {
-    return this.api.json<{
-      behind_by: number;
-      merge_base_commit: { sha: string };
-      files?: ChangedFile[];
-    }>({
-      path: `${this.repo}/compare/${encodeKeyPath(this.config.branch)}...${encodeKeyPath(ref)}`,
-    });
-  }
+  protected async changeFile(path: string, ref: string): Promise<ReviewFile> {
+    const url = `https://github.com/${this.config.owner}/${this.config.repo}/blob/${ref}/${encodeKeyPath(path)}`;
+    const directory = dirname(path);
+    const items = await this.tree(directory === "." ? "" : directory, ref, false);
+    const item = items.find((object) => object.path === basename(path));
 
-  protected async computeBehind(branch: string): Promise<number> {
-    const { behind_by: behind } = await this.compare(branch);
+    if (!item || item.type !== "blob" || (item.size ?? 0) > MAX_REVIEW_BYTES) {
+      return { url, size: item?.size };
+    }
 
-    if (!Number.isSafeInteger(behind) || behind < 0) throw incompleteComparison();
-
-    return behind;
-  }
-
-  /**
-   * The compare API, or past its file limit the merge base's and `ref`'s trees
-   * compared blob by blob, with the patches of the files it did list.
-   */
-  protected async diffAgainstDefault(ref: string): Promise<FileChange[]> {
-    const { merge_base_commit, files } = await this.compare(ref);
-
-    if (!Array.isArray(files)) throw incompleteComparison();
-
-    if (files.length < COMPARE_FILE_LIMIT) return files.map(toFileChange);
-
-    const [base, head] = await Promise.all([this.blobs(merge_base_commit.sha), this.blobs(ref)]);
-    const patches = new Map(files.map((file) => [file.filename, file.patch]));
-    const change = (path: string, kind: ChangeKind, version?: string): FileChange => ({
-      path,
-      kind,
-      patch: patches.get(path),
-      version,
+    const { content, encoding } = await this.api.json<{ content: string; encoding: string }>({
+      path: `${this.repo}/git/blobs/${item.sha}`,
     });
 
-    return [
-      ...head
-        .entries()
-        .filter(([path, sha]) => base.get(path) !== sha)
-        .map(([path, sha]) => change(path, base.has(path) ? "modified" : "added", sha)),
-      ...base
-        .entries()
-        .filter(([path]) => !head.has(path))
-        .map(([path, sha]) => change(path, "deleted", sha)),
-    ];
+    return encoding === "base64"
+      ? reviewFile(Uint8Array.fromBase64(content), url)
+      : { url, size: item.size };
   }
 
-  /** Every file of a commit's tree, by path, with its blob hash. */
-  private async blobs(commit: string): Promise<Map<string, string | undefined>> {
+  protected async compareDraft(ref: string): Promise<DraftComparison> {
+    const { behind_by, merge_base_commit, files } = await this.api.json<Comparison>({
+      path: `${this.repo}/compare/${encodeKeyPath(this.defaultBranch)}...${encodeKeyPath(ref)}`,
+    });
+    const base = merge_base_commit?.sha;
+
+    if (!base || !Array.isArray(files) || !Number.isSafeInteger(behind_by) || behind_by < 0) {
+      throw incompleteComparison();
+    }
+
+    const behind = behind_by > 0;
+    const changes = files.map(toFileChange);
+
+    if (files.length < COMPARE_FILE_LIMIT) return { base, changes, behind };
+
+    const [before, after] = await Promise.all([this.objects(base), this.objects(ref)]);
+
+    return { base, behind, changes: compareReviewTrees(before, after, changes) };
+  }
+
+  private async objects(commit: string): Promise<Map<string, ReviewObject>> {
     return new Map(
-      (await this.walkTree("", commit, true)).map((file) => [file.path, file.version]),
+      (await this.tree("", commit, true, true))
+        .filter(({ type }) => type !== "tree")
+        .map(({ path, sha, mode }) => [path, { id: sha, mode }]),
     );
+  }
+
+  protected async deleteBranch(): Promise<void> {
+    try {
+      await this.api.run({
+        path: `${this.repo}/git/refs/heads/${encodeKeyPath(this.branch)}`,
+        method: "DELETE",
+      });
+    } catch (err) {
+      // Gone already, as a repository that deletes merged branches does itself.
+      if (getErrorStatus(err) !== 422 && getErrorStatus(err) !== 404) throw err;
+    }
   }
 
   // The branch rather than its commit, which would list the commit's files and patches.
@@ -427,24 +467,44 @@ export class GitHubStorage extends BranchedStorage {
     const { commit: head } = await this.api.json<{
       commit: {
         sha: string;
+        parents?: Array<{ sha: string }>;
         commit: { message: string; tree: { sha: string }; committer: { date: string } };
       };
     }>({ path: `${this.repo}/branches/${encodeKeyPath(branch)}` });
+    const parent = head.parents?.length === 1 ? head.parents[0]?.sha : undefined;
 
     return {
       sha: head.sha,
       message: head.commit.message,
       date: Date.parse(head.commit.committer.date),
+      parent,
+      isEmpty: async () => !!parent && (await this.commitTreeSha(parent)) === head.commit.tree.sha,
       commitEmpty: async (message) => {
-        const commit = await this.api.json<{ sha: string }>({
-          path: `${this.repo}/git/commits`,
-          method: "POST",
-          body: { message, tree: head.commit.tree.sha, parents: [head.sha] },
-        });
+        const sha = await this.commitOnTree(message, head.commit.tree.sha, head.sha);
 
-        await this.advanceBranch(commit.sha);
+        await this.advanceBranch(sha);
+
+        return sha;
       },
     };
+  }
+
+  private async commitTreeSha(sha: string): Promise<string> {
+    const { tree } = await this.api.json<{ tree: { sha: string } }>({
+      path: `${this.repo}/git/commits/${sha}`,
+    });
+
+    return tree.sha;
+  }
+
+  private async commitOnTree(message: string, tree: string, parent: string): Promise<string> {
+    const { sha } = await this.api.json<{ sha: string }>({
+      path: `${this.repo}/git/commits`,
+      method: "POST",
+      body: { message, tree, parents: [parent] },
+    });
+
+    return sha;
   }
 
   /** Moves the draft branch without `force`, so a commit that landed in between fails this one. */
@@ -456,106 +516,93 @@ export class GitHubStorage extends BranchedStorage {
     });
   }
 
-  // Hosts report a deployment either way: Netlify and Vercel as commit statuses,
-  // Cloudflare and GitHub Actions as check runs. Both take the branch, so all
-  // three are read at once.
-  protected async readChecks(branch: string): Promise<{ head: BranchHead; checks: CommitCheck[] }> {
-    const ref = encodeURIComponent(branch);
-    const [head, combined, runs] = await Promise.all([
-      this.readHead(branch),
-      this.api.json<CombinedStatus>({ path: `${this.repo}/commits/${ref}/status` }),
-      this.api.json<CheckRuns>({
-        path: `${this.repo}/commits/${ref}/check-runs`,
-        query: { per_page: 100 },
-      }),
+  // Hosts report commit statuses or check runs against the same immutable head.
+  protected async readChecks(revision: string): Promise<CommitCheck[]> {
+    const ref = encodeURIComponent(revision);
+    const [combined, runs] = await Promise.all([
+      this.api.pages<CombinedStatus, CombinedStatus["statuses"][number]>(
+        { path: `${this.repo}/commits/${ref}/status` },
+        (page) => page.statuses,
+      ),
+      this.api.pages<CheckRuns, CheckRuns["check_runs"][number]>(
+        { path: `${this.repo}/commits/${ref}/check-runs` },
+        (page) => page.check_runs,
+      ),
     ]);
 
     // A status reports `error` for a failure of its own, which an editor cannot
     // tell apart from the failure of what it checks.
-    const statuses = combined.statuses.map((status) => ({
+    const statuses = combined.map((status) => ({
       name: status.context,
       state: status.state === "error" ? ("failure" as const) : status.state,
       url: status.target_url ?? undefined,
     }));
 
-    const checkRuns = runs.check_runs.flatMap((run) => {
+    const checkRuns = runs.flatMap((run) => {
       const state = run.status === "completed" ? CONCLUSION_STATE[run.conclusion ?? ""] : "pending";
 
       return state ? [{ name: run.name, state, url: run.details_url ?? undefined }] : [];
     });
 
-    return { head, checks: [...statuses, ...checkRuns] };
+    return [...statuses, ...checkRuns];
   }
 
-  protected async findOpenChangeRequest(branch: string): Promise<ChangeRequestSummary | null> {
+  protected async mergeIntoDefault(revision: Revision): Promise<void> {
     const pulls = await this.api.json<PullRequest[]>({
       path: `${this.repo}/pulls`,
-      query: { state: "open", head: `${this.config.owner}:${branch}`, base: this.defaultBranch },
+      query: {
+        state: "open",
+        head: `${this.config.owner}:${this.branch}`,
+        base: this.defaultBranch,
+      },
     });
-    const first = pulls.find(
-      ({ head, base }) =>
-        head.ref === branch && base.ref === this.defaultBranch && head.repo?.id === base.repo.id,
-    );
-
-    return first ? summarize(first) : null;
-  }
-
-  protected async createChangeRequest(branch: string): Promise<ChangeRequestSummary> {
-    return summarize(
-      await this.api.json<PullRequest>({
+    // The branch pair is what identifies it, an editable title says nothing.
+    const { number } =
+      pulls.find(
+        ({ head, base }) =>
+          head.ref === this.branch &&
+          base.ref === this.defaultBranch &&
+          head.repo?.id === base.repo.id,
+      ) ??
+      (await this.api.json<PullRequest>({
         path: `${this.repo}/pulls`,
         method: "POST",
-        body: {
-          title: this.changeRequestTitle(branch),
-          head: branch,
-          base: this.config.branch,
-          body: this.changeRequestBody(branch),
-        },
-      }),
-    );
-  }
+        body: { title: PUBLISH_TITLE, head: this.branch, base: this.defaultBranch },
+      }));
+    const path = `${this.repo}/pulls/${number}`;
 
-  protected async closeChangeRequest(id: number): Promise<void> {
-    await this.api.run({
-      path: `${this.repo}/pulls/${id}`,
-      method: "PATCH",
-      body: { state: "closed" },
+    try {
+      await this.api.run({
+        path: `${path}/merge`,
+        method: "PUT",
+        // Its own message, since GitHub's default lists the branch's commits and
+        // with them the build marker, which would skip the deploy of the site.
+        body: {
+          merge_method: "squash",
+          commit_title: `${PUBLISH_TITLE} (#${number})`,
+          commit_message: "Published with Astronaut CMS.",
+          sha: revision.sha,
+        },
+      });
+    } catch (error) {
+      const pull = await this.api
+        .json<{ mergeable_state?: string }>({ path })
+        .catch(() => undefined);
+
+      throw await this.mergeRefusal(error, pull?.mergeable_state, revision);
+    }
+
+    // Published already, so a branch left behind is no failure of the editor's.
+    await this.deleteBranch().catch((error: unknown) => {
+      console.warn("[astronaut-cms] The published draft branch was not deleted:", error);
     });
   }
 
-  protected async acceptChangeRequest(request: ChangeRequestSummary, head: string): Promise<void> {
-    try {
-      await this.api.run({
-        path: `${this.repo}/pulls/${request.id}/merge`,
-        method: "PUT",
-        // Without a message, GitHub lists the branch's commits in it, and their
-        // build marker would then skip the deploy of the default branch.
-        body: {
-          merge_method: "squash",
-          commit_title: `${request.title} (#${request.id})`,
-          commit_message: "Published with Astronaut CMS.",
-          sha: head,
-        },
-      });
-    } catch (err) {
-      // A 409 is the head having moved. A 405 is any refusal, a conflict only where
-      // the request says so, and otherwise a protection rule whose message is kept.
-      if (getErrorStatus(err) === 409) throw changedAfterReview();
-
-      const pull = await this.api
-        .json<{ mergeable_state?: string }>({ path: `${this.repo}/pulls/${request.id}` })
-        .catch(() => null);
-
-      if (pull?.mergeable_state === "dirty") throw new MergeConflictError();
-
-      throw err;
-    }
-  }
-
-  protected async deleteUserBranch(branch: string): Promise<void> {
+  private async createRef(sha: string): Promise<void> {
     await this.api.run({
-      path: `${this.repo}/git/refs/heads/${encodeKeyPath(branch)}`,
-      method: "DELETE",
+      path: `${this.repo}/git/refs`,
+      method: "POST",
+      body: { ref: `refs/heads/${this.branch}`, sha },
     });
   }
 
@@ -571,20 +618,20 @@ export class GitHubStorage extends BranchedStorage {
     message: string,
     precondition?: Precondition,
   ): Promise<string> {
-    const [blob, parentSha] = await Promise.all([
+    const [blob, parent] = await Promise.all([
       this.api.json<{ sha: string }>({
         path: `${this.repo}/git/blobs`,
         method: "POST",
         body: { content, encoding },
         upload: encoding === "base64",
       }),
-      this.parentSha(),
+      this.parent(),
     ]);
 
     await this.commitTree(
       [blobEntry(path, blob.sha)],
       message,
-      parentSha,
+      parent,
       preconditionsFor(path, precondition),
     );
 
@@ -594,13 +641,16 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   /** The commit the next one builds on: the draft branch's tip, or the default branch's. */
-  private async parentSha(): Promise<string> {
-    const branchExists = await this.branchExists();
-    const parent = await this.api.json<{ object: { sha: string } }>({
-      path: `${this.repo}/git/ref/heads/${encodeKeyPath(branchExists ? this.branch : this.config.branch)}`,
+  private async parent() {
+    const sha = await this.writeHead();
+
+    if (sha) return { sha, create: false };
+
+    const { object } = await this.api.json<{ object: { sha: string } }>({
+      path: `${this.repo}/git/ref/heads/${encodeKeyPath(this.defaultBranch)}`,
     });
 
-    return parent.object.sha;
+    return { sha: object.sha, create: true };
   }
 
   /**
@@ -610,15 +660,16 @@ export class GitHubStorage extends BranchedStorage {
   private async commitTree(
     treeEntries: TreeEntry[],
     message: string,
-    knownParent?: string,
+    knownParent?: { sha: string; create: boolean },
     preconditions: PathPrecondition[] = [],
   ): Promise<void> {
     for (let attempt = 1; ; attempt++) {
-      const parentSha = attempt === 1 && knownParent ? knownParent : await this.parentSha();
-      const sha = await this.createCommit(treeEntries, message, parentSha, preconditions);
+      const parent = attempt === 1 && knownParent ? knownParent : await this.parent();
+      const sha = await this.createCommit(treeEntries, message, parent.sha, preconditions);
 
       try {
-        await this.moveBranch(sha);
+        if (parent.create) await this.createRef(sha);
+        else await this.advanceBranch(sha);
 
         return;
       } catch (err) {
@@ -627,8 +678,7 @@ export class GitHubStorage extends BranchedStorage {
         // A branch that keeps moving under the write is one to read again.
         if (attempt >= COMMIT_ATTEMPTS) throw new StaleWriteError(this.branch);
 
-        // Either refusal, a non-fast-forward or a ref created in between, means the branch exists now.
-        this.markBranchExists(true);
+        this.invalidate();
       }
     }
   }
@@ -640,14 +690,14 @@ export class GitHubStorage extends BranchedStorage {
     parentSha: string,
     preconditions: PathPrecondition[],
   ): Promise<string> {
-    const [checked, parentCommit] = await Promise.all([
+    const [checked, parentTree] = await Promise.all([
       Promise.all(
         preconditions.map(async (required) => ({
           ...required,
           actual: await this.blobShaAt(required.path, parentSha),
         })),
       ),
-      this.api.json<{ tree: { sha: string } }>({ path: `${this.repo}/git/commits/${parentSha}` }),
+      this.commitTreeSha(parentSha),
     ]);
     const failed = checked.find(({ actual, precondition }) => !satisfies(actual, precondition));
 
@@ -656,31 +706,10 @@ export class GitHubStorage extends BranchedStorage {
     const tree = await this.api.json<{ sha: string }>({
       path: `${this.repo}/git/trees`,
       method: "POST",
-      body: { base_tree: parentCommit.tree.sha, tree: treeEntries },
-    });
-    const commit = await this.api.json<{ sha: string }>({
-      path: `${this.repo}/git/commits`,
-      method: "POST",
-      body: { message: this.draftMessage(message), tree: tree.sha, parents: [parentSha] },
+      body: { base_tree: parentTree, tree: treeEntries },
     });
 
-    return commit.sha;
-  }
-
-  /** Points the draft branch at `sha`, creating it with the first commit. */
-  private async moveBranch(sha: string): Promise<void> {
-    if (await this.branchExists()) {
-      await this.advanceBranch(sha);
-
-      return;
-    }
-
-    await this.api.run({
-      path: `${this.repo}/git/refs`,
-      method: "POST",
-      body: { ref: `refs/heads/${this.branch}`, sha },
-    });
-    this.markBranchExists(true);
+    return this.commitOnTree(this.draftMessage(message), tree.sha, parentSha);
   }
 }
 
@@ -692,12 +721,4 @@ const toFileChange = (file: ChangedFile): FileChange => ({
   path: file.filename,
   kind: FILE_STATUS[file.status] ?? "modified",
   previousPath: file.previous_filename,
-  patch: file.patch,
-  version: file.sha,
-});
-
-const summarize = (pull: PullRequest): ChangeRequestSummary => ({
-  id: pull.number,
-  title: pull.title,
-  url: pull.html_url,
 });

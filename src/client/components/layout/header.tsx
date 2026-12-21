@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { collectionLabel, isSingleton } from "@/client/lib/collections";
 import { basename } from "pathe";
+import { toLabel } from "@/shared/labels";
 import { dirSegments, parentDir } from "@/client/lib/entry-tree";
 import { joinLocale, splitLocale } from "@/shared/i18n";
 import { collectionI18n } from "@/client/lib/content-i18n";
@@ -79,7 +80,7 @@ export function Header() {
     }
 
     if (params.entry) {
-      segments.push({ label: basename(params.entry) });
+      segments.push({ label: toLabel(basename(params.entry)) });
     }
   }
 

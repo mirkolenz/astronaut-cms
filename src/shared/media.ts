@@ -1,6 +1,6 @@
 import mime from "mime/lite";
 import { dirname, extname, join, relative } from "pathe";
-import { stripMediaPrefix, uniqueName } from "@/shared/paths";
+import { mediaPathIssue, stripMediaPrefix, uniqueName } from "@/shared/paths";
 import { isAbsoluteUrl, joinUrl, trimSlashes } from "@/shared/url";
 import type { ResolvedImageOptimization } from "@/integration/types";
 
@@ -169,9 +169,8 @@ const isHidden = (segment: string): boolean =>
   segment.startsWith(".") && segment !== "." && segment !== "..";
 
 /**
- * Whether a path is a library file: never a hidden one (`.DS_Store`, `.gitkeep`,
- * the object store's `.trash/`), and of a configured type where the library is
- * restricted to some. `null` admits any file.
+ * Hidden paths are never library files.
+ * A null extension list allows all file types.
  */
 export function isLibraryFile(path: string, extensions: readonly string[] | null): boolean {
   if (path.split("/").some(isHidden)) return false;
@@ -243,8 +242,7 @@ export function mediaPath(ref: string, media: MediaRefConfig, base?: string): Me
 
 /**
  * The root-absolute project path of a library file whose bytes are in the
- * project, which keys the asset maps, or null for a store's.
- * NFC, since macOS may report a name decomposed that content spells composed.
+ * project, or null for a store's. The exact spelling is needed for imports.
  */
 export function libraryFile(
   { library, path }: MediaLocation,
@@ -252,7 +250,7 @@ export function libraryFile(
 ): string | null {
   const directory = library === "repo" ? media.repo.directory : media.s3?.directory;
 
-  return directory == null ? null : join("/", directory, path).normalize("NFC");
+  return directory == null ? null : join("/", directory, path);
 }
 
 /** The key a URL under the public base serves. Inverse of {@link remoteMediaUrl}. */
@@ -270,7 +268,14 @@ function publicKey(url: string, publicUrl: string): string | null {
   }
 
   try {
-    return decodeURIComponent(location.pathname.slice(base.pathname.length)) || null;
+    // Segment by segment, as `remoteMediaUrl` encodes them, so an encoded `/` names no other key.
+    const segments = location.pathname
+      .slice(base.pathname.length)
+      .split("/")
+      .map(decodeURIComponent);
+    const key = segments.join("/");
+
+    return segments.some((segment) => segment.includes("/")) || mediaPathIssue(key) ? null : key;
   } catch {
     return null;
   }
@@ -299,7 +304,7 @@ export function markdownImageUrl(
  * upload that cannot ask a human what to do, an AI attachment called
  * `logo.png`, say, lands beside the existing file rather than replacing it.
  */
-export function uniqueMediaPath(path: string, taken: ReadonlySet<string>): string {
+export function uniqueMediaPath(path: string, taken: Pick<ReadonlySet<string>, "has">): string {
   const ext = extname(path);
 
   return (
@@ -364,7 +369,15 @@ export function mediaContentType(path: string): string {
  * ignores the disposition, and a scriptable document when it is a page of its own.
  */
 export function isActiveContentType(type: string): boolean {
-  return type === "text/html" || type.endsWith("/xml") || type.endsWith("+xml");
+  return (
+    type === "text/html" ||
+    type === "text/css" ||
+    type === "text/javascript" ||
+    type === "application/javascript" ||
+    type === "application/wasm" ||
+    type.endsWith("/xml") ||
+    type.endsWith("+xml")
+  );
 }
 
 /** How the admin previews a library file. */

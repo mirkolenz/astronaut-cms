@@ -1,31 +1,28 @@
 import { join } from "pathe";
 import { z } from "astro/zod";
-import type { CommitCheck, FileChange, MediaFile } from "@/shared/types";
+import type { CommitCheck, FileChange, MediaFile, ReviewFile } from "@/shared/types";
 import { libraryPathError } from "@/shared/validation";
 import {
   BranchedStorage,
   changedAfterReview,
   incompleteComparison,
+  compareReviewTrees,
+  MAX_REVIEW_BYTES,
   fromBase64,
+  memoized,
+  PUBLISH_TITLE,
+  reviewFile,
+  type ReviewObject,
   type BranchHead,
+  type Revision,
+  type DraftComparison,
   type BranchOptions,
   type FileWrite,
   type StorageOptions,
   type TreeFile,
 } from "@/server/storage/base";
-import type {
-  ChangeRequestSummary,
-  MediaContent,
-  Precondition,
-  VersionedContent,
-} from "@/server/storage/types";
-import {
-  MergeConflictError,
-  StaleWriteError,
-  exists,
-  found,
-  getErrorStatus,
-} from "@/server/storage/types";
+import type { MediaContent, Precondition, VersionedContent } from "@/server/storage/types";
+import { StaleWriteError, found, getErrorStatus } from "@/server/storage/types";
 import { ApiClient } from "@/server/storage/api";
 import { chunked } from "@/server/parallel";
 import { gitlabLfs, type LfsRemote } from "@/server/lfs";
@@ -33,6 +30,7 @@ import { fetchRange } from "@/server/ranges";
 import type { ByteRange } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
 import { occupied } from "@/server/library-path";
+import { encodeKeyPath } from "@/shared/media";
 
 interface GitLabConfig extends BranchOptions {
   project: string;
@@ -89,11 +87,12 @@ const BLOB_BATCH = 100;
 
 /** One action of a commit, in the shape GitLab's commits API takes. */
 interface CommitAction {
-  action: "create" | "update" | "delete" | "move";
+  action: "create" | "update" | "delete" | "move" | "chmod";
   file_path: string;
   content?: string;
   encoding?: "text" | "base64";
   previous_path?: string;
+  execute_filemode?: boolean;
   /**
    * The commit the edit was based on. GitLab refuses the whole commit when the
    * file has moved on since, which is the precondition this backend enforces
@@ -104,12 +103,12 @@ interface CommitAction {
 
 interface MergeRequest {
   iid: number;
+  title: string;
+  sha: string;
   source_project_id: number | null;
   target_project_id: number;
   source_branch: string;
   target_branch: string;
-  title: string;
-  web_url: string;
   detailed_merge_status?: string;
   merge_error?: string | null;
 }
@@ -119,10 +118,6 @@ interface CommitStatus {
   status: string;
   target_url: string | null;
 }
-
-// What `detailed_merge_status` says of a request GitLab cannot merge as it
-// stands for want of a rebase or a conflict resolution, rather than for review.
-const CONFLICTED = new Set(["conflict", "need_rebase"]);
 
 // Skipped and manual jobs have not run, so they say nothing about the preview.
 const NOT_RUN = new Set(["skipped", "manual"]);
@@ -134,16 +129,11 @@ const FINISHED: Record<string, CommitCheck["state"]> = {
   canceled: "failure",
 };
 
-const summarize = (mr: MergeRequest): ChangeRequestSummary => ({
-  id: mr.iid,
-  title: mr.title,
-  url: mr.web_url,
-});
-
 export class GitLabStorage extends BranchedStorage {
   private readonly config: GitLabConfig;
   private readonly api: ApiClient;
   private readonly graphql: ApiClient;
+  private readonly snapshots = new Map<string, Promise<Map<string, ReviewObject>>>();
   protected readonly lfsRemote: LfsRemote;
 
   constructor(config: GitLabConfig, options: StorageOptions, token: string) {
@@ -165,10 +155,6 @@ export class GitLabStorage extends BranchedStorage {
 
   protected get defaultBranch(): string {
     return this.config.branch;
-  }
-
-  protected async checkBranchExists(branch: string): Promise<boolean> {
-    return exists(this.api.send({ path: this.branchPath(branch) }));
   }
 
   /**
@@ -228,12 +214,12 @@ export class GitLabStorage extends BranchedStorage {
    * The commit that last changed `path`, read off a HEAD request, or undefined
    * where the ref holds no such file. It is also what `last_commit_id` compares.
    */
-  private async lastCommitOf(path: string): Promise<string | undefined> {
+  private async lastCommitOf(path: string, ref?: string): Promise<string | undefined> {
     const response = await found(
       this.api.send({
         path: this.filePath(path),
         method: "HEAD",
-        query: { ref: await this.readRef() },
+        query: { ref: ref ?? (await this.readRef()) },
       }),
     );
 
@@ -389,198 +375,226 @@ export class GitLabStorage extends BranchedStorage {
     );
   }
 
-  protected async doUpdate(branch: string, message: string): Promise<void> {
-    // GitLab has no direct branch-to-branch merge endpoint, so a transient MR
-    // from default into the draft is opened and accepted. One with nothing to merge is refused.
-    if ((await this.computeBehind(branch)) === 0) return;
-
-    const { iid } = await this.openSyncRequest(branch);
-
-    try {
-      await this.acceptMergeRequest(iid, { merge_commit_message: message });
-    } catch (err) {
-      // Closed rather than deleted, which only an owner may, so the next update opens a fresh one.
-      await this.closeChangeRequest(iid).catch(() => undefined);
-
-      throw err;
-    }
+  protected doUpdate(message: string): Promise<void> {
+    return this.merge(this.defaultBranch, this.branch, message, {
+      merge_commit_message: message,
+    });
   }
 
-  /** The transient MR of an update, or the one a concurrent update opened, which GitLab answers a second one with 409. */
-  private async openSyncRequest(branch: string): Promise<MergeRequest> {
+  // GitLab removes the source branch as part of the merge.
+  protected mergeIntoDefault(revision: Revision): Promise<void> {
+    return this.merge(
+      this.branch,
+      this.defaultBranch,
+      PUBLISH_TITLE,
+      { squash: true, squash_commit_message: PUBLISH_TITLE, should_remove_source_branch: true },
+      revision,
+    );
+  }
+
+  /**
+   * Merges `source` into `target` through a merge request. A request opened for an
+   * update goes with its failed merge, a publication's stays open for an approval.
+   */
+  private async merge(
+    source: string,
+    target: string,
+    title: string,
+    options: Record<string, unknown>,
+    revision?: Revision,
+  ): Promise<void> {
+    const path = `${this.project}/merge_requests`;
+    const branches = { source_branch: source, target_branch: target };
+    const requests = await this.api.json<MergeRequest[]>({
+      path,
+      query: { ...branches, state: "opened" },
+    });
+    // The branch pair is what identifies it, an editable title says nothing.
+    const request =
+      requests.find(
+        (mr) =>
+          mr.source_branch === source &&
+          mr.target_branch === target &&
+          mr.source_project_id != null &&
+          mr.source_project_id === mr.target_project_id,
+      ) ??
+      (await this.api.json<MergeRequest>({
+        path,
+        method: "POST",
+        body: { ...branches, title },
+      }));
+    const url = `${path}/${request.iid}`;
+
     try {
-      return await this.createMergeRequest(
-        this.config.branch,
-        branch,
-        `Sync ${this.config.branch} into ${branch}`,
-        "Auto-merge from Astronaut CMS update.",
+      await this.api.run({
+        path: `${url}/merge`,
+        method: "PUT",
+        body: { sha: revision?.sha ?? request.sha, ...options },
+      });
+    } catch (error) {
+      const failed = await this.api.json<MergeRequest>({ path: url }).catch(() => undefined);
+
+      if (!revision) {
+        await this.api
+          .run({ path: url, method: "PUT", body: { state_event: "close" } })
+          .catch(() => undefined);
+      }
+
+      throw await this.mergeRefusal(
+        error,
+        failed?.detailed_merge_status,
+        revision ?? { sha: request.sha, date: 0 },
       );
-    } catch (err) {
-      const open =
-        getErrorStatus(err) === 409 && (await this.openMergeRequest(this.defaultBranch, branch));
-
-      if (open) return open;
-
-      throw err;
     }
   }
 
-  private async compare(from: string, to: string) {
-    return this.api.json<{
+  protected async changeFile(path: string, ref: string): Promise<ReviewFile> {
+    const url = joinUrl(
+      this.config.instanceUrl,
+      `${encodeKeyPath(this.config.project)}/-/blob/${ref}/${encodeKeyPath(path)}`,
+    );
+    const file = await found(
+      this.api.send({
+        path: this.filePath(path),
+        method: "HEAD",
+        query: { ref },
+      }),
+    );
+
+    const size = Number(file?.headers.get("x-gitlab-size") ?? "Infinity");
+
+    if (!Number.isSafeInteger(size) || size > MAX_REVIEW_BYTES) {
+      return { url, size: Number.isSafeInteger(size) ? size : undefined };
+    }
+
+    const bytes = await (
+      await this.api.send({
+        path: `${this.filePath(path)}/raw`,
+        query: { ref },
+      })
+    ).bytes();
+
+    return reviewFile(bytes, url);
+  }
+
+  protected async compareDraft(ref: string, verify: boolean): Promise<DraftComparison> {
+    const { id: base } = await this.api.json<{ id: string }>({
+      path: `${this.project}/repository/merge_base`,
+      query: { "refs[]": [this.defaultBranch, ref] },
+    });
+
+    if (!base) throw incompleteComparison();
+
+    const { compare_timeout, diffs } = await this.api.json<{
       compare_timeout: boolean;
-      commits?: unknown[];
-      commit?: { id: string } | null;
-      diffs?: Array<{
+      diffs: Array<{
         new_path: string;
         old_path: string;
         new_file: boolean;
         deleted_file: boolean;
         renamed_file: boolean;
-        diff?: string;
       }>;
-    }>({ path: `${this.project}/repository/compare`, query: { from, to } });
+    }>({
+      path: `${this.project}/repository/compare`,
+      query: { from: base, to: ref, straight: true },
+    });
+
+    if (!compare_timeout && !Array.isArray(diffs)) throw incompleteComparison();
+
+    const reported = compare_timeout
+      ? []
+      : diffs.map((diff): FileChange => ({
+          path: diff.new_path,
+          kind: diff.new_file
+            ? "added"
+            : diff.deleted_file
+              ? "deleted"
+              : diff.renamed_file
+                ? "renamed"
+                : "modified",
+          previousPath: diff.renamed_file ? diff.old_path : undefined,
+        }));
+
+    if (!verify && !compare_timeout) return { base, changes: reported };
+
+    // GitLab can silently cap the file list. Only a complete tree comparison may authorize a write.
+    const [before, after] = await Promise.all([this.reviewObjects(base), this.reviewObjects(ref)]);
+    const changes = compareReviewTrees(before, after, reported);
+
+    if (!compare_timeout && changes.length !== reported.length) throw incompleteComparison();
+
+    return { base, changes };
   }
 
-  protected async diffAgainstDefault(ref: string): Promise<FileChange[]> {
-    const cmp = await this.compare(this.config.branch, ref);
+  private reviewObjects(ref: string): Promise<Map<string, ReviewObject>> {
+    return memoized(this.snapshots, ref, async () => {
+      type Item = ReviewObject & { path: string; type: string };
+      const items = await this.api.pages<Item[], Item>(
+        { path: `${this.project}/repository/tree`, query: { ref, recursive: true } },
+        (page) => page,
+      );
 
-    if (cmp.compare_timeout || !Array.isArray(cmp.diffs)) throw incompleteComparison();
+      if (items.some((item) => !item.id || !item.mode)) throw incompleteComparison();
 
-    return cmp.diffs.map((diff) => ({
-      path: diff.new_path,
-      kind: diff.new_file
-        ? "added"
-        : diff.deleted_file
-          ? "deleted"
-          : diff.renamed_file
-            ? "renamed"
-            : "modified",
-      previousPath: diff.renamed_file ? diff.old_path : undefined,
-      patch: diff.diff || undefined,
-      // GitLab names no blob per file, so a file without a diff is pinned to the
-      // branch head instead and counts as changed by any later commit.
-      version: diff.diff ? undefined : cmp.commit?.id,
-    }));
+      return new Map(items.filter(({ type }) => type !== "tree").map((item) => [item.path, item]));
+    });
   }
 
-  protected async computeBehind(branch: string): Promise<number> {
-    const { commits } = await this.compare(branch, this.config.branch);
-
-    if (!Array.isArray(commits)) throw incompleteComparison();
-
-    return commits.length;
+  protected async deleteBranch(): Promise<void> {
+    try {
+      await this.api.run({ path: this.branchPath(this.branch), method: "DELETE" });
+    } catch (err) {
+      if (getErrorStatus(err) !== 404) throw err;
+    }
   }
 
   // An empty commit needs GitLab 18.8, which added `allow_empty`.
   protected async readHead(branch: string): Promise<BranchHead> {
     const { commit } = await this.api.json<{
-      commit: { id: string; message: string; committed_date: string };
+      commit: { id: string; message: string; committed_date: string; parent_ids?: string[] };
     }>({ path: this.branchPath(branch) });
+    const parent = commit.parent_ids?.length === 1 ? commit.parent_ids[0] : undefined;
 
     return {
       sha: commit.id,
       message: commit.message,
       date: Date.parse(commit.committed_date),
+      parent,
+      isEmpty: async () =>
+        !!parent &&
+        (
+          await this.api.json<unknown[]>({
+            path: `${this.project}/repository/commits/${commit.id}/diff`,
+          })
+        ).length === 0,
       commitEmpty: async (message) => {
-        await this.api.run({
+        const { id, parent_ids } = await this.api.json<{ id: string; parent_ids: string[] }>({
           path: `${this.project}/repository/commits`,
           method: "POST",
           body: { branch, commit_message: message, actions: [], allow_empty: true },
         });
+
+        if (!id || parent_ids?.length !== 1 || parent_ids[0] !== commit.id)
+          throw changedAfterReview();
+
+        return id;
       },
     };
   }
 
-  // The statuses endpoint takes a commit, not a branch, so the head is read first.
-  protected async readChecks(branch: string): Promise<{ head: BranchHead; checks: CommitCheck[] }> {
-    const head = await this.readHead(branch);
-    const statuses = await this.api.json<CommitStatus[]>({
-      path: `${this.project}/repository/commits/${head.sha}/statuses`,
-      query: { per_page: 100 },
-    });
-
-    return {
-      head,
-      checks: statuses
-        .filter(({ status }) => !NOT_RUN.has(status))
-        .map(({ name, status, target_url }) => ({
-          name,
-          state: FINISHED[status] ?? "pending",
-          url: target_url ?? undefined,
-        })),
-    };
-  }
-
-  protected async findOpenChangeRequest(branch: string): Promise<ChangeRequestSummary | null> {
-    const first = await this.openMergeRequest(branch, this.defaultBranch);
-
-    return first ? summarize(first) : null;
-  }
-
-  private async openMergeRequest(
-    source: string,
-    target: string,
-  ): Promise<MergeRequest | undefined> {
-    const requests = await this.api.json<MergeRequest[]>({
-      path: `${this.project}/merge_requests`,
-      query: { source_branch: source, target_branch: target, state: "opened" },
-    });
-
-    return requests.find(
-      (mr) =>
-        mr.source_branch === source &&
-        mr.target_branch === target &&
-        mr.source_project_id != null &&
-        mr.source_project_id === mr.target_project_id,
+  protected async readChecks(revision: string, branch: string): Promise<CommitCheck[]> {
+    const statuses = await this.api.pages<CommitStatus[], CommitStatus>(
+      { path: `${this.project}/repository/commits/${revision}/statuses`, query: { ref: branch } },
+      (page) => page,
     );
-  }
 
-  private async createMergeRequest(
-    source: string,
-    target: string,
-    title: string,
-    description: string,
-  ): Promise<MergeRequest> {
-    return this.api.json<MergeRequest>({
-      path: `${this.project}/merge_requests`,
-      method: "POST",
-      body: { source_branch: source, target_branch: target, title, description },
-    });
-  }
-
-  protected async createChangeRequest(branch: string): Promise<ChangeRequestSummary> {
-    return summarize(
-      await this.createMergeRequest(
-        branch,
-        this.config.branch,
-        this.changeRequestTitle(branch),
-        this.changeRequestBody(branch),
-      ),
-    );
-  }
-
-  protected async closeChangeRequest(id: number): Promise<void> {
-    await this.api.run({
-      path: `${this.project}/merge_requests/${id}`,
-      method: "PUT",
-      body: { state_event: "close" },
-    });
-  }
-
-  protected async acceptChangeRequest(request: ChangeRequestSummary, head: string): Promise<void> {
-    await this.acceptMergeRequest(request.id, {
-      squash: true,
-      should_remove_source_branch: true,
-      squash_commit_message: request.title,
-      sha: head,
-    });
-  }
-
-  protected async deleteUserBranch(branch: string): Promise<void> {
-    await this.api.run({
-      path: this.branchPath(branch),
-      method: "DELETE",
-    });
+    return statuses
+      .filter(({ status }) => !NOT_RUN.has(status))
+      .map(({ name, status, target_url }) => ({
+        name,
+        state: FINISHED[status] ?? "pending",
+        url: target_url ?? undefined,
+      }));
   }
 
   private async commitUpsert(
@@ -618,8 +632,12 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   /** One commit of every action, refused whole where any of their preconditions fails. */
-  private async commit(actions: CommitAction[], message: string): Promise<string | undefined> {
-    const branchExists = await this.branchExists();
+  private async commit(
+    actions: CommitAction[],
+    message: string,
+    reviewed?: BranchHead,
+  ): Promise<string | undefined> {
+    const head = reviewed?.sha ?? (await this.writeHead());
 
     let created: { id?: string };
     try {
@@ -630,17 +648,19 @@ export class GitLabStorage extends BranchedStorage {
           branch: this.branch,
           commit_message: this.draftMessage(message),
           actions,
-          ...(branchExists ? {} : { start_branch: this.config.branch }),
+          ...(head ? {} : { start_branch: this.defaultBranch }),
         },
         upload: actions.some((action) => action.encoding === "base64"),
       });
     } catch (err) {
-      const refused = getErrorStatus(err) === 400 ? await this.refusal(actions) : undefined;
+      const status = getErrorStatus(err);
+
+      if (reviewed && (status === 400 || status === 409)) throw changedAfterReview();
+
+      const refused = status === 400 ? await this.refusal(actions) : undefined;
 
       throw refused ?? err;
     }
-
-    if (!branchExists) this.markBranchExists(true);
 
     // The commit that just landed, which is what `last_commit_id` for this file
     // now is, so the editor that wrote it can write again without re-reading.
@@ -677,29 +697,5 @@ export class GitLabStorage extends BranchedStorage {
     const vanished = action === "move" && source === undefined;
 
     return moved || vanished ? new StaleWriteError(previous_path ?? file_path) : undefined;
-  }
-
-  private async acceptMergeRequest(iid: number, options: Record<string, unknown>): Promise<void> {
-    try {
-      await this.api.run({
-        path: `${this.project}/merge_requests/${iid}/merge`,
-        method: "PUT",
-        body: options,
-      });
-    } catch (err) {
-      // Only a merge pinned to a `sha` is refused with 409, for a head that moved.
-      if (getErrorStatus(err) === 409) throw changedAfterReview();
-
-      // The detailed merge status is GitLab's canonical conflict signal.
-      const mr = await this.api
-        .json<MergeRequest>({ path: `${this.project}/merge_requests/${iid}` })
-        .catch(() => null);
-
-      if (mr?.detailed_merge_status && CONFLICTED.has(mr.detailed_merge_status)) {
-        throw new MergeConflictError(mr.merge_error ?? undefined);
-      }
-
-      throw err;
-    }
   }
 }

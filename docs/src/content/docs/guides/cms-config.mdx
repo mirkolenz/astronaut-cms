@@ -51,6 +51,7 @@ export const collections = {
   }),
   posts: defineCollection({
     preview: "/blog/{id}/",
+    titleField: "title",
   }),
 };
 ```
@@ -60,6 +61,8 @@ See [Entry order](/astronaut-cms/guides/content-collections/#entry-order) for th
 The `label` (default: the name, title-cased), `description` and `icon` are what the admin shows for the collection in its navigation and pages.
 Agents read the `label` and `description` to learn what the collection is for.
 The `preview` path names an entry's page on the site, with `{id}` standing for the entry's id, see [Branch Previews](/astronaut-cms/guides/branch-previews/).
+The `titleField` names a top-level string field that titles each entry: the admin lists entries and changes by it, and suggests a new entry's id from it.
+Without it, entries are listed by their ids.
 Set `localized: true` for a collection that keeps one directory per language, see [Multilingual Content](/astronaut-cms/guides/multilingual-content/#which-collections-are-localized).
 
 ## Sidebar
@@ -69,7 +72,7 @@ An entry is either a page the admin renders within its own layout or a link that
 
 ```ts title="src/cms.config.ts"
 import { defineLink, definePage } from "astronaut-cms/config";
-import { Globe, Store } from "lucide-react";
+import { BookOpen, Store } from "lucide-react";
 
 export const sidebar = {
   shop: definePage({
@@ -77,12 +80,13 @@ export const sidebar = {
     icon: Store,
     component: "@/admin/shop/Page.tsx",
   }),
-  website: defineLink({ label: "Website", href: "/", icon: Globe }),
+  handbook: defineLink({ label: "Handbook", href: "https://example.com/handbook", icon: BookOpen }),
 };
 ```
 
 A key is lowercase letters and digits joined by hyphens, since it names the page in the admin's URLs, such as `/cms/pages/shop/`.
 A link opens in place of the admin, and the browser asks before discarding unsaved edits.
+The link to the website itself sits in the publish bar, to Astro's `site` where it is set and to the local site in `astro dev`.
 
 ### Pages
 
@@ -171,7 +175,9 @@ export default defineHandler(async ({ request, segments, editor }) => {
 ```
 
 A failure answered with `pageError` shows in place of the page for a query, and rejects `send` for a mutation.
-An answer is never cached unless the handler sets its own `Cache-Control`.
+The CMS sends custom page answers with `Cache-Control: private, no-store`, including when the handler returns a response from another service.
+This keeps a shared cache from serving an editor's data after sign-out or to another visitor.
+Of the handler's headers, only `Content-Type`, `Content-Language`, `Content-Disposition`, `ETag`, `Last-Modified`, `Location`, `Retry-After` and `Vary` are passed on, so it sets no cookies or caching of its own.
 
 ## Hooks
 
@@ -215,7 +221,7 @@ export const hooks = defineHooks({
 });
 ```
 
-This only affects the media list.
+The CMS also checks this hook before renaming, replacing, or deleting a file.
 The site still imports the files itself, and editors can rename or delete them subject to the usual content reference checks.
 
 ## Component Definition

@@ -1,4 +1,5 @@
 /** A REST client for one Git provider, over `fetch` alone, since the provider SDKs are too heavy for Workers. */
+import { hasLinkRelation } from "@/shared/http";
 import { apiError, rateLimitWait } from "@/server/errors";
 import { upstreamFetch } from "@/server/upstream";
 import { joinUrl } from "@/shared/url";
@@ -10,7 +11,7 @@ interface ApiRequest {
   /** Appended to the base URL. Interpolate and encode path segments before passing them. */
   path: string;
   method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
-  query?: Record<string, string | number | boolean | undefined>;
+  query?: Record<string, string | number | boolean | readonly string[] | undefined>;
   body?: unknown;
   /** Overrides the client's default, e.g. to select a provider media type. */
   accept?: string;
@@ -43,7 +44,11 @@ export class ApiClient {
     const url = new URL(joinUrl(this.baseUrl, path));
 
     for (const [key, value] of Object.entries(query ?? {})) {
-      if (value !== undefined) url.searchParams.set(key, String(value));
+      if (value === undefined) continue;
+
+      for (const item of typeof value === "object" ? value : [value]) {
+        url.searchParams.append(key, String(item));
+      }
     }
 
     const init: RequestInit = {
@@ -76,6 +81,27 @@ export class ApiClient {
 
   async json<T>(request: ApiRequest): Promise<T> {
     return (await this.send(request)).json() as Promise<T>;
+  }
+
+  /** Follow pagination without sending credentials to an upstream-provided URL. */
+  async pages<T, Item>(request: ApiRequest, items: (result: T) => Item[]): Promise<Item[]> {
+    const all: Item[] = [];
+
+    for (let page = 1; ; page++) {
+      const response = await this.send({
+        ...request,
+        query: { ...request.query, per_page: 100, ...(page > 1 && { page }) },
+      });
+      all.push(...items((await response.json()) as T));
+
+      // GitHub links the next page, GitLab numbers it.
+      if (
+        !hasLinkRelation(response.headers.get("link"), "next") &&
+        !response.headers.get("x-next-page")
+      ) {
+        return all;
+      }
+    }
   }
 
   /** A call made for its effect, whose body is of no interest. */

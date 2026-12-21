@@ -26,11 +26,10 @@ import StepItem from "@/components/StepItem.astro";
     ```ts title="astro.config.ts"
     import { defineConfig } from "astro/config";
     import mdx from "@astrojs/mdx";
-    import react from "@astrojs/react";
     import cms from "astronaut-cms";
 
     export default defineConfig({
-      integrations: [mdx(), react(), cms()],
+      integrations: [mdx(), cms()],
     });
     ```
 

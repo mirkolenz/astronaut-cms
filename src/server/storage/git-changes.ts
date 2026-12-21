@@ -12,66 +12,38 @@
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { rm } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "pathe";
 import {
   globEntry,
   globRoots,
+  type ChangeDetail,
   type ChangeKind,
   type CollectionManifest,
   type FileChange,
+  type ReviewFile,
 } from "@/shared/types";
 import { mediaLibraries, mediaLibrary, type ClientMediaConfig } from "@/shared/media";
 import { stripMediaPrefix } from "@/shared/paths";
 import { libraryPathIssue } from "@/shared/validation";
-import { inParallel } from "@/server/parallel";
 import { assertWithinBase } from "@/server/storage/paths";
 import { isErrnoCode } from "@/server/storage/types";
+import { assertReviewed, MAX_REVIEW_BYTES, reviewFile } from "@/server/storage/base";
+import { HttpError } from "@/server/errors";
 
 const run = promisify(execFile);
 
 // A status names every pending file, so its ceiling is generous.
 const MAX_OUTPUT = 32 * 1024 * 1024;
 
-// A patch past this is no review aid, so the file is listed without one, as the providers do.
-const MAX_PATCH = 1024 * 1024;
-
 // Paths are matched literally, so a media name holding `*`, `?` or `[` names only itself.
-async function git(rootDir: string, args: string[], maxBuffer = MAX_OUTPUT): Promise<string> {
+async function git(rootDir: string, args: string[]): Promise<string> {
   const { stdout } = await run("git", ["--literal-pathspecs", ...args], {
     cwd: rootDir,
-    maxBuffer,
+    maxBuffer: MAX_OUTPUT,
   });
 
   return stdout;
-}
-
-/** Whether a failed git command exited with `code`, which `execFile` reports as the error's own `code`. */
-const exitedWith = (error: unknown, code: number): error is Error & { stdout: string } =>
-  isErrnoCode(error, code) && "stdout" in error;
-
-/**
- * One file's patch, none where it is too large to show. `git diff --no-index`,
- * used for untracked files, exits 1 precisely when it found a difference, which
- * is the normal case. Any other failure is a real one.
- */
-async function patchOf(rootDir: string, entry: StatusEntry): Promise<string | undefined> {
-  const paths = entry.untracked
-    ? ["--no-index", "--", "/dev/null", entry.path]
-    : ["--", entry.path];
-
-  try {
-    return (
-      (await git(rootDir, ["diff", "--no-ext-diff", "--no-color", ...paths], MAX_PATCH)) ||
-      undefined
-    );
-  } catch (error) {
-    if (exitedWith(error, 1)) return error.stdout || undefined;
-
-    if (isErrnoCode(error, "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")) return undefined;
-
-    throw error;
-  }
 }
 
 /**
@@ -82,9 +54,9 @@ async function patchOf(rootDir: string, entry: StatusEntry): Promise<string | un
  */
 async function repositoryPrefix(rootDir: string): Promise<string | null> {
   try {
-    return (await git(rootDir, ["rev-parse", "--show-prefix"])).trim();
+    return (await git(rootDir, ["rev-parse", "--show-prefix"])).trimEnd();
   } catch (error) {
-    if (exitedWith(error, 128)) return null;
+    if (isErrnoCode(error, 128)) return null;
 
     throw error;
   }
@@ -136,9 +108,14 @@ function parseStatus(stdout: string, prefix: string): StatusEntry[] {
 async function readStatus(
   rootDir: string,
   { paths, includes }: ManagedPaths,
-  prefix: string,
 ): Promise<StatusEntry[]> {
   if (paths.length === 0) return [];
+
+  const prefix = await repositoryPrefix(rootDir);
+
+  // Outside a repository there is no committed state to compare against, so
+  // nothing counts as pending.
+  if (prefix === null) return [];
 
   // `--untracked-files=all` is what keeps a newly created directory from
   // collapsing into a single `?? dir/` record: the changeset has to name the
@@ -149,30 +126,75 @@ async function readStatus(
   ).filter(({ path }) => includes(path));
 }
 
-/** Unstaged changes to the managed paths, in the shape the git backends report. */
+/**
+ * Unstaged changes to the managed paths, in the shape the git backends report.
+ * Each version is the working-tree blob id, so any later edit changes the digest.
+ */
 export async function readChanges(rootDir: string, paths: ManagedPaths): Promise<FileChange[]> {
-  const prefix = await repositoryPrefix(rootDir);
+  const entries = await readStatus(rootDir, paths);
+  const present = entries.filter(({ kind }) => kind !== "deleted").map(({ path }) => path);
+  const ids = present.length
+    ? (await git(rootDir, ["hash-object", "--", ...present])).split("\n")
+    : [];
+  const versions = new Map(present.map((path, index) => [path, ids[index]]));
 
-  // Outside a repository there is no committed state to compare against, so
-  // nothing counts as pending.
-  if (prefix === null) return [];
+  return entries.map(({ path, kind }) => ({ path, kind, version: versions.get(path) }));
+}
 
-  const entries = await readStatus(rootDir, paths, prefix);
+/** The staged and working-tree versions of one pending file, as the editor reviewed it. */
+export async function readChangeDetail(
+  rootDir: string,
+  paths: ManagedPaths,
+  path: string,
+  digest: string,
+): Promise<ChangeDetail> {
+  const changes = await readChanges(rootDir, paths);
+  await assertReviewed(changes, digest);
+  const change = changes.find((entry) => entry.path === path);
 
-  return inParallel(entries, async (entry) => ({
-    path: entry.path,
-    kind: entry.kind,
-    patch: await patchOf(rootDir, entry),
-  }));
+  if (!change) throw new HttpError("This file is outside the changes being reviewed.", "notFound");
+
+  const [before, after] = await Promise.all([
+    change.kind === "added" ? undefined : stagedFile(rootDir, path),
+    change.kind === "deleted" ? undefined : worktreeFile(rootDir, path),
+  ]);
+
+  return { before, after };
+}
+
+async function stagedFile(rootDir: string, path: string): Promise<ReviewFile> {
+  // `./` makes the index path relative to the project rather than the repository.
+  const object = `:./${path}`;
+  const size = Number(await git(rootDir, ["cat-file", "-s", object]));
+
+  if (size > MAX_REVIEW_BYTES) return { size };
+
+  const { stdout } = await run("git", ["cat-file", "blob", object], {
+    cwd: rootDir,
+    encoding: "buffer",
+    maxBuffer: MAX_REVIEW_BYTES,
+  });
+
+  return reviewFile(stdout);
+}
+
+async function worktreeFile(rootDir: string, path: string): Promise<ReviewFile> {
+  const file = join(rootDir, path);
+  assertWithinBase(file, rootDir);
+  const { size } = await stat(file);
+
+  return size > MAX_REVIEW_BYTES ? { size } : reviewFile(await readFile(file));
 }
 
 /** Restores every managed path to its staged state, deleting files that were newly added. */
-export async function discardChanges(rootDir: string, paths: ManagedPaths): Promise<void> {
-  const prefix = await repositoryPrefix(rootDir);
+export async function discardChanges(
+  rootDir: string,
+  paths: ManagedPaths,
+  digest: string,
+): Promise<void> {
+  await assertReviewed(await readChanges(rootDir, paths), digest);
 
-  if (prefix === null) return;
-
-  const entries = await readStatus(rootDir, paths, prefix);
+  const entries = await readStatus(rootDir, paths);
   const tracked = entries.filter((entry) => !entry.untracked);
   const untracked = entries.filter((entry) => entry.untracked);
 

@@ -8,7 +8,7 @@
  * addressed first.
  */
 import { ADMIN_ROOT_ID, ANSWER_HEADER, RETURN_PARAM, SIGNED_OUT } from "@/shared/auth";
-import { lapsedError, waitForSignIn } from "@/client/lib/reauth";
+import { lapsedError, waitForSignIn, withSessionSignal } from "@/client/lib/reauth";
 import { conformTrailingSlash, joinUrl } from "@/shared/url";
 
 interface RootData {
@@ -71,7 +71,13 @@ function sessionLapsed(response: Response): boolean {
 const inFlight = new Set<Promise<Response>>();
 
 function send(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const request = fetch(input, { ...init, credentials: "same-origin", redirect: "manual" });
+  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  const request = fetch(input, {
+    ...init,
+    signal: withSessionSignal(signal),
+    credentials: "same-origin",
+    redirect: "manual",
+  });
   const forget = () => inFlight.delete(request);
 
   inFlight.add(request);

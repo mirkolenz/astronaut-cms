@@ -8,7 +8,7 @@ import {
   type MediaRefConfig,
 } from "@/shared/media";
 import { diagnostic, type Diagnostic } from "@/shared/diagnostics";
-import { libraryPathError } from "@/shared/validation";
+import { libraryPathError, unsupportedAssetName } from "@/shared/validation";
 import { isImagePath } from "@/shared/image-formats";
 import { isAsset, type ResolvableLeaf } from "@/shared/resolvable-leaves";
 
@@ -73,6 +73,15 @@ function checkAsset({ leaf, location }: DeclaredAsset, media: ClientMediaConfig)
   const error = libraryPathError(location.path, mediaLibrary(media, location.library).extensions);
 
   if (error) return { problem: diagnostic(error, leaf) };
+
+  if (location.library === "repo" && unsupportedAssetName(location.path)) {
+    return {
+      problem: diagnostic(
+        `"${value}" has # or ? in its name. Rename the file before using it.`,
+        leaf,
+      ),
+    };
+  }
 
   if (kind === "image" && !isImagePath(location.path)) {
     return {

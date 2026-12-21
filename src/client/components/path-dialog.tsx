@@ -28,6 +28,7 @@ interface PathFormProps {
   /** Fixed text in front of the input, which the submitted value does not include. */
   prefix?: string;
   initialValue?: string;
+  suggestion?: string;
   confirmLabel: string;
   pendingLabel?: string;
   isPending?: boolean;
@@ -65,6 +66,7 @@ export function PathForm({
   hint,
   prefix,
   initialValue = "",
+  suggestion,
   confirmLabel,
   pendingLabel,
   isPending = false,
@@ -77,8 +79,8 @@ export function PathForm({
   const { t } = useTranslation();
   const inputId = useId();
   const messageId = useId();
-  // Owned here, so a keystroke re-renders the dialog rather than its caller.
-  const [value, setValue] = useState(initialValue);
+  const [edited, setValue] = useState<string>();
+  const value = edited ?? suggestion ?? initialValue;
   const trimmed = value.trim();
   // A rename's current name is never refused, it just cannot be submitted.
   const unchanged = requireChange && trimmed === initialValue;
@@ -116,7 +118,7 @@ export function PathForm({
             placeholder={placeholder}
             aria-invalid={!!error}
             aria-describedby={message ? messageId : undefined}
-            autoFocus
+            autoFocus={suggestion === undefined}
             required
           />
         </InputGroup>

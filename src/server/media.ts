@@ -15,7 +15,8 @@ import type { MediaFile, TrashedFile } from "@/shared/types";
 import type { MediaServerConfig } from "@/integration/types";
 import { HttpError } from "@/server/errors";
 import { getErrorStatus } from "@/server/storage/types";
-import { libraryPathError, mediaPathError } from "@/shared/validation";
+import { libraryPathError } from "@/shared/validation";
+import { mediaPathIssue } from "@/shared/paths";
 import { inParallel } from "@/server/parallel";
 import {
   isLibraryFile,
@@ -68,7 +69,7 @@ function parseTrashId(id: string): { path: string; deletedAt: number } | null {
   const path = entry.slice(dash + 1);
   const issued =
     Number.isSafeInteger(deletedAt) &&
-    mediaPathError(path) === null &&
+    mediaPathIssue(path) === null &&
     isLibraryFile(path, null) &&
     trashId(path, deletedAt) === id;
 

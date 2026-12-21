@@ -128,18 +128,19 @@ it("bundles only the library files content references in a build", async () => {
 });
 
 it("keeps image imports out of a build that only resolves files", async () => {
+  const file = "Jose\u0301.pdf";
   const root = project({
     "src/entry.ts": 'export { resolveFile } from "astronaut-cms/files";',
     "src/assets/photo.jpg": "jpeg",
-    "src/assets/doc.pdf": "pdf",
+    [`src/assets/${file}`]: "pdf",
   });
   const outputs = await assetMaps(root, {
     referenced: [
       { kind: "image", location: { library: "repo", path: "photo.jpg" } },
-      { kind: "file", location: { library: "repo", path: "doc.pdf" } },
+      { kind: "file", location: { library: "repo", path: file } },
     ],
   });
 
-  expect(outputs).toContainEqual(expect.stringMatching(/^assets\/doc-/));
+  expect(outputs).toContainEqual(expect.stringMatching(/^assets\/Jos.*\.pdf$/));
   expect(outputs).not.toContainEqual(expect.stringMatching(/^assets\/photo-/));
 });

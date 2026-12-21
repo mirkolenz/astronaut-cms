@@ -3,13 +3,11 @@ import { useTranslation } from "react-i18next";
 import { Library } from "lucide-react";
 import config from "@/client/lib/config";
 import { collectionDescription, collectionIcon, collectionLabel } from "@/client/lib/collections";
-import { objectShape } from "@/shared/field-schema";
 import { PageHeader } from "@/client/components/page-header";
 import {
   Item,
   ItemContent,
   ItemDescription,
-  ItemFooter,
   ItemMedia,
   ItemTitle,
 } from "@/client/components/ui/item";
@@ -47,7 +45,7 @@ function Dashboard() {
     <div className="-m-1 min-h-0 flex-1 overflow-auto p-1">
       <PageHeader title={t(($) => $.layout.collections)} />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {Object.entries(collections).map(([name, col]) => {
+        {Object.keys(collections).map((name) => {
           const Icon = collectionIcon(name);
 
           return (
@@ -61,13 +59,10 @@ function Dashboard() {
               </ItemMedia>
               <ItemContent>
                 <ItemTitle>{collectionLabel(name)}</ItemTitle>
-                <ItemDescription>{collectionDescription(name)}</ItemDescription>
+                {collectionDescription(name) && (
+                  <ItemDescription>{collectionDescription(name)}</ItemDescription>
+                )}
               </ItemContent>
-              <ItemFooter className="text-xs text-muted-foreground">
-                {t(($) => $.dashboard.fields, {
-                  count: Object.keys(objectShape(col.schema) ?? {}).length,
-                })}
-              </ItemFooter>
             </Item>
           );
         })}

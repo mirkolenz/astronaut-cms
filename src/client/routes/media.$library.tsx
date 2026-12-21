@@ -23,7 +23,13 @@ import config from "@/client/lib/config";
 import { hooks } from "virtual:astronaut-cms/user-config";
 import { preload } from "@/client/lib/query-client";
 import { listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
-import { formatSize, libraryLabel, takenPaths, uploadAccept } from "@/client/lib/media";
+import {
+  formatSize,
+  libraryLabel,
+  searchMedia,
+  takenPaths,
+  uploadAccept,
+} from "@/client/lib/media";
 import { useOperation } from "@/client/hooks/use-operation";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
@@ -58,8 +64,8 @@ import {
   UploadButton,
 } from "@/client/components/media-browser";
 import { useMediaUpload } from "@/client/hooks/use-media-upload";
+import { SearchInput } from "@/client/components/search-input";
 import { Button } from "@/client/components/ui/button";
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/ui/empty";
 import {
   Item,
   ItemActions,
@@ -68,8 +74,9 @@ import {
   ItemGroup,
   ItemTitle,
 } from "@/client/components/ui/item";
-import { Toggle } from "@/client/components/ui/toggle";
 import { Badge } from "@/client/components/ui/badge";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/ui/empty";
+import { Toggle } from "@/client/components/ui/toggle";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/client/components/ui/dropdown-menu";
 
 export const Route = createFileRoute("/media/$library")({
@@ -118,6 +125,8 @@ const LibraryTile = memo(function LibraryTile({
   usage,
   known,
   busy,
+  searching,
+  editable,
   onPreview,
   onRename,
   onReplace,
@@ -129,6 +138,9 @@ const LibraryTile = memo(function LibraryTile({
   /** Whether a file without `usage` is known to be unused. */
   known: boolean;
   busy: boolean;
+  searching: boolean;
+  /** False for a file the site itself uses, which only its code may move. */
+  editable: boolean;
   onPreview: (file: MediaFile) => void;
   onRename: (target: MediaLocation) => void;
   onReplace: (path: string) => void;
@@ -147,6 +159,7 @@ const LibraryTile = memo(function LibraryTile({
     <MediaTile
       library={library}
       file={file}
+      label={searching ? path : undefined}
       open={
         mediaKind(path) === "file"
           ? undefined
@@ -156,18 +169,20 @@ const LibraryTile = memo(function LibraryTile({
             }
       }
       actions={
-        <>
-          <DropdownMenuItem onClick={() => onRename({ library, path })}>
-            {t(($) => $.common.rename)}
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={busy} onClick={() => onReplace(path)}>
-            {t(($) => $.common.replace)}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onClick={() => onDelete({ library, path })}>
-            {t(($) => $.common.delete)}
-          </DropdownMenuItem>
-        </>
+        editable && (
+          <>
+            <DropdownMenuItem onClick={() => onRename({ library, path })}>
+              {t(($) => $.common.rename)}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={busy} onClick={() => onReplace(path)}>
+              {t(($) => $.common.replace)}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={() => onDelete({ library, path })}>
+              {t(($) => $.common.delete)}
+            </DropdownMenuItem>
+          </>
+        )
       }
     >
       <span className="block text-muted-foreground">
@@ -196,13 +211,16 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const deleteMutation = useOperation("deleteMedia");
   const renameMutation = useOperation("renameMedia");
   const upload = useMediaUpload(library);
+  const live = !isTransactionalMedia(config.media, library);
 
   const [deleteTarget, setDeleteTarget] = useState<MediaLocation | null>(null);
   const [renameTarget, setRenameTarget] = useState<MediaLocation | null>(null);
   const [lightboxFile, setLightboxFile] = useState<MediaFile | null>(null);
   const [unusedOnly, setUnusedOnly] = useState(false);
+  const [filter, setFilter] = useState("");
   // The toggle answers at once, the tiles follow.
   const hidesUsed = useDeferredValue(unusedOnly);
+  const query = useDeferredValue(filter.trim().toLowerCase());
 
   const setDir = (next: string): void => {
     void navigate({ search: next ? { dir: next } : {} });
@@ -232,8 +250,11 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
 
   // Everything in this folder, before the unused filter narrows it to what is on screen.
   const { folders, files: dirFiles } = useMemo(
-    () => listDirectory(files ?? [], dir, (file) => file.path),
-    [files, dir],
+    () =>
+      query
+        ? { folders: [], files: searchMedia(files ?? [], query) }
+        : listDirectory(files ?? [], dir, (file) => file.path),
+    [files, dir, query],
   );
 
   const currentFiles = useMemo(
@@ -273,6 +294,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     refusal.file(
       name,
       mediaLibrary(config.media, library).extensions,
+      library === "repo",
       (value) =>
         !!renameTarget && takenPaths(files ?? []).has(join(dirname(renameTarget.path), value)),
     );
@@ -292,7 +314,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
         title={libraryLabel(library)}
         // An object store has no draft branch: what is uploaded or deleted here
         // is live at once, unlike a library in the repository.
-        description={!isTransactionalMedia(config.media, library) && t(($) => $.media.immediate)}
+        description={live && t(($) => $.media.immediate)}
         actions={
           <>
             {complete && (
@@ -319,7 +341,13 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
 
       {failure}
 
-      <div className="mb-4">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <SearchInput
+          label={t(($) => $.media.filterPlaceholder)}
+          value={filter}
+          onChange={setFilter}
+          className="w-full sm:max-w-xs"
+        />
         <MediaBreadcrumbs library={library} dir={dir} onNavigate={setDir} />
       </div>
 
@@ -375,6 +403,8 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
             usage={used.get(file.path)}
             known={complete}
             busy={upload.status !== "idle"}
+            searching={query.length > 0}
+            editable={!used.get(file.path)?.site}
             onPreview={setLightboxFile}
             onRename={setRenameTarget}
             onReplace={onReplace}

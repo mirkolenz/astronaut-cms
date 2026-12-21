@@ -20,6 +20,7 @@ import {
 import { API_BASE, API_PAGES, API_RPC, API_UPLOAD } from "@/shared/auth";
 import { WRITE_HEADER } from "@/shared/http";
 import { isWithinPath } from "@/shared/url";
+import { isLoopback } from "@/server/session";
 
 /** The Vite environment the dev API runs in. */
 export const DEV_API_ENVIRONMENT = "astronaut_cms";
@@ -70,12 +71,14 @@ function serveDevApi(server: ViteDevServer, root: string): void {
   }
 
   server.middlewares.use((req, res, next) => {
-    const path = req.url?.split("?")[0] ?? "/";
+    const path = URL.parse(req.url ?? "/", "http://localhost")?.pathname ?? "/";
 
     if (!isWithinPath(path, apiPath)) return next();
 
-    // The host header alone does not establish that the caller is local.
-    if (!localPeers.has(req.socket.remoteAddress ?? "")) {
+    // Validate the real Host before the Astro bridge can substitute localhost.
+    const host = URL.parse(`http://${req.headers.host ?? ""}`);
+
+    if (!host || !isLoopback(host) || !localPeers.has(req.socket.remoteAddress ?? "")) {
       res
         .writeHead(403, { "Content-Type": "text/plain" })
         .end("The local CMS API only accepts loopback connections.");
@@ -100,7 +103,9 @@ function serveDevApi(server: ViteDevServer, root: string): void {
     // a browser that goes away aborts `request.signal` and cancels the body.
     // Created before the import resolves, since a body stream aborted meanwhile
     // can no longer become a `Request`.
-    const request = createRequestFromNodeRequest(req);
+    const request = createRequestFromNodeRequest(req, {
+      allowedDomains: [{ hostname: host.hostname, ...(host.port && { port: host.port }) }],
+    });
 
     environment.runner
       .import<Endpoint>("astronaut-cms/endpoint")

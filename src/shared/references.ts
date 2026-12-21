@@ -21,7 +21,7 @@ export interface Reference {
 }
 
 /** One target and everything that reaches it. */
-export type IndexedTarget = Target & { references: Reference[] };
+type IndexedTarget = Target & { references: Reference[] };
 
 /** Everything content reaches, in both libraries and every collection, by {@link targetKey}. */
 export type ReferenceIndex = Record<string, IndexedTarget>;

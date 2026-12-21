@@ -252,9 +252,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     "Name of a content or data collection.",
   );
   const libraries = mediaLibraries(config.media);
-  const librarySchema = z
-    .enum(libraries)
-    .describe("Media library holding the file, as listMedia reports it.");
+  const librarySchema = z.literal("repo").describe("Only draft media can be changed by an agent.");
 
   // Constrain writes to the files named by the loader.
   const entryIdOf = (col: CollectionManifestEntry) => {
@@ -536,7 +534,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     renameMedia: defineTool({
       title: "Rename a media file",
       description:
-        "Rename or move a media file within its library. Every image or file field, component prop and markdown image referencing it is updated in the same change, a path mentioned only as plain text is not. An object-store file the published site still uses is refused.",
+        "Rename or move a media file within its library. References in fields, components and images follow the move. Cloud files are read only.",
       inputSchema: z.object({
         library: librarySchema,
         oldPath: z.string().describe("Current path of the file, as listMedia reports it."),
@@ -550,7 +548,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     deleteMedia: defineTool({
       title: "Delete a media file",
       description:
-        "Delete a media file. Refused while content still references it, in the published site too for an object store, which names those entries so they can be updated first. In an object store the file is moved to the library's trash rather than dropped.",
+        "Delete a draft media file. Update any references first. Cloud files are read only.",
       inputSchema: z.object({
         library: librarySchema,
         path: z.string().describe("Path of the file, as listMedia reports it."),
@@ -565,10 +563,8 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
         "List the changes pending in the current changeset: every file changed since the last publish, with how it changed. Only a human can publish or discard them.",
       inputSchema: z.object({}),
       annotations: { readOnly: true, untrustedOutput: true },
-      // The diffs themselves are for the user to read in the review screen, the
-      // agent only needs to know what is pending.
       execute: async () =>
-        (await call("getChanges", {})).map(({ path, kind, previousPath }) => ({
+        (await call("getChanges", {})).changes.map(({ path, kind, previousPath }) => ({
           path,
           kind,
           previousPath,

@@ -1,5 +1,6 @@
 import type { AstroIntegration } from "astro";
 import { fileURLToPath } from "node:url";
+import react from "@astrojs/react";
 import { join, resolve } from "pathe";
 import { defaultClientConditions, loadEnv } from "vite";
 import type { CmsConfig } from "@/integration/config-schema";
@@ -122,14 +123,15 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         const dev = command === "dev";
         const devStorage =
           dev && (config.localStorageInDev ?? true) && configuredStorage !== "local";
+        const admin = config.admin ?? configuredStorage !== "local";
+        const shipped = command === "build" && admin;
+        const served = dev || shipped;
         const options = parseConfig(config, { rootDir, site: astroConfig.site, dev, devStorage });
         const { repo, s3 } = options.media;
         imageDirectory = repo.failOnOriginalImages ? join(rootDir, repo.directory) : undefined;
-        const admin = options.admin ?? options.storage.type !== "local";
-        const served = dev || (command === "build" && admin);
 
         // Local storage has no sign-in and runs in Node only, so no build ships its admin.
-        if (command === "build" && admin && options.storage.type === "local") {
+        if (shipped && options.storage.type === "local") {
           throw new Error(
             "astronaut-cms: 'admin' needs a Git backend, local storage only serves the admin in \"astro dev\". Configure 'storage' or set 'admin: false'.",
           );
@@ -303,6 +305,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
               astroConfig.base,
               astroConfig.trailingSlash,
               dev,
+              astroConfig.site,
             )
           : null;
         // Route patterns are relative to `base`, the CMS's own URLs start at its root, which includes it.
@@ -340,7 +343,12 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           }
         }
 
+        // The admin mounts React itself, but needs the JSX transform and Fast Refresh
+        // of @astrojs/react, which a site that renders no React of its own would lack.
+        const hasReact = astroConfig.integrations.some(({ name }) => name === "@astrojs/react");
+
         updateConfig({
+          ...(!hasReact && { integrations: [react()] }),
           ...(s3Library &&
             !dev && {
               image: { remotePatterns: [mediaRemotePattern(s3Library.publicUrl)] },

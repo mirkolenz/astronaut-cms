@@ -77,6 +77,8 @@ export interface SessionState {
   autoLogin: boolean;
   /** Why nobody can sign in, or why this session stopped counting. */
   error?: string;
+  /** The account this tab was opened under. */
+  editor?: { actor: string; login: string };
   /** Sent only to a recognised editor: it is an inventory of the deployment. */
   config?: CmsClientConfig;
 }
@@ -96,11 +98,11 @@ export const ERROR_PARAM = "error";
 
 /**
  * Marks the admin page a sign-in started from another tab returns to, which
- * tells the tab that asked over {@link SIGNED_IN_CHANNEL} rather than staying open.
+ * tells the tab that asked over {@link SESSION_CHANNEL} rather than staying open.
  */
 export const SIGNED_IN_PARAM = "signed-in";
 
-export const SIGNED_IN_CHANNEL = "astronaut-cms-signed-in";
+export const SESSION_CHANNEL = "astronaut-cms-session";
 
 /**
  * Carried by every response the CMS itself sends, so the admin can tell one from
@@ -120,9 +122,9 @@ export const SIGNED_OUT = "signed-out";
 const SIGN_IN_ERRORS = {
   expired: "The sign-in link expired. Try again.",
   denied: "Sign-in was cancelled at the provider.",
-  access: "Your account needs write access to this site's repository to use this CMS.",
+  access: "Ask the site owner for permission to edit this website.",
   busy: "Too many sign-in attempts. Wait a moment and try again.",
-  failed: "Sign-in failed. Try again, or ask the site's administrator to check the server logs.",
+  failed: "Sign-in failed. Try again or contact the site owner.",
 } as const;
 
 export type SignInError = keyof typeof SIGN_IN_ERRORS;

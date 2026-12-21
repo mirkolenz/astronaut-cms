@@ -1,6 +1,12 @@
 import { slug } from "github-slugger";
 import { TomlDate } from "smol-toml";
-import { isLibraryFile } from "@/shared/media";
+import {
+  hasAllowedExtension,
+  isActiveContentType,
+  isLibraryFile,
+  mediaContentType,
+} from "@/shared/media";
+import { mediaPathIssue, type MediaPathIssue } from "@/shared/paths";
 
 // Any letter, as astro's slugged ids keep them, with its marks.
 const ALLOWED_SEGMENT_CHARS = /^[\p{L}\p{M}\p{N}_-]+$/u;
@@ -8,9 +14,8 @@ const ALLOWED_SEGMENT_CHARS = /^[\p{L}\p{M}\p{N}_-]+$/u;
 // Why a value is refused as a path, as stable codes: the server words them in
 // English, the admin translates them.
 type IdIssue = "empty" | "characters" | "nestedCharacters";
-type MediaPathIssue = "empty" | "absolute" | "segments";
 type LibraryPathIssue = MediaPathIssue | "type";
-export type PathIssue = IdIssue | LibraryPathIssue;
+export type PathIssue = IdIssue | LibraryPathIssue | "assetName";
 
 /**
  * Why a value is not an entry id, or null when it is one. A nested id may
@@ -50,41 +55,6 @@ export function idError(value: string, name: string): string | null {
   }
 }
 
-/**
- * Why a value is not a media library path, or null when it is one. Unlike an
- * entry id, a file name carries an extension and often a dot or a space, so
- * this is a rejection list rather than an allowlist: no absolute path, no
- * traversal, no backslash or control character, no empty segment.
- */
-export function mediaPathIssue(value: string): MediaPathIssue | null {
-  if (!value) return "empty";
-
-  if (value.startsWith("/") || /\\|\p{Cc}/u.test(value)) return "absolute";
-
-  if (value.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
-    return "segments";
-  }
-
-  return null;
-}
-
-/**
- * Why a value is not a media library path, or null when it is one. It runs in
- * the admin before a write and again in the media route before a key is built from it.
- */
-export function mediaPathError(value: string, name = "media path"): string | null {
-  switch (mediaPathIssue(value)) {
-    case "empty":
-      return `${name} must not be empty`;
-    case "absolute":
-      return `Invalid ${name} "${value}": must be a relative path without backslashes`;
-    case "segments":
-      return `Invalid ${name} "${value}": must not contain empty or traversing segments`;
-    case null:
-      return null;
-  }
-}
-
 /** Why a path is not a file a media library admits, or null when it is one. */
 export function libraryPathIssue(
   path: string,
@@ -98,9 +68,82 @@ export function libraryPathError(
   path: string,
   extensions: readonly string[] | null,
 ): string | null {
-  return libraryPathIssue(path, extensions) === "type"
-    ? `"${path}" is hidden or not of an allowed media type.`
-    : mediaPathError(path);
+  switch (libraryPathIssue(path, extensions)) {
+    case "empty":
+      return "media path must not be empty";
+    case "absolute":
+      return `Invalid media path "${path}": must be a relative path without backslashes`;
+    case "segments":
+      return `Invalid media path "${path}": must not contain empty or traversing segments`;
+    case "type":
+      return `"${path}" is hidden or not of an allowed media type.`;
+    case null:
+      return null;
+  }
+}
+
+/** URL delimiters cannot be passed through Astro's file import specifiers. */
+export const unsupportedAssetName = (path: string): boolean =>
+  path.includes("#") || path.includes("?");
+
+/** A new file that the CMS may publish as a static asset on the site's origin. */
+export const DEFAULT_UPLOADS = [
+  ".avif",
+  ".gif",
+  ".ico",
+  ".jpeg",
+  ".jpg",
+  ".png",
+  ".webp",
+  ".aac",
+  ".flac",
+  ".m4a",
+  ".mp3",
+  ".ogg",
+  ".wav",
+  ".mp4",
+  ".mov",
+  ".webm",
+  ".vtt",
+  ".pdf",
+  ".docx",
+  ".pptx",
+  ".xlsx",
+  ".csv",
+  ".txt",
+  ".zip",
+  ".woff",
+  ".woff2",
+];
+
+export function repoMediaWriteIssue(
+  path: string,
+  extensions: readonly string[] | null = null,
+): "assetName" | "type" | null {
+  if (unsupportedAssetName(path)) return "assetName";
+
+  if (
+    !hasAllowedExtension(path, extensions ?? DEFAULT_UPLOADS) ||
+    isActiveContentType(mediaContentType(path))
+  ) {
+    return "type";
+  }
+
+  return null;
+}
+
+export function repoMediaWriteError(
+  path: string,
+  extensions: readonly string[] | null = null,
+): string | null {
+  switch (repoMediaWriteIssue(path, extensions)) {
+    case "assetName":
+      return "Remove # and ? from the file or folder name.";
+    case "type":
+      return "This file type cannot be uploaded to the site's own media library.";
+    case null:
+      return null;
+  }
 }
 
 /** Normalize YAML spacing and short offsets before parsing in the written time zone. */

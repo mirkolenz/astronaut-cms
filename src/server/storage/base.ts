@@ -1,21 +1,27 @@
 import { dirname, join } from "pathe";
 import { rebased, rewriteEntry } from "@/server/rewrite";
-import { contentDate } from "@/shared/validation";
+import { contentDate, repoMediaWriteError } from "@/shared/validation";
 import type {
-  BranchStatus,
-  ChangeRequestSummary,
+  Draft,
   MediaBackend,
   MediaContent,
   MediaUpload,
   BuildMode,
   EntryEdit,
-  PublishMode,
   StorageBackend,
   StoredEntryMeta,
   UploadTicket,
 } from "@/server/storage/types";
-import { found, versioned, type Precondition, type VersionedContent } from "@/server/storage/types";
+import {
+  found,
+  getErrorStatus,
+  MergeConflictError,
+  versioned,
+  type Precondition,
+  type VersionedContent,
+} from "@/server/storage/types";
 import type {
+  TrashedFile,
   CollectionManifest,
   CollectionManifestEntry,
   DataFormat,
@@ -24,17 +30,19 @@ import type {
   SaveEntryRequest,
   MediaFile,
   FileCollectionInfo,
+  ChangeDetail,
+  ReviewFile,
   FileChange,
   CommitCheck,
   Deployment,
   DeploymentTarget,
   SourceContent,
-  TrashedFile,
 } from "@/shared/types";
 import {
   dataFormatOf,
   entryCandidates,
   entryFilePath,
+  entryTitle,
   globEntry,
   globRoots,
   type EntryFormat,
@@ -67,6 +75,7 @@ import { activeVariant } from "@/shared/field-to-zod";
 import { isWithinDir, projectPath, stripMediaPrefix } from "@/shared/paths";
 import { changesetDigest } from "@/shared/digest";
 import { HttpError } from "@/server/errors";
+import { errorMessage } from "@/shared/errors";
 import type { ByteRange } from "@/shared/http";
 import { ContentValidationError, diagnostic, type DiagnosticPath } from "@/shared/diagnostics";
 import { assertLibraryPath, assertSize, occupied } from "@/server/library-path";
@@ -75,14 +84,15 @@ import { formatPointer, LfsClient, lfsMatcher, parsePointer, type LfsRemote } fr
 const untrashable =
   "This library keeps its deletions in the changeset rather than a trash. Discard the pending changes to bring a deleted file back.";
 
-const BRANCH_PREFIX = "cms/";
-
 // The marker leads the message, since Cloudflare Pages only reads it as a prefix.
 // GitHub Actions, GitLab CI, Netlify and Cloudflare Workers Builds read it anywhere.
 const SKIP_BUILD = "[skip ci]";
 
 /** The message of the empty commit that starts a build of the draft branch. */
 const BUILD_MESSAGE = "Build preview";
+
+/** The change request a publication goes through, and its squashed commit. */
+export const PUBLISH_TITLE = "Publish CMS changes";
 
 /** A host reports a new head within seconds, so one unreported for longer has none building it. */
 const UNREPORTED_WINDOW = 5 * 60_000;
@@ -94,8 +104,15 @@ export interface BranchHead {
   /** When the head was committed, in milliseconds since the epoch. */
   date: number;
   /** Commits nothing on top of the head, so the host builds what the branch holds. */
-  commitEmpty(message: string): Promise<void>;
+  commitEmpty(message: string): Promise<string>;
+  /** The commit below, where the head has exactly one. */
+  parent?: string;
+  /** Whether the head changes nothing against its parent. */
+  isEmpty(): Promise<boolean>;
 }
+
+/** A commit the draft is merged at, dated to tell whether checks could have reported on it yet. */
+export type Revision = Pick<BranchHead, "sha" | "date">;
 
 const entryNotFound = (collection: string, id: string): HttpError =>
   new HttpError(`Entry not found: ${collection}/${id}`, "notFound");
@@ -190,7 +207,10 @@ export function fromBase64(content: string, path: string): string {
 }
 
 /** Refuses to publish anything but the changeset the editor reviewed, which `digest` names. */
-async function assertReviewed(changes: readonly FileChange[], digest: string): Promise<void> {
+export async function assertReviewed(
+  changes: readonly FileChange[],
+  digest: string,
+): Promise<void> {
   if (digest !== (await changesetDigest(changes))) throw changedAfterReview();
 }
 
@@ -200,16 +220,49 @@ export const changedAfterReview = (): HttpError =>
 
 export const incompleteComparison = (): HttpError =>
   new HttpError(
-    "The Git provider returned an incomplete comparison. Retry the review.",
+    "Some changes could not be verified. Reload the changes and try again.",
     "upstream",
   );
+
+const REFUSALS = {
+  pending: "The website is still checking the changes.",
+  awaitingApproval: "The changes are waiting for approval.",
+  outdated: "The website changed in the meantime. Update the draft first.",
+  blocked: "A rule of the repository declined the changes.",
+} as const;
+
+type Refusal = keyof typeof REFUSALS;
+
+/**
+ * What the state of a declined change request means for the editor, by GitHub's
+ * `mergeable_state` and GitLab's `detailed_merge_status`. Anything not listed
+ * is a rule only the site owner can change.
+ */
+const MERGE_STATES: Partial<Record<string, Refusal | "mergeConflict">> = {
+  unknown: "pending",
+  checking: "pending",
+  unchecked: "pending",
+  preparing: "pending",
+  ci_still_running: "pending",
+  not_approved: "awaitingApproval",
+  requested_changes: "awaitingApproval",
+  discussions_not_resolved: "awaitingApproval",
+  behind: "outdated",
+  need_rebase: "outdated",
+  dirty: "mergeConflict",
+  conflict: "mergeConflict",
+};
 
 /**
  * What `load` answers for `key`, loaded at most once into `cache` and shared by
  * every caller. A failure is dropped rather than kept, so the next caller
  * retries instead of reading it.
  */
-function memoized<K, V>(cache: Map<K, Promise<V>>, key: K, load: () => Promise<V>): Promise<V> {
+export function memoized<K, V>(
+  cache: Map<K, Promise<V>>,
+  key: K,
+  load: () => Promise<V>,
+): Promise<V> {
   const cached = cache.get(key);
 
   if (cached) return cached;
@@ -294,10 +347,9 @@ export interface StorageOptions {
 
 /** How a Git backend's draft branch is published and built. */
 export interface BranchOptions {
-  publishMode: PublishMode;
   builds: BuildMode;
-  /** Start of the name of the checks that report a deployment, every check without it. */
-  deploymentStatus?: string;
+  /** The names of the checks that report a deployment, only they can confirm one. */
+  deploymentChecks: readonly string[];
 }
 
 /**
@@ -321,14 +373,6 @@ const isMarked = (head: Pick<BranchHead, "message">): boolean =>
   head.message.startsWith(SKIP_BUILD);
 
 /**
- * Whether the `status` option names a check: it is the check's name or leads
- * it up to a separator, so "netlify/site" names "netlify/site/deploy-preview"
- * but not "netlify/site-staging".
- */
-const isNamedBy = (name: string, status: string): boolean =>
-  name.startsWith(status) && !/^[\p{L}\p{N}_.-]/u.test(name.slice(status.length));
-
-/**
  * The checks reporting a head's deployment reduced to one state: failed when
  * any failed, building while any runs. Without a report, a head that is only
  * built on request waits for an editor, and any other is queued until the
@@ -337,13 +381,13 @@ const isNamedBy = (name: string, status: string): boolean =>
 export function deploymentOf(
   head: { onRequest: boolean; date: number },
   checks: readonly CommitCheck[],
-  status?: string,
+  names: readonly string[],
   now = Date.now(),
 ): Deployment {
-  const relevant = status ? checks.filter((check) => isNamedBy(check.name, status)) : checks;
+  const relevant = checks.filter((check) => names.includes(check.name));
   const failed = relevant.find((check) => check.state === "failure");
 
-  if (failed) return { state: "failure", url: failed.url };
+  if (failed) return { state: "failure", url: failed.url && buildLogUrl(failed.url) };
 
   if (relevant.some((check) => check.state === "pending")) return { state: "pending" };
 
@@ -352,6 +396,94 @@ export function deploymentOf(
   if (head.onRequest) return { state: "idle" };
 
   return { state: now - head.date < UNREPORTED_WINDOW ? "queued" : "unknown" };
+}
+
+function buildLogUrl(value: string): string | undefined {
+  const url = URL.parse(value);
+
+  return url && (url.protocol === "https:" || url.protocol === "http:") ? url.href : undefined;
+}
+
+/** Source text is bounded so an unusually large change cannot stall the review. */
+export const MAX_REVIEW_BYTES = 1024 * 1024;
+const MAX_INLINE_IMAGE_BYTES = 128 * 1024;
+
+function reviewText(bytes: Uint8Array): string | undefined {
+  if (bytes.length > MAX_REVIEW_BYTES || bytes.includes(0)) return undefined;
+
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Only recognised raster images may be displayed inline by the change reviewer. */
+function rasterMime(bytes: Uint8Array): string | undefined {
+  const startsWith = (signature: readonly number[], offset = 0): boolean =>
+    signature.every((byte, index) => bytes[offset + index] === byte);
+
+  if (startsWith([137, 80, 78, 71, 13, 10, 26, 10])) return "image/png";
+  if (startsWith([255, 216, 255])) return "image/jpeg";
+  if (startsWith([71, 73, 70, 56, 55, 97]) || startsWith([71, 73, 70, 56, 57, 97]))
+    return "image/gif";
+  if (startsWith([82, 73, 70, 70]) && startsWith([87, 69, 66, 80], 8)) return "image/webp";
+
+  return undefined;
+}
+
+export function reviewFile(bytes: Uint8Array, url?: string): ReviewFile {
+  const mime = bytes.length <= MAX_INLINE_IMAGE_BYTES ? rasterMime(bytes) : undefined;
+
+  return {
+    text: mime ? undefined : reviewText(bytes),
+    image: mime ? `data:${mime};base64,${bytes.toBase64()}` : undefined,
+    size: bytes.length,
+    url,
+  };
+}
+
+export interface ReviewObject {
+  id: string;
+  mode: string;
+}
+
+/** Providers cap their diff APIs. Object identity still identifies every changed path. */
+export function compareReviewTrees(
+  before: ReadonlyMap<string, ReviewObject>,
+  after: ReadonlyMap<string, ReviewObject>,
+  reported: readonly FileChange[] = [],
+): FileChange[] {
+  const provided = new Map(reported.map((change) => [change.path, change]));
+  const moved = new Set<string>();
+  const changes = after
+    .entries()
+    .flatMap(([path, next]): FileChange[] => {
+      const old = before.get(path);
+
+      if (old?.id === next.id && old.mode === next.mode) return [];
+
+      const hint = provided.get(path);
+      const previousPath = !old && hint?.previousPath;
+      const source = previousPath && !after.has(previousPath) && before.get(previousPath);
+
+      if (previousPath && source) {
+        moved.add(previousPath);
+
+        return [{ path, kind: "renamed", previousPath }];
+      }
+
+      return [{ path, kind: old ? "modified" : "added" }];
+    })
+    .toArray();
+
+  for (const path of before.keys()) {
+    if (!after.has(path) && !moved.has(path)) {
+      changes.push({ path, kind: "deleted" });
+    }
+  }
+
+  return changes;
 }
 
 /**
@@ -493,11 +625,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
   abstract publish(digest: string): Promise<void>;
   abstract update(): Promise<void>;
-  abstract discard(): Promise<void>;
-  abstract getStatus(): Promise<BranchStatus>;
+  abstract discard(digest: string): Promise<void>;
   abstract getDeployment(target: DeploymentTarget): Promise<Deployment | null>;
-  abstract buildBranch(): Promise<void>;
-  abstract getChanges(): Promise<FileChange[]>;
+  abstract buildBranch(retry?: boolean): Promise<void>;
+  abstract getChanges(): Promise<Draft>;
+  abstract getChangeDetail(path: string, digest: string): Promise<ChangeDetail>;
 
   /**
    * The single funnel for content writes, and therefore where content validity is
@@ -733,11 +865,17 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   ): Promise<void> {
     const from = media && this.mediaRepoPath(media.from);
     const to = media && this.mediaRepoPath(media.to);
+    const move = from && to && from !== to ? { path: to, from } : undefined;
 
-    await this.commitEdits(edits, message, {
-      move: from && to && from !== to ? { path: to, from } : undefined,
-    });
+    if (media && move) {
+      this.assertWritableMediaPath(media.to);
+      await this.assertMediaMove(move.from, move.path);
+    }
+
+    await this.commitEdits(edits, message, { move });
   }
+
+  protected async assertMediaMove(_from: string, _to: string): Promise<void> {}
 
   /**
    * Writes `edits` with the file `move` moves or the `container` it rewrites in one commit,
@@ -847,8 +985,17 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
   private assertUploadable(path: string, size: number): string {
     assertSize(size, this.options.library);
+    this.assertWritableMediaPath(path);
 
     return this.mediaRepoPath(path);
+  }
+
+  private assertWritableMediaPath(path: string): void {
+    if (this.mediaDirectory !== this.options.media.repo.directory) return;
+
+    const error = repoMediaWriteError(path, this.options.library.extensions);
+
+    if (error) throw new HttpError(error, "invalid");
   }
 
   /**
@@ -871,6 +1018,25 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     await this.invalidating(() => this.removeFile(repoPath, `Delete ${repoPath}`));
   }
 
+  /**
+   * A repository library has no trash, and needs none: a deletion here is a
+   * commit on the draft branch, so the file is still in git, recoverable by
+   * discarding the changeset before it publishes, and in history for good
+   * afterwards. An object store keeps no history, which is the whole reason the
+   * other library has a trash at all.
+   */
+  async listTrash(): Promise<TrashedFile[]> {
+    return [];
+  }
+
+  restoreMedia(): Promise<never> {
+    return Promise.reject(new HttpError(untrashable, "invalid"));
+  }
+
+  purgeTrash(): Promise<never> {
+    return Promise.reject(new HttpError(untrashable, "invalid"));
+  }
+
   /** Checked here, so no backend's read can reach a path a write could not. */
   async readMedia(path: string, range?: ByteRange): Promise<MediaContent> {
     return this.readRepoMedia(this.mediaRepoPath(path), range);
@@ -890,25 +1056,6 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return new Set(
       (await this.listPaths()).map(({ path }) => path).filter((path) => wanted.has(path)),
     );
-  }
-
-  /**
-   * A repository library has no trash, and needs none: a deletion here is a
-   * commit on the draft branch, so the file is still in git, recoverable by
-   * discarding the changeset before it publishes, and in history for good
-   * afterwards. An object store keeps no history, which is the whole reason the
-   * other library has a trash at all.
-   */
-  async listTrash(): Promise<TrashedFile[]> {
-    return [];
-  }
-
-  restoreMedia(): Promise<never> {
-    return Promise.reject(new HttpError(untrashable, "invalid"));
-  }
-
-  purgeTrash(): Promise<never> {
-    return Promise.reject(new HttpError(untrashable, "invalid"));
   }
 
   /**
@@ -1033,38 +1180,42 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     const { entries, format, path, version } = await this.readFileCollection(collection);
 
     return entries
-      .keys()
-      .map((id) => ({ id, collection, format, path, ...(version && { blob: version }) }))
+      .entries()
+      .map(([id, data]) => ({
+        id,
+        collection,
+        format,
+        path,
+        title: entryTitle(data, this.schemas[collection] ?? {}),
+        ...(version && { blob: version }),
+      }))
       .toArray();
   }
 }
 
-/**
- * Shared lifecycle for backends that commit to a per-user branch (cms/<username>)
- * and integrate it into a default branch via a pull/merge request.
- *
- * The branch name comes from the session rather than from a provider lookup, and
- * whether it exists is resolved at most once per request. There is no cross-request
- * cache: an instance may be reused by a different editor, or not reused at all.
- */
-export abstract class BranchedStorage extends StorageBase {
-  /**
-   * The *lookup*, not its answer, so the several reads one batched request makes
-   * share it rather than each firing their own before the first resolves.
-   */
-  private readonly branchLookups = new Map<string, Promise<boolean>>();
+export interface DraftComparison {
+  base: string;
+  changes: FileChange[];
+  /** Some providers include this in the comparison itself. */
+  behind?: boolean;
+}
 
-  protected readonly publishMode: PublishMode;
-  protected readonly builds: BuildMode;
-  private readonly deploymentStatus: string | undefined;
+/** `reviewed` is the commit a review names, see {@link BranchedStorage.reviewedSha}. */
+export type RemoteDraft = DraftComparison & { head: BranchHead; reviewed: string };
+
+/** One draft per editor. All reads within a request share its immutable revision. */
+export abstract class BranchedStorage extends StorageBase {
+  private head?: Promise<BranchHead | undefined>;
+  private draft?: Promise<RemoteDraft | null>;
+  private readonly builds: BuildMode;
+  private readonly deploymentChecks: readonly string[];
   protected readonly branch: string;
 
-  constructor(options: StorageOptions, { publishMode, builds, deploymentStatus }: BranchOptions) {
+  constructor(options: StorageOptions, { builds, deploymentChecks }: BranchOptions) {
     super(options);
-    this.publishMode = publishMode;
     this.builds = builds;
-    this.deploymentStatus = deploymentStatus;
-    this.branch = `${BRANCH_PREFIX}${options.login}`;
+    this.deploymentChecks = deploymentChecks;
+    this.branch = `cms/${options.login}`;
   }
 
   /** A commit message for the draft branch, which on-demand builds mark for hosts and CI to skip. */
@@ -1073,25 +1224,14 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   protected abstract get defaultBranch(): string;
-  protected abstract checkBranchExists(branch: string): Promise<boolean>;
-  protected abstract findOpenChangeRequest(branch: string): Promise<ChangeRequestSummary | null>;
-  protected abstract createChangeRequest(branch: string): Promise<ChangeRequestSummary>;
-  protected abstract closeChangeRequest(id: number): Promise<void>;
-  /** Merges the request, refused where the source branch is no longer at `head`. */
-  protected abstract acceptChangeRequest(
-    request: ChangeRequestSummary,
-    head: string,
-  ): Promise<void>;
-  protected abstract deleteUserBranch(branch: string): Promise<void>;
-  protected abstract doUpdate(branch: string, message: string): Promise<void>;
-  protected abstract computeBehind(branch: string): Promise<number>;
-  /** Files `ref`, a branch or a commit, changes relative to the default branch. */
-  protected abstract diffAgainstDefault(ref: string): Promise<FileChange[]>;
+  /** Squash-merges the draft through a change request pinned to `revision`, then deletes the branch. */
+  protected abstract mergeIntoDefault(revision: Revision): Promise<void>;
+  protected abstract deleteBranch(): Promise<void>;
+  protected abstract doUpdate(message: string): Promise<void>;
+  protected abstract compareDraft(ref: string, verify: boolean): Promise<DraftComparison>;
+  protected abstract changeFile(path: string, ref: string): Promise<ReviewFile>;
   protected abstract readHead(branch: string): Promise<BranchHead>;
-  /** The branch's head with the commit statuses and check runs on it, a missing branch not found. */
-  protected abstract readChecks(
-    branch: string,
-  ): Promise<{ head: BranchHead; checks: CommitCheck[] }>;
+  protected abstract readChecks(revision: string, branch: string): Promise<CommitCheck[]>;
 
   // --- Repository listings ---
 
@@ -1145,6 +1285,8 @@ export abstract class BranchedStorage extends StorageBase {
   protected override invalidate(): void {
     super.invalidate();
     this.trees.clear();
+    this.head = undefined;
+    this.draft = undefined;
   }
 
   // --- Git LFS ---
@@ -1171,6 +1313,17 @@ export abstract class BranchedStorage extends StorageBase {
     );
 
     return tracked?.(path) ?? false;
+  }
+
+  protected override async assertMediaMove(from: string, to: string): Promise<void> {
+    const [source, target] = await Promise.all([this.isLfsTracked(from), this.isLfsTracked(to)]);
+
+    if (source !== target) {
+      throw new HttpError(
+        "This file cannot be moved to that folder or type. Upload a separate copy there.",
+        "invalid",
+      );
+    }
   }
 
   /**
@@ -1232,132 +1385,201 @@ export abstract class BranchedStorage extends StorageBase {
     await this.commitMedia(repoPath, new TextEncoder().encode(formatPointer(object)), overwrite);
   }
 
-  protected changeRequestTitle(branch: string): string {
-    return `CMS draft (${branch})`;
+  /** The draft branch's head, read once per request. The branch exists exactly while there is a draft. */
+  private draftHead(): Promise<BranchHead | undefined> {
+    return (this.head ??= found(this.readHead(this.branch)));
   }
 
-  protected changeRequestBody(branch: string): string {
-    return `Opened automatically by Astronaut CMS. Delete the \`${branch}\` branch to discard all pending changes.`;
+  private async readDraft(verify = false): Promise<RemoteDraft | null> {
+    const head = verify ? await found(this.readHead(this.branch)) : await this.draftHead();
+
+    if (!head) return null;
+
+    if (!head.sha) throw incompleteComparison();
+
+    const [reviewed, comparison] = await Promise.all([
+      this.reviewedSha(head),
+      this.compareDraft(head.sha, verify),
+    ]);
+
+    return { head, reviewed, ...comparison };
   }
 
-  protected markBranchExists(exists: boolean): void {
-    this.branchLookups.set(this.branch, Promise.resolve(exists));
+  /**
+   * The commit a review names. A build commit changes nothing, so it stands for
+   * the commit below it, and starting a build keeps the review.
+   */
+  private async reviewedSha(head: BranchHead): Promise<string> {
+    return head.message === BUILD_MESSAGE && head.parent && (await head.isEmpty())
+      ? head.parent
+      : head.sha;
   }
 
-  protected branchExists(): Promise<boolean> {
-    return memoized(this.branchLookups, this.branch, () => this.checkBranchExists(this.branch));
+  /**
+   * Why the provider declined to merge the draft, by the state it reports for the
+   * change request. GitHub's `blocked` covers missing approvals and required
+   * checks alike, so the checks of the revision tell them apart.
+   */
+  protected async mergeRefusal(
+    error: unknown,
+    state: string | undefined,
+    revision: Revision,
+  ): Promise<unknown> {
+    const status = getErrorStatus(error);
+
+    if (status === 409) return changedAfterReview();
+
+    // An outage or a lapsed session is no refusal.
+    if (status === undefined || status === 401 || status === 429 || status >= 500) return error;
+
+    const code =
+      state === "blocked"
+        ? await this.blockedBy(revision)
+        : ((state ? MERGE_STATES[state] : undefined) ?? "blocked");
+
+    if (code === "mergeConflict") return new MergeConflictError();
+
+    // Only the site owner can act on it, and the server log is where they look.
+    if (code === "blocked")
+      console.warn("[astronaut-cms] Publishing was declined:", errorMessage(error));
+
+    return new HttpError(REFUSALS[code], code, { cause: error });
   }
 
+  private async blockedBy({
+    sha,
+    date,
+  }: Revision): Promise<"pending" | "awaitingApproval" | "blocked"> {
+    const checks = await this.readChecks(sha, this.branch);
+
+    // A fresh commit may not have been reported on yet.
+    if (
+      checks.some(({ state }) => state === "pending") ||
+      (!checks.length && Date.now() - date < UNREPORTED_WINDOW)
+    ) {
+      return "pending";
+    }
+
+    return checks.some(({ state }) => state === "failure") ? "blocked" : "awaitingApproval";
+  }
+
+  private currentDraft() {
+    return (this.draft ??= this.readDraft());
+  }
+
+  // The head's commit rather than the branch name, so every read of one request sees one revision.
   protected async readRef(): Promise<string> {
     if (this.options.published) return this.defaultBranch;
 
-    return (await this.branchExists()) ? this.branch : this.defaultBranch;
+    return (await this.draftHead())?.sha ?? this.defaultBranch;
   }
 
-  /**
-   * The changeset is read at one head, and the merge is pinned to that head, so
-   * a commit landing after the review fails the merge rather than shipping unseen.
-   */
-  async publish(digest: string): Promise<void> {
-    const head = await found(this.readHead(this.branch));
+  /** The commit the next draft commit builds on, none where the draft starts from the default branch. */
+  protected async writeHead(): Promise<string | undefined> {
+    return (await this.draftHead())?.sha;
+  }
 
-    await assertReviewed(head ? await this.diffAgainstDefault(head.sha) : [], digest);
-
-    if (!head) return;
-
-    // Reviewers judge a pull request by its checks, which marked drafts never start.
-    if (this.publishMode === "pull-request" && isMarked(head)) {
-      await head.commitEmpty(BUILD_MESSAGE);
-    }
-
-    const cr =
-      (await this.findOpenChangeRequest(this.branch)) ??
-      (await this.createChangeRequest(this.branch));
-
-    if (this.publishMode === "pull-request") return;
-
-    await this.acceptChangeRequest(cr, head.sha);
-    await this.dropBranch();
+  private async isBehind(draft: RemoteDraft): Promise<boolean> {
+    return draft.behind ?? draft.base !== (await this.readHead(this.defaultBranch)).sha;
   }
 
   async update(): Promise<void> {
-    if (!(await this.branchExists())) return;
+    const draft = await this.currentDraft();
 
-    await this.invalidating(() =>
-      this.doUpdate(
-        this.branch,
-        this.draftMessage(`Merge ${this.defaultBranch} into ${this.branch}`),
-      ),
-    );
+    if (!draft || !(await this.isBehind(draft))) return;
+
+    const message = this.draftMessage(`Merge ${this.defaultBranch} into ${this.branch}`);
+
+    await this.invalidating(() => this.doUpdate(message));
   }
 
-  async discard(): Promise<void> {
-    if (await this.branchExists()) await this.dropBranch();
+  async getChanges(): Promise<Draft> {
+    const draft = await this.currentDraft();
+
+    if (!draft?.changes.length) return { changes: [], digest: "", behind: false };
+
+    return {
+      changes: draft.changes,
+      digest: await changesetDigest(draft.changes, draft.reviewed, draft.base),
+      revision: draft.head.sha,
+      branch: this.branch,
+      behind: await this.isBehind(draft),
+    };
   }
 
-  /**
-   * Retires the draft branch and any change request on it, which is what both
-   * discarding a changeset and publishing one come down to. Publishing has to
-   * ask for it too: only GitLab removes the source branch as part of accepting,
-   * so without this the branch would outlive the changeset on GitHub.
-   */
-  private async dropBranch(): Promise<void> {
-    const cr = await this.findOpenChangeRequest(this.branch);
+  /** Recheck the provider before a write, even if this request already read the draft. */
+  private async reviewedDraft(digest: string, write: boolean): Promise<RemoteDraft> {
+    const draft = await (write ? this.readDraft(true) : this.currentDraft());
 
-    if (cr) {
-      try {
-        await this.closeChangeRequest(cr.id);
-      } catch (err) {
-        if (await this.findOpenChangeRequest(this.branch)) throw err;
-      }
+    if (
+      !draft?.changes.length ||
+      digest !== (await changesetDigest(draft.changes, draft.reviewed, draft.base))
+    ) {
+      throw changedAfterReview();
     }
 
-    try {
-      await this.deleteUserBranch(this.branch);
-    } catch (err) {
-      if (await this.checkBranchExists(this.branch)) throw err;
-    }
-
-    this.markBranchExists(false);
-    this.invalidate();
+    return draft;
   }
 
-  // The draft branch is the changeset: everything on it is pending, and publish
-  // and discard act on all of it at once.
-  async getChanges(): Promise<FileChange[]> {
-    return (await this.branchExists()) ? this.diffAgainstDefault(this.branch) : [];
+  async publish(digest: string): Promise<void> {
+    const { head } = await this.reviewedDraft(digest, true);
+
+    // Required checks of a change request never run on a head marked to skip builds.
+    const revision = isMarked(head)
+      ? { sha: await head.commitEmpty(BUILD_MESSAGE), date: Date.now() }
+      : head;
+
+    await this.invalidating(() => this.mergeIntoDefault(revision));
   }
 
-  async getStatus(): Promise<BranchStatus> {
-    if (!(await this.branchExists())) return { branch: "", behind: 0 };
+  async discard(digest: string): Promise<void> {
+    await this.reviewedDraft(digest, true);
+    await this.invalidating(() => this.deleteBranch());
+  }
 
-    const [behind, cr] = await Promise.all([
-      this.computeBehind(this.branch),
-      this.publishMode === "pull-request" ? this.findOpenChangeRequest(this.branch) : null,
+  async getChangeDetail(path: string, digest: string): Promise<ChangeDetail> {
+    const { head, base, changes } = await this.reviewedDraft(digest, false);
+    const change = changes.find((file) => file.path === path);
+
+    if (!change)
+      throw new HttpError("This file is outside the changes being reviewed.", "notFound");
+
+    const [before, after] = await Promise.all([
+      change.kind === "added" ? undefined : this.changeFile(change.previousPath ?? path, base),
+      change.kind === "deleted" ? undefined : this.changeFile(path, head.sha),
     ]);
 
-    return { branch: this.branch, behind, ...(cr && { changeRequestUrl: cr.url }) };
+    return { before, after };
   }
 
-  // Without asking whether the branch exists first: the admin polls this on its
-  // own, so the lookup would cost a round trip every time, and a missing branch
-  // answers not found anyway.
+  private async deployment(branch: string, head: BranchHead): Promise<Deployment> {
+    const checks = await this.readChecks(head.sha, branch);
+    const onRequest = branch === this.branch && isMarked(head);
+
+    return {
+      ...deploymentOf({ onRequest, date: head.date }, checks, this.deploymentChecks),
+      revision: head.sha,
+    };
+  }
+
   async getDeployment(target: DeploymentTarget): Promise<Deployment | null> {
-    const preview = target === "preview";
-    const read = await found(this.readChecks(preview ? this.branch : this.defaultBranch));
+    const branch = target === "preview" ? this.branch : this.defaultBranch;
+    const head = await found(this.readHead(branch));
 
-    if (!read) return null;
-
-    // Only the draft branch is built on request, see `buildBranch`.
-    const head = { onRequest: preview && isMarked(read.head), date: read.head.date };
-
-    return deploymentOf(head, read.checks, this.deploymentStatus);
+    return head ? this.deployment(branch, head) : null;
   }
 
-  // A head without the marker builds already, so nothing is added on top of it.
-  async buildBranch(): Promise<void> {
+  async buildBranch(retry = false): Promise<void> {
     const head = await found(this.readHead(this.branch));
 
-    if (head && isMarked(head)) await head.commitEmpty(BUILD_MESSAGE);
+    if (!head) return;
+
+    if (retry) {
+      const { state } = await this.deployment(this.branch, head);
+
+      if (state !== "failure" && state !== "unknown") return;
+    } else if (!isMarked(head)) return;
+
+    await head.commitEmpty(BUILD_MESSAGE);
   }
 }

@@ -6,7 +6,9 @@ description: Enable an agentic AI assistant that creates and edits content from 
 import { Aside, Tabs, TabItem } from "@astrojs/starlight/components";
 
 The AI assistant adds a chat panel to the admin where you can ask an agent to create, edit, reorder, or remove content.
-Every tool the agent calls is one operation on the CMS server, so it reaches exactly what the interface reaches, is validated exactly as your own edits are, and routes every change through your draft branch and pull/merge request.
+The assistant uses the same server validation as the editor.
+It can edit drafts and use existing cloud media.
+Only an editor can publish, discard or change live cloud files.
 
 ## How it works
 
@@ -180,31 +182,25 @@ Describing components and props well therefore helps the agent as much as it hel
 
 ## Reviewing what the agent did
 
-The agent never asks for approval before a tool call, and it cannot publish or discard.
-Instead every change it makes joins the pending changeset, which you review and then accept or throw away as a whole.
+The assistant can edit a draft without asking before each tool call.
+Select **Review changes** to see everything saved since the last publication, including your own edits.
+Expand a change to compare **Before** with **Draft**.
+For entries with a field summary, select **Exact source** to see the file path and the unprocessed text of both versions.
+Files without a field summary show the original versions directly.
+For binary files, use the image preview or the links to open the corresponding versions when available.
 
-Each write shows up in the conversation as a line saying what changed, with a link to the entry, so you can follow along while the agent works.
-The **Changes** screen lists the full changeset: every file added, edited, renamed or deleted since the last publish, each with its diff.
-Publishing and discarding act on all of it at once, from that screen or from the bar at the bottom of the admin.
+**Publish** becomes available once every change has been opened, and a later save starts the review over.
+Choose **Publish** and confirm once after reviewing the whole draft.
+Publishing sends the reviewed version directly to the website.
+Use **Discard all** in the actions menu to abandon the entire draft.
+The server rejects either action if the saved changes have changed since you opened the confirmation.
+This protects against stale edits.
+A confirmation cannot establish what someone actually read.
 
-Publishing is only possible after every change has been opened on the Changes screen.
-A change that is edited again after it was opened, by a human or an agent, has to be opened again.
-Publishing then asks for an explicit confirmation that the editor has reviewed the changes, checked their facts, and takes full editorial responsibility for them.
-The server refuses the publish if the changeset differs from the one the editor reviewed, for example because an agent wrote to it in the meantime.
-Review state lives in the browser tab, so a reload, a publish, or a discard starts the review over.
-Files without a diff, such as images, show no preview, so open them to review their content.
-On GitLab, such a file counts as unreviewed again after any later commit to the draft branch.
-
-The gate is a step in the editorial process, not a security control.
-An editor with write access can still merge the pull or merge request directly on GitHub or GitLab.
-
-This works the same way in local development, where there is no draft branch: the CMS reads the changeset from git and discards by restoring the files it manages.
-Only the collection directories, file-collection files and the media directory are ever touched, so discarding pending content changes never reverts your own source edits.
+In local development, edits go straight into the working tree.
+Discarding can also remove unstaged edits made outside the CMS to the same managed files.
 
 ## Safety
-
-Every change the agent makes is written to your per-user draft branch (`cms/<username>`) and surfaces as a pull or merge request, just like edits made by hand.
-Nothing reaches your default branch until you publish, so a change is never final on its own and a single tool call cannot do damage that discarding the changeset would not undo.
 
 Writes are validated before they land, in the storage layer itself, so the check applies to the assistant and to hand edits alike.
 The entry has to satisfy its collection's schema, referenced entries have to exist, images and files have to be in the media library, and MDX components have to match their prop schemas.
@@ -222,13 +218,10 @@ Any of that can try to instruct the model, so what matters is not whether a mode
 
 The answer is bounded by the server rather than by the tool list:
 
-- **Content writes** land in the changeset, so nothing a discard would not undo.
-- **Deleting an entry or a media file** is refused while content still references it.
-  That is a rule of the library, not caller discipline.
-  A rename updates every reference in the same commit, and an object-store file the live site uses is neither renamed nor deleted.
-- **An object-store deletion** moves the file to the library's `.trash/` prefix rather than dropping it, so even a mistaken one is recoverable.
-- **Publishing** is not offered at all. The agent says what it changed and leaves that decision to
-  you.
+- **Content writes** go into the current draft on GitHub and GitLab.
+- **Deletion** is blocked for entries and files with known references.
+- **Cloud media** can be selected and referenced by agents. Agents cannot upload, replace, rename or delete live objects.
+- **Publishing and discarding** remain with the editor.
 
 ### Cost controls
 
@@ -277,12 +270,18 @@ The CMS supports them as follows, but whether a deployment complies depends on t
   The CMS does not mark or detect generated text itself, it relies on the model provider.
   List only models in `models` whose provider marks generated text and offers a detector.
   The relay enforces that list.
+  Some providers leave marking off for API requests until you enable it, so check their documentation.
+  Human review does not replace marking.
 - **Editorial review.**
   Text published to inform the public on matters of public interest needs either a disclosure or human review under someone's editorial responsibility.
-  The [review gate](#reviewing-what-the-agent-did) implements the second route as a workflow: every change is shown to a human, who confirms responsibility before publishing.
+  The [review screen](#reviewing-what-the-agent-did) lets editors inspect a draft and confirm before publishing that they checked its content and facts.
+  Opening a change is not a review by itself, the editor has to check the substance.
   It applies equally to changes from the assistant, from [browser agents](../browser-agents/), and from hand edits.
   Name the person or organisation holding editorial responsibility on your site, for example in the imprint.
   If you choose disclosure instead, add it in your site's templates.
+- **Images, audio and video.**
+  The assistant does not generate media, but editors can upload AI generated files.
+  Label those that look authentic (deepfakes) on your site, since human review does not exempt them.
 - **Local storage.**
   There is no publish step, writes land in the working tree directly.
   Review them in git before you commit.

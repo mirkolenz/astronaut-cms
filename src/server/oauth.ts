@@ -26,7 +26,7 @@ import { basicAuthorization } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
 import { getSecret } from "astro:env/server";
 import { ApiError, apiError } from "@/server/errors";
-import { editorLogin, type Session } from "@/server/session";
+import { editorIdentity, type EditorIdentity, type Session } from "@/server/session";
 import { upstreamFetch } from "@/server/upstream";
 import { githubClient } from "@/server/storage/github";
 import { gitlabClient } from "@/server/storage/gitlab";
@@ -118,6 +118,7 @@ export function authorizationUrl(
   config: ProviderConfig,
   redirectUri: string,
   challenge: string,
+  chooseAccount = false,
 ): string {
   const url = new URL(endpoints(config).authorize);
 
@@ -130,9 +131,14 @@ export function authorizationUrl(
   // cookie before an authorization code is spent at the provider.
   url.searchParams.set("state", challenge);
 
-  // A GitHub App derives its permissions from the installation, so it has no
-  // scopes at all and `scope=` is not the same request as no scope.
-  if (config.scopes.length) url.searchParams.set("scope", config.scopes.join(" "));
+  if (config.provider === "github") {
+    // Permission comes from the app. This scope requests expiring user tokens.
+    url.searchParams.set("scope", "offline_access");
+
+    if (chooseAccount) url.searchParams.set("prompt", "select_account");
+  } else if (config.scopes.length) {
+    url.searchParams.set("scope", config.scopes.join(" "));
+  }
 
   return url.href;
 }
@@ -164,6 +170,7 @@ async function postToken(
   });
   const response = await upstreamFetch(endpoints(config).token, {
     method: "POST",
+    redirect: "error",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body,
   });
@@ -175,19 +182,20 @@ async function postToken(
   const answer: unknown = await response.json().catch(() => ({}));
   const token = tokenSchema.safeParse(answer);
 
-  if (token.success) return token.data;
+  if (response.ok && token.success) return token.data;
 
   const { error, error_description } = tokenErrorSchema.safeParse(answer).data ?? {};
 
   throw new OAuthError(error_description ?? error ?? "Sign-in failed.");
 }
 
-function toSession(token: TokenResponse, login: string): Session {
+function toSession(token: TokenResponse, editor: EditorIdentity, signedInAt: number): Session {
   return {
+    ...editor,
+    signedInAt,
     token: token.access_token,
     ...(token.refresh_token && { refreshToken: token.refresh_token }),
     ...(token.expires_in != null && { expiresAt: Date.now() + token.expires_in * 1000 }),
-    login,
   };
 }
 
@@ -208,10 +216,26 @@ export async function exchangeCode(
     code_verifier: verifier,
   });
 
-  return {
-    ...toSession(token, await verifyAccess(config, token.access_token)),
-    checkedAt: Date.now(),
-  };
+  const [editor] = await Promise.all([
+    verifyAccess(config, token.access_token),
+    config.provider === "github" && requireGitHubApp(token.access_token),
+  ]);
+
+  const now = Date.now();
+
+  return { ...toSession(token, editor, now), checkedAt: now };
+}
+
+/**
+ * Refuses the token of a classic OAuth App, which GitHub refuses the
+ * installations only a GitHub App's user token may list.
+ */
+async function requireGitHubApp(token: string): Promise<void> {
+  const installations = await optional(
+    githubClient(token).json<unknown>({ path: "user/installations" }),
+  );
+
+  if (!installations) throw new OAuthError("GitHub sign-in needs a GitHub App.");
 }
 
 /**
@@ -230,7 +254,7 @@ export async function exchangeCode(
 export async function refreshSession(
   config: ProviderConfig,
   refreshToken: string,
-  login: string,
+  { id, login, signedInAt }: Pick<Session, "id" | "login" | "signedInAt">,
 ): Promise<Session | null> {
   try {
     const token = await postToken(config, {
@@ -238,7 +262,7 @@ export async function refreshSession(
       refresh_token: refreshToken,
     });
 
-    return toSession(token, login);
+    return toSession(token, { id, login }, signedInAt);
   } catch (err) {
     if (err instanceof OAuthError) return null;
 
@@ -251,8 +275,7 @@ export async function refreshSession(
  *
  * Without it the cookie goes and the token lives on for the hours it has left,
  * which is the one window in which a session outlasts the editor's intent to end
- * it. Both providers revoke the grant rather than the one credential, so the
- * refresh token goes with it.
+ * it. Revocation applies to the credential the CMS has on hand.
  *
  * Best effort by construction: the cookie is cleared whatever happens here, and
  * someone who asked to sign out is not the person to tell that the provider did
@@ -263,13 +286,20 @@ export async function revokeSession(config: ProviderConfig, session: Session): P
     const secret = clientSecret(config);
 
     if (config.provider === "github") {
-      await githubClient(session.token).run({
-        path: `applications/${config.clientId}/token`,
-        method: "DELETE",
-        // The app revoking its own grant, so it authenticates as the app.
-        headers: { authorization: basicAuthorization(config.clientId, secret) },
-        body: { access_token: session.token },
-      });
+      await upstreamFetch(
+        `https://api.github.com/applications/${encodeURIComponent(config.clientId)}/token`,
+        {
+          method: "DELETE",
+          redirect: "error",
+          headers: {
+            accept: "application/vnd.github+json",
+            authorization: basicAuthorization(config.clientId, secret),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ access_token: session.token }),
+          signal: AbortSignal.timeout(3_000),
+        },
+      );
 
       return;
     }
@@ -282,6 +312,8 @@ export async function revokeSession(config: ProviderConfig, session: Session): P
 
     await upstreamFetch(joinUrl(gitlabUrl(config), "oauth/revoke"), {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(3_000),
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body,
     });
@@ -312,20 +344,20 @@ const optional = <T>(lookup: Promise<T>): Promise<T | null> =>
  * It is also what a live session is re-checked against, for the reason given by
  * `checkAccess` in `handler.ts`.
  */
-export async function verifyAccess(config: ProviderConfig, token: string): Promise<string> {
-  const login =
+export async function verifyAccess(config: ProviderConfig, token: string): Promise<EditorIdentity> {
+  const editor =
     config.provider === "github"
       ? await verifyGitHub(token, config.target)
       : await verifyGitLab(token, config.target, gitlabUrl(config));
 
-  return editorLogin.parse(login);
+  return editorIdentity.parse(editor);
 }
 
-async function verifyGitHub(token: string, repo: string): Promise<string> {
+async function verifyGitHub(token: string, repo: string): Promise<EditorIdentity> {
   const { owner, repo: name } = parseRepo(repo);
   const api = githubClient(token);
   const [user, repository] = await Promise.all([
-    optional(api.json<{ login: string }>({ path: "user" })),
+    optional(api.json<EditorIdentity>({ path: "user" })),
     optional(api.json<{ permissions?: { push?: boolean } }>({ path: `repos/${owner}/${name}` })),
   ]);
 
@@ -333,13 +365,17 @@ async function verifyGitHub(token: string, repo: string): Promise<string> {
     throw new AccessDeniedError(`You need write access to ${repo} to use this CMS.`);
   }
 
-  return user.login;
+  return user;
 }
 
-async function verifyGitLab(token: string, project: string, instanceUrl: string): Promise<string> {
+async function verifyGitLab(
+  token: string,
+  project: string,
+  instanceUrl: string,
+): Promise<EditorIdentity> {
   const api = gitlabClient(instanceUrl, token);
   const [user, repository] = await Promise.all([
-    optional(api.json<{ username: string }>({ path: "user" })),
+    optional(api.json<{ id: number; username: string }>({ path: "user" })),
     optional(
       api.json<{
         permissions?: {
@@ -359,5 +395,5 @@ async function verifyGitLab(token: string, project: string, instanceUrl: string)
     throw new AccessDeniedError(`You need write access to ${project} to use this CMS.`);
   }
 
-  return user.username;
+  return { id: user.id, login: user.username };
 }

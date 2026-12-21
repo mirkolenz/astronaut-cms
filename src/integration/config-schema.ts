@@ -19,7 +19,7 @@ const positiveInt = z.int().positive();
 const fraction = z.number().min(0).max(1);
 
 const sessionSchema = z.strictObject({
-  /** How long a session lasts since its last renewal, in seconds (default: 30 days). */
+  /** How long a session lasts after sign-in, however often it is renewed, in seconds (default: 30 days). */
   maxAgeSeconds: positiveInt.default(30 * 24 * 60 * 60),
   /**
    * How long the provider's confirmation that the editor may still write to the
@@ -55,14 +55,17 @@ const lfsSchema = z.strictObject({
  */
 export type LfsConfig = z.input<typeof lfsSchema>;
 
-const audience = required("Expected the audience, without it any token the proxy signs would do");
+// Optional, since only a build that ships the admin needs it, see `resolveAccess`.
+const audience = required(
+  "Expected the audience, without it any token the proxy signs would do",
+).optional();
 
 const accessSchema = z.discriminatedUnion("type", [
   z.strictObject({
     /** Cloudflare Access. */
     type: z.literal("cloudflare"),
     /** The team domain, such as `acme.cloudflareaccess.com`. */
-    teamDomain: z.hostname('Expected a bare host such as "acme.cloudflareaccess.com"'),
+    teamDomain: z.hostname('Expected a bare host such as "acme.cloudflareaccess.com"').optional(),
     /** The Application Audience (AUD) tag of the Access application. */
     audience,
   }),
@@ -89,7 +92,8 @@ const accessSchema = z.discriminatedUnion("type", [
  * hostname the proxy does not cover, a `*.workers.dev` address or the origin
  * itself, reaches nothing. A session is bound to the identity it was started
  * under, so a copied cookie is no use without the same login at the proxy.
- * `astro dev` has no proxy in front of it and checks nothing.
+ * `astro dev` has no proxy in front of it and checks nothing. `teamDomain` and
+ * `audience` may stay unset wherever no build ships the admin.
  */
 export type AccessConfig = z.input<typeof accessSchema>;
 
@@ -98,37 +102,36 @@ const buildModeSchema = z.enum(["on-demand", "every-save"]);
 /**
  * When the host builds the draft branch. `"on-demand"` starts every draft commit
  * with `[skip ci]`, which hosts and CI skip, and builds once an editor asks for
- * a preview or publishes a pull request. `"every-save"` builds each commit.
+ * a preview or publishes. `"every-save"` builds each commit.
  */
 export type BuildMode = z.input<typeof buildModeSchema>;
 
-const deploymentsSchema = z.strictObject({
-  /**
-   * URL pattern of a draft branch's deployment. Supports two placeholders:
-   * `{branch}` (raw branch, e.g. `cms/alice`) and `{slug}` (lowercased with
-   * non-alphanumerics replaced by `-`, e.g. `cms-alice`).
-   *
-   * Examples:
-   * - Netlify: `https://{slug}--my-site.netlify.app`
-   * - Cloudflare: `https://{slug}-my-worker.my-account.workers.dev`
-   * - Vercel: `https://my-site-git-{slug}-team.vercel.app`
-   */
-  preview: z
-    .union([
-      z.literal("").transform(() => undefined),
-      httpUrl("Expected an HTTP or HTTPS preview URL"),
-    ])
-    .optional(),
-  /**
-   * Name of the commit status or check run that reports a deployment, or its
-   * start up to a separator such as `/` or `:`, e.g. `"netlify/my-site"` or
-   * `"Workers Builds"`, for the preview and the site alike. Without it, every check on the branch's head counts,
-   * CI jobs included.
-   */
-  status: z.string().optional(),
-  /** When the host builds the draft branch (default: `"on-demand"`). See {@link BuildMode}. */
-  builds: buildModeSchema.default("on-demand"),
-});
+const deploymentsSchema = z
+  .strictObject({
+    /**
+     * URL pattern of a draft branch's deployment. Supports two placeholders:
+     * `{branch}` (raw branch, e.g. `cms/alice`) and `{slug}` (lowercased with
+     * non-alphanumerics replaced by `-`, e.g. `cms-alice`).
+     *
+     * Examples:
+     * - Netlify: `https://{slug}--my-site.netlify.app`
+     * - Cloudflare: `https://{slug}-my-worker.my-account.workers.dev`
+     * - Vercel: `https://my-site-git-{slug}-team.vercel.app`
+     */
+    preview: httpUrl("Expected an HTTP or HTTPS preview URL").optional(),
+    /**
+     * Exact names of the commit statuses or check runs that report a deployment,
+     * of the preview and the site alike, such as the names of the CI jobs that
+     * deploy them. Any of them counts, the others on a commit are ignored.
+     */
+    checks: z.array(z.string().trim().min(1)).min(1).optional(),
+    /** When the host builds the draft branch (default: `"on-demand"`). See {@link BuildMode}. */
+    builds: buildModeSchema.default("on-demand"),
+  })
+  .refine(({ preview, checks }) => !preview || !!checks, {
+    path: ["checks"],
+    message: "Set deployments.checks to the names of the checks that deploy this preview.",
+  });
 
 /**
  * How your host deploys the site and each draft branch of a Git backend. The
@@ -278,13 +281,18 @@ const aiSchema = z.strictObject({
  */
 export type AiConfig = z.input<typeof aiSchema>;
 
-const localeSchema = z.enum(["en", "de"]);
+export const localeSchema = z.enum(["en", "de"]);
 
 export type SupportedLocale = z.input<typeof localeSchema>;
 
-const publishModeSchema = z.enum(["direct", "pull-request"]);
-
-export type PublishMode = z.input<typeof publishModeSchema>;
+const productionBranch = z
+  .string()
+  .min(1)
+  .refine(
+    (branch) => branch !== "cms" && !branch.startsWith("cms/"),
+    "Choose a production branch outside the CMS draft namespace.",
+  )
+  .default("main");
 
 const storageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("local") }),
@@ -303,25 +311,23 @@ const storageSchema = z.discriminatedUnion("type", [
      */
     type: z.literal("github"),
     repo: required('Expected the repository as "owner/repo"'),
-    branch: z.string().min(1).default("main"),
+    branch: productionBranch,
     /** Required wherever the admin is served, a build with `admin: false` may omit it. */
     clientId: z.string().optional(),
-    publishMode: publishModeSchema.default("direct"),
   }),
   z.strictObject({
     type: z.literal("gitlab"),
     project: required('Expected the project as "group/project"'),
-    branch: z.string().min(1).default("main"),
+    branch: productionBranch,
     /** Required wherever the admin is served, a build with `admin: false` may omit it. */
     clientId: z.string().optional(),
-    instanceUrl: httpUrl().default(GITLAB_CLOUD),
+    instanceUrl: z.url({ protocol: /^https$/ }).default(GITLAB_CLOUD),
     /**
      * OAuth scopes (default: `["api"]`). Note that GitLab's API-based writes
      * (commits, merge requests) require `api`, the narrower `write_repository`
      * scope only covers Git-over-HTTP and is insufficient here.
      */
     scopes: z.array(z.string()).default(["api"]),
-    publishMode: publishModeSchema.default("direct"),
   }),
 ]);
 
@@ -386,7 +392,7 @@ const libraryShape = {
   label: z.string().optional(),
   /**
    * Restricts the library to these extensions, each with its leading dot (e.g. `[".svg", ".png"]`).
-   * Any file is accepted when unset. They are matched as the end of a file name,
+   * Repository uploads default to common media and document types. They are matched as the end of a file name,
    * so one without its dot would admit any name ending in the same letters.
    */
   allowedExtensions: z
@@ -459,9 +465,7 @@ const objectStoreShape = {
    */
   devDirectory: z.string().overwrite(trimSlashes).default(".astronaut-cms/s3"),
   /**
-   * The `Cache-Control` every upload is stored with (default: "public,
-   * max-age=3600"). Replacing a file keeps its URL, so this bounds how long a
-   * CDN or browser may keep serving the old bytes.
+   * The `Cache-Control` every upload is stored with (default: "public, max-age=3600").
    */
   cacheControl: z.string().default("public, max-age=3600"),
 };
@@ -490,8 +494,7 @@ const r2Schema = z.strictObject({
 });
 
 /**
- * Cloudflare R2 through its S3 API. Renames and deletions are copies inside
- * R2, so file size is bounded by R2 alone.
+ * Cloudflare R2 through its S3 API.
  *
  * Public serving needs a custom domain on the bucket: the `*.r2.dev` hostname is
  * rate-limited and not meant for production traffic.
@@ -545,8 +548,11 @@ export const cmsConfigSchema = z.strictObject({
   localStorageInDev: z.boolean().optional(),
   /** The media libraries, see {@link MediaConfig}. */
   media: mediaSchema.prefault({}),
-  /** Admin panel language, and the default for its language switcher (default: "en") */
-  locale: localeSchema.default("en"),
+  /**
+   * Admin panel language, and the default for its language switcher (default:
+   * the language of the site's `i18n.defaultLocale` where the admin speaks it, else "en")
+   */
+  locale: localeSchema.optional(),
   /**
    * Multilingual content. Defaults to the site's own `i18n` setting in
    * `astro.config`, so a site that already declares `locales` and `defaultLocale`

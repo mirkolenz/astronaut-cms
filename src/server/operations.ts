@@ -1,9 +1,9 @@
 /**
- * Everything the CMS can do, and the security boundary: no operation takes a repository path, ref or
+ * Everything the CMS can do. No operation accepts an arbitrary repository path, ref or
  * provider parameter. The typed client and the assistant's tools are projections of this registry.
  */
 import { z } from "astro/zod";
-import { client, components } from "virtual:astronaut-cms/server";
+import { client, components, loadSiteMediaHook } from "virtual:astronaut-cms/server";
 import { componentEntries } from "@/shared/component-lookup";
 import { referencedCollections, referenceSchema } from "@/shared/entry-references";
 import { collectionEnum } from "@/shared/collection-schema";
@@ -11,6 +11,7 @@ import {
   ALL_FORMATS,
   DEFAULT_SORT,
   DEPLOYMENT_TARGETS,
+  entryTitle,
   orderEntries,
   type EntryMeta,
 } from "@/shared/types";
@@ -33,6 +34,7 @@ import {
 import { referenceIndex, scanEntries } from "@/server/references";
 import { renamed, rewriteEntry } from "@/server/rewrite";
 import { inParallel } from "@/server/parallel";
+import { reviewChange } from "@/server/change-review";
 import { validateReorder } from "@/server/validation";
 import type { RequestContext } from "@/server/context";
 import { HttpError } from "@/server/errors";
@@ -219,38 +221,48 @@ async function assertInLibrary(
   refuse(`"${path}" is not in the ${library} media library. Use a path listMedia reports.`);
 }
 
+export async function assertSiteMediaEditable(file: MediaLocation): Promise<void> {
+  const isSiteMedia = await loadSiteMediaHook();
+
+  if (isSiteMedia?.(file)) refuse(`"${file.path}" is used directly by the site.`);
+}
+
 /**
  * A collection's entries in its order, so no client sorts them again. A field
- * order needs every entry read, and a file() collection lists in file order.
+ * order or a title field needs every entry read, and a file() collection lists in file order.
  */
 async function listInOrder(ctx: RequestContext, collection: string): Promise<EntryMeta[]> {
   const entries = await ctx.storage.listEntries(collection);
-  const sort = client.collections[collection]?.sort ?? DEFAULT_SORT;
+  const col = client.collections[collection];
+  const sort = col?.sort ?? DEFAULT_SORT;
   const values = new Map<string, unknown>();
+  const listed = entries.map(({ id, path, format, title }) => ({
+    id,
+    collection,
+    path,
+    format,
+    title,
+  }));
 
-  if (sort.by === "field") {
-    await inParallel(entries, async (entry) => {
-      values.set(entry.id, (await ctx.storage.readEntry(entry)).data[sort.field]);
+  if (sort.by === "field" || (col?.titleField && col.loaderType === "glob")) {
+    await inParallel(listed, async (entry) => {
+      const { data } = await ctx.storage.readEntry(entry);
+
+      if (col) entry.title = entryTitle(data, col);
+      if (sort.by === "field") values.set(entry.id, data[sort.field]);
     });
   }
 
   return orderEntries(
-    entries,
+    listed,
     sort,
     (entry) => values.get(entry.id),
-    entries.map((entry) => entry.id),
+    listed.map((entry) => entry.id),
   );
 }
 
 export const operations = {
-  // --- Entries -------------------------------------------------------------
-
-  // Without the blob a listing names, which is the server's to compare and nobody's to read.
-  listEntries: op(z.object({ collection }), async (ctx, input) =>
-    (await listInOrder(ctx, input.collection)).map(
-      ({ id, collection, format, path }): EntryMeta => ({ id, collection, format, path }),
-    ),
-  ),
+  listEntries: op(z.object({ collection }), (ctx, input) => listInOrder(ctx, input.collection)),
 
   getEntry: op(entryRef, (ctx, { collection, id }) => ctx.storage.getEntry(collection, id)),
 
@@ -332,17 +344,24 @@ export const operations = {
 
   // --- The changeset -------------------------------------------------------
 
-  getStatus: op(none, (ctx) => ctx.storage.getStatus()),
   getDeployment: op(z.object({ target: z.enum(DEPLOYMENT_TARGETS) }), (ctx, input) =>
     ctx.storage.getDeployment(input.target),
   ),
 
-  buildBranch: op(none, async (ctx) => {
-    await ctx.storage.buildBranch();
+  buildBranch: op(z.object({ retry: z.boolean().optional() }), async (ctx, input) => {
+    await ctx.storage.buildBranch(input.retry);
 
     return ok;
   }),
   getChanges: op(none, (ctx) => ctx.storage.getChanges()),
+
+  getChangeDetail: op(z.object({ path: z.string(), digest: z.string() }), async (ctx, input) =>
+    reviewChange(
+      client.collections,
+      input.path,
+      await ctx.storage.getChangeDetail(input.path, input.digest),
+    ),
+  ),
 
   // The digest names the changeset the editor reviewed, so anything written
   // after the review, by an agent or another tab, blocks the publish.
@@ -358,8 +377,8 @@ export const operations = {
     return ok;
   }),
 
-  discard: op(none, async (ctx) => {
-    await ctx.storage.discard();
+  discard: op(z.object({ digest: z.string() }), async (ctx, input) => {
+    await ctx.storage.discard(input.digest);
 
     return ok;
   }),
@@ -375,8 +394,11 @@ export const operations = {
       size: z.number().int().nonnegative(),
       overwrite: z.boolean().default(false),
     }),
-    async (ctx, { library, path, size, overwrite }) =>
-      ctx.media(library).beginUpload(path, size, overwrite),
+    async (ctx, { library, path, size, overwrite }) => {
+      if (overwrite) await assertSiteMediaEditable({ library, path });
+
+      return ctx.media(library).beginUpload(path, size, overwrite);
+    },
   ),
 
   /**
@@ -388,6 +410,7 @@ export const operations = {
     async (ctx, { library, from, to }) => {
       const file = { library, path: from };
 
+      await assertSiteMediaEditable(file);
       await assertInLibrary(ctx, file);
 
       const edits = await renameEdits(ctx, file, to);
@@ -414,6 +437,7 @@ export const operations = {
 
   /** Refused while content references the file, in the published content too for an object store. */
   deleteMedia: op(mediaFile, async (ctx, file) => {
+    await assertSiteMediaEditable(file);
     await assertInLibrary(ctx, file);
     await assertUnreferenced(ctx, file);
     await ctx.media(file.library).deleteMedia(file.path);

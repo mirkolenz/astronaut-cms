@@ -23,8 +23,7 @@ function validateNode(): void {
 /**
  * The config with every static default applied, or an error for one the
  * integration cannot run. With `devStorage`, local storage stands in for the
- * configured Git backend, whose credentials need not be set yet. Dev has no
- * access proxy in front of it and skips `access`, so its values need not be set either.
+ * configured Git backend, whose credentials need not be set yet.
  */
 export function parseConfig(
   input: CmsConfig,
@@ -40,7 +39,6 @@ export function parseConfig(
   const result = cmsConfigSchema.safeParse({
     ...input,
     ...(devStorage && { storage: undefined }),
-    ...(dev && { access: undefined }),
   });
 
   if (!result.success) {

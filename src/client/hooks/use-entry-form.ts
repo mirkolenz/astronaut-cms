@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
-import { queryClient } from "@/client/lib/query-client";
-import { entryQuery, useSaveEntry } from "@/client/queries/use-entries";
+import { useSaveEntry } from "@/client/queries/use-entries";
 import { sameJson } from "@/shared/json";
-import { getForm, markSaved, openForm, showErrors } from "@/client/stores/form-store";
+import { usePageStore } from "@/client/stores/page-store";
+import { getForm, markSaved, openForm, setField, showErrors } from "@/client/stores/form-store";
 import { schemaDefaults } from "@/shared/collection-schema";
 import type { FieldSchema } from "@/shared/field-schema";
 import type { EntryContent, EntryFormat } from "@/shared/types";
@@ -58,8 +58,16 @@ export function useEntryForm({
 
   // Layout effects, so the fields are filled before the first paint.
   useLayoutEffect(() => {
-    if (draft) openForm(form, { values: schemaDefaults(fields), shape: fields, label });
-  }, [form, draft, fields, label]);
+    if (!draft) return;
+
+    openForm(form, { values: schemaDefaults(fields), shape: fields, label });
+    const title = usePageStore.getState().draftTitle;
+
+    if (title?.collection === collection && title.id === id) {
+      setField(form, title.key, title.value);
+      usePageStore.setState({ draftTitle: undefined });
+    }
+  }, [form, draft, fields, label, collection, id]);
 
   useLayoutEffect(() => {
     if (!entry) return;
@@ -79,16 +87,13 @@ export function useEntryForm({
   const save = ({
     body = entry?.body ?? "",
     onSuccess,
-    onReload,
   }: {
     body?: string;
     onSuccess?: () => void;
-    onReload?: (stored: EntryContent) => void;
   }) => {
     if (!format) return;
 
     const data = getForm(form)?.values ?? {};
-    const query = entryQuery(collection, id);
 
     run(
       mutation,
@@ -99,10 +104,6 @@ export function useEntryForm({
           success: draft ? t(($) => $.collection.entryCreated) : t(($) => $.entry.changesSaved),
         },
         onValidation: (issues) => showErrors(form, issues, data),
-        reload: onReload && {
-          queryKey: query.queryKey,
-          load: () => queryClient.fetchQuery(query).then((stored) => () => onReload(stored)),
-        },
         onSuccess: ({ version }) => {
           baselineVersion.current = version;
           markSaved(form, data);

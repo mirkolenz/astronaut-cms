@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ContentValidationError, formatDiagnostic, type Diagnostic } from "@/shared/diagnostics";
 import { errorCode, errorMessage } from "@/shared/errors";
+import config from "@/client/lib/config";
 
 /** Places validation errors on the form and returns the ones left for the toast. */
 export type ShowValidation = (issues: readonly Diagnostic[]) => readonly Diagnostic[];
@@ -10,7 +11,7 @@ export type WriteSubject = "entry" | "media" | "source";
 
 /**
  * How a failed write reads to the editor, in the admin's words for the failures they can act on
- * (stale reads, merge conflicts, taken paths), else in the server's, which are already specific.
+ * (stale reads, merge conflicts, taken paths, provider rules), else in the server's, which are already specific.
  */
 export function useWriteError(subject: WriteSubject = "media") {
   const { t } = useTranslation();
@@ -25,7 +26,17 @@ export function useWriteError(subject: WriteSubject = "media") {
         : t(($) => $.editors.invalid.summary);
     }
 
+    const contact = config.contact ?? t(($) => $.media.siteAdmin);
+
     switch (errorCode(error)) {
+      case "pending":
+        return t(($) => $.errors.pending);
+      case "awaitingApproval":
+        return t(($) => $.errors.awaitingApproval, { contact });
+      case "outdated":
+        return t(($) => $.errors.outdated);
+      case "blocked":
+        return t(($) => $.errors.blocked, { contact });
       case "occupied":
         return subject === "entry" ? t(($) => $.entry.occupied) : t(($) => $.media.occupied);
       case "mergeConflict":

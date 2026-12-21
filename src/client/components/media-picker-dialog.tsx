@@ -17,10 +17,11 @@ import {
 } from "@/client/components/media-browser";
 import { useMediaUpload } from "@/client/hooks/use-media-upload";
 import config from "@/client/lib/config";
-import { libraryLabel, uploadAccept } from "@/client/lib/media";
+import { libraryLabel, searchMedia, uploadAccept } from "@/client/lib/media";
 import {
   mediaKind,
   mediaLibraries,
+  isTransactionalMedia,
   type MediaKind,
   type MediaLibraryId,
   type MediaLocation,
@@ -29,7 +30,7 @@ import { DialogFooter, DialogHeader, DialogTitle } from "@/client/components/ui/
 import { Button } from "@/client/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/client/components/ui/toggle-group";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/ui/empty";
-import { Input } from "@/client/components/ui/input";
+import { SearchInput } from "@/client/components/search-input";
 
 interface MediaPickerDialogProps {
   open: boolean;
@@ -61,6 +62,7 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
   const { data, isLoading, error } = useMedia(library);
   const [filter, setFilter] = useState("");
   const [dir, setDir] = useState("");
+  const live = !isTransactionalMedia(config.media, library);
   // A fresh upload is picked at once, unless it is not of the kind asked for.
   const upload = useMediaUpload(library, (uploaded) => {
     const picked = uploaded.findLast(({ path }) => !kind || mediaKind(path) === kind);
@@ -78,7 +80,7 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
   const { folders, files } = useMemo(
     () =>
       query
-        ? { folders: [], files: pickable.filter((f) => f.path.toLowerCase().includes(query)) }
+        ? { folders: [], files: searchMedia(pickable, query) }
         : listDirectory(pickable, dir, (file) => file.path),
     [pickable, dir, query],
   );
@@ -114,13 +116,13 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
         </ToggleGroup>
       )}
 
+      {live && <p className="text-sm text-muted-foreground">{t(($) => $.media.immediate)}</p>}
+
       <div className="flex flex-wrap items-center gap-2">
-        <Input
-          type="text"
+        <SearchInput
+          label={t(($) => $.media.filterPlaceholder)}
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder={t(($) => $.media.filterPlaceholder)}
-          aria-label={t(($) => $.media.filterPlaceholder)}
+          onChange={setFilter}
           className="flex-1 basis-full sm:basis-0"
         />
         <NewFolderButton dir={dir} files={data} onCreate={setDir} />

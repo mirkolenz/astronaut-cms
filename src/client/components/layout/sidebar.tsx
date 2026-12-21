@@ -60,7 +60,7 @@ function NavItem({ to, params, icon: Icon, label, badge }: NavItemProps) {
 export function AppSidebar() {
   const { t } = useTranslation();
   const { open, setOpenMobile } = useSidebar();
-  const pending = useChanges().data?.length ?? 0;
+  const pending = useChanges().data?.changes.length ?? 0;
 
   return (
     // Out of sight, its links are out of reach too, which the sheet on mobile sees to itself.

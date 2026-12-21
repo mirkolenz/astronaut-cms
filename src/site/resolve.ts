@@ -25,7 +25,7 @@ export function assetResolver<T>(
     // An object-store URL is already public, except in dev with a local copy.
     if (key == null) return ref;
 
-    const load = files.get(key);
+    const load = files.get(key.normalize("NFC"));
 
     if (!load) {
       throw new Error(

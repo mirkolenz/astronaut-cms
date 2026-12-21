@@ -255,7 +255,7 @@ function withOptions(
   }
 
   const manifest = Object.entries(collections).map(([name, collection]) => {
-    const { sort, label, description, preview, localized } = options[name] ?? {};
+    const { sort, label, description, preview, titleField, localized } = options[name] ?? {};
 
     if (sort?.by === "file" && collection.loaderType !== "file") {
       throw new Error(
@@ -269,6 +269,15 @@ function withOptions(
     ) {
       throw new Error(
         `cms.config collections: "${name}" cannot sort by "${sort.field}", which needs a top-level field of type ${[...SORTABLE_TYPES].join(", ")}.`,
+      );
+    }
+
+    if (
+      titleField !== undefined &&
+      objectShape(collection.schema)?.[titleField]?.type !== "string"
+    ) {
+      throw new Error(
+        `cms.config collections: "${name}" cannot take its titles from "${titleField}", which needs a top-level string field.`,
       );
     }
 
@@ -291,6 +300,7 @@ function withOptions(
       label,
       description,
       preview,
+      titleField,
       i18n: localized ? i18n : null,
     };
 

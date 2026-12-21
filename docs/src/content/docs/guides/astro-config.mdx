@@ -13,17 +13,16 @@ It accepts an optional configuration object to customize its behavior.
 ```ts title="astro.config.ts"
 import { defineConfig } from "astro/config";
 import mdx from "@astrojs/mdx";
-import react from "@astrojs/react";
 import cms from "astronaut-cms";
 
 export default defineConfig({
-  integrations: [mdx(), react(), cms()],
+  integrations: [mdx(), cms()],
 });
 ```
 
-<Aside type="caution">
-  The `react()` integration must be included for the admin panel to work. The `mdx()` integration is
-  needed if you use MDX block components.
+<Aside>
+  The CMS adds `react()` for its admin unless the site lists it already, with options of its own.
+  The `mdx()` integration is needed if you use MDX block components.
 </Aside>
 
 ## Configuration Options
@@ -59,7 +58,7 @@ Path to the CMS config file, absolute or relative to the project root.
 ### `locale`
 
 - **Type:** `"en" | "de"`
-- **Default:** `"en"`
+- **Default:** the language of the site's `i18n.defaultLocale` where the admin speaks it, otherwise `"en"`
 
 Default language for the admin panel UI.
 Editors can change it from the header, and their choice is remembered.

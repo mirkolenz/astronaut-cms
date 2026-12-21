@@ -17,6 +17,7 @@ import {
   ERROR_PARAM,
   MAX_BATCH_OPS,
   RETURN_PARAM,
+  SIGNED_IN_PARAM,
   SIGNED_OUT,
   type SessionState,
   type SignInError,
@@ -44,7 +45,7 @@ import { proxySubject } from "@/server/access-proxy";
 import { ApiError, ERROR_STATUS, HttpError, readJson } from "@/server/errors";
 import { upstreamFetch } from "@/server/upstream";
 import { MergeConflictError, StaleWriteError, isNotFound } from "@/server/storage/types";
-import { dispatch, type OperationResult } from "@/server/operations";
+import { assertSiteMediaEditable, dispatch, type OperationResult } from "@/server/operations";
 import {
   AccessDeniedError,
   authorizationUrl,
@@ -61,6 +62,7 @@ import {
 import {
   SESSION_COOKIE,
   cmsCookie,
+  editorActor,
   isLoopback,
   isSameOrigin,
   issue,
@@ -164,9 +166,9 @@ const apiPath = joinUrl(serverConfig.root, API_BASE);
 
 /** One of the CMS's cookies, scoped to its API, or the expired form of it without a value. */
 const apiCookie =
-  (name: string, maxAgeMs: number) =>
+  (name: string, maxAgeMs: number, sameSite: "Strict" | "Lax" = "Strict") =>
   (url: URL, value?: string): string =>
-    cmsCookie({ name, url, path: apiPath, value, maxAgeMs });
+    cmsCookie({ name, url, path: apiPath, value, maxAgeMs, sameSite });
 
 /** The session cookie, or the expired form of it that signing out sets. */
 const sessionCookie = apiCookie(SESSION_COOKIE, serverConfig.session.maxAgeMs);
@@ -179,25 +181,38 @@ const signedOutCookie = apiCookie(SIGNED_OUT_COOKIE, serverConfig.session.maxAge
  * is spent on the one code it was minted for, so it is torn up whichever way the
  * callback ends rather than left to time out.
  */
-const loginCookie = apiCookie(LOGIN_COOKIE, LOGIN_MAX_AGE_MS);
+const loginCookie = apiCookie(LOGIN_COOKIE, LOGIN_MAX_AGE_MS, "Lax");
 
 /** The token inside it, whose own `exp` matches the cookie's `Max-Age`. */
 const issueSession = (session: Session, secret: string): Promise<string> =>
-  issue("session", session, secret, serverConfig.session.maxAgeMs);
+  issue(
+    "session",
+    session,
+    secret,
+    session.signedInAt + serverConfig.session.maxAgeMs - Date.now(),
+  );
 
 /** The CMS's own path for a path under its root, which is what every redirect of the admin names. */
 const cmsPath = (path: string): string =>
   conformPath(joinUrl(serverConfig.root, path), serverConfig.trailingSlash);
 
-const site = clientConfig.deployments.site ? new URL(clientConfig.deployments.site) : null;
+const site = serverConfig.siteOrigin ? new URL(serverConfig.siteOrigin) : null;
 
 /**
- * Where the provider sends the editor back to, which has to be absolute. The
- * request's host, with the scheme `site` gives it, since a TLS-terminating proxy
- * may have handed the request on as plain http.
+ * The request's URL with the scheme `site` gives its host, since a TLS-terminating
+ * proxy may have handed the request on as plain http. Any other host keeps its own.
  */
-const callbackUrl = (url: URL): string =>
-  new URL(cmsPath(API_CALLBACK), site?.host === url.host ? site.origin : url.origin).href;
+function adminUrl(url: URL): URL {
+  if (!site || !provider || site.host !== url.host) return url;
+
+  const resolved = new URL(site.origin);
+  resolved.pathname = url.pathname;
+  resolved.search = url.search;
+
+  return resolved;
+}
+
+const callbackUrl = (url: URL): string => new URL(cmsPath(API_CALLBACK), url.origin).href;
 
 /**
  * What the session cookie's key is derived from: the OAuth client secret, so rotating it ends every session,
@@ -207,6 +222,7 @@ function sessionSecret(provider: ProviderConfig, subject: string | null): string
   return JSON.stringify([
     clientSecret(provider),
     provider.provider,
+    provider.clientId,
     provider.instanceUrl,
     provider.target,
     subject,
@@ -248,7 +264,7 @@ const provider = providerConfig();
  * host is refused, since a DNS name can be rebound to this machine by a page
  * the developer happens to have open.
  */
-const LOCAL_SESSION: Session = { token: "", login: "local" };
+const LOCAL_SESSION: Session = { id: 0, token: "", login: "local", signedInAt: 0 };
 
 /** A request without a usable session, told apart for the same reason as in {@link Authenticated}. */
 type Unauthenticated = { kind: "anonymous" } | { kind: "misconfigured"; error: string };
@@ -317,6 +333,8 @@ async function authenticate(
       : { kind: "misconfigured", error: "The local CMS only answers on localhost." };
   }
 
+  if (readCookie(request.headers.get("cookie"), SIGNED_OUT_COOKIE)) return { kind: "anonymous" };
+
   const sealed = await unseal(request, provider, subject);
 
   if (sealed.kind !== "sealed") return sealed;
@@ -333,7 +351,7 @@ async function authenticate(
     // requests one navigation fires would otherwise each spend the same one, the
     // first would win, and the rest would be handed a token already invalidated.
     const renewed = await refreshes.run(refreshToken, () =>
-      refreshSession(provider, refreshToken, session.login),
+      refreshSession(provider, refreshToken, session),
     );
 
     if (!renewed) return { kind: "anonymous" };
@@ -359,8 +377,10 @@ async function authenticate(
       }
 
       if (checkedAt + 2 * accessCheckMs <= Date.now()) throw check.failure;
-    } else {
+    } else if (check.actor === editorActor(session)) {
       session = { ...session, checkedAt: check.at };
+    } else {
+      return { kind: "anonymous" };
     }
   }
 
@@ -381,6 +401,7 @@ interface AccessCheck {
   error?: string;
   /** Why the provider could not say, an outage say, kept like an answer so no request waits on it again. */
   failure?: unknown;
+  actor?: string;
   /** Epoch milliseconds, which becomes the session's `checkedAt`. */
   at: number;
 }
@@ -410,9 +431,7 @@ const refreshes = new Coalesced<Session | null>(REFRESH_TTL_MS);
 function checkAccess(provider: ProviderConfig, token: string): Promise<AccessCheck> {
   return checks.run(token, async () => {
     try {
-      await verifyAccess(provider, token);
-
-      return { at: Date.now() };
+      return { at: Date.now(), actor: editorActor(await verifyAccess(provider, token)) };
     } catch (err) {
       if (err instanceof AccessDeniedError) return { error: err.message, at: Date.now() };
 
@@ -437,7 +456,10 @@ function sessionState(request: Request, authenticated: Authenticated): SessionSt
     // access, is the one thing worth reporting: both leave someone staring at a
     // sign-in button that will not work.
     ...("error" in authenticated && { error: authenticated.error }),
-    ...(authenticated.kind === "session" && { config: clientConfig }),
+    ...(authenticated.kind === "session" && {
+      config: clientConfig,
+      editor: { actor: editorActor(authenticated.session), login: authenticated.session.login },
+    }),
   };
 }
 
@@ -456,7 +478,9 @@ export async function handle(request: Request, clientAddress?: string): Promise<
 
   // An answer concerns the signed-in editor, so no cache may keep it unless its
   // route says otherwise, and a host may rely on every answer saying so.
-  if (!response.headers.has("cache-control")) response.headers.set("cache-control", "no-store");
+  if (!response.headers.has("cache-control")) {
+    response.headers.set("cache-control", "private, no-store");
+  }
 
   if (!response.headers.has(ANSWER_HEADER)) response.headers.set(ANSWER_HEADER, ANSWERED);
 
@@ -464,7 +488,7 @@ export async function handle(request: Request, clientAddress?: string): Promise<
 }
 
 async function answer(request: Request, clientAddress?: string): Promise<Response> {
-  const url = new URL(request.url);
+  const url = adminUrl(new URL(request.url));
   // The build can only compare the library with `site`, the admin may run on another host.
   const originError =
     clientConfig.media.s3 && mediaOriginError(clientConfig.media.s3.publicUrl, url.origin);
@@ -491,14 +515,17 @@ async function answer(request: Request, clientAddress?: string): Promise<Respons
 
   // The provider sending the editor back is the one request another site
   // causes that the CMS takes, since the sign-in cookie vouches for it instead.
-  if (path === "/callback") return signingIn(() => completeLogin(request, url, subject));
+  if (path === "/callback" && request.method === "GET") {
+    return signingIn(() => completeLogin(request, url, subject));
+  }
 
   // A cookie rides along with any request this origin receives, whoever caused
   // it, a top-level `GET` from another site included, so everything else has to
   // prove the admin itself asked.
   if (!isSameOrigin(request, url)) return fail("Cross-origin request blocked.", "forbidden");
 
-  if (path === "/login") return signingIn(() => startLogin(url, subject));
+  if (path === "/login" && request.method === "GET")
+    return signingIn(() => startLogin(url, subject));
 
   // A POST, so a third-party page cannot sign an editor out with a top-level
   // navigation. Ahead of `authenticate`, so signing out needs nothing of the
@@ -537,7 +564,10 @@ function endSignIn(url: URL, location: string, session?: string): Response {
 
   headers.append("set-cookie", loginCookie(url));
 
-  if (session) headers.append("set-cookie", session);
+  if (session) {
+    headers.append("set-cookie", session);
+    headers.append("set-cookie", signedOutCookie(url));
+  }
 
   return new Response(null, { status: 302, headers });
 }
@@ -549,7 +579,11 @@ async function signOut(request: Request, url: URL, subject: string | null): Prom
   // whenever it would have lapsed. `local` has no provider and no token.
   if (sealed && sealed.kind === "sealed") await revokeSession(provider, sealed.session);
 
-  const response = json({ ok: true }, 200, { "set-cookie": sessionCookie(url) });
+  // Media the browser keeps for good under its versioned URL goes with the session.
+  const response = json({ ok: true }, 200, {
+    "set-cookie": sessionCookie(url),
+    "clear-site-data": '"cache"',
+  });
 
   response.headers.append("set-cookie", signedOutCookie(url, "1"));
 
@@ -631,6 +665,21 @@ const MEDIA_ROUTE = new URLPattern({ pathname: "/media/:library/*" });
 const isUnsafeSegment = (segment: string): boolean =>
   segment === "." || segment === ".." || ["/", "\\", "\0"].some((char) => segment.includes(char));
 
+/**
+ * What a site's page handler may answer with. Caching, cookies and the CMS's own
+ * signals stay the CMS's, whatever a handler or a service it fetched from sends.
+ */
+const PAGE_HEADERS = [
+  "content-type",
+  "content-language",
+  "content-disposition",
+  "etag",
+  "last-modified",
+  "location",
+  "retry-after",
+  "vary",
+];
+
 /** A request of the site's page `key` to its handler, for the still encoded `path` below it. */
 async function servePage(
   key: string,
@@ -661,13 +710,19 @@ async function servePage(
   }
 
   const answer = await handler({ request, segments, editor: { login: session.login } });
-  // Copied, since a response the handler fetched has immutable headers.
-  const response = new Response(answer.body, answer);
+  const headers = new Headers({ "cache-control": "private, no-store" });
 
-  // The handler's own answer, never a claim about the session.
-  response.headers.delete(ANSWER_HEADER);
+  for (const name of PAGE_HEADERS) {
+    const value = answer.headers.get(name);
 
-  return response;
+    if (value !== null) headers.set(name, value);
+  }
+
+  return new Response(answer.body, {
+    status: answer.status,
+    statusText: answer.statusText,
+    headers,
+  });
 }
 
 /** One media file of the library `id`, at the still encoded `path` within it. */
@@ -778,6 +833,8 @@ async function upload(ctx: RequestContext, request: Request, url: URL): Promise<
 
   const library = ctx.media(libraryId);
 
+  if (params.overwrite) await assertSiteMediaEditable({ library: libraryId, path: params.path });
+
   // An object store takes every upload straight from the browser.
   if (!library.uploadMedia) {
     return fail("This library takes uploads directly.", "invalid");
@@ -804,11 +861,12 @@ async function startLogin(url: URL, subject: string | null): Promise<Response> {
   const verifier = createVerifier();
   const redirectUri = callbackUrl(url);
   const returnTo = adminPage(url.searchParams.get(RETURN_PARAM), url);
+  const reauth = returnTo != null && new URL(returnTo, url).searchParams.has(SIGNED_IN_PARAM);
 
   return new Response(null, {
     status: 302,
     headers: [
-      ["location", authorizationUrl(provider, redirectUri, await challengeFor(verifier))],
+      ["location", authorizationUrl(provider, redirectUri, await challengeFor(verifier), reauth)],
       // The verifier lives in its own short-lived sealed cookie rather than in
       // `sessionStorage`, so script in the admin can neither read it nor plant one.
       [
@@ -823,7 +881,6 @@ async function startLogin(url: URL, subject: string | null): Promise<Response> {
           ),
         ),
       ],
-      ["set-cookie", signedOutCookie(url)],
     ],
   });
 }

@@ -13,7 +13,7 @@ Everything below follows from that.
 
 ## The two boundaries
 
-**The session cookie decides who is asking.** It is an encrypted JWT (a JWE, `dir` + A256GCM), marked `HttpOnly`, `SameSite=Lax` and `Secure` on every host but loopback, whatever scheme a proxy forwards, and scoped to the CMS API path, so it is never attached to a request for your site's own pages. The provider token lives inside it and is only ever decrypted inside a server route.
+**The session cookie decides who is asking.** It is an encrypted JWT (a JWE, `dir` + A256GCM), marked `HttpOnly`, `SameSite=Strict` and `Secure` on every host but loopback, whatever scheme a proxy forwards, and scoped to the CMS API path, so it is never attached to a request for your site's own pages. The provider token lives inside it and is only ever decrypted inside a server route.
 
 **The operation registry decides what asking can accomplish.** Every operation names a CMS capability, such as an entry in a collection or a file in the library, and none of them takes a repository path, a ref, a commit or a provider parameter. So a browser that has been fully compromised can still only do the things an editor could have done through the interface.
 
@@ -40,7 +40,8 @@ So a crafted link cannot put words of its own on your CMS's origin, and anything
 ### Cross-site requests
 
 Cookie authentication is ambient: the browser attaches the cookie to any request to your origin, whoever caused it.
-`SameSite=Lax` blocks a cross-site `POST` but still sends the cookie with a cross-site top-level `GET`.
+The session cookie is `SameSite=Strict`, so a browser sends it with no request another site causes, not even a link to the admin, whose page then asks for the session on its own.
+The short-lived sign-in cookie has to be `SameSite=Lax` to survive the provider's redirect back, so it is still sent with a cross-site top-level `GET`.
 So every CMS request, reads included, is checked against `Sec-Fetch-Site` (falling back to `Origin`), and only the provider's redirect back to the callback is exempt, since the sign-in cookie vouches for it.
 A typed URL or a bookmark still works for a read.
 Writes need a same-origin request as indicated by Fetch Metadata or a matching `Origin` header.
@@ -74,9 +75,10 @@ The key is derived from the OAuth client secret your deployment already holds: h
 The derivation is HKDF-SHA256 with a fixed `info` string, so the two are separate keys that happen to share one input: the cookie key reveals nothing about the client secret, and a secret used for anything else derives a different key.
 Reusing it costs nothing in strength, because anyone holding the client secret can already impersonate your OAuth app at the provider, which is strictly worse than forging a session.
 
-Beside the client secret, the derivation also takes the provider, the GitLab instance and the repository as input.
+Beside the client secret, the derivation also takes the provider, the OAuth app, the GitLab instance and the repository as input, and the editor's identity behind an access proxy.
 One OAuth app may serve several sites, a GitHub App installed on several repositories say, and a session one of them issued does not decrypt on another.
 Otherwise an editor of one site could present their own cookie to the other and spend its AI gateway and bucket until the next access check.
+On the Astro Node adapter, configure `security.allowedDomains` with the public admin hostname, or the adapter substitutes `localhost` and sign-in fails.
 Rotating the client secret is how you end every session at once.
 
 <Aside type="note">
@@ -100,10 +102,10 @@ Only a definite refusal by the provider ends the session.
 An outage or a rate limit keeps the last confirmation for one more window, so a provider hiccup does not lock every editor out, and only after that do requests fail with the outage.
 A failed check is remembered like an answer, so requests during an outage do not each wait on the provider again.
 
-Signing out is not only local either.
-The CMS revokes the token at the provider as well, so the grant ends when the editor says so rather than whenever it would have lapsed on its own.
-Both providers revoke the grant rather than the single credential, so the refresh token goes with it.
-It is best effort, because the cookie is cleared whatever the provider answers, and it is deliberately the one thing a session the CMS has otherwise stopped honouring can still do.
+Signing out closes the editor and clears the in-memory content cache in every open tab of that CMS.
+The CMS expires the session cookie and marks the browser as signed out, so a response that was already on its way cannot sign the browser back in.
+The CMS also asks the provider to revoke the access token it received.
+Provider revocation is best effort and does not guarantee that another device or copy of a stateless cookie is immediately signed out.
 
 Rotating the OAuth client secret invalidates every session at once, which is the thing you would do on compromise anyway.
 That is the immediate lever, and the access re-check is the one that follows a routine offboarding.
@@ -113,7 +115,8 @@ With an [access proxy](#behind-an-access-proxy) in front of the site, revoking s
 
 A session can lapse with the admin open, the CMS's own or that of an access proxy in front of the site, such as Cloudflare Access or Vercel and Netlify deployment protection.
 Every CMS response carries an `x-astronaut-cms` header, so the admin can tell the CMS's own refusal from a proxy that answered in its place, by redirecting to its login or by sending a login page.
-Either way the admin keeps the page as it is and asks the editor to sign in again in a new tab, then sends the requests that were refused once more, so nothing unsaved is lost.
+The admin keeps the page open and asks the editor to sign in again in a new tab.
+Waiting requests resume only after a sign-in as the same editor, and a sign-in as anyone else closes the old tab, so its changes never go out under another account.
 
 ## The unauthenticated surface
 
@@ -215,14 +218,17 @@ If those need to be separate grants, the repository is the wrong place to expres
 Because the admin holds no credential and makes no cross-origin call, its policy is short:
 
 ```
-default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
-img-src 'self' data: blob:; media-src 'self'; font-src 'self' data:; connect-src 'self';
+default-src 'none'; script-src 'self'; style-src 'self' 'nonce-…';
+style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; font-src 'self' data:; connect-src 'self';
 worker-src blob:; frame-src 'none'; frame-ancestors 'none';
 base-uri 'none'; form-action 'self'
 ```
 
 `script-src 'self'` with no inline scripts is what carries the weight: it keeps injected markup from becoming script in the first place.
 `connect-src 'self'` means a script that did get in has nowhere to send anything.
+Injected markup cannot add a stylesheet either, only the `<style>` elements Base UI and dnd-kit add carry the per-request nonce, so keep Astro's `build.inlineStylesheets` at its default, which links the admin's stylesheet.
+Inline `style` attributes stay allowed, since React positions popovers with them, and an attribute can neither load a resource nor select by attribute value.
+Trusted Types are not enforced, because the Markdown parser decodes entities through `innerHTML`.
 `img-src` and `media-src` name no host but the admin's own, so neither an entry body nor a model's reply can make the admin load an image from a host of its choosing and carry data off in its URL.
 An object-store library adds its store origin to `connect-src`, because presigned uploads go browser-to-store, and its public base to `img-src` and `media-src`.
 
@@ -270,8 +276,7 @@ The bytes go straight from the browser to the store, and the server's decisions 
     The server checks the path, the extension and the size, then signs a URL for that key, that byte
     count and that content type. The type comes from the file extension, never from the uploader: a
     store serves back whatever type it was given, so choosing the type is choosing how the bytes are
-    interpreted. Unless the editor explicitly chose to replace a file, an `If-None-Match: *`
-    precondition is signed in too.
+    interpreted. Unless the editor explicitly chose to replace a file, an `If-None-Match: *` precondition is signed in too.
   </StepItem>
 
   <StepItem title="The browser uploads directly to the store">
@@ -290,19 +295,15 @@ An object-store library never sends its bytes through the CMS server.
 It is addressed at its public base directly, so a page of thumbnails costs no function invocations and leaks nothing the base does not already serve.
 A bucket that must stay closed sits behind a CDN holding the credential, which is the public base as far as the CMS is concerned, and the credential never leaves the server or the CDN.
 
-Every library URL carries the file's version, whichever way it is served, and it always means the same thing: this address is these bytes.
-On a public base that is what stops a CDN from serving a replaced file to every editor until it expires.
-Through the CMS it is what lets the answer be cached indefinitely, but only when the version matches what the backend just read back.
-The policy comes from the file rather than from whatever a caller appended, so a `?v` the file does not have gets the short cache rather than pinning the wrong bytes in a browser for a year.
+Library URLs carry the file version when storage provides one.
+On a public base this lets a replaced file get a new URL.
+Through the CMS's own media route, a response whose `?v` matches the version the backend just read back is cached by the browser for good, and any other gets a five-minute cache.
+The version is also the `ETag`, so the short cache ends in a `304` with no body rather than in the file again.
+Signing out sends `Clear-Site-Data: "cache"`, so the browser drops these copies with the session.
+Custom page responses, assistant responses and the rest of the authenticated API use `Cache-Control: private, no-store`.
+Site middleware should preserve these headers.
 
-That version is also the response's `ETag`, so the short cache ends in a `304` with no body rather than in the file again.
-A backend that cannot name its bytes gets the short cache and no entity tag, which is the honest answer rather than a wrong one.
-
-Every answer of the CMS API states its `Cache-Control`, `no-store` unless its route sets its own, as the media above or a page handler do.
-A site middleware that keeps its own responses out of caches should leave that header of the CMS routes as it is.
-
-Where a backend hands out a download URL of its own, a GitHub repository library or a Git LFS object, the CMS fetches the bytes from it rather than redirecting there.
-A redirect could not carry the long cache, since where it points is the provider's to expire, and the admin's CSP would have to name the git host.
+Where a backend hands out a download URL of its own, the CMS fetches the bytes so the admin does not need to contact that origin.
 
 The bucket does not have to be public for the first case: a CDN holding the credential (CloudFront with an origin access control, an R2 custom domain) is a public base as far as the CMS is concerned, and is the setup to prefer.
 See [Reading the library](/astronaut-cms/guides/media-library/#reading-the-library).
@@ -314,8 +315,7 @@ A rename updates the references in the same commit instead, and an object-store 
 This is a rule of the library rather than caller discipline, so the assistant cannot talk its way past it.
 
 Beyond that, deletion is undoable: the object is moved to a `.trash/` prefix inside the library rather than dropped, and the media view restores it from there.
-This is what makes it safe to let the assistant delete media at all, since a wrong delete costs a restore rather than the file.
-Restoring and purging are the media view's alone, so the assistant cannot undo its own deletion, nor make one permanent.
+Restoring and purging are the media view's alone, and agents cannot change cloud files at all.
 
 <Aside type="note">
   Give the `.trash/` prefix a lifecycle rule to decide how long a deletion stays undoable. A public
@@ -332,13 +332,13 @@ The integration refuses the configuration when it shares the origin of the `site
 
 Serve the bucket from a dedicated host (a CDN subdomain), without cookies, and with `X-Content-Type-Options: nosniff` on its responses.
 
-### SVG in the repository library
+### Files served by the site
 
-The repository library is part of the site, so the site serves its files from its own origin, and the CMS does not sanitize them.
-An SVG opened as a page of its own runs its scripts there, which is the admin's origin too.
-The CMS's own media route sends every file with `Content-Security-Policy: sandbox`, but the published site is served by your host.
-Adding a file there takes write access to the repository, which already allows committing any script to the site, so this grants an editor nothing new.
-If your editors are less trusted than your developers, set the library's [`allowedExtensions`](../../reference/configuration/#mediaconfig) without `.svg`, or serve the site's assets with `Content-Security-Policy: sandbox` for `image/svg+xml`.
+The repository library ships with the website.
+Astronaut limits new uploads to common media and document extensions by default and rejects active document types even if configured.
+This does not sanitize files.
+Keep site assets isolated and serve untrusted documents as downloads with the correct content type and `X-Content-Type-Options: nosniff`.
+Review any files added outside the CMS separately.
 
 ## The AI assistant
 
@@ -351,7 +351,7 @@ Every tool the agent can call is one operation on the CMS server, validated exac
 Repository writes land in the **pending changeset**, the draft branch the editor reviews and then publishes or discards as a whole, so a destructive call talked out of a model costs a discard.
 A branch preview builds that changeset before anyone reviews it, and the published site serves it to every visitor, so an entry body may carry no code.
 See [allowed body content](/astronaut-cms/guides/cms-config/#allowed-body-content) for the subset every write is held to.
-Deleting an entry or a media file is refused while content still references it, a rename updates the references along with it, and an object-store deletion goes to the trash prefix.
+Deleting an entry or a media file is refused while content still references it, a rename updates the references along with it, an object-store deletion goes to the trash prefix, and agents have read-only access to cloud media.
 The agent cannot publish.
 An image in the model's reply is shown as a link rather than loaded, and the editor previews an image in an entry body only when a media library lists it, since loading either would send its URL, and anything a fooled model put into it, to any host without a click.
 
@@ -408,7 +408,7 @@ Request rate and concurrency are capped too, but follow from `ai.maxSteps` rathe
   Long enough to undo a mistake, short enough not to keep deleted files forever.
 </StepItem>
 
-  <StepItem title="Enable bucket versioning">
-    Recoverable deletion is in the CMS, while versioning is what survives a credential compromise.
-  </StepItem>
+<StepItem title="Enable bucket versioning">
+  Recoverable deletion is in the CMS, while versioning is what survives a credential compromise.
+</StepItem>
 </Steps>

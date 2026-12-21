@@ -167,7 +167,16 @@ export function useMediaUpload(
           .filter((file) => file !== null)
           .map(async (file) => ({
             library,
-            path: await uploadPath({ library, path: join(dir, file.name) }),
+            // A repository file is served by the site, whose build cannot address `#` or `?`.
+            path: await uploadPath({
+              library,
+              path: join(
+                dir,
+                library === "repo"
+                  ? file.name.replaceAll(/[#?]/g, "-").normalize("NFC")
+                  : file.name,
+              ),
+            }),
             file,
             replacing: false,
           })),

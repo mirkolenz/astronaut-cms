@@ -1,149 +1,242 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import {
-  ArrowLeft,
-  CircleCheck,
-  FilePlus2,
-  FilePen,
-  FileX2,
-  FileSymlink,
-  GitCompareArrows,
-  type LucideIcon,
-} from "lucide-react";
-import type { ChangeKind, FileChange } from "@/shared/types";
+import { formatSize } from "@/client/lib/media";
+import { queryClient } from "@/client/lib/query-client";
+import { cmsKeys } from "@/client/lib/query-keys";
+import { call } from "@/client/lib/api";
+import { toLabel } from "@/shared/labels";
+import type { ChangeDetail, FileChange } from "@/shared/types";
 import { describeChange } from "@/client/lib/changes";
-import config from "@/client/lib/config";
-import { ItemDescription, ItemGroup, ItemTitle } from "@/client/components/ui/item";
-import { HighlightedCode } from "@/client/components/highlighted-code";
+import { ItemGroup, ItemTitle } from "@/client/components/ui/item";
 import { CollapsibleItem } from "@/client/components/collapsible-item";
+import { DisclosureChevron } from "@/client/components/disclosure-chevron";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/client/components/ui/collapsible";
 import { Badge } from "@/client/components/ui/badge";
-import { markReviewed, useIsReviewed, useReviewedCount } from "@/client/stores/review-store";
+import { Button } from "@/client/components/ui/button";
 import { EntryLink, EntryPreviewLink } from "@/client/components/changes/entry-link";
 import { useDeployment } from "@/client/queries/use-entries";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/client/components/ui/empty";
+import { errorCode } from "@/shared/errors";
 
-const KIND_ICONS: Record<ChangeKind, LucideIcon> = {
-  added: FilePlus2,
-  modified: FilePen,
-  deleted: FileX2,
-  renamed: FileSymlink,
-};
+interface Comparison {
+  change: FileChange;
+  digest: string;
+}
 
-/** One change, linking its entry and, given the preview's address, the entry's page there. */
-function ChangeRow({ change, preview }: { change: FileChange; preview?: string }) {
+const words = new Intl.Segmenter(undefined, { granularity: "word" });
+
+/** Find the common context once for both sides. */
+function changedSpan(before: string, after: string) {
+  const span = { start: 0, beforeEnd: before.length, afterEnd: after.length };
+
+  if (before && after && before.length < 20_000 && after.length < 20_000) {
+    const a = Array.from(words.segment(before), ({ segment }) => segment);
+    const b = Array.from(words.segment(after), ({ segment }) => segment);
+    const count = Math.min(a.length, b.length);
+    let prefix = 0;
+
+    while (prefix < count && a[prefix] === b[prefix]) {
+      span.start += a[prefix++]!.length;
+    }
+
+    for (let i = 1; i <= count - prefix && a.at(-i) === b.at(-i); i++) {
+      span.beforeEnd -= a.at(-i)!.length;
+      span.afterEnd -= b.at(-i)!.length;
+    }
+  }
+
+  return span;
+}
+
+/** Field summaries and original files use the same before-and-draft layout. */
+function Versions({ before, after, exact = false }: ChangeDetail & { exact?: boolean }) {
   const { t } = useTranslation();
-  const described = describeChange(change);
-  const Icon = KIND_ICONS[described.kind];
-  const reviewed = useIsReviewed(change);
-  const [open, setOpen] = useState(false);
+  const a = before?.text ?? "";
+  const b = after?.text ?? "";
+  const span = !exact && a !== b ? changedSpan(a, b) : null;
 
-  // Whatever is on screen while open counts as seen, including a diff that was
-  // refreshed underneath an open row.
-  useEffect(() => {
-    if (open) markReviewed(change);
-  }, [open, change]);
+  return (
+    <div className="grid gap-2 md:grid-cols-2">
+      {(["before", "after"] as const).map((side) => {
+        const original = side === "before";
+        const file = original ? before : after;
+        const { image, text, url, size } = file ?? {};
+        const label = t(($) => $.changes[side]);
+        const end = original ? span?.beforeEnd : span?.afterEnd;
+        const Mark = original ? "del" : "ins";
+
+        return (
+          <div key={side} className="min-w-0 space-y-1 rounded-lg bg-muted/50 p-3">
+            <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
+              <span className="font-medium">{label}</span>
+              {size !== undefined && (
+                <span className="text-muted-foreground">{formatSize(size)}</span>
+              )}
+              {url && (
+                <a className="underline" href={url} target="_blank" rel="noopener noreferrer">
+                  {t(($) => $.changes.openFile, { version: label })}
+                </a>
+              )}
+            </div>
+            {image && <img className="max-h-48 object-contain" src={image} alt={label} />}
+            {text !== undefined ? (
+              <div
+                className={`max-h-96 overflow-auto whitespace-pre-wrap wrap-anywhere ${exact ? "font-mono text-xs" : "text-sm"}`}
+              >
+                {span && end !== undefined ? (
+                  <>
+                    {text.slice(0, span.start)}
+                    <Mark className={original ? "bg-red-500/15" : "bg-green-500/15"}>
+                      {text.slice(span.start, end)}
+                    </Mark>
+                    {text.slice(end)}
+                  </>
+                ) : (
+                  text
+                )}
+              </div>
+            ) : (
+              !image &&
+              !url && (
+                <p className="text-sm text-muted-foreground">
+                  {t(($) => (file ? $.changes.unavailableFile : $.changes.blank))}
+                </p>
+              )
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ComparisonDetails({ change: { path, previousPath }, digest }: Comparison) {
+  const { t } = useTranslation();
+  const { data, error, refetch } = useQuery({
+    queryKey: [...cmsKeys.comparisons(digest), path],
+    queryFn: () => call("getChangeDetail", { path, digest }),
+    staleTime: Infinity,
+  });
+
+  if (error) {
+    const stale = errorCode(error) === "staleChangeset";
+
+    return (
+      <p role="alert">
+        {stale ? t(($) => $.publish.stale) : t(($) => $.changes.failedLoad)}
+        <Button
+          size="sm"
+          variant="link"
+          onClick={() =>
+            void (stale ? queryClient.invalidateQueries({ queryKey: cmsKeys.changes }) : refetch())
+          }
+        >
+          {t(($) => $.common.retry)}
+        </Button>
+      </p>
+    );
+  }
+
+  if (!data) return <p role="status">{t(($) => $.editors.loading)}</p>;
+
+  const source = (
+    <div className="space-y-2">
+      <div className="text-xs wrap-anywhere">
+        {previousPath && <p>{t(($) => $.changes.previous, { name: previousPath })}</p>}
+        <code>{path}</code>
+      </div>
+      <Versions before={data.before} after={data.after} exact={data.fields.length > 0} />
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      {data.title && <h2 className="text-lg font-semibold wrap-anywhere">{data.title}</h2>}
+      {data.fields.map(({ record, order, label, field, before, after }, index) => (
+        <section key={index} className="space-y-1">
+          <h3 className="font-medium wrap-anywhere">
+            {record && `${toLabel(record)} / `}
+            {order
+              ? t(($) => $.changes.order)
+              : (label ?? (field ? toLabel(field) : t(($) => $.changes.content)))}
+          </h3>
+          <Versions
+            before={before !== undefined ? { text: before } : undefined}
+            after={after !== undefined ? { text: after } : undefined}
+          />
+        </section>
+      ))}
+      {data.fields.length > 0 ? (
+        <Collapsible>
+          <CollapsibleTrigger className="group/disclosure flex items-center gap-1 font-medium">
+            <DisclosureChevron className="size-4" />
+            {t(($) => $.changes.exact)}
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-2">{source}</CollapsibleContent>
+        </Collapsible>
+      ) : (
+        source
+      )}
+    </div>
+  );
+}
+
+function ChangeRow({
+  change,
+  digest,
+  preview,
+  first,
+}: Comparison & { preview?: string; first: boolean }) {
+  const { t } = useTranslation();
+  const { label, collection, entryId, kind } = describeChange(change);
+  const [open, setOpen] = useState(first);
 
   return (
     <CollapsibleItem
       open={open}
       onOpenChange={setOpen}
       role="listitem"
-      icon={<Icon />}
       label={
-        <>
-          <ItemTitle>{described.label}</ItemTitle>
-          {described.previousPath && (
-            <ItemDescription className="flex items-center gap-1">
-              <ArrowLeft className="size-3 shrink-0" aria-hidden="true" />
-              <span className="truncate">{described.previousPath}</span>
-            </ItemDescription>
-          )}
-        </>
-      }
-      actions={
-        <>
-          {reviewed && (
-            <CircleCheck
-              className="size-4 text-muted-foreground"
-              aria-label={t(($) => $.changes.reviewed)}
-            />
-          )}
-          <Badge variant={described.kind === "deleted" ? "destructive" : "secondary"}>
-            {t(($) => $.changes[described.kind])}
+        <ItemTitle className="flex-wrap wrap-anywhere">
+          {label}
+          <Badge variant={kind === "deleted" ? "destructive" : "secondary"}>
+            {t(($) => $.changes[kind])}
           </Badge>
-          {/* A deleted entry has nowhere to navigate to. */}
-          {described.collection && described.entryId && described.kind !== "deleted" && (
-            <>
-              <EntryLink collection={described.collection} entryId={described.entryId} />
-              {preview && (
-                <EntryPreviewLink
-                  base={preview}
-                  collection={described.collection}
-                  entryId={described.entryId}
-                />
-              )}
-            </>
-          )}
-        </>
+        </ItemTitle>
       }
     >
-      {described.patch ? (
-        <HighlightedCode code={described.patch} language="diff" />
-      ) : (
-        <p className="text-sm text-muted-foreground">{t(($) => $.changes.noDiff)}</p>
+      {collection && entryId && kind !== "deleted" && (
+        <div className="mb-2 flex flex-wrap">
+          <EntryLink collection={collection} entryId={entryId} />
+          {preview && <EntryPreviewLink base={preview} collection={collection} entryId={entryId} />}
+        </div>
       )}
+      {open && <ComparisonDetails change={change} digest={digest} />}
     </CollapsibleItem>
   );
 }
 
-/**
- * The pending changeset as a reviewable list: one collapsible diff per file.
- * Opening a diff marks it reviewed, which is what unlocks publishing.
- */
-export function ChangeList({ changes }: { changes: FileChange[] }) {
+export function ChangeList({ changes, digest }: { changes: FileChange[]; digest: string }) {
   const { t } = useTranslation();
-  const reviewed = useReviewedCount(changes);
-  const { url, deployment } = useDeployment("preview");
-  // A preview that is building or failed shows an older changeset, if any.
-  const current = deployment?.state === "success" || deployment?.state === "unknown";
+  const { url, phase } = useDeployment("preview");
 
-  if (changes.length === 0) {
-    return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <GitCompareArrows />
-          </EmptyMedia>
-          <EmptyTitle>{t(($) => $.changes.none)}</EmptyTitle>
-          <EmptyDescription>{t(($) => $.changes.empty)}</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-    );
-  }
+  if (!changes.length) return <p>{t(($) => $.changes.empty)}</p>;
 
   return (
-    <div className="space-y-4">
-      {/* Reviewing is what unlocks publishing, so without a publish step there is nothing to track. */}
-      {config.capabilities.publish && (
-        <p className="text-sm text-muted-foreground">
-          {t(($) => $.changes.reviewProgress, { reviewed, count: changes.length })}
-        </p>
-      )}
-      <ItemGroup className="gap-2!">
-        {changes.map((change) => (
-          <ChangeRow
-            key={`${change.kind}:${change.path}`}
-            change={change}
-            preview={current ? url : undefined}
-          />
-        ))}
-      </ItemGroup>
-    </div>
+    <ItemGroup>
+      {changes.map((change, index) => (
+        <ChangeRow
+          key={digest + change.path}
+          first={index === 0}
+          change={change}
+          digest={digest}
+          preview={phase === "success" ? url : undefined}
+        />
+      ))}
+    </ItemGroup>
   );
 }

@@ -19,14 +19,14 @@ import type {
   OperationOutput,
   OperationResult,
 } from "@/server/operations";
-import { API_LOGOUT, API_RPC, MAX_BATCH_OPS } from "@/shared/auth";
+import { ANSWER_HEADER, ANSWERED, API_LOGOUT, API_RPC, MAX_BATCH_OPS } from "@/shared/auth";
 import { ContentValidationError } from "@/shared/diagnostics";
 import { readFailure, type Failure } from "@/shared/errors";
 import { WRITE_HEADER } from "@/shared/http";
 import { isWriteOperation } from "@/shared/operations";
 import { CmsError } from "@/client/lib/errors";
 import { invalidate, keysFor, type QueryKey } from "@/client/lib/query-keys";
-import { waitForSignIn } from "@/client/lib/reauth";
+import { announceSignedOut, waitForSignIn } from "@/client/lib/reauth";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
 
 /**
@@ -186,6 +186,8 @@ export async function signOut(): Promise<void> {
     redirect: "manual",
   });
 
-  // An access proxy in front of the site answers with a redirect to its own sign-out.
-  if (!response.ok && response.type !== "opaqueredirect") throw await refusal(response);
+  if (!response.ok || response.headers.get(ANSWER_HEADER) !== ANSWERED)
+    throw await refusal(response);
+
+  announceSignedOut();
 }

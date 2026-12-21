@@ -1,8 +1,8 @@
 import { StorageBase, type FileWrite, type TreeFile } from "@/server/storage/base";
-import type { BranchStatus, Precondition, VersionedContent } from "@/server/storage/types";
+import type { Draft, Precondition, VersionedContent } from "@/server/storage/types";
 import { ApiError } from "@/server/errors";
 import type { StorageOptions } from "@/server/storage/base";
-import type { CollectionManifest, Deployment, FileChange, MediaFile } from "@/shared/types";
+import type { CollectionManifest, Deployment, MediaFile } from "@/shared/types";
 import { repoMedia } from "@tests/fixtures/media";
 
 /** The rest of the storage contract, for a test that only cares about its collections. */
@@ -66,17 +66,17 @@ export class StubStorage extends StorageBase {
   discard() {
     return Promise.resolve();
   }
-  getStatus(): Promise<BranchStatus> {
-    return Promise.resolve({ branch: "", behind: 0 });
-  }
   getDeployment(): Promise<Deployment | null> {
     return Promise.resolve(null);
   }
   buildBranch() {
     return Promise.resolve();
   }
-  getChanges(): Promise<FileChange[]> {
-    return Promise.resolve([]);
+  getChangeDetail() {
+    return Promise.resolve({});
+  }
+  getChanges(): Promise<Draft> {
+    return Promise.resolve({ changes: [], digest: "", behind: false });
   }
 }
 

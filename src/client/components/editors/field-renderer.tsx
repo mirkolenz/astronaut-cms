@@ -789,15 +789,28 @@ function ReferenceField(props: ReferenceProps) {
 /** Picks an entry of a collection, searched by typing its id, and emptied like any other input. */
 function PickedReferenceField({ value, onChange, collection, ...shell }: ReferenceProps) {
   const { t } = useTranslation();
-  const { data: entries, isLoading } = useEntries(collection);
+  const { data: entries, isLoading, error, refetch } = useEntries(collection);
+  const titles = new Map(entries?.map(({ id, title }) => [id, title]));
+  const label = (id: string) => (titles.get(id) ? `${titles.get(id)} (${id})` : id);
   const name = collectionLabel(collection);
   const select = t(($) => $.editors.selectFrom, { collection: name });
+
+  if (error) {
+    return (
+      <FieldShell {...shell} error={t(($) => $.collection.unavailable, { collection: name })}>
+        <Button type="button" variant="outline" onClick={() => void refetch()}>
+          {t(($) => $.common.retry)}
+        </Button>
+      </FieldShell>
+    );
+  }
 
   return (
     <FieldShell {...shell} hint={{ icon: LinkIcon, text: name }}>
       {(control) => (
         <Combobox
-          items={entries?.map(({ id }) => id) ?? []}
+          items={[...titles.keys()]}
+          itemToStringLabel={label}
           value={value || null}
           onValueChange={(id) => onChange(id ?? "")}
         >
@@ -813,7 +826,7 @@ function PickedReferenceField({ value, onChange, collection, ...shell }: Referen
             <ComboboxList>
               {(id: string) => (
                 <ComboboxItem key={id} value={id}>
-                  <span className="truncate">{id}</span>
+                  <span className="truncate">{label(id)}</span>
                 </ComboboxItem>
               )}
             </ComboboxList>
@@ -1241,7 +1254,6 @@ function UnsetField({ onSet, ...shell }: ShellProps & { onSet: () => void }) {
   );
 }
 
-// No value is written as an empty text.
 const toJson = (value: unknown): string => (isBlank(value) ? "" : JSON.stringify(value, null, 2));
 
 function parseJson(text: string): { value: unknown } | undefined {

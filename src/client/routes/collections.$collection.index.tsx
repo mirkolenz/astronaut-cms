@@ -8,7 +8,6 @@ import {
   lazyRouteComponent,
   useNavigate,
 } from "@tanstack/react-router";
-import { basename } from "pathe";
 import {
   entriesQuery,
   fileLayoutQuery,
@@ -20,7 +19,14 @@ import { NewEntryDialog } from "@/client/components/new-entry-dialog";
 import { ErrorBanner } from "@/client/components/error-banner";
 import { ListSkeleton } from "@/client/components/list-skeleton";
 import { PageHeader } from "@/client/components/page-header";
-import { collectionDescription, collectionKind, collectionLabel } from "@/client/lib/collections";
+import {
+  collectionDescription,
+  collectionKind,
+  collectionLabel,
+  entryLabel,
+  matchesEntry,
+} from "@/client/lib/collections";
+import { SearchInput } from "@/client/components/search-input";
 import { listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
 import { joinLocale, localeLabel, localeOf, splitLocale } from "@/shared/i18n";
 import { browseLocation, countIn, useCollectionI18n } from "@/client/lib/content-i18n";
@@ -133,17 +139,33 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
   const locales = i18n?.locales ?? [];
   const { activeLocale, subDir, browseDir } = browseLocation(i18n, dir);
 
+  const [search, setSearch] = useState("");
   const sort = collectionInfo?.sort ?? DEFAULT_SORT;
   const { folders, files } = useMemo(() => {
-    const listed: Pick<EntryMeta, "id" | "format">[] = collectionInfo?.fixedEntries ?? entries;
+    const listed: Pick<EntryMeta, "id" | "format" | "title">[] =
+      collectionInfo?.fixedEntries ?? entries;
+
+    if (search.trim()) {
+      return {
+        folders: [],
+        files: listed.filter(
+          (entry) =>
+            (!browseDir || entry.id.startsWith(browseDir + "/")) && matchesEntry(entry, search),
+        ),
+      };
+    }
 
     return listDirectory(listed, browseDir, (entry) => entry.id, compareIds(sort));
-  }, [collectionInfo, entries, browseDir, sort]);
+  }, [collectionInfo, entries, browseDir, sort, search]);
   // Entries outside every language folder, listed at the root to be moved or deleted.
   const stray = useMemo(
     () =>
-      i18n && !subDir ? entries.filter((entry) => localeOf(entry.id, i18n.locales) === null) : [],
-    [entries, i18n, subDir],
+      i18n && !subDir
+        ? entries.filter(
+            (entry) => localeOf(entry.id, i18n.locales) === null && matchesEntry(entry, search),
+          )
+        : [],
+    [entries, i18n, subDir, search],
   );
   const isEmpty = folders.length === 0 && files.length === 0 && stray.length === 0;
 
@@ -166,7 +188,10 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
     <div className="-m-1 min-h-0 flex-1 overflow-auto p-1">
       <PageHeader
         title={collectionLabel(collection)}
-        description={`${collectionDescription(collection)} · ${t(($) => $.collection.entries, { count: localeCount })}`}
+        description={
+          collectionDescription(collection) ??
+          t(($) => $.collection.entries, { count: localeCount })
+        }
         actions={
           <>
             {activeLocale && (
@@ -185,6 +210,15 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
         }
       />
 
+      {entries.length > 0 && (
+        <SearchInput
+          label={t(($) => $.collection.search)}
+          value={search}
+          onChange={setSearch}
+          className="mb-4"
+        />
+      )}
+
       {isEmpty ? (
         <Empty>
           <EmptyHeader>
@@ -192,9 +226,11 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
               <File />
             </EmptyMedia>
             <EmptyTitle>
-              {activeLocale
-                ? t(($) => $.i18n.noEntriesInLanguage, { language: localeLabel(activeLocale) })
-                : t(($) => $.collection.noEntries)}
+              {search.trim()
+                ? t(($) => $.editors.nothingFound)
+                : activeLocale
+                  ? t(($) => $.i18n.noEntriesInLanguage, { language: localeLabel(activeLocale) })
+                  : t(($) => $.collection.noEntries)}
             </EmptyTitle>
           </EmptyHeader>
         </Empty>
@@ -231,7 +267,7 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
               draft={Boolean(
                 collectionInfo?.fixedEntries && !entries.some((e) => e.id === entry.id),
               )}
-              title={basename(entry.id)}
+              title={entryLabel(entry.id, entry.title)}
             >
               {i18n && <TranslationStatus i18n={i18n} slug={splitLocale(entry.id, locales).slug} />}
             </EntryItem>
@@ -289,7 +325,7 @@ function EntryItem({
       <ItemContent>
         <ItemTitle>
           {title}
-          <Badge variant="secondary">{entry.format}</Badge>
+          <span className="text-xs text-muted-foreground">{entry.id}</span>
         </ItemTitle>
       </ItemContent>
       <ItemActions>

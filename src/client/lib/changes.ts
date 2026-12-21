@@ -3,6 +3,7 @@ import { libraryDirectories } from "@/shared/media";
 import { stripMediaPrefix } from "@/shared/paths";
 import { globEntry, type FileChange } from "@/shared/types";
 import { collectionLabel } from "@/client/lib/collections";
+import { toLabel } from "@/shared/labels";
 
 /** A changed file mapped back onto the content model the user recognizes. */
 interface DescribedChange extends FileChange {
@@ -40,7 +41,10 @@ export function describeChange(change: FileChange): DescribedChange {
         collection: name,
         entryId: entry.id,
         // The one entry of a plain singleton is the collection itself.
-        label: col.fixedEntries?.length === 1 ? label : `${label} / ${entry.id}`,
+        label:
+          col.fixedEntries?.length === 1
+            ? label
+            : `${label} / ${entry.id.split("/").map(toLabel).join(" / ")}`,
       };
     }
   }

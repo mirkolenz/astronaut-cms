@@ -4,6 +4,26 @@
  */
 import { extname, join, relative } from "pathe";
 
+export type MediaPathIssue = "empty" | "absolute" | "segments";
+
+/**
+ * Why a value is not a media library path, or null when it is one. Unlike an
+ * entry id, a file name carries an extension and often a dot or a space, so
+ * this is a rejection list rather than an allowlist: no absolute path, no
+ * traversal, no backslash or control character, no empty segment.
+ */
+export function mediaPathIssue(value: string): MediaPathIssue | null {
+  if (!value) return "empty";
+
+  if (value.startsWith("/") || /\\|\p{Cc}/u.test(value)) return "absolute";
+
+  if (value.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
+    return "segments";
+  }
+
+  return null;
+}
+
 /** The extension of a file name or path, without its dot. */
 export const getFileExtension = (fileName: string): string => extname(fileName).slice(1);
 

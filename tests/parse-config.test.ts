@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { parseConfig } from "@/integration/parse-config";
-import { resolveServerStorage } from "@/integration/resolve-config";
+import { resolveServerConfig, resolveServerStorage } from "@/integration/resolve-config";
 
 const context = { rootDir: process.cwd(), site: undefined, dev: false, devStorage: false };
 
@@ -25,9 +25,36 @@ it("needs the client id only to serve the admin", () => {
   expect(() => resolveServerStorage(config, process.cwd())).toThrow(/storage\.clientId/);
 });
 
-it("skips access in dev, which has no proxy in front of it", () => {
-  const access = { type: "cloudflare", teamDomain: "", audience: "" } as const;
+it("refuses production branch names reserved for drafts", () => {
+  for (const branch of ["cms", "cms/alice"]) {
+    expect(() =>
+      parseConfig(
+        {
+          storage: { type: "gitlab", project: "acme/site", branch },
+        },
+        context,
+      ),
+    ).toThrow(/production branch/);
+  }
+});
 
-  expect(() => parseConfig({ access }, context)).toThrow(/access\.teamDomain/);
-  expect(() => parseConfig({ access }, { ...context, dev: true })).not.toThrow();
+it("needs the access values only where a build serves the admin", () => {
+  const config = parseConfig({ access: { type: "cloudflare" } }, context);
+  const serve = (dev: boolean) =>
+    resolveServerConfig(config, process.cwd(), null, "/", "ignore", dev);
+
+  expect(() => serve(false)).toThrow(/access\.audience/);
+  expect(() => serve(true)).not.toThrow();
+  expect(() => parseConfig({ access: { type: "cloudflare", teamDomain: "" } }, context)).toThrow(
+    /access\.teamDomain/,
+  );
+});
+
+it("requires a deployment check for preview links", () => {
+  const preview = "https://{slug}--sample.netlify.app";
+
+  expect(() => parseConfig({ deployments: { preview } }, context)).toThrow(/deployments\.checks/);
+  expect(() =>
+    parseConfig({ deployments: { preview, checks: ["netlify/sample/deploy-preview"] } }, context),
+  ).not.toThrow();
 });

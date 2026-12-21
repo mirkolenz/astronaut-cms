@@ -2,10 +2,12 @@ import { useTranslation } from "react-i18next";
 import {
   idIssue,
   libraryPathIssue,
-  mediaPathIssue,
+  repoMediaWriteIssue,
   slugId,
+  unsupportedAssetName,
   type PathIssue,
 } from "@/shared/validation";
+import { mediaPathIssue } from "@/shared/paths";
 
 /** Whether a name is already in use. */
 type Taken = (value: string) => boolean;
@@ -28,6 +30,8 @@ export function usePathRefusal() {
         return t(($) => $.validation.segments);
       case "type":
         return t(($) => $.validation.type);
+      case "assetName":
+        return t(($) => $.validation.mediaFilename);
       case null:
         return taken?.(value) ? t(($) => $.validation.exists, { name: value }) : null;
     }
@@ -51,9 +55,15 @@ export function usePathRefusal() {
       return message(issue, value, taken);
     },
     /** A media library path, which may nest folders ("2026/summer"). */
-    media: (value: string, taken?: Taken) => message(mediaPathIssue(value), value, taken),
+    media: (value: string, taken?: Taken) =>
+      message(unsupportedAssetName(value) ? "assetName" : mediaPathIssue(value), value, taken),
     /** A file a library with `extensions` admits, visible and of a type it takes. */
-    file: (value: string, extensions: readonly string[] | null, taken?: Taken) =>
-      message(libraryPathIssue(value, extensions), value, taken),
+    file: (value: string, extensions: readonly string[] | null, repo: boolean, taken?: Taken) =>
+      message(
+        (repo ? repoMediaWriteIssue(value, extensions) : null) ??
+          libraryPathIssue(value, extensions),
+        value,
+        taken,
+      ),
   };
 }

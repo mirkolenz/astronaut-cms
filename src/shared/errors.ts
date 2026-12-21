@@ -26,6 +26,12 @@ const ERROR_CODES = [
   "rateLimited",
   "internal",
   "upstream",
+  // A provider rule holds a write back: checks still running, an approval
+  // missing, the draft behind production, or a rule only the site owner can change.
+  "pending",
+  "awaitingApproval",
+  "outdated",
+  "blocked",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

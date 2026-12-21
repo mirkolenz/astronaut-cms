@@ -16,6 +16,10 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   rateLimited: 429,
   internal: 500,
   upstream: 502,
+  pending: 503,
+  awaitingApproval: 409,
+  outdated: 409,
+  blocked: 403,
 };
 
 /** An error with the code it reaches the browser as. */

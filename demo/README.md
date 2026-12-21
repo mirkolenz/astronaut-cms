@@ -31,7 +31,7 @@ Edits made in the admin panel are written straight to the files in `src/`, so th
 
 ```
 demo/
-├── astro.config.ts          # mdx + react + astronaut-cms integration
+├── astro.config.ts          # mdx + astronaut-cms integration
 ├── src/
 │   ├── content.config.ts     # collections → drives the admin forms
 │   ├── cms.config.ts         # block components → drives the block editor

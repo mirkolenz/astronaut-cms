@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sourceQuery, useSaveSource, useSource } from "@/client/queries/use-entries";
+import { useSaveSource, useSource } from "@/client/queries/use-entries";
 import { setBodyDirty } from "@/client/stores/page-store";
 import {
   UnsavedChangesDialog,
@@ -11,8 +11,6 @@ import { PageHeader } from "@/client/components/page-header";
 import { SaveActions } from "@/client/components/save-actions";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { collectionDescription, collectionLabel } from "@/client/lib/collections";
-import { queryClient } from "@/client/lib/query-client";
-import { cmsKeys } from "@/client/lib/query-keys";
 import type { SourceContent } from "@/shared/types";
 import { Skeleton } from "@/client/components/ui/skeleton";
 import { Textarea } from "@/client/components/ui/textarea";
@@ -46,7 +44,7 @@ export function SourceCollectionEditor({ collection }: { collection: string }) {
   // Leaving the page drops the edits, so they are confirmed first.
   const blocker = useUnsavedChangesBlocker(dirty);
 
-  const handleSave = () => {
+  const handleSave = (afterSave?: () => void) => {
     if (!base) return;
 
     const content = text;
@@ -59,13 +57,9 @@ export function SourceCollectionEditor({ collection }: { collection: string }) {
           loading: t(($) => $.common.saving),
           success: t(($) => $.entry.changesSaved),
         },
-        onSuccess: ({ version }) =>
-          setBase({ path: base.path, content, ...(version && { version }) }),
-        // The edit was made against a version since replaced, which is offered to load instead.
-        reload: {
-          queryKey: cmsKeys.source(collection),
-          load: () =>
-            queryClient.fetchQuery(sourceQuery(collection)).then((stored) => () => restore(stored)),
+        onSuccess: ({ version }) => {
+          setBase({ path: base.path, content, ...(version && { version }) });
+          afterSave?.();
         },
       },
     );
@@ -84,7 +78,7 @@ export function SourceCollectionEditor({ collection }: { collection: string }) {
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title={collectionLabel(collection)}
-        description={`${collectionDescription(collection)} · ${base.path}`}
+        description={collectionDescription(collection)}
         actions={
           <SaveActions
             dirty={dirty}

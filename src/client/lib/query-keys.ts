@@ -21,23 +21,17 @@ export const cmsKeys = {
     id === undefined ? [...root, "entry", collection] : [...root, "entry", collection, id],
   fileLayout: (collection: string) => [...root, "file-layout", collection],
   source: (collection: string) => [...root, "source", collection],
-  branchStatus: [...root, "branch-status"],
-  deployment: (target: DeploymentTarget) => [...root, "deployment", target],
+  deployment: (target: DeploymentTarget, revision?: string) =>
+    revision ? [...root, "deployment", target, revision] : [...root, "deployment", target],
   changes: [...root, "changes"],
+  comparisons: (digest: string) => [...root, "comparison", digest],
   media: (library: MediaLibraryId) => [...root, "media", library],
   trash: (library: MediaLibraryId) => [...root, "trash", library],
   references: [...root, "references"],
 } as const;
 
-/** What the publish bar reports, what the changeset holds and its preview, which move together. */
-const CHANGESET: QueryKey[] = [
-  cmsKeys.branchStatus,
-  cmsKeys.changes,
-  cmsKeys.deployment("preview"),
-];
-
 /**
- * A library write moves the two lists a file can be in, and, only where the
+ * A library write changes its listing and, only where the
  * library is part of the repository, the changeset it joins. A live object
  * store is not a backend the CMS commits to, so nothing pending moves there.
  *
@@ -48,7 +42,7 @@ const CHANGESET: QueryKey[] = [
 const mediaWrite = ({ library }: { library: MediaLibraryId }): QueryKey[] => [
   cmsKeys.media(library),
   cmsKeys.trash(library),
-  ...(isTransactionalMedia(config.media, library) ? CHANGESET : []),
+  ...(isTransactionalMedia(config.media, library) ? [cmsKeys.changes] : []),
 ];
 
 /**
@@ -67,7 +61,7 @@ const collectionWrite = ({ collection }: { collection: string }): QueryKey[] => 
   cmsKeys.fileLayout(collection),
   // What content references is derived from entries, so it ages with them.
   cmsKeys.references,
-  ...CHANGESET,
+  cmsKeys.changes,
 ];
 
 /**
@@ -79,7 +73,7 @@ const RENAME: QueryKey[] = [
   [...root, "entry"],
   [...root, "file-layout"],
   cmsKeys.references,
-  ...CHANGESET,
+  cmsKeys.changes,
 ];
 
 /**
@@ -94,14 +88,11 @@ export const INVALIDATIONS: { [K in OperationName]?: (input: OperationInput<K>) 
   duplicateEntry: collectionWrite,
   reorderEntries: collectionWrite,
   // A source collection has no entries the CMS reads, so its file is all a save ages.
-  saveSource: ({ collection }) => [cmsKeys.source(collection), ...CHANGESET],
-  publish: () => [...CHANGESET, cmsKeys.deployment("production")],
-  // An empty commit leaves the tree as it is, but GitLab pins files without a
-  // diff to the head, so the changeset's versions move with it.
-  buildBranch: () => [cmsKeys.deployment("preview"), cmsKeys.changes],
-  // The default branch brings in content nothing here has seen, and a discard
-  // wipes the draft branch: either way every cached answer is from a tree that
-  // no longer exists.
+  saveSource: ({ collection }) => [cmsKeys.source(collection), cmsKeys.changes],
+  publish: () => [cmsKeys.changes, cmsKeys.deployment("production")],
+  // The new revision changes the preview query key.
+  buildBranch: () => [cmsKeys.changes],
+  // Both actions can replace any previously cached entry or media file.
   update: () => [cmsKeys.all],
   discard: () => [cmsKeys.all],
   renameMedia: (input) => [...mediaWrite(input), ...RENAME],

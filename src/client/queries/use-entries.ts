@@ -144,62 +144,51 @@ export function useFileLayout(collection: string) {
   return useQuery({ ...fileLayoutQuery(collection), enabled: !!collection });
 }
 
-// Both of these are invalidated exactly by every write, so the only thing a
-// short window buys is a refetch on navigation, and they are the two most
-// expensive reads the CMS makes. Not `Infinity`, because `behind` also moves
-// when somebody else pushes to the default branch, which nothing here can know.
+// Changes can also arrive from another tab or another editor.
 const CHANGESET_STALE_TIME = 30_000;
 
-export function useBranchStatus() {
-  return useQuery({
-    queryKey: cmsKeys.branchStatus,
-    queryFn: () => call("getStatus", {}),
-    staleTime: CHANGESET_STALE_TIME,
-  });
-}
-
-// The editor waits on a build, so it is polled while one runs, and more slowly
-// while the host has yet to report one, which the server bounds. Any other
-// state only moves with a write, which ages the query itself, so it is never
-// refetched on its own.
-const POLL: Partial<Record<Deployment["state"], number>> = { pending: 5_000, queued: 15_000 };
-
-/** Where a deployment is visited: the draft branch's preview, or the site once published. */
-function deploymentUrl(target: DeploymentTarget, branch: string | undefined): string | undefined {
-  const { preview, site } = config.deployments;
-
-  if (target === "production") return site ?? undefined;
-
-  return preview && branch ? buildPreviewUrl(preview, branch) : undefined;
-}
-
-/**
- * Where a deployment stands and where it is visited, polled while it builds.
- * Only a deployment that can be visited is asked about at all.
- */
-export function useDeployment(target: DeploymentTarget) {
-  const url = deploymentUrl(target, useBranchStatus().data?.branch);
-  const { data } = useQuery({
-    queryKey: cmsKeys.deployment(target),
-    queryFn: () => call("getDeployment", { target }),
-    enabled: url !== undefined,
-    staleTime: Infinity,
-    refetchInterval: ({ state }) => (state.data && POLL[state.data.state]) || false,
-  });
-
-  return { url, deployment: data ?? undefined };
-}
-
-/**
- * The pending changeset: everything written since the last publish, whoever
- * wrote it. Every write ages it, so it refreshes on its own while an agent runs.
- */
 export const changesQuery = queryOptions({
   queryKey: cmsKeys.changes,
   queryFn: () => call("getChanges", {}),
   staleTime: CHANGESET_STALE_TIME,
 });
 
-export function useChanges() {
-  return useQuery(changesQuery);
+export function useChanges(poll = false) {
+  return useQuery({ ...changesQuery, refetchInterval: poll ? CHANGESET_STALE_TIME : false });
+}
+
+const POLL: Partial<Record<Deployment["state"], number>> = { pending: 5_000, queued: 15_000 };
+
+/** A preview link belongs only to a successful build of the current draft. */
+export function useDeployment(target: DeploymentTarget) {
+  const changes = useChanges();
+  const { preview, site } = config.deployments;
+  const draft = target === "preview";
+  const { branch, revision } = changes.data ?? {};
+  let url = site ?? undefined;
+
+  if (draft) url = preview && branch && revision ? buildPreviewUrl(preview, branch) : undefined;
+
+  const query = useQuery({
+    queryKey: cmsKeys.deployment(target, draft ? revision : undefined),
+    queryFn: () => call("getDeployment", { target }),
+    enabled: !!url,
+    refetchInterval: ({ state }) => (state.data && POLL[state.data.state]) || false,
+  });
+  const current = !draft || (revision != null && query.data?.revision === revision);
+  const deployment = current ? query.data : undefined;
+  const unavailable = query.isError || (draft && changes.isError);
+  const checking = query.isFetching || (draft && changes.isFetching);
+  const phase = unavailable
+    ? "unverified"
+    : checking
+      ? "checking"
+      : (deployment?.state ?? "unverified");
+
+  const retry = () => {
+    if (draft) void changes.refetch();
+    if (url) void query.refetch();
+  };
+
+  return { url, phase, details: deployment?.url, retry };
 }

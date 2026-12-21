@@ -28,13 +28,13 @@ Builds fail on content the admin could not save, and bundle only the library fil
 
 ### Git-Native Storage
 
-Every edit becomes a Git commit or pull/merge request.
+Save edits to a draft, preview them and publish the reviewed changes together.
 You get version history, diffs, branching, and code review for content without any additional tooling.
 No database to provision, and the site stays prerendered, only the admin and its API render on demand.
 
 ### Atomic Batch Publishing
 
-Stage changes across multiple collections and entries, then publish everything as a single commit or PR.
+Review edits across collections and publish them together directly to the website.
 This prevents partial updates and keeps coordinated changes, like a new page with its assets and navigation, consistent.
 
 ### MDX Block Editor
@@ -42,9 +42,10 @@ This prevents partial updates and keeps coordinated changes, like a new page wit
 Non-technical users compose pages from text blocks and custom components without writing raw MDX.
 Each component is a form with Zod-validated props defined in `cms.config.ts`, and blocks can be reordered via drag-and-drop.
 
-### Live Preview
+### Preview
 
 A WYSIWYG editor renders text blocks and custom components as you type, so what you compose closely matches the final output.
+With a configured preview host, choose **Save and preview** to see a build of the saved draft and **View preview** to open it.
 
 ### Media Library
 
@@ -57,7 +58,7 @@ Uploads then go straight from the browser to the bucket through a presigned URL,
 
 The admin exposes its content operations to AI agents through two protocols at once.
 A built-in assistant edits content from a chat panel inside the CMS, and [WebMCP](https://webmachinelearning.github.io/webmcp/) hands the same tools to an agent running in the editor's own browser.
-Both go through the same server operations, so an agent reaches exactly what the interface reaches and every change still lands in the changeset for a human to review.
+Both go through the same server operations, so agents can edit drafts for human review but cannot publish or change live cloud media.
 
 ### GitHub and GitLab Backends
 
@@ -68,7 +69,7 @@ Adding new Git providers means implementing a single interface.
 
 Astronaut CMS is made for Astro sites that keep their content in Git.
 It is an Astro integration rather than a separate app, so it builds on your existing content collections, routes, assets, and dev server.
-Its editor is generated from the Zod schemas of your content collections, every change is published atomically as a commit or pull request, and pages are composed from MDX blocks without touching code.
+Its editor is generated from the Zod schemas of your content collections, each reviewed draft is published together, and pages are composed from MDX blocks without touching code.
 
 Other content management systems with a different focus:
 

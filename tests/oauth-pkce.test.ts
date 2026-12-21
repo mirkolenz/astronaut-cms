@@ -43,8 +43,10 @@ describe("PKCE", () => {
     expect(searchParams.get("code_challenge")).toBe(challenge);
     expect(searchParams.get("code_challenge_method")).toBe("S256");
     expect(searchParams.get("state")).toBe(challenge);
-    // A GitHub App derives its permissions from the installation, so `scope=` is
-    // not the same request as no scope.
-    expect(searchParams.has("scope")).toBe(false);
+    expect(searchParams.get("scope")).toBe("offline_access");
+    expect(searchParams.has("prompt")).toBe(false);
+    const reauth = new URL(authorizationUrl(github, "https://x.test/callback", challenge, true));
+
+    expect(reauth.searchParams.get("prompt")).toBe("select_account");
   });
 });

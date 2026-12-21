@@ -11,33 +11,43 @@ After publishing, it reports the site's deployment the same way.
 
 ## Setup
 
-Name the URL of a branch's deployment in `astro.config.ts`:
+Set the preview URL pattern and the names of the deployment checks in `astro.config.ts`.
 
 ```ts title="astro.config.ts"
 cms({
   storage: { type: "github", repo: "acme/site", clientId: "..." },
   deployments: {
     preview: "https://{slug}--my-site.netlify.app",
-    status: "netlify/my-site",
+    checks: ["<check of the preview>", "<check of the site>"],
   },
 });
 ```
 
 `{branch}` stands for the raw branch, such as `cms/alice`, and `{slug}` for its URL-safe form, such as `cms-alice`.
 
-| Host       | `preview`                                         | `status`            |
-| ---------- | ------------------------------------------------- | ------------------- |
-| Netlify    | `https://{slug}--my-site.netlify.app`             | `"netlify/my-site"` |
-| Vercel     | `https://my-site-git-{slug}-team.vercel.app`      | `"Vercel"`          |
-| Cloudflare | `https://{slug}-my-worker.my-account.workers.dev` | `"Workers Builds"`  |
+| Host               | Example `preview`                                 |
+| ------------------ | ------------------------------------------------- |
+| Netlify            | `https://{slug}--my-site.netlify.app`             |
+| Vercel             | `https://my-site-git-{slug}-team.vercel.app`      |
+| Cloudflare Pages   | `https://{slug}.my-project.pages.dev`             |
+| Cloudflare Workers | `https://{slug}-my-worker.my-account.workers.dev` |
 
-The `status` is the name of the commit status or check run your host reports the deployment as, or its start up to a separator such as `/` or `:`.
-So `"netlify/my-site"` names `netlify/my-site/deploy-preview` but not `netlify/my-site-staging`.
-Without it, every check on the branch counts, so a running CI job also shows as building.
-Look the name up in the checks your Git provider lists for a commit.
+`checks` lists the exact names of the commit statuses or check runs that report the deployments, any of them counts and every other check on a commit is ignored.
+Hosts name them differently, often per site or project and per preview and production, so copy each name from the checks your Git provider lists for a commit of a draft branch and of the production branch.
+GitLab CI and GitHub Actions report each job under its name, so the names of the deploy jobs are enough, such as `checks: ["production", "preview"]`.
+On GitHub Actions, that is the job's `name`, or its id without one. A job that `if:` skips is ignored.
+Without a matching deployment check, the CMS cannot confirm that a preview is current.
 
 On GitHub, the app also needs **Commit statuses: Read-only** and **Checks: Read-only**, see [Setting up the GitHub App](/astronaut-cms/guides/storage-backends/#setting-up-the-github-app).
 GitLab's `api` scope already covers them.
+
+### Host setup
+
+- On [Netlify](https://docs.netlify.com/deploy/deploy-types/branch-deploys/#branch-deploy-controls), enable branch deploys for `cms/*`. Deploy Previews are tied to pull requests and have a different URL format.
+- On [Vercel](https://vercel.com/docs/deployments/generated-urls), check the actual branch alias. Vercel can shorten generated names. Private repositories can also require the commit author to have access to the project.
+- On [Cloudflare Pages](https://developers.cloudflare.com/pages/configuration/branch-build-controls/), enable preview deployments for the editor branches. For [Workers](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/#configure-preview-builds), enable Preview Builds and confirm the preview command creates the URL shown in your Worker dashboard.
+
+If drafts are private, protect both the branch alias and any per-deployment URLs at the host. CMS sign-in protects the editor. Preview pages need their own host access policy.
 
 To link an entry's own page, name its path per collection in `cms.config.ts`, with `{id}` standing for the entry's id:
 
@@ -59,7 +69,16 @@ The entry ID stays intact.
 
 A preview can run entirely on a static host.
 Set `admin: false` in the preview build's `cms()` options to omit the admin and API while keeping content checks and Git LFS downloads.
-Such a build needs no `clientId`, which only the admin signs in with.
+Such a build needs neither `clientId`, which only the admin signs in with, nor the values of `access`.
+One config serves both builds when an environment variable switches the admin off:
+
+```ts title="astro.config.ts"
+cms({
+  admin: process.env.CMS_ADMIN !== "false",
+  storage: { type: "gitlab", project: "acme/site", clientId: process.env.CMS_GITLAB_CLIENT_ID },
+});
+```
+
 The admin on the main site links to the preview and reads build status from the Git provider.
 
 Publish only the generated static files to the branch URL.
@@ -67,24 +86,22 @@ Make sure each collection's preview path is prerendered, disable forms that requ
 
 ## Build status
 
-The **Preview** button reflects the checks on the branch's latest commit:
+Preview status follows the configured deployment check on the exact draft revision.
 
-- **Build preview** while the commit is marked to skip builds, see [on-demand builds](#on-demand-builds).
-- **Building preview** while any of them runs, polled every 5 seconds, or for up to 5 minutes after a commit the host has not reported on yet, polled every 15 seconds.
-- **Preview failed** when one failed, opening its link, which is typically the build log.
-- **Preview** once all of them passed, or when the host never reported any.
+- **Create preview** while the commit is marked to skip builds, see [on-demand builds](#on-demand-builds).
+- **Preparing preview** while the host reports a running build or the CMS waits for its first report.
+- **Preview failed** when the deployment check fails. The link opens the build log when the provider supplies one. Use **Retry preview** to request another build.
+- **View preview** once the CMS confirms a successful build for the current draft. An unreported build stays unverified and can be retried.
 
-After publishing directly, the publish bar follows the deployment of the default branch the same way, as **Deploying site**, **Deploy failed** and **View site**, linking Astro's [`site`](https://docs.astro.build/en/reference/configuration-reference/#site).
+After publishing, the publish bar follows the deployment of the live site and links Astro's [`site`](https://docs.astro.build/en/reference/configuration-reference/#site).
 It needs `site` to be set, and follows the same `status`.
-A pull request deploys nothing until someone merges it, so publishing one shows no site.
 
 ## On-demand builds
 
 By default, saves start no build.
 Each draft commit starts with `[skip ci]`, which hosts and CI skip, so a burst of saves costs no build minutes.
-An editor builds the branch with **Build preview**, which commits nothing on top of it under a message without the marker.
-In `publishMode: "pull-request"`, publishing does the same, so the pull request's checks run on exactly what reviewers merge.
-Publishing squashes the branch under its own message, so the marker never reaches the default branch.
+An editor builds the branch with **Create preview**, which commits nothing on top of it under a message without the marker.
+Publishing also starts a build if the draft has been skipped, and waits up to ten minutes for the checks the repository requires. The final merge has its own message without the skip marker.
 
 Set `deployments.builds` to `"every-save"` to build every commit instead.
 
@@ -97,12 +114,7 @@ Set `deployments.builds` to `"every-save"` to build every commit instead.
 | Cloudflare Workers Builds | Yes, though not yet documented                           |
 | Vercel                    | Only through an [Ignored Build Step](#vercel)            |
 
-On GitLab, **Build preview** needs GitLab 18.8 or later, which added empty commits to its API.
-
-<Aside type="caution">
-  Merging a pull request by hand squashes it under GitHub's default message, which lists the branch's commits and with them their marker, so the default branch would not deploy.
-  Set the repository's **Settings > General > Pull Requests > Allow squash merging** default to **Pull request title and description**.
-</Aside>
+On GitLab, **Create preview** needs GitLab 18.8 or later, which added empty commits to its API.
 
 ### Vercel
 
@@ -112,6 +124,19 @@ Under **Settings > Git > Ignored Build Step**, run a command that skips marked c
 ```sh
 [[ "$VERCEL_GIT_COMMIT_MESSAGE" == "[skip ci]"* ]] && exit 0 || exit 1
 ```
+
+## Verify the setup
+
+Use a test site with the same deployment settings as the live site.
+
+1. Save a distinctive title and choose **Create preview**.
+   Check that the host builds the draft and reports the configured check name for that revision.
+2. Open **View preview** and check the title and the entry link.
+   Save a second title and verify that the previous preview is no longer offered as current.
+3. On the test site, make a preview build fail.
+   Fix the build and use **Retry preview** to verify recovery.
+4. Review and publish the changes.
+   Check the live URL after the production build succeeds.
 
 ## Faster previews
 

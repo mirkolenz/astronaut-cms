@@ -108,6 +108,11 @@ export interface CollectionOptions {
    */
   preview?: string;
   /**
+   * The top-level string field that titles an entry, such as `"title"`. The admin
+   * lists entries and changes by it, and suggests a new entry's id from it.
+   */
+  titleField?: string;
+  /**
    * Whether every entry sits under a language of the site's content languages,
    * such as `en/about` and `de/about`, which the admin then edits language by
    * language. Needs `i18n` in astro.config and a `glob()` collection.

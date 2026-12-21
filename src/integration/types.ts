@@ -6,13 +6,12 @@ import type {
   BuildMode,
   ParsedCmsConfig,
   PlatformConfig,
-  PublishMode,
   StorageType,
   SupportedLocale,
 } from "@/integration/config-schema";
 
 /** How a request's proxy identity is checked, null where none is configured or in `astro dev`. */
-export type AccessVerifier = Omit<Extract<AccessConfig, { type: "jwt" }>, "type">;
+export type AccessVerifier = Required<Omit<Extract<AccessConfig, { type: "jwt" }>, "type">>;
 
 export type ResolvedPlatform = Required<PlatformConfig>;
 
@@ -58,7 +57,7 @@ export type ServerStorageConfig =
 type Branches<T extends StorageType> = Extract<ParsedCmsConfig["storage"], { type: T }> & {
   clientId: string;
   builds: BuildMode;
-  deploymentStatus?: string;
+  deploymentChecks: readonly string[];
 };
 
 /**
@@ -68,6 +67,8 @@ type Branches<T extends StorageType> = Extract<ParsedCmsConfig["storage"], { typ
  * alone.
  */
 export interface CmsServerConfig {
+  /** Public origin from Astro's site, used if the adapter substitutes localhost. */
+  siteOrigin?: string;
   /** Path everything the CMS serves lives under, the site `base` joined with the `mountPoint`. */
   root: string;
   /** The site's `trailingSlash` policy, which the CMS's own URLs have to follow for Astro to match them. */
@@ -97,17 +98,14 @@ export interface CmsClientConfig {
   locale: SupportedLocale;
   /** The site's content languages, or null when it is single-language. */
   contentI18n: ContentI18n | null;
+  /** The site's home page, the deployed one where `site` names it, the local one in dev. */
+  home: string;
   /**
    * Where the draft branch's preview (a URL pattern) and the published site are
    * deployed, each null when it is not set or nothing is deployed.
    */
   deployments: { preview: string | null; site: string | null };
   ai?: AiSettings;
-  /**
-   * What the changeset UI may offer, decided by the backend rather than the UI:
-   * how a changeset is published, null when it cannot be.
-   */
-  capabilities: { publish: PublishMode | null; update: boolean };
   /** Present exactly when the tools are exposed to agents in the browser. */
   webmcp?: { originTrialToken?: string };
   collections: CollectionManifest;

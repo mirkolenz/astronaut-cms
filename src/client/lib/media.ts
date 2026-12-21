@@ -11,15 +11,14 @@
  * way an `<img>` addresses a library file the same way, with no fetch, no object
  * URL and no lifetime to manage.
  *
- * Every URL carries the file's version from the listing, which is what makes a
- * grid of thumbnails cost function invocations once rather than on every visit:
- * the URL changes when the bytes do, so the answer can be cached for good.
+ * Versioned URLs let private media revalidate with an ETag and keep public CDN objects distinct.
  */
 import config from "@/client/lib/config";
 // The shared instance `@/client/i18n` initializes, without the browser storage that module reads on import.
 import i18n from "i18next";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import { basename } from "pathe";
 import { API_MEDIA, API_UPLOAD } from "@/shared/auth";
 import {
   encodeKeyPath,
@@ -34,7 +33,12 @@ import {
   type MediaLocation,
 } from "@/shared/media";
 import type { MediaFile } from "@/shared/types";
-import { libraryPathError } from "@/shared/validation";
+import {
+  DEFAULT_UPLOADS,
+  libraryPathError,
+  repoMediaWriteError,
+  repoMediaWriteIssue,
+} from "@/shared/validation";
 import { hooks } from "virtual:astronaut-cms/user-config";
 import { call, unwrap } from "@/client/lib/api";
 import { dirSegments } from "@/client/lib/entry-tree";
@@ -49,7 +53,7 @@ export function libraryLabel(library: MediaLibraryId): string {
 
 /**
  * Where the admin loads one library file from. Takes the listing's own record,
- * so every URL carries the version that allows the answer to be cached for good,
+ * so the URL carries the version for conditional requests,
  * and a file the listing does not have is never asked for.
  */
 export function mediaUrl(
@@ -73,6 +77,9 @@ export function mediaUrl(
 export const takenPaths = (files: readonly MediaFile[]): Set<string> =>
   new Set(files.flatMap((file) => dirSegments(file.path).map(({ path }) => path)));
 
+export const searchMedia = (files: readonly MediaFile[], query: string): MediaFile[] =>
+  files.filter(({ path }) => path.toLowerCase().includes(query));
+
 /**
  * What an upload control offers to pick: the library's own extensions where it
  * restricts them, narrowed to `kind` when one is asked for.
@@ -81,11 +88,16 @@ export function uploadAccept(
   library: MediaLibraryId,
   kind?: Exclude<MediaKind, "file">,
 ): string | undefined {
-  const extensions = mediaLibrary(config.media, library).extensions;
+  const extensions =
+    mediaLibrary(config.media, library).extensions ?? (library === "repo" ? DEFAULT_UPLOADS : null);
 
   if (!extensions) return kind && `${kind}/*`;
 
-  const offered = kind ? extensions.filter((ext) => mediaKind(ext) === kind) : extensions;
+  const offered = extensions.filter(
+    (ext) =>
+      (!kind || mediaKind(ext) === kind) &&
+      (library !== "repo" || !repoMediaWriteIssue(ext, extensions)),
+  );
 
   return offered.join(",") || undefined;
 }
@@ -124,13 +136,18 @@ export function formatSize(bytes: number): string {
   }).format(value);
 }
 
-/** Why a library refuses a file, in the editor's language, or null when it takes it. */
-export function refusalOf(library: MediaLibraryId, file: File): string | null {
-  const limits = mediaLibrary(config.media, library);
+type UploadInfo = Pick<File, "name" | "size">;
 
-  switch (libraryIssue(limits, file.name, file.size)) {
+/** Why a library refuses a file, in the editor's language, or null when it takes it. */
+export function refusalOf(library: MediaLibraryId, { name, size }: UploadInfo): string | null {
+  const limits = mediaLibrary(config.media, library);
+  const repoIssue = library === "repo" ? repoMediaWriteIssue(name, limits.extensions) : null;
+
+  switch (repoIssue ?? libraryIssue(limits, name, size)) {
+    case "assetName":
+      return i18n.t(($) => $.validation.mediaFilename);
     case "type":
-      return i18n.t(($) => $.media.wrongType, { name: file.name });
+      return i18n.t(($) => $.media.wrongType, { name: basename(name) });
     case "tooLarge":
       return i18n.t(($) => $.media.tooLarge, { size: formatSize(limits.maxFileSize) });
     case "tooSmall":
@@ -141,10 +158,9 @@ export function refusalOf(library: MediaLibraryId, file: File): string | null {
 }
 
 /**
- * Why a library refuses a file, naming the other library where that one would
- * take it, or whoever runs the site where only the host's limit is in the way.
+ * Why the selected library refuses a file, and where the editor can try it instead.
  */
-function uploadRefusal(library: MediaLibraryId, file: File): string | null {
+function uploadRefusal(library: MediaLibraryId, file: UploadInfo): string | null {
   const error = refusalOf(library, file);
 
   if (!error) return null;
@@ -154,15 +170,13 @@ function uploadRefusal(library: MediaLibraryId, file: File): string | null {
   if (other)
     return `${error} ${i18n.t(($) => $.media.tryLibrary, { library: libraryLabel(other) })}`;
 
-  return library === "repo" && file.size > config.media.repo.maxFileSize
-    ? contactRefusal(file)
-    : error;
+  return error;
 }
 
 /** A file larger than the repository library takes, which only whoever runs the site can add. */
-function contactRefusal(file: File): string {
+function contactRefusal(file: UploadInfo): string {
   return i18n.t(($) => $.media.tooLargeForSite, {
-    name: file.name,
+    name: basename(file.name),
     size: formatSize(config.media.repo.maxFileSize),
     contact: config.contact ?? i18n.t(($) => $.media.siteAdmin),
   });
@@ -178,6 +192,9 @@ export async function uploadPath(location: MediaLocation): Promise<string> {
   const named = await hooks.uploadPath(location);
   const error =
     libraryPathError(named, mediaLibrary(config.media, location.library).extensions) ??
+    (location.library === "repo"
+      ? repoMediaWriteError(named, config.media.repo.extensions)
+      : null) ??
     (mediaContentType(named) === mediaContentType(location.path)
       ? null
       : `"${named}" is not of the type of "${location.path}".`);
@@ -203,7 +220,7 @@ export async function uploadMedia(
   overwrite = false,
 ): Promise<void> {
   // Refused here too, so a file outside the library's bounds is not sent before being rejected.
-  const refusal = uploadRefusal(location.library, file);
+  const refusal = uploadRefusal(location.library, { name: location.path, size: file.size });
 
   if (refusal) throw new Error(refusal);
 

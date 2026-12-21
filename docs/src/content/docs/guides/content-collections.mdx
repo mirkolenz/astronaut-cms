@@ -43,6 +43,7 @@ Creating or renaming an entry to a path the pattern does not match is refused, s
 
 Entries have the ids Astro gives them, so `Über Uns.md` is the entry `über-uns`.
 A new entry is written to its id with the format's extension, so the CMS refuses an id Astro would spell differently and suggests Astro's spelling.
+With a collection's [`titleField`](/astronaut-cms/guides/cms-config/#collection-options), the dialog asks for the title and suggests an id from it as you type.
 Once you enter an id, the editor offers only formats whose full path matches the loader.
 A `slug` field that gives an entry another id than its file fails the build, since the CMS names entries by their files.
 A `generateId` passed to `glob()` cannot be mirrored, and the CMS warns about it at startup.

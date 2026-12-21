@@ -1,10 +1,10 @@
 import { BarChart3, FileCode, FileText, NotebookPen } from "lucide-react";
-import i18n from "i18next";
+import { basename } from "pathe";
 import { collectionIcons } from "virtual:astronaut-cms/user-config";
 import { singletonEntry } from "@/shared/types";
 import config from "@/client/lib/config";
 import type { ComponentIcon } from "@/config";
-import { collectionLabel as labelOf } from "@/shared/labels";
+import { collectionLabel as labelOf, toLabel } from "@/shared/labels";
 
 /** What the admin calls a collection, as agents are told it too. */
 export function collectionLabel(name: string): string {
@@ -25,13 +25,6 @@ export function collectionKind(name: string): CollectionKind {
     : (col?.type ?? "data");
 }
 
-const DESCRIPTIONS = {
-  file: "fileCollection",
-  source: "sourceCollection",
-  content: "contentCollection",
-  data: "dataCollection",
-} as const;
-
 const ICONS: Record<CollectionKind, ComponentIcon> = {
   file: FileText,
   source: FileCode,
@@ -39,12 +32,8 @@ const ICONS: Record<CollectionKind, ComponentIcon> = {
   data: BarChart3,
 };
 
-/** What a collection is for, or else what kind of collection it is. */
-export function collectionDescription(name: string): string {
-  return (
-    config.collections[name]?.description ??
-    i18n.t(($) => $.collection[DESCRIPTIONS[collectionKind(name)]])
-  );
+export function collectionDescription(name: string): string | undefined {
+  return config.collections[name]?.description;
 }
 
 /** A collection's own icon, or one for the kind of collection it is. */
@@ -55,4 +44,14 @@ export function collectionIcon(name: string): ComponentIcon {
 /** Whether a collection is a singleton, whose entries the admin edits in its place. */
 export function isSingleton(name: string): boolean {
   return Boolean(singletonEntry(config.collections[name]));
+}
+
+export function entryLabel(id: string, title?: string): string {
+  return title ?? toLabel(basename(id));
+}
+
+export function matchesEntry(entry: { id: string; title?: string }, search: string): boolean {
+  return [entry.id, entry.title, toLabel(entry.id)].some((value) =>
+    value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+  );
 }

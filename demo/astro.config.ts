@@ -1,6 +1,5 @@
 import { defineConfig } from "astro/config";
 import mdx from "@astrojs/mdx";
-import react from "@astrojs/react";
 import cms from "astronaut-cms";
 
 // A deliberately minimal setup: the CMS auto-discovers the collections in
@@ -17,7 +16,6 @@ export default defineConfig({
   experimental: { incrementalBuild: true },
   integrations: [
     mdx(),
-    react(),
     cms({
       storage: { type: "local" },
       // Agentic AI assistant, pointed at a local llama.cpp `llama-server`

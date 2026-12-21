@@ -1,11 +1,14 @@
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import config from "@/client/lib/config";
 import { signOut } from "@/client/lib/api";
+import { currentEditor } from "@/client/lib/reauth";
 import { errorMessage } from "@/shared/errors";
 import { toastError } from "@/client/components/toast";
-import { useBranchStatus, useChanges } from "@/client/queries/use-entries";
+import { useChanges } from "@/client/queries/use-entries";
 import { ChangeActions } from "@/client/components/changes/change-actions";
+import { ConfirmDialog } from "@/client/components/confirm-dialog";
 
 /**
  * Standing summary of the pending changeset, with the actions that resolve it.
@@ -15,35 +18,35 @@ import { ChangeActions } from "@/client/components/changes/change-actions";
  */
 export function PublishBar() {
   const { t } = useTranslation();
-  const status = useBranchStatus();
   const changes = useChanges();
+  const [confirming, setConfirming] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const editor = currentEditor();
 
-  const count = changes.data?.length ?? 0;
-  const changeRequestUrl = status.data?.changeRequestUrl;
-  const changeRequestLabel =
-    config.storageType === "gitlab"
-      ? t(($) => $.publish.viewMergeRequest)
-      : t(($) => $.publish.viewPullRequest);
+  const count = changes.data?.changes.length ?? 0;
 
-  // The cookie is the session, so ending it is the server's to do. Reloading
-  // afterwards is the point rather than a nicety: the admin holds fetched
-  // repository content in memory and in the query cache, and on a shared machine
-  // none of it may outlive the click. The reload re-renders the page anonymous,
-  // which is the sign-in screen. A sign-out that failed reloads nothing, since
-  // the session it did not end would sign the editor straight back in.
-  const handleSignOut = () => {
-    signOut().then(
-      () => window.location.reload(),
-      (error: unknown) =>
-        toastError(t(($) => $.session.signOutFailed, { reason: errorMessage(error) })),
-    );
+  const handleSignOut = async () => {
+    setSigningOut(true);
+
+    try {
+      await signOut();
+    } catch (error) {
+      toastError(t(($) => $.session.signOutFailed, { reason: errorMessage(error) }));
+      setSigningOut(false);
+    }
   };
 
   return (
     <div className="border-t px-4 py-3 short:py-1.5 md:px-8 print:hidden">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-3 text-sm">
-          {count === 0 ? (
+      <div className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          {changes.error ? (
+            <span className="truncate text-muted-foreground">
+              {t(($) => $.changes.unavailable)}
+            </span>
+          ) : changes.isPending ? (
+            <span className="truncate text-muted-foreground">{t(($) => $.editors.loading)}</span>
+          ) : count === 0 ? (
             <span className="truncate text-muted-foreground">{t(($) => $.changes.none)}</span>
           ) : (
             <Link
@@ -53,25 +56,38 @@ export function PublishBar() {
               {t(($) => $.changes.pending, { count })}
             </Link>
           )}
-          {changeRequestUrl && (
-            <a
-              href={changeRequestUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="truncate text-primary underline hover:text-primary/80"
-            >
-              {changeRequestLabel}
-            </a>
+          {editor && config.storageType !== "local" && (
+            <span className="truncate text-muted-foreground" title={editor.login}>
+              <span className="sm:hidden">{editor.login}</span>
+              <span className="hidden sm:inline">
+                {t(($) => $.session.signedInAs, { login: editor.login })}
+              </span>
+            </span>
           )}
         </div>
         <ChangeActions
           extra={
             config.storageType === "local"
               ? []
-              : [{ label: t(($) => $.common.signOut), onSelect: handleSignOut, variant: "ghost" }]
+              : [
+                  {
+                    label: t(($) => $.common.signOut),
+                    onSelect: () => setConfirming(true),
+                    disabled: signingOut,
+                  },
+                ]
           }
         />
       </div>
+      <ConfirmDialog
+        open={confirming}
+        title={t(($) => $.common.signOut)}
+        description={t(($) => $.session.signOutUnsaved)}
+        confirmLabel={t(($) => $.common.signOut)}
+        isPending={signingOut}
+        onConfirm={() => void handleSignOut()}
+        onCancel={() => setConfirming(false)}
+      />
     </div>
   );
 }

@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
-import { basename } from "pathe";
 import {
   entriesQuery,
   entryQuery,
@@ -40,10 +39,16 @@ import { errorCode } from "@/shared/errors";
 import { folderSearch } from "@/client/lib/entry-tree";
 import config from "@/client/lib/config";
 import { preload, queryClient } from "@/client/lib/query-client";
-import { collectionDescription, collectionLabel, isSingleton } from "@/client/lib/collections";
+import {
+  collectionDescription,
+  collectionLabel,
+  entryLabel,
+  isSingleton,
+} from "@/client/lib/collections";
 import {
   asEntryFormat,
   entryFilePath,
+  entryTitle,
   isDataFormat,
   type EntryContent,
   type EntryFormat,
@@ -108,7 +113,7 @@ function EntryEditor() {
   const singleton = isSingleton(collection);
   const shape = objectShape(meta?.schema);
   const form = entryKey(collection, entryId);
-  const label = basename(entryId);
+  const label = entryLabel(entryId, meta && entryTitle(entry?.data, meta));
   const bodyRef = useRef<BodyHandle>(null);
   const [dropSession, setDropSession] = useState(0);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -155,14 +160,14 @@ function EntryEditor() {
     load(stored);
   };
 
-  const handleSave = () => {
+  const handleSave = (afterSave?: () => void) => {
     const body = bodyRef.current?.save();
 
     save({
       body: body?.value,
-      onReload: restore,
       onSuccess: () => {
         body?.commit();
+        afterSave?.();
 
         if (isNew)
           void navigate({
@@ -286,19 +291,14 @@ function EntryEditor() {
     <EntryContext value={contentFilePath}>
       <div className="flex min-h-0 flex-1 flex-col">
         <PageHeader
-          title={
-            <>
-              {singleton ? collectionLabel(collection) : label}
-              <span className="ml-2 text-sm font-normal text-muted-foreground">.{format}</span>
-            </>
-          }
+          title={singleton ? collectionLabel(collection) : label}
           description={singleton ? collectionDescription(collection) : undefined}
           actions={
             <>
               <HistoryControls />
               <SaveActions
                 dirty={canSave}
-                saving={saving}
+                saving={saving || isUploading}
                 onCancel={handleCancel}
                 onSave={handleSave}
                 shortcut="page"

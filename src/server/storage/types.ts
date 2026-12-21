@@ -2,6 +2,7 @@ import type { ByteRange, PartialContent } from "@/shared/http";
 import type {
   EntryMeta,
   EntryContent,
+  ChangeDetail,
   FileChange,
   FileCollectionInfo,
   Deployment,
@@ -15,26 +16,15 @@ import type { PresignedUpload } from "@/media/s3-store";
 import { ApiError } from "@/server/errors";
 import { occupied } from "@/server/library-path";
 
-export type { BuildMode, PublishMode } from "@/integration/config-schema";
+export type { BuildMode } from "@/integration/config-schema";
 
-/**
- * The draft branch's standing relative to the default branch. What is *on* the
- * branch is the changeset (see `getChanges`); this only covers what the
- * changeset cannot say: where it lives, whether the default branch has moved on,
- * and where to review it.
- */
-export interface BranchStatus {
-  /** Draft branch name, empty for a backend without one. */
-  branch: string;
-  /** Commits the default branch is ahead of the draft, i.e. what `update` would merge in. */
-  behind: number;
-  changeRequestUrl?: string;
-}
-
-export interface ChangeRequestSummary {
-  id: number;
-  title: string;
-  url: string;
+/** A single review snapshot for the editor and preview controls. */
+export interface Draft {
+  changes: FileChange[];
+  digest: string;
+  branch?: string;
+  revision?: string;
+  behind: boolean;
 }
 
 /**
@@ -92,17 +82,7 @@ export const isErrnoCode = (
 export const isNotFound = (err: unknown): boolean =>
   getErrorStatus(err) === 404 || isErrnoCode(err, "ENOENT");
 
-/**
- * Whether a lookup found its target. Only a provider 404 counts as absent:
- * reading an auth failure, a rate limit or an outage that way would report a
- * draft branch as missing, silently hiding its changes behind the default branch
- * and letting a later write try to recreate a branch that already exists.
- */
-export async function exists(lookup: Promise<unknown>): Promise<boolean> {
-  return (await found(lookup.then(() => true))) ?? false;
-}
-
-/** What a lookup found, or undefined for a provider 404, as {@link exists} reads it. */
+/** Only absence counts as missing. Authentication, rate limit and service errors propagate. */
 export async function found<T>(lookup: Promise<T>): Promise<T | undefined> {
   try {
     return await lookup;
@@ -234,14 +214,14 @@ export interface StorageBackend {
    */
   publish(digest: string): Promise<void>;
   update(): Promise<void>;
-  discard(): Promise<void>;
-  getStatus(): Promise<BranchStatus>;
+  discard(digest: string): Promise<void>;
   /** Where the deployment of the target's branch stands, null without that branch. */
   getDeployment(target: DeploymentTarget): Promise<Deployment | null>;
-  /** Starts a build of the draft branch when its head is marked for hosts to skip. */
-  buildBranch(): Promise<void>;
+  /** Starts a build of an unbuilt draft or retries a failed or unreported build. */
+  buildBranch(retry?: boolean): Promise<void>;
   /** Everything pending since the last publish, as one reviewable unit. */
-  getChanges(): Promise<FileChange[]>;
+  getChanges(): Promise<Draft>;
+  getChangeDetail(path: string, digest: string): Promise<ChangeDetail>;
 }
 
 /**

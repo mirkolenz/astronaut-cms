@@ -17,9 +17,11 @@ import { readCookie } from "@/shared/http";
 // read, it cannot be forged, and it cannot be used by another site.
 
 const session: Session = {
+  id: 21,
   token: "ghu_secret",
   login: "alice",
   expiresAt: Date.now() + 3_600_000,
+  signedInAt: Date.now(),
 };
 
 const SECRET = "a-long-deployment-secret";
@@ -98,7 +100,7 @@ describe("loopback", () => {
 });
 
 describe("cookie scope", () => {
-  it("is HttpOnly and Lax, and Secure everywhere but loopback", () => {
+  it("is HttpOnly with the given SameSite, and Secure everywhere but loopback", () => {
     // Plain http, as a TLS-terminating proxy may forward it.
     const attributes = cmsCookie({
       name: "s",
@@ -106,11 +108,12 @@ describe("cookie scope", () => {
       path: "/cms/api",
       value: "v",
       maxAgeMs: HOUR_MS,
+      sameSite: "Strict",
     });
 
     expect(attributes).toContain("Path=/cms/api");
     expect(attributes).toContain("HttpOnly");
-    expect(attributes).toContain("SameSite=Lax");
+    expect(attributes).toContain("SameSite=Strict");
     expect(attributes).toContain("Secure");
     // Some browsers drop a Secure cookie on a plain-http dev server.
     expect(
@@ -120,6 +123,7 @@ describe("cookie scope", () => {
         path: "/cms/api",
         value: "v",
         maxAgeMs: HOUR_MS,
+        sameSite: "Strict",
       }),
     ).not.toContain("Secure");
   });
@@ -131,6 +135,7 @@ describe("cookie scope", () => {
         url: new URL("https://x.test/docs/cms/api/logout"),
         path: "/docs/cms/api",
         maxAgeMs: HOUR_MS,
+        sameSite: "Strict",
       }),
     ).toContain("Max-Age=0");
   });
@@ -163,9 +168,12 @@ describe("same-origin gate", () => {
     expect(withHeaders({})).toBe(false);
     expect(withHeaders({ "sec-fetch-site": "cross-site" })).toBe(false);
     expect(withHeaders({ origin: "https://evil.test" })).toBe(false);
+    expect(withHeaders({ origin: "https://evil.test", "sec-fetch-site": "same-origin" })).toBe(
+      false,
+    );
     // A direct navigation is never a mutating CMS request.
     expect(withHeaders({ "sec-fetch-site": "none" })).toBe(false);
-    // `SameSite=Lax` sends the cookie with a cross-site navigation, so a read is held to it too.
+    // The sign-in cookie's `SameSite=Lax` sends it with a cross-site navigation, so a read is held to it too.
     expect(withHeaders({ "sec-fetch-site": "cross-site" }, "GET")).toBe(false);
     expect(withHeaders({ "sec-fetch-site": "same-site" }, "GET")).toBe(false);
   });

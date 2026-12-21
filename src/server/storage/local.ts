@@ -16,7 +16,7 @@ import { basename, dirname, join } from "pathe";
 import {
   globRoots,
   type CollectionManifestEntry,
-  type FileChange,
+  type ChangeDetail,
   type Deployment,
   type MediaFile,
 } from "@/shared/types";
@@ -26,12 +26,7 @@ import {
   type StorageOptions,
   type TreeFile,
 } from "@/server/storage/base";
-import type {
-  BranchStatus,
-  MediaContent,
-  MediaUpload,
-  VersionedContent,
-} from "@/server/storage/types";
+import type { Draft, MediaContent, MediaUpload, VersionedContent } from "@/server/storage/types";
 import {
   StaleWriteError,
   found,
@@ -42,13 +37,14 @@ import {
 import {
   discardChanges,
   managedPaths,
+  readChangeDetail,
   readChanges,
   type ManagedPaths,
 } from "@/server/storage/git-changes";
 import { assertWithinBase, isWithin } from "@/server/storage/paths";
 import { claim, listFiles, writeAtomic } from "@/server/storage/files";
 import { partialContent, type ByteRange } from "@/shared/http";
-import { sha256 } from "@/shared/digest";
+import { changesetDigest, sha256 } from "@/shared/digest";
 import { occupied } from "@/server/library-path";
 
 export interface LocalConfig {
@@ -292,13 +288,9 @@ export class LocalStorage extends StorageBase {
   async publish(): Promise<void> {}
   async update(): Promise<void> {}
 
-  async discard(): Promise<void> {
-    await discardChanges(this.rootDir, this.managed);
+  async discard(digest: string): Promise<void> {
+    await discardChanges(this.rootDir, this.managed, digest);
     this.invalidate();
-  }
-
-  async getStatus(): Promise<BranchStatus> {
-    return { branch: "", behind: 0 };
   }
 
   async getDeployment(): Promise<Deployment | null> {
@@ -307,8 +299,14 @@ export class LocalStorage extends StorageBase {
 
   async buildBranch(): Promise<void> {}
 
-  async getChanges(): Promise<FileChange[]> {
-    return readChanges(this.rootDir, this.managed);
+  async getChanges(): Promise<Draft> {
+    const changes = await readChanges(this.rootDir, this.managed);
+
+    return { changes, digest: await changesetDigest(changes), behind: false };
+  }
+
+  getChangeDetail(path: string, digest: string): Promise<ChangeDetail> {
+    return readChangeDetail(this.rootDir, this.managed, path, digest);
   }
 }
 

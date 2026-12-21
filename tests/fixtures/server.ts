@@ -12,8 +12,8 @@ export const client: CmsClientConfig = {
   contact: null,
   locale: "en",
   contentI18n: { locales: ["en", "de"], defaultLocale: "en" },
+  home: "/",
   deployments: { preview: null, site: null },
-  capabilities: { publish: null, update: false },
   collections: { posts: blogCollection },
 };
 
@@ -29,12 +29,17 @@ export const server: CmsServerConfig = {
 
 export { components } from "@tests/fixtures/user-config";
 
+export const loadSiteMediaHook = async () => undefined;
+
 export const loadCollections = async () => ({ collections: { posts: {} } });
 
 /** The page handlers, as `virtual:astronaut-cms/server` imports them: one that echoes what it was asked. */
 export const handlers: Record<string, PageHandlerModule> = {
   echo: async () => ({
     default: async ({ request, segments, editor }) =>
-      Response.json({ method: request.method, segments, login: editor.login }),
+      Response.json(
+        { method: request.method, segments, login: editor.login },
+        { headers: { "cache-control": "public, max-age=31536000", "cdn-cache-control": "public" } },
+      ),
   }),
 };

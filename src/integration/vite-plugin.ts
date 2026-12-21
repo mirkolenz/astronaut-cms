@@ -61,6 +61,11 @@ export const client = ${JSON.stringify(clientConfig)};
 export const server = ${JSON.stringify(serverConfig)};
 export const components = ${JSON.stringify(options.components)};
 export const loadCollections = ${lazyImport(options.collectionsEntry)};
+export const loadSiteMediaHook = ${
+        userConfigPath
+          ? `async () => (await import(${JSON.stringify(userConfigPath)})).hooks?.isSiteMedia`
+          : "() => Promise.resolve(undefined)"
+      };
 export const handlers = ${lazyImports(files((page) => page.handler))};`,
     }),
     "virtual:astronaut-cms/local-storage": ({ devApi }) =>
@@ -179,7 +184,7 @@ function generateAssetsModule(
       referenced.flatMap((ref) => {
         const key = ref.kind === kind && libraryFile(ref.location, media);
 
-        return key ? [[key, join(rootDir, key) + (query ?? "")]] : [];
+        return key ? [[key.normalize("NFC"), join(rootDir, key) + (query ?? "")]] : [];
       }),
     );
 

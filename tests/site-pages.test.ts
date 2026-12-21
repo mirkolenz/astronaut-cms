@@ -8,7 +8,8 @@ const request = (path: string, init?: RequestInit) =>
 it("hands a page's handler its decoded path and the editor", async () => {
   const response = await request("echo/orders/a%20b");
 
-  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  expect(response.headers.has("cdn-cache-control")).toBe(false);
   expect(response.headers.get(ANSWER_HEADER)).toBe(ANSWERED);
   expect(await response.json()).toEqual({
     method: "GET",

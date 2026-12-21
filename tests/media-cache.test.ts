@@ -150,5 +150,6 @@ describe("media a backend names a download URL for", () => {
     expect(response.status).toBe(200);
     expect(fetched).toEqual([DESTINATION]);
     expect(response.headers.get("cache-control")).toBe("private, max-age=300");
+    expect(response.headers.has("etag")).toBe(false);
   });
 });

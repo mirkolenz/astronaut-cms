@@ -45,7 +45,7 @@ Every library takes these:
 | Option              | Type                               | Default    | Description                                                                   |
 | ------------------- | ---------------------------------- | ---------- | ----------------------------------------------------------------------------- |
 | `label`             | `string`                           | translated | The library's name in the admin's sidebar and picker                          |
-| `allowedExtensions` | `string[]`                         | any file   | Restricts the library to these extensions, e.g. `[".svg", ".png"]`            |
+| `allowedExtensions` | `string[]`                         | varies     | Restricts the library to these extensions, e.g. `[".svg", ".png"]`            |
 | `minFileSize`       | `number`                           | none       | Smallest upload in bytes, refused by the admin and again by the server        |
 | `maxFileSize`       | `number`                           | see below  | Largest upload in bytes, refused by the admin and again by the server         |
 | `optimizeImages`    | `ImageOptimizationConfig \| false` | enabled    | How an image is reshaped in the browser before it is uploaded to this library |
@@ -64,15 +64,18 @@ Repository uploads stream through the CMS route, so the host's request limit app
 The CMS reads both off the adapter: 4.5 MB on Vercel and Netlify, and on Cloudflare 100 MB per request and 25 MiB per deployed file.
 The repository's `maxFileSize` never exceeds them, and [`platform`](/astronaut-cms/reference/configuration/#platform) overrides them for a plan the adapter does not tell apart.
 
-A file above the repository's `maxFileSize` is refused with a message to send it to [`contact`](/astronaut-cms/reference/configuration/#cmsconfig), who can commit it themselves.
+The uploader explains when the selected library cannot take a file and names the other library if it can.
+When the hosting platform refuses an upload, the uploader directs the editor to the configured [`contact`](/astronaut-cms/reference/configuration/#cmsconfig).
 
 ### File types
 
-A library accepts any file unless its `allowedExtensions` restricts it.
+By default, the repository accepts common raster images, audio, video, captions, fonts, PDF, Office documents, text, spreadsheets and ZIP archives.
+Use `allowedExtensions` to define a different set of file types.
+The CMS refuses new HTML, SVG, other XML, JavaScript, CSS, and WebAssembly files in the repository library because the published site serves its assets from its own origin.
 Hidden files (`.DS_Store`, `.gitkeep`) are never listed.
 A file's content type comes from its extension, and one no registry can name is stored as a generic download.
 The admin serves images, videos and audio with their own type and everything else as a generic download, all under a sandboxing content security policy, so an uploaded file can neither run as a page nor be loaded as a script.
-An object store gets HTML, SVG and other XML documents with `Content-Disposition: attachment`.
+An object store gets those file types with `Content-Disposition: attachment` on its separate origin.
 
 ### Folders
 
@@ -83,6 +86,7 @@ Renaming a file to `2026/summer/hero.png` moves it into that folder.
 ### Naming uploads
 
 A file is stored under its own name in the open folder, unless the site's [`uploadPath` hook](/astronaut-cms/guides/cms-config/#uploadpath) names it, such as with a timestamp that sorts a gallery by upload.
+An upload onto a taken name asks before it replaces the file. An image dropped into the editor gets a numbered name instead.
 
 ### Image optimization on upload
 
@@ -138,7 +142,7 @@ Content stores each of its files as its public URL under `publicUrl`, which astr
     });
     ```
 
-    Works with AWS S3, MinIO, Backblaze B2, Hetzner and anything else speaking the S3 API.
+    Use an S3-compatible endpoint that enforces `If-None-Match: *` on object uploads.
     Add `forcePathStyle: true` for a store that addresses objects as `<endpoint>/<bucket>/<key>`.
     Set `region` for a store whose endpoint does not name it and that rejects the `us-east-1` fallback.
 
@@ -250,8 +254,7 @@ The trash is not a place you can otherwise address: it never appears in the libr
   it from the trash.
 </Aside>
 
-The assistant can delete media but cannot restore or purge: those are the media view's alone.
-That is deliberate, since the point of the trash is to catch a delete that should not have happened, including one the assistant made.
+Agents cannot change cloud files at all, so the trash and its restore are the media view's alone.
 
 **The repository library has no trash and needs none.** Its deletions are a commit on the draft branch, so the file is still in Git: discard the changeset to bring it back before publishing, and it stays in history afterwards.
 
@@ -269,9 +272,9 @@ The integration already registers `publicUrl` in astro's `image.remotePatterns`,
 
 ### How it differs from the repository library
 
-- **Uploads and deletions are immediate.** There is no draft branch holding them, so publishing does not include them and discarding does not undo them. A deleted file stops being served to every visitor at once, even if the entry referencing it is still a draft.
+- **Uploads and deletions are immediate.** There is no draft branch holding them, so publishing does not include them and discarding does not undo them. A deleted file stops being served to every visitor at once, even if the entry referencing it is still a draft, though a CDN may keep a cached copy until it expires.
 - **Deletion is recoverable.** The object is moved to a `.trash/` prefix inside the library rather than dropped, and the media view restores it. See [Deleting and restoring](#deleting-and-restoring).
-- **Uploads go browser-to-store.** The server signs a URL for that key, that byte count and that content type, and the store enforces all three as the write happens (see [Security Model](/astronaut-cms/guides/security/#uploads)). An occupied destination is refused by a signed precondition, and replacing is the admin's explicit "Replace"/"Overwrite" action. The stored content type comes from the file extension rather than from the uploader, and active types (SVG) get `Content-Disposition: attachment` signed in as well, so the store serves them as downloads.
+- **Uploads go browser-to-store.** The server signs a URL for that key, that byte count and that content type, and the store enforces all three as the write happens (see [Security Model](/astronaut-cms/guides/security/#uploads)). An occupied destination is refused by a signed precondition, and replacing is the admin's explicit "Replace"/"Overwrite" action. The stored content type comes from the file extension rather than from the uploader, and active types get `Content-Disposition: attachment` signed in as well, so the store serves them as downloads.
 - **Content stores public URLs** (`https://cdn.example.com/photos/hero.png`) rather than project paths (`/src/assets/photos/hero.png`). Astro resolves them itself, in a `libraryImage(image)` collection field and a markdown image alike. Changing `publicUrl` later means rewriting the URLs your entries hold.
 - **Nothing is bundled.** Astro fetches and optimizes the images as remote images instead, so a prerendered page serves the optimized variants and never the originals.
 - **Files never move between the libraries.** Their references are spelled differently, so a file stays in the library it was uploaded to.
@@ -380,13 +383,14 @@ See [Asset Handling](/astronaut-cms/guides/asset-handling/).
 The media library supports the following operations through the admin panel:
 
 - **Upload**: drag and drop or click to upload files into the library you have open.
-- **Rename**: change the file name while preserving the extension.
+- **Rename**: change the file name, or move the file into another folder.
 - **Replace**: upload a new file to replace an existing one at the same path.
 - **Delete**: remove a file from the library.
 
-Rename, replace and delete are in the actions menu of each file.
+Rename, replace and delete are in the actions menu of each file, except for a file the site uses directly.
 
-The media picker in the entry editor shows one tab per library.
+The media picker uploads into the selected library and selects the new file for the entry.
+Choose the cloud library before uploading if the file should be live immediately.
 
 ## Usage and unused files
 
@@ -395,11 +399,11 @@ The media page counts content references and also marks files used directly by t
 The scan remembers what each entry references by its contents, so it reads only the entries that changed since the last one.
 The labels stay current as content is edited in the admin, and the page scans anew whenever it is opened again after a few minutes.
 
-Deleting a referenced file is refused, and the dialog names every entry that still uses it.
+Deleting a referenced file is refused, and the dialog names the entries found still using it.
 Renaming a file updates `image()`, `imagePath()` and `file()` fields, component props and Markdown images in the same commit.
 A mention only the textual pass below finds, such as a path in raw HTML, cannot be updated safely, so the dialog lists it as one the rename breaks.
+A file marked as used directly by the site cannot be renamed, replaced, or deleted in the CMS.
 An object-store file moves at once, outside the changeset, so the published content is checked as well: a file the live site still uses is neither renamed nor deleted until content without the reference is published.
-The assistant is held to the same rules.
 
 The CMS reads asset references from your content using the same schema as the build.
 A textual pass over bodies adds the rest, so an image used only in markdown prose or in a Markdoc tag still counts as referenced.

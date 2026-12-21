@@ -21,7 +21,7 @@ import {
 } from "@/shared/auth";
 import { setConfig } from "@/client/lib/config";
 import { apiFetch, apiUrl, returningTo } from "@/client/lib/routes";
-import { announceSignedIn } from "@/client/lib/reauth";
+import { activateSession, sessionSignal } from "@/client/lib/reauth";
 import { errorMessage, readFailure } from "@/shared/errors";
 
 const root = document.getElementById(ADMIN_ROOT_ID);
@@ -34,9 +34,9 @@ function signIn(loginUrl: string, error?: string): void {
 
   if (link) link.href = loginUrl;
 
-  if (message && error) {
-    message.textContent = error;
-    message.hidden = false;
+  if (message) {
+    message.textContent = error ?? "";
+    message.hidden = !error;
   }
 
   if (panel) panel.hidden = false;
@@ -59,7 +59,7 @@ async function start(): Promise<void> {
   // shipped for a known code is shown, never the query string's own.
   const error = state.error ?? signInErrorText(page.searchParams.get(ERROR_PARAM));
 
-  if (!state.config) {
+  if (!state.config || !state.editor) {
     // Back to this page, without the error of the last attempt.
     page.searchParams.delete(ERROR_PARAM);
     const login = returningTo(state.loginUrl, page);
@@ -77,10 +77,15 @@ async function start(): Promise<void> {
     return;
   }
 
-  // A sign-in another tab of the admin started, which that tab is waiting on.
-  // Closed again, and left as an admin of its own where the browser refuses.
+  let unmount: (() => void) | undefined;
+  activateSession(state.editor, state.loginUrl, () => {
+    unmount?.();
+    signIn(returningTo(state.loginUrl, new URL(window.location.href)));
+  });
+
+  // A sign-in another tab of the admin started, which the activation above
+  // resumed. Closed again, and left as an admin of its own where the browser refuses.
   if (page.searchParams.has(SIGNED_IN_PARAM)) {
-    announceSignedIn();
     window.close();
     page.searchParams.delete(SIGNED_IN_PARAM);
     history.replaceState(history.state, "", page);
@@ -91,7 +96,7 @@ async function start(): Promise<void> {
 
   const { mount } = await import("@/client/index");
 
-  mount(root);
+  if (!sessionSignal()?.aborted) unmount = mount(root);
 }
 
 void start().catch((err: unknown) => {

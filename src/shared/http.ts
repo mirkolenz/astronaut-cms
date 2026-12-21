@@ -233,3 +233,18 @@ export function partialContent({ start, end }: ByteRange, size: number): Partial
     span: { start: first, end: last },
   };
 }
+
+/** Whether a `Link` header (RFC 8288) has a link whose `rel` includes `relation`. */
+export function hasLinkRelation(header: string | null, relation: string): boolean {
+  for (const [, params = ""] of header?.matchAll(/<[^>]*>([^<]*)/g) ?? []) {
+    for (const param of params.split(";")) {
+      const [name = "", value = ""] = param.split("=", 2).map((part) => part.trim());
+
+      if (name.toLowerCase() !== "rel") continue;
+
+      if (value.replace(/^"|"$/g, "").toLowerCase().split(/\s+/).includes(relation)) return true;
+    }
+  }
+
+  return false;
+}

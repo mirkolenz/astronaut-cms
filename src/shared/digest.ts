@@ -11,12 +11,16 @@ export async function sha256(content: string): Promise<string> {
  * Names a changeset as a reviewer saw it, so publishing can refuse a changeset
  * that moved on after the review.
  */
-export function changesetDigest(changes: readonly FileChange[]): Promise<string> {
+export function changesetDigest(
+  changes: readonly FileChange[],
+  head?: string,
+  base?: string,
+): Promise<string> {
   const identities = changes
-    .map(({ kind, path, previousPath, patch, version }) =>
-      JSON.stringify([kind, path, previousPath, patch, version]),
+    .map(({ kind, path, previousPath, version }) =>
+      JSON.stringify([kind, path, previousPath, version]),
     )
     .sort();
 
-  return sha256(JSON.stringify(identities));
+  return sha256(JSON.stringify([head, base, identities]));
 }

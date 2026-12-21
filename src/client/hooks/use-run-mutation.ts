@@ -1,15 +1,15 @@
 import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import type { QueryKey, UseMutationResult } from "@tanstack/react-query";
+import type { UseMutationResult } from "@tanstack/react-query";
 import { toast } from "@/client/components/ui/toast";
-import { toastError } from "@/client/components/toast";
 import {
   useWriteError,
   type ShowValidation,
   type WriteSubject,
 } from "@/client/hooks/use-write-error";
+import { cmsKeys } from "@/client/lib/query-keys";
 import { queryClient } from "@/client/lib/query-client";
-import { errorCode, errorMessage } from "@/shared/errors";
+import { errorCode } from "@/shared/errors";
 
 type ToastOptions = Parameters<typeof toast.add>[0];
 
@@ -18,8 +18,6 @@ interface RunOptions<TData> {
   messages?: { loading: string; success: string | ((data: TData) => ToastOptions) };
   onSuccess?: (data: TData) => void;
   onValidation?: ShowValidation;
-  /** Loads what is stored anew, offered once the write was based on a version since replaced, and returns how the page takes it. */
-  reload?: { queryKey: QueryKey; load: () => Promise<() => void> };
   /** Runs also while the mutation is on its way. Any other is dropped then, such as a second save with a soon stale version. */
   concurrent?: boolean;
 }
@@ -38,7 +36,7 @@ export function useRunMutation(subject?: WriteSubject): RunMutation {
   const { t } = useTranslation();
   const writeError = useWriteError(subject);
   const isMounted = useRef(false);
-  const failure = useRef<{ id: string; offersReload: boolean }>(undefined);
+  const failure = useRef<{ id: string; offersComparison: boolean }>(undefined);
   // The function that runs a mutation is the same in every render.
   const running = useRef(new Set<unknown>());
 
@@ -49,11 +47,11 @@ export function useRunMutation(subject?: WriteSubject): RunMutation {
       isMounted.current = false;
 
       // What it offers belongs to the page, each of which mounts anew for what it shows.
-      if (failure.current?.offersReload) toast.close(failure.current.id);
+      if (failure.current?.offersComparison) toast.close(failure.current.id);
     };
   }, []);
 
-  return (mutation, variables, { messages, onSuccess, onValidation, reload, concurrent } = {}) => {
+  return (mutation, variables, { messages, onSuccess, onValidation, concurrent } = {}) => {
     const { mutateAsync } = mutation;
 
     if (!concurrent && running.current.has(mutateAsync)) return;
@@ -87,31 +85,26 @@ export function useRunMutation(subject?: WriteSubject): RunMutation {
       (error: Error) => {
         running.current.delete(mutateAsync);
 
-        const stale = isMounted.current && errorCode(error) === "staleVersion" ? reload : undefined;
+        const stale = isMounted.current && errorCode(error) === "staleVersion";
 
-        if (stale) void queryClient.invalidateQueries({ queryKey: stale.queryKey });
+        if (stale || errorCode(error) === "staleChangeset") {
+          void queryClient.invalidateQueries({ queryKey: cmsKeys.all });
+        }
 
         const shown: string = toast.add({
           id,
           type: "error",
           priority: "high",
           title: writeError(error, isMounted.current ? onValidation : undefined),
-          actionProps: stale && {
-            children: t(($) => $.entry.reload),
-            onClick: () => {
-              // Once, since another click would discard what is edited after the first.
-              toast.close(shown);
-              void stale.load().then(
-                (restore) => {
-                  if (isMounted.current) restore();
-                },
-                (failed: unknown) => toastError(errorMessage(failed)),
-              );
-            },
-          },
+          actionProps: stale
+            ? {
+                children: t(($) => $.entry.compare),
+                onClick: () => window.open(window.location.href, "_blank", "noopener,noreferrer"),
+              }
+            : undefined,
         });
 
-        failure.current = { id: shown, offersReload: stale !== undefined };
+        failure.current = { id: shown, offersComparison: stale };
       },
     );
   };

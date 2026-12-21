@@ -10,8 +10,10 @@ import type { RemotePattern } from "astro/assets/utils";
 import { join } from "pathe";
 import {
   DEFAULT_MAX_FILE_SIZE,
+  localeSchema,
   type AccessConfig,
   type ParsedCmsConfig,
+  type SupportedLocale,
 } from "@/integration/config-schema";
 import type {
   AccessVerifier,
@@ -131,28 +133,43 @@ export function resolveContentI18n(
   return { locales, defaultLocale };
 }
 
+/** The admin's language, by default the site's own where the admin speaks it. */
+function resolveLocale(
+  locale: SupportedLocale | undefined,
+  astroI18n: AstroI18n | undefined,
+): SupportedLocale {
+  if (locale) return locale;
+
+  const language = astroI18n && new Intl.Locale(astroI18n.defaultLocale).language;
+
+  return localeSchema.safeParse(language).data ?? "en";
+}
+
 export function resolveClientConfig(
   config: ParsedCmsConfig,
-  astro: { i18n?: AstroI18n; site?: string },
+  astro: { i18n?: AstroI18n; site?: string; base?: string },
   dev: boolean,
   collections: CollectionManifest,
   platform: ResolvedPlatform,
 ): CmsClientConfig {
-  const git = config.storage.type === "local" ? null : config.storage;
   const ai = resolveAiServer(config);
 
   return {
     storageType: config.storage.type,
     media: withHostLimits(resolveClientMedia(config.media, dev), platform),
     contact: config.contact ?? null,
-    locale: config.locale,
+    locale: resolveLocale(config.locale, astro.i18n),
     contentI18n: resolveContentI18n(config, astro.i18n),
+    home: !dev && astro.site ? new URL(astro.base ?? "/", astro.site).href : (astro.base ?? "/"),
     // The working tree is already the live content: there is no draft branch to
     // merge in either direction or deploy, only changes to keep or throw away.
-    deployments: git
-      ? { preview: config.deployments.preview ?? null, site: astro.site ?? null }
-      : { preview: null, site: null },
-    capabilities: { publish: git?.publishMode ?? null, update: git !== null },
+    deployments:
+      config.storage.type !== "local"
+        ? {
+            preview: config.deployments.preview ?? null,
+            site: config.deployments.checks ? (astro.site ?? null) : null,
+          }
+        : { preview: null, site: null },
     ...(ai && { ai: withoutGateway(ai) }),
     ...(config.webmcp?.enabled && {
       webmcp: { originTrialToken: config.webmcp.originTrialToken },
@@ -246,16 +263,13 @@ export function resolveServerStorage(
 ): ServerStorageConfig {
   if (storage.type === "local") return { type: "local", rootDir };
 
-  const { clientId } = storage;
-
-  if (!clientId) {
-    throw new Error(
-      "astronaut-cms: the admin signs in with 'storage.clientId'. Set it, or build without the admin with 'admin: false'.",
-    );
-  }
-
+  const clientId = adminSetting(storage.clientId, "storage.clientId");
   // How the branches build and where their deployments report.
-  const branches = { clientId, builds: deployments.builds, deploymentStatus: deployments.status };
+  const branches = {
+    clientId,
+    builds: deployments.builds,
+    deploymentChecks: deployments.checks ?? [],
+  };
 
   if (storage.type === "github") return { ...storage, ...parseRepo(storage.repo), ...branches };
 
@@ -272,8 +286,10 @@ export function resolveServerConfig(
   base: string,
   trailingSlash: AstroConfig["trailingSlash"],
   dev: boolean,
+  site?: string,
 ): CmsServerConfig {
   return {
+    ...(!dev && site && { siteOrigin: new URL(site).origin }),
     root: cmsRoot(base, config.mountPoint),
     trailingSlash,
     storage: resolveServerStorage(config, rootDir),
@@ -288,23 +304,37 @@ export function resolveServerConfig(
   };
 }
 
+/**
+ * A setting only a served admin needs, so a build without one may leave it
+ * unset, such as when the environment that supplies it is not there.
+ */
+function adminSetting(value: string | undefined, path: string): string {
+  if (value) return value;
+
+  throw new Error(
+    `astronaut-cms: the admin needs '${path}'. Set it, or build without the admin with 'admin: false'.`,
+  );
+}
+
 function resolveAccess(access: AccessConfig | undefined): AccessVerifier | null {
-  if (access?.type === "cloudflare") {
-    const origin = `https://${access.teamDomain}`;
+  if (!access) return null;
+
+  const audience = adminSetting(access.audience, "access.audience");
+
+  if (access.type === "cloudflare") {
+    const origin = `https://${adminSetting(access.teamDomain, "access.teamDomain")}`;
 
     return {
       header: "cf-access-jwt-assertion",
       jwksUrl: `${origin}/cdn-cgi/access/certs`,
       issuer: origin,
-      audience: access.audience,
+      audience,
     };
   }
 
-  if (!access) return null;
-
   const { type: _, ...verifier } = access;
 
-  return verifier;
+  return { ...verifier, audience };
 }
 
 /** The assistant's config, null when it is disabled. */

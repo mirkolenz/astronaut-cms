@@ -446,6 +446,18 @@ describe("file collections", () => {
     await expect(store.listEntries("authors")).rejects.toThrow();
   });
 
+  it("titles listed entries by the collection's title field", async () => {
+    const store = new ContainerStorage(
+      storageOptions({ authors: { ...authorsCollection, titleField: "name" } }),
+    );
+
+    expect((await store.listEntries("authors")).map(({ title }) => title)).toEqual([
+      "First",
+      "Old",
+      "Last",
+    ]);
+  });
+
   // An entry's position can be the collection's order, so a rename rewrites the
   // container once, in place, against the version the editor read.
   it("renames an entry in place, refusing a stale container", async () => {

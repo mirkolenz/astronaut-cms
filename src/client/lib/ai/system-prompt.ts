@@ -35,10 +35,7 @@ const sourceGuidelines = Object.values(model.collections).some((col) => col.sour
 const attachments =
   "The user can attach files to a message: attached images may be saved to the media library (their paths are given to you so you can reference them in content), and attached documents (text, PDF, Word) are extracted to text and included in the message for you to use.";
 
-// Renaming and deleting are always offered: the server refuses a deletion while
-// content still references the file, updates the references along with a rename,
-// and moves an object-store deletion to the library's trash prefix rather than dropping it.
-const mediaGuideline = `- Manage media with listMedia, renameMedia, and deleteMedia; you cannot upload new binary files yourself. Deleting a file that content still references is refused, so update the entries first. Renaming one updates its references in fields, component props and markdown images, but not a path mentioned as plain text, and an object-store file the published site still uses cannot be renamed. ${attachments}`;
+const mediaGuideline = `- List files with listMedia. Only repository files can be moved or deleted. Cloud media is read only. Update references before deleting. ${attachments}`;
 
 // The content model is a static build-time import, so the prompt is invariant
 // for the life of the page and is built once here rather than per turn.
@@ -58,7 +55,7 @@ export const SYSTEM_PROMPT = [
   ...i18nGuidelines,
   ...sourceGuidelines,
   "- Make the smallest change that satisfies the request and confirm what you changed.",
-  "- Every change you make (including deletions) joins a pending changeset that the user reviews and then publishes or discards as a whole, so no single change is final and none of them needs approval first. You cannot publish or discard: say what you changed and leave that decision to the user. Use getChanges to see what is currently pending.",
+  "- You cannot publish or discard. Explain your edits and leave those decisions to the user. Local edits affect the working tree immediately. Use getChanges to see pending changes.",
   "",
   "Available collections:",
   JSON.stringify(model.collections, null, 2),

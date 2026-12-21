@@ -135,6 +135,8 @@ export interface CollectionManifestEntry {
   description?: string;
   /** Path of an entry's page on the site, see `CollectionOptions.preview`. */
   preview?: string;
+  /** The field that titles an entry, see `CollectionOptions.titleField`. */
+  titleField?: string;
 }
 
 export type CollectionManifest = Record<string, CollectionManifestEntry>;
@@ -344,7 +346,18 @@ export function entryFilePath(
   return literal?.path ?? join(collectionBase(collection), `${id}.${format}`);
 }
 
+/** An entry's title, the value of its collection's `titleField`. */
+export function entryTitle(
+  data: Record<string, unknown> | undefined,
+  { titleField }: Pick<CollectionManifestEntry, "titleField">,
+): string | undefined {
+  const value = titleField === undefined ? undefined : data?.[titleField];
+
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
 export interface EntryMeta {
+  title?: string;
   id: string;
   collection: string;
   format: EntryFormat;
@@ -410,13 +423,7 @@ export interface SourceContent {
 export interface MediaFile {
   path: string;
   size: number;
-  /**
-   * What this file's contents are, as the backend names them: the blob hash for
-   * a repository library. It makes the file's URL change when the bytes do,
-   * which is what lets the admin cache one forever instead of asking the server
-   * again for every thumbnail. Absent for a library whose backend has no such
-   * name, and then the URL is simply cached for minutes rather than for good.
-   */
+  /** The content version for cache revalidation and conditional deletion when supported. */
   version?: string;
 }
 
@@ -437,15 +444,26 @@ export interface TrashedFile {
 
 export type ChangeKind = "added" | "modified" | "deleted" | "renamed";
 
-/** One changed file in the pending changeset, with its unified diff when available. */
+export interface ReviewFile {
+  text?: string;
+  url?: string;
+  image?: string;
+  size?: number;
+}
+
+/** Exact versions in a comparison. A missing side means the file did not exist. */
+export interface ChangeDetail {
+  before?: ReviewFile;
+  after?: ReviewFile;
+}
+
+/** One changed file in the pending changeset. */
 export interface FileChange {
   path: string;
   kind: ChangeKind;
   /** Previous path, for a rename. */
   previousPath?: string;
-  /** Unified diff hunks, omitted for binary files and when no diff can be produced. */
-  patch?: string;
-  /** Identifies the file's new state when there is no patch to tell versions apart. */
+  /** Local files have no immutable commit to identify their contents. */
   version?: string;
 }
 
@@ -471,6 +489,7 @@ export type DeploymentTarget = (typeof DEPLOYMENT_TARGETS)[number];
  * host has reported on it yet, and `unknown` when none ever did.
  */
 export interface Deployment {
+  revision?: string;
   state: "idle" | "queued" | "pending" | "success" | "failure" | "unknown";
   /** The first failed check's link, typically its build log. */
   url?: string;

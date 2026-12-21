@@ -3,7 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "pathe";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { discardChanges, managedPaths, readChanges } from "@/server/storage/git-changes";
+import {
+  discardChanges,
+  managedPaths,
+  readChangeDetail,
+  readChanges,
+} from "@/server/storage/git-changes";
+import { changesetDigest } from "@/shared/digest";
 import { client } from "virtual:astronaut-cms/server";
 
 // The local backend derives its changeset from `git status`, which collapses a
@@ -57,7 +63,7 @@ describe("git-backed changeset", () => {
       "src/content/post.md modified",
     ]);
 
-    await discardChanges(rootDir, managed);
+    await discardChanges(rootDir, managed, await changesetDigest(changes));
 
     expect(await readChanges(rootDir, managed)).toEqual([]);
     expect(readFileSync(join(rootDir, "src/content/post.md"), "utf-8")).toBe("committed\n");
@@ -70,11 +76,11 @@ describe("git-backed changeset", () => {
     write("src/content/notes.txt", "private notes\n");
     write("src/assets/logo.ts", "source\n");
 
-    expect(await readChanges(rootDir, managed)).toMatchObject([
-      { path: "src/content/post.md", kind: "deleted" },
-    ]);
+    const changes = await readChanges(rootDir, managed);
 
-    await discardChanges(rootDir, managed);
+    expect(changes).toMatchObject([{ path: "src/content/post.md", kind: "deleted" }]);
+
+    await discardChanges(rootDir, managed, await changesetDigest(changes));
 
     expect(existsSync(join(rootDir, "src/content/post.md"))).toBe(true);
     expect(existsSync(join(rootDir, "src/other.md"))).toBe(true);
@@ -89,7 +95,11 @@ describe("git-backed changeset", () => {
     expect(await readChanges(rootDir, managed)).toEqual([]);
 
     write("src/content/post.md", "edited\n");
-    await discardChanges(rootDir, managed);
+    await discardChanges(
+      rootDir,
+      managed,
+      await changesetDigest(await readChanges(rootDir, managed)),
+    );
 
     expect(readFileSync(join(rootDir, "src/content/post.md"), "utf-8")).toBe("staged\n");
   });
@@ -104,12 +114,37 @@ describe("git-backed changeset", () => {
     write("src/assets/a[1].svg", "bracket edited\n");
 
     const changes = await readChanges(rootDir, managed);
+    const digest = await changesetDigest(changes);
+    await expect(
+      readChangeDetail(rootDir, managed, "src/assets/a[1].svg", digest),
+    ).resolves.toMatchObject({
+      before: { text: "bracket\n" },
+      after: { text: "bracket edited\n" },
+    });
 
-    expect(changes.find((change) => change.path === "src/assets/a[1].svg")?.patch).not.toContain(
-      "a1.svg",
+    await discardChanges(rootDir, managed, digest);
+  });
+
+  it("reads the staged and working-tree text and refuses to discard a newer edit", async () => {
+    const path = "src/content/post.md";
+    write(path, "reviewed draft\n");
+    const digest = await changesetDigest(await readChanges(rootDir, managed));
+
+    expect(await readChangeDetail(rootDir, managed, path, digest)).toMatchObject({
+      before: { text: "staged\n", size: 7 },
+      after: { text: "reviewed draft\n", size: 15 },
+    });
+
+    write(path, "newer draft\n");
+    await expect(discardChanges(rootDir, managed, digest)).rejects.toMatchObject({
+      code: "staleChangeset",
+    });
+    expect(readFileSync(join(rootDir, path), "utf-8")).toBe("newer draft\n");
+    await discardChanges(
+      rootDir,
+      managed,
+      await changesetDigest(await readChanges(rootDir, managed)),
     );
-
-    await discardChanges(rootDir, managed);
   });
 
   it("reports nothing pending outside a repository", async () => {
