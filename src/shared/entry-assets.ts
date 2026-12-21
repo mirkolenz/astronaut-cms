@@ -13,7 +13,7 @@ import { isImagePath } from "@/shared/image-formats";
 import { isAsset, type ResolvableLeaf } from "@/shared/resolvable-leaves";
 
 /** An asset an entry declares, and the library file it names, null where it addresses none. */
-export interface DeclaredAsset {
+interface DeclaredAsset {
   leaf: ResolvableLeaf;
   location: MediaLocation | null;
 }

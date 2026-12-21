@@ -149,6 +149,35 @@ c: &shared
   });
 });
 
+it("adds an integer-like id to a TOML file in the order it reads back", () => {
+  const file = parseMultiEntryFile("[first]\nname = 'A'\n", "toml");
+
+  file.entries.set("2026", { name: "B" });
+
+  const written = serializeMultiEntryFile(file, "toml");
+
+  expect([...parseMultiEntryFile(written, "toml").entries.keys()]).toEqual(["2026", "first"]);
+});
+
+it("refuses a file collection root that is neither a list nor a mapping", () => {
+  for (const [raw, format] of [
+    ['"text"', "json"],
+    ["null", "json"],
+    ["null\n", "yaml"],
+    ["just text\n", "yaml"],
+  ] as const) {
+    expect(() => parseMultiEntryFile(raw, format), raw).toThrow(/list or a mapping/);
+  }
+
+  expect([...parseMultiEntryFile("# no entries yet\n", "yaml").entries]).toEqual([]);
+  expect(() => parseContent("[1]", "json")).toThrow(/mapping of fields/);
+});
+
+it("refuses a cyclic YAML alias but reads a repeated one", () => {
+  expect(() => parseContent("x: &x [*x]\n", "yaml")).toThrow(/circular alias/);
+  expect(parseContent("a: &a [1]\nb: *a\n", "yaml").data).toEqual({ a: [1], b: [1] });
+});
+
 it("refuses TOML values that cannot be represented and leaves out undefined", () => {
   expect(() => serializeContent({ title: null }, "", "toml")).toThrow(/TOML cannot store/);
   expect(serializeContent({ title: undefined, count: 1 }, "", "toml")).toBe("count = 1\n");

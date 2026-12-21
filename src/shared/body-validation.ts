@@ -18,16 +18,17 @@ import {
   type MdxJsxExpressionAttribute,
 } from "mdast-util-mdx";
 import { attributeValue, type StaticValue } from "@/shared/mdx-attributes";
-import { childComponents, findComponent } from "@/shared/component-lookup";
-import {
-  isRequired,
-  objectShape,
-  type ComponentSchema,
-  type ComponentSchemaMap,
-} from "@/shared/field-schema";
+import { childComponents, componentLookup } from "@/shared/component-lookup";
+import { objectShape, type ComponentSchema, type ComponentSchemaMap } from "@/shared/field-schema";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
 import { collectResolvableLeaves, type ResolvableLeaf } from "@/shared/resolvable-leaves";
-import { diagnostic, propPath, zodDiagnostics, type Diagnostic } from "@/shared/diagnostics";
+import {
+  diagnostic,
+  parseWithCmsWords,
+  propPath,
+  zodDiagnostics,
+  type Diagnostic,
+} from "@/shared/diagnostics";
 import { isComment } from "@/shared/html-comments";
 import { imageUrls } from "@/shared/markdown-images";
 import { isAllowedLink, LINK_MESSAGE } from "@/shared/links";
@@ -57,6 +58,7 @@ type Parent = { name: string; def: ComponentSchema } | null;
 // derives heading ids as astro does, plus the two output lists it appends to.
 interface WalkContext {
   components: ComponentSchemaMap;
+  index: ReadonlyMap<string, ComponentSchema>;
   topLevel: ReadonlySet<string>;
   slugger: GithubSlugger;
   diagnostics: Diagnostic[];
@@ -177,16 +179,8 @@ function validateProps(
   // A component without an object schema takes no props, so every attribute,
   // an Astro directive such as `set:html` included, is an unknown one.
   const shape = objectShape(def.props) ?? {};
-
-  for (const [prop, field] of Object.entries(shape)) {
-    if (isRequired(field) && !values.has(prop)) {
-      ctx.diagnostics.push({
-        message: "This prop is required.",
-        path: [propPath(name, prop)],
-        schema: true,
-      });
-    }
-  }
+  const given: Record<string, unknown> = {};
+  const expressions = new Set<string>();
 
   for (const [prop, attr] of values) {
     const field = shape[prop];
@@ -197,23 +191,39 @@ function validateProps(
       continue;
     }
 
-    if (!attr.known) continue;
+    if (!attr.known) {
+      expressions.add(prop);
 
-    // An asset or reference prop is a string that still has to point at something
-    // real, which the caller resolves against storage (the admin) or the media
-    // directory (the build). Collected before the type check, so an unrelated
-    // prop diagnostic can never quietly narrow what a build bundles. A value of
-    // the wrong shape simply walks to no leaves.
-    const at = propPath(name, prop);
+      continue;
+    }
 
-    ctx.leaves.push(...collectResolvableLeaves(field, attr.value, [at]));
+    given[prop] = attr.value;
 
-    const issues = fieldSchemaToZod(field).safeParse(attr.value).error?.issues ?? [];
-
-    ctx.diagnostics.push(
-      ...issues.flatMap((issue) => zodDiagnostics([{ ...issue, path: [at, ...issue.path] }])),
-    );
+    // Collected before the type check, so an unrelated prop diagnostic can never
+    // quietly narrow what a build bundles. A value of the wrong shape walks to no leaves.
+    ctx.leaves.push(...collectResolvableLeaves(field, attr.value, [propPath(name, prop)]));
   }
+
+  if (def.props.type !== "object") return;
+
+  // The whole object, as the component parses it, so an omitted prop is told from an explicit null.
+  const { error } = parseWithCmsWords(fieldSchemaToZod(def.props), given);
+  const issues = (error?.issues ?? []).flatMap(({ message, path: [key, ...rest] }) => {
+    if (typeof key === "string" && expressions.has(key)) return [];
+
+    if (key === undefined) return [{ message, path: [`<${name}>`] }];
+
+    const isMissing = typeof key === "string" && rest.length === 0 && !values.has(key);
+
+    return [
+      {
+        message: isMissing ? "This prop is required." : message,
+        path: [propPath(name, String(key)), ...rest],
+      },
+    ];
+  });
+
+  ctx.diagnostics.push(...zodDiagnostics(issues));
 }
 
 // Which component names may appear directly under a given parent, the top-level set at the document root.
@@ -247,7 +257,7 @@ function walk(ctx: WalkContext, nodes: BodyNode[], parent: Parent): void {
 
     if (name) {
       const values = readAttributes(ctx, name, node.attributes ?? []);
-      const def = findComponent(name, ctx.components);
+      const def = ctx.index.get(name);
 
       if (def) {
         if (!allowed.has(name)) {
@@ -336,10 +346,14 @@ export function validateBody(
     return empty([diagnostic(`Failed to parse the body: ${message}`)]);
   }
 
-  if (!root) return empty();
+  return root ? validateTree(root, components) : empty();
+}
 
+/** {@link validateBody} for a body already parsed. */
+export function validateTree(root: Root, components: ComponentSchemaMap): BodyValidation {
   const ctx: WalkContext = {
     components,
+    index: componentLookup(components),
     topLevel: new Set(Object.keys(components)),
     slugger: new GithubSlugger(),
     diagnostics: [],

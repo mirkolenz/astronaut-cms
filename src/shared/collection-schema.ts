@@ -1,8 +1,8 @@
 import { z } from "astro/zod";
 import type { CollectionManifest, CollectionManifestEntry } from "@/shared/types";
-import type { FieldSchema } from "@/shared/field-schema";
+import { isRecord, nonEmpty, type FieldSchema } from "@/shared/field-schema";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
-import { zodDiagnostics, type Diagnostic } from "@/shared/diagnostics";
+import { parseWithCmsWords, zodDiagnostics, type Diagnostic } from "@/shared/diagnostics";
 import { weakMemo } from "@/shared/memo";
 
 /**
@@ -13,7 +13,7 @@ import { weakMemo } from "@/shared/memo";
 export function collectionEnum(manifest: CollectionManifest): z.ZodType<string, string> {
   const names = Object.keys(manifest);
 
-  return names.length ? z.enum(names as [string, ...string[]]) : z.never();
+  return nonEmpty(names) ? z.enum(names) : z.never();
 }
 
 // In a patch every field is optional (omitted = unchanged) and nullable (null = remove),
@@ -85,17 +85,12 @@ function normalizeDates(value: unknown): unknown {
 
   if (Array.isArray(value)) return value.map(normalizeDates);
 
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, v]) => [key, normalizeDates(v)]),
-    );
+  if (isRecord(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, normalizeDates(v)]));
   }
 
   return value;
 }
-
-// CMS checks have their own wording, even when the site installs an error map.
-const cmsIssueWords = z.locales.en().localeError;
 
 /**
  * The data must satisfy the collection's own schema, since Astro's content sync
@@ -107,9 +102,10 @@ export function validateAgainstSchema(
   col: CollectionManifestEntry,
   data: Record<string, unknown>,
 ): Diagnostic[] {
-  const result = fieldSchemaToZod(col.schema ?? UNTYPED_DATA).safeParse(normalizeDates(data), {
-    error: cmsIssueWords,
-  });
+  const result = parseWithCmsWords(
+    fieldSchemaToZod(col.schema ?? UNTYPED_DATA),
+    normalizeDates(data),
+  );
 
   return result.success ? [] : zodDiagnostics(result.error.issues);
 }

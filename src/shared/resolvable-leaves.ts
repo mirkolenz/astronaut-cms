@@ -141,5 +141,5 @@ export function dataLeaves(
   schema: FieldSchema | null | undefined,
   data: Record<string, unknown>,
 ): ResolvableLeaf[] {
-  return schema?.type === "object" ? collectResolvableLeaves(schema, data) : [];
+  return schema ? collectResolvableLeaves(schema, data) : [];
 }

@@ -99,8 +99,18 @@ export function isTransactionalMedia(media: ClientMediaConfig, library: MediaLib
   return mediaLibrary(media, library).directory != null;
 }
 
+const SIZE_UNITS = ["B", "KB", "MB", "GB"];
+
 /** A size in English for the server's messages, the admin formats its own with `formatSize`. */
-const megabytes = (bytes: number): string => `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`;
+function formatBytes(bytes: number): string {
+  const power = Math.min(Math.max(Math.floor(Math.log2(bytes) / 10), 0), SIZE_UNITS.length - 1);
+
+  return `${Math.round((bytes / 1024 ** power) * 10) / 10} ${SIZE_UNITS[power]}`;
+}
+
+/** A file name the repository media library admits, since `#` and `?` cannot be addressed in a path. */
+export const repoAssetName = (name: string): string =>
+  name.replaceAll(/[#?]/g, "-").normalize("NFC");
 
 /** Why a library refuses a file, as a stable code the admin translates. */
 type FileIssue = "type" | "tooLarge" | "tooSmall";
@@ -118,9 +128,9 @@ function sizeIssue(size: number, limits: SizeLimits): Exclude<FileIssue, "type">
 export function sizeLimitError(size: number, limits: SizeLimits): string | null {
   switch (sizeIssue(size, limits)) {
     case "tooLarge":
-      return `File is larger than the ${megabytes(limits.maxFileSize)} limit for this media library.`;
+      return `File is larger than the ${formatBytes(limits.maxFileSize)} limit for this media library.`;
     case "tooSmall":
-      return `File is smaller than the ${megabytes(limits.minFileSize ?? 0)} minimum for this media library.`;
+      return `File is smaller than the ${formatBytes(limits.minFileSize ?? 0)} minimum for this media library.`;
     default:
       return null;
   }

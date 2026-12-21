@@ -59,8 +59,10 @@ function lower(input: unknown, depth: number, i18n: ContentI18n | null): FieldSc
       mods.catch = true;
       schema = schema.unwrap();
     } else if (schema instanceof z.ZodPipe) {
-      schema =
-        schema.out instanceof z.ZodTransform && !isMarked(schema.out) ? schema.in : schema.out;
+      // A file stores what a pipe takes in where it converts the type, else the output keeps its markers and checks.
+      const { in: input, out } = schema;
+
+      schema = isMarked(out) || !converts(input, out) ? out : input;
     } else if (schema instanceof z.ZodReadonly) {
       schema = schema.unwrap();
     } else {
@@ -100,11 +102,17 @@ const isStringRecord = (value: unknown): value is Record<string, string> =>
   isRecord(value) && Object.values(value).every((label) => typeof label === "string");
 
 // A transform the CMS gave a meaning, such as resolving an `image()`.
-const isMarked = (schema: z.ZodType): boolean => {
-  const meta = schema.meta();
+const isMarked = (schema: unknown): boolean => {
+  const meta = schema instanceof z.ZodType ? schema.meta() : undefined;
 
   return CMS_MARKERS.some((key) => meta?.[key] !== undefined);
 };
+
+// A transform the CMS gave no meaning, on its own or ending the input, converts what the file stores.
+const converts = (input: unknown, out: unknown): boolean =>
+  [out, input instanceof z.ZodPipe ? input.out : undefined].some(
+    (step) => step instanceof z.ZodTransform && !isMarked(step),
+  );
 
 // The literals `FieldSchema` can hold, which leaves out `undefined` and bigints.
 const isFieldLiteral = (value: unknown): value is string | number | boolean | null =>

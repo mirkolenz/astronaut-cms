@@ -45,6 +45,13 @@ export function diagnostic(
 export const diagnosticPath = (keys: readonly PropertyKey[]): DiagnosticPath =>
   keys.map((key) => (typeof key === "symbol" ? String(key) : key));
 
+// CMS checks have their own wording, even when the site installs an error map.
+const cmsIssueWords = z.locales.en().localeError;
+
+/** `schema` parsed against `value`, worded by the CMS. */
+export const parseWithCmsWords = (schema: z.ZodType, value: unknown) =>
+  schema.safeParse(value, { error: cmsIssueWords });
+
 export const zodDiagnostics = (
   issues: readonly { message: string; path: readonly PropertyKey[] }[],
   wording: "cms" | "site" = "cms",

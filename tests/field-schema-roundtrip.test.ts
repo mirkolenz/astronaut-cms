@@ -141,6 +141,25 @@ describe("zodToFieldSchema lowering", () => {
     expect(zodToFieldSchema(z.preprocess(String, z.number()))).toEqual({ type: "number" });
   });
 
+  it("lowers what a file holds for a pipe, which a file stores before its transform", () => {
+    expect(zodToFieldSchema(z.string().transform(Number).pipe(z.number()))).toEqual({
+      type: "string",
+    });
+    // A pipe that only checks, or ends in a marked schema, keeps its output.
+    expect(zodToFieldSchema(z.string().pipe(z.string().min(3)))).toEqual({
+      type: "string",
+      minLength: 3,
+    });
+    expect(
+      zodToFieldSchema(
+        z
+          .string()
+          .transform((value) => value.trim())
+          .pipe(z.string().meta({ [CMS_REFERENCE]: "posts" })),
+      ),
+    ).toEqual({ type: "reference", collection: "posts" });
+  });
+
   it("merges an intersection of objects into a single shape", () => {
     const merged = zodToFieldSchema(z.object({ a: z.string() }).and(z.object({ b: z.number() })));
     expect(merged).toEqual({
@@ -174,9 +193,7 @@ describe("zodToFieldSchema lowering", () => {
       integer: true,
       multipleOf: 2,
     });
-    // A plain integer must not leak the JS safe-integer range as bounds...
-    expect(zodToFieldSchema(z.int())).toEqual({ type: "number", integer: true });
-    // ...but real bounds on an integer survive.
+    // A plain integer leaks no safe-integer bounds (see above), but real bounds survive.
     expect(zodToFieldSchema(z.int().min(0).max(10))).toEqual({
       type: "number",
       integer: true,
@@ -215,6 +232,17 @@ describe("fieldSchemaToZod reconstruction round-trip", () => {
     // can fail, which is all any caller reads.
     expect(rebuilt.safeParse({}).success).toBe(true);
     expect(rebuilt.safeParse({ a: 1 }).success).toBe(true);
+  });
+
+  it("keeps what it accepts as it came", () => {
+    const rebuilt = fieldSchemaToZod(
+      zodToFieldSchema(
+        z.object({ meta: z.looseObject({ a: z.string() }), tag: z.string().catch("x") }),
+      ),
+    );
+    const input = { meta: { a: "1", extra: 2 }, tag: 5 };
+
+    expect(rebuilt.parse(input)).toEqual(input);
   });
 
   it("keeps a plain union plain", () => {
@@ -343,6 +371,10 @@ describe("tool JSON Schema stays simple", () => {
     for (const field of [{ type: "date" }, { type: "string", format: "email" }] as FieldSchema[]) {
       expect(JSON.stringify(jsonSchema(field))).not.toContain("pattern");
     }
+  });
+
+  it("keeps the pattern of a string format, which validation needs", () => {
+    expect(fieldSchemaToZod(zodToFieldSchema(z.uuid())).safeParse("nope").success).toBe(false);
   });
 
   it("still rejects values those checks exist for", () => {

@@ -1,14 +1,14 @@
 import { extname, join, relative } from "pathe";
 // The `.js` extension, since picomatch has no exports map for node to resolve the subpath with.
 import picomatch from "picomatch/posix.js";
-import type { FieldSchema } from "@/shared/field-schema";
+import { isRecord, type FieldSchema } from "@/shared/field-schema";
 import { joinLocale, splitLocale, type ContentI18n } from "@/shared/i18n";
 import { weakMemo } from "@/shared/memo";
 import { getFileExtension, isWithinDir, projectPath } from "@/shared/paths";
 import { slugId } from "@/shared/validation";
 
-export const CONTENT_FORMATS = ["md", "mdx", "mdoc"] as const;
-export const DATA_FORMATS = ["json", "yaml", "yml", "toml"] as const;
+const CONTENT_FORMATS = ["md", "mdx", "mdoc"] as const;
+const DATA_FORMATS = ["json", "yaml", "yml", "toml"] as const;
 export const ALL_FORMATS = [...CONTENT_FORMATS, ...DATA_FORMATS] as const;
 /** Compiles only when `T` is `never`: the drift checks against astro and the editor. */
 export type AssertNever<_T extends never> = void;
@@ -64,6 +64,11 @@ type SortKey = number | string | undefined;
 /** A value as a sort compares it: a date by its time, a reference by its id, a boolean as text, anything not scalar as missing. */
 function sortKey(value: unknown): SortKey {
   if (value instanceof Date) return value.getTime();
+
+  // Astro loads a reference as `{ collection, id }`, while the admin reads the id.
+  if (isRecord(value) && typeof value.collection === "string" && typeof value.id === "string") {
+    return value.id;
+  }
 
   if (typeof value === "number" || typeof value === "string") return value;
 
@@ -283,10 +288,20 @@ export function globEntry(col: GlobCollection, path: string): GlobEntry | null {
   return format && globMatcher(col)(path) ? { id: globEntryId(col, path), format, path } : null;
 }
 
-/**
- * Project-relative directory a glob collection's loader reads from, the
- * project root (`""`) as astro defaults it.
- */
+/** One problem for each id that astro gives several files, since the CMS could not tell which one to edit. */
+export function duplicateIdProblems(
+  collection: string,
+  entries: readonly Pick<GlobEntry, "id" | "path">[],
+): string[] {
+  return [...Map.groupBy(entries, (entry) => entry.id)]
+    .filter(([, group]) => group.length > 1)
+    .map(
+      ([id, group]) =>
+        `The files ${group.map(({ path }) => `"${path}"`).join(", ")} of the "${collection}" collection all become the entry "${id}".`,
+    );
+}
+
+/** Project-relative directory a glob loader reads from, the project root (`""`) by default. */
 export function collectionBase(col: Pick<CollectionManifestEntry, "loaderBase">): string {
   return col.loaderBase ?? "";
 }

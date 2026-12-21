@@ -1,4 +1,5 @@
 import type { ComponentSchema } from "@/shared/field-schema";
+import { weakMemo } from "@/shared/memo";
 
 /** A component as far as its nesting goes. */
 interface ComponentNode<T> {
@@ -65,12 +66,18 @@ export function componentIndex<T extends ComponentNode<T>>(
   return index;
 }
 
+/** Every component by name, nested child sets included, built once per registry. */
+export const componentLookup = weakMemo(
+  <T extends ComponentNode<T>>(tree: Record<string, T>): Map<string, T> =>
+    new Map(componentEntries(tree)),
+);
+
 /** Finds a component by name anywhere in the tree, including nested child sets. */
 export function findComponent<T extends ComponentSchema>(
   name: string,
   tree: Record<string, T>,
 ): T | undefined {
-  return componentEntries(tree).find(([key]) => key === name)?.[1];
+  return componentLookup(tree).get(name);
 }
 
 /**

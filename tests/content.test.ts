@@ -1,5 +1,6 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import { team } from "@tests/fixtures/astro-content";
+import { orderEntries } from "@/shared/types";
 import {
   cacheKey,
   getLocalizedEntry,
@@ -25,6 +26,22 @@ describe("sortEntries", () => {
 
   it("restores file order, with entries the file lacks last", () => {
     expect(ids("events", "a", "new", "b", "c")).toEqual(["b", "c", "a", "new"]);
+  });
+
+  // Astro loads a reference as an object, which the admin holds as its id.
+  it("orders by the id of a reference, loaded or not", () => {
+    const sorted = (author: (id: string) => unknown) =>
+      orderEntries(
+        [
+          { id: "x", author: author("b") },
+          { id: "y", author: author("a") },
+        ],
+        { by: "field", field: "author" },
+        (entry) => entry.author,
+      ).map((entry) => entry.id);
+
+    expect(sorted((id) => id)).toEqual(["y", "x"]);
+    expect(sorted((id) => ({ collection: "authors", id }))).toEqual(["y", "x"]);
   });
 
   it("compares a field's values naturally, with entries lacking one last", () => {

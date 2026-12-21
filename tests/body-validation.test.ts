@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { validateBody } from "@/shared/body-validation";
 import { formatDiagnostic } from "@/shared/diagnostics";
+import type { ComponentSchemaMap } from "@/shared/field-schema";
 import { components } from "@tests/fixtures/user-config";
 
 // Asset props on MDX components are plain strings in the schema, so a model can
@@ -16,9 +17,26 @@ describe("validateBody", () => {
 
     expect(diagnostics).toEqual([]);
     expect(images).toEqual(["./x.png"]);
+    // CommonMark resolves a repeated label to its first definition.
+    expect(
+      validateBody("![x][a]\n\n[a]: ./one.png\n[a]: ./two.png\n", "md", components).images,
+    ).toEqual(["./one.png"]);
     expect(
       validateBody("<!-- a --><script>x</script>\n", "md", components).diagnostics,
     ).toHaveLength(1);
+  });
+
+  // The component parses every prop, so an omitted one is not an explicit null.
+  it("requires a nullable prop to be written", () => {
+    const registry: ComponentSchemaMap = {
+      Note: { props: { type: "object", shape: { text: { type: "string", nullable: true } } } },
+    };
+
+    expect(validateBody("<Note />", "mdx", registry).diagnostics).toMatchObject([
+      { message: "This prop is required.", path: ['<Note> prop "text"'] },
+    ]);
+    expect(validateBody("<Note text={null} />", "mdx", registry).diagnostics).toEqual([]);
+    expect(validateBody("<Note text={x} />", "mdx", registry).diagnostics).toHaveLength(1);
   });
 
   it("reports asset props so their targets can be checked", () => {

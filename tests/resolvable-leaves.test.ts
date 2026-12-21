@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectResolvableLeaves } from "@/shared/resolvable-leaves";
+import { collectResolvableLeaves, dataLeaves } from "@/shared/resolvable-leaves";
 import type { FieldSchema } from "@/shared/field-schema";
 
 // The reference/asset integrity check walks (schema, value) in tandem. These pin
@@ -16,6 +16,19 @@ const schema: FieldSchema = {
     seo: { type: "object", shape: { ogImage: { type: "file" } } },
   },
 };
+
+describe("dataLeaves", () => {
+  it("walks a root that is a record, not only one that is an object", () => {
+    const root: FieldSchema = {
+      type: "record",
+      value: { type: "reference", collection: "authors" },
+    };
+
+    expect(dataLeaves(root, { lead: "jane" })).toEqual([
+      { kind: "reference", collection: "authors", value: "jane", path: ["lead"] },
+    ]);
+  });
+});
 
 describe("collectResolvableLeaves", () => {
   it("collects references and assets at any depth with dotted paths", () => {

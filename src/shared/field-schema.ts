@@ -106,6 +106,9 @@ export function isRequired(field: FieldSchema): boolean {
   return !field.optional && !field.nullable && field.default === undefined && !field.catch;
 }
 
+/** Whether a list has a first item, which a Zod enum or tuple needs to be built from it. */
+export const nonEmpty = <T>(list: readonly T[]): list is [T, ...T[]] => list.length > 0;
+
 /** A plain object, as opposed to an array, a date or a primitive. */
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);

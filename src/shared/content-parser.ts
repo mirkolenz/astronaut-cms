@@ -136,16 +136,22 @@ function splitFrontmatter(raw: string): { frontmatter?: Frontmatter; body: strin
 
 /** The data a YAML, TOML or JSON file holds, a malformed one being a validation error. */
 function parseData(raw: string, format: DataFormat): unknown {
-  switch (format) {
-    case "yaml":
-    case "yml":
-      return (parseYaml(raw, YAML_OPTIONS) as unknown) ?? {};
-    case "toml":
-      return parseToml(raw);
-    case "json":
-      return JSON.parse(raw);
-    default:
-      return unreachable(format, "Unknown data format");
+  try {
+    switch (format) {
+      case "yaml":
+      case "yml":
+        return stripUndefined(parseYaml(raw, YAML_OPTIONS) as unknown) ?? {};
+      case "toml":
+        return parseToml(raw);
+      case "json":
+        return JSON.parse(raw);
+      default:
+        return unreachable(format, "Unknown data format");
+    }
+  } catch (error) {
+    throw new ContentValidationError([
+      diagnostic(`Cannot parse this ${format.toUpperCase()} file. ${errorMessage(error)}`),
+    ]);
   }
 }
 
@@ -226,7 +232,12 @@ function writeData(
   source?: string,
   origin?: EntryOrigin,
 ): string {
-  const data = stripUndefined(value);
+  const clean = stripUndefined(value);
+  // A TOML table reads back as an object, which lists integer-like keys first.
+  const data =
+    format === "toml" && clean instanceof Map
+      ? new Map(Object.entries(Object.fromEntries(clean)))
+      : clean;
 
   try {
     const previous = source === undefined ? undefined : readSource(source, format);
@@ -396,18 +407,26 @@ function readSource(text: string, format: DataFormat): unknown {
   }
 }
 
+/** The data of an entry, which has to be a mapping. */
+function parseRecord(raw: string, format: DataFormat): Record<string, unknown> {
+  const data = parseData(raw, format);
+
+  if (!isRecord(data)) {
+    throw new ContentValidationError([diagnostic("The data has to be a mapping of fields.")]);
+  }
+
+  return data;
+}
+
 export function parseContent(
   rawContent: string,
   format: EntryFormat,
 ): { data: Record<string, unknown>; body: string } {
-  if (isDataFormat(format)) {
-    return { data: parseData(rawContent, format) as Record<string, unknown>, body: "" };
-  }
+  if (isDataFormat(format)) return { data: parseRecord(rawContent, format), body: "" };
 
   const { frontmatter, body } = splitFrontmatter(rawContent);
-  const data = frontmatter ? parseData(frontmatter.text, frontmatter.format) : {};
 
-  return { data: data as Record<string, unknown>, body };
+  return { data: frontmatter ? parseRecord(frontmatter.text, frontmatter.format) : {}, body };
 }
 
 /** An entry as a file, written over the `source` it replaces when there is one. */
@@ -568,6 +587,14 @@ function expandedPairs(map: YAMLMap): Pair[] {
 const yamlKeys = (node: unknown): string[] =>
   isMap(node) ? node.items.flatMap((pair) => pairKey(pair) ?? []) : [];
 
+/** Whether a YAML file spells its root as `null`, which holds no entries, unlike a file without content. */
+function isNullRoot(raw: string, format: DataFormat): boolean {
+  const root =
+    format === "yaml" || format === "yml" ? parseDocument(raw, YAML_OPTIONS).contents : null;
+
+  return isScalar(root) && root.value === null;
+}
+
 /**
  * Parses a file that contains multiple entries (used by file() loader collections).
  * Returns the entries keyed by ID in file order and the detected layout.
@@ -586,7 +613,13 @@ export function parseMultiEntryFile(rawContent: string, format: DataFormat): Mul
     };
   }
 
-  const record = isRecord(parsed) ? parsed : {};
+  if (!isRecord(parsed) || isNullRoot(rawContent, format)) {
+    throw new ContentValidationError([
+      diagnostic("The file has to hold a list or a mapping of entries."),
+    ]);
+  }
+
+  const record = parsed;
   // Only a string `$schema` is a schema reference; astro reads any other as an entry.
   const jsonSchema = typeof record.$schema === "string" ? record.$schema : undefined;
   const entries: FileEntries = new Map();

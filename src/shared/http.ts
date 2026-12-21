@@ -105,7 +105,7 @@ export function withLength(
 
 /** HTTP Basic credentials, as an `authorization` header value. */
 export const basicAuthorization = (user: string, password: string): string =>
-  `Basic ${btoa(`${user}:${password}`)}`;
+  `Basic ${new TextEncoder().encode(`${user}:${password}`).toBase64()}`;
 
 /** The body as text, decoded as it arrives so a multi-byte character split across chunks survives. */
 export async function readBody(
@@ -170,7 +170,12 @@ export function parseByteRange(header: string | null): ByteRange | null {
 
   if (!start && !end) return null;
 
-  return { start: start ? Number(start) : undefined, end: end ? Number(end) : undefined };
+  const range = { start: start ? Number(start) : undefined, end: end ? Number(end) : undefined };
+
+  // An inverted range is invalid, which RFC 9110 says to ignore.
+  if (range.start !== undefined && range.end !== undefined && range.end < range.start) return null;
+
+  return range;
 }
 
 /** The header a range is forwarded upstream with. Inverse of {@link parseByteRange}. */
