@@ -196,7 +196,19 @@ Files without a field summary show the original versions directly.
 For binary files, use the image preview or the links to open the corresponding versions when available.
 PNG, JPEG, GIF, WebP and AVIF images up to 1 MiB are previewed, also those stored with Git LFS.
 
-**Publish** becomes available once every change has been opened, and a later save starts the review over.
+Changes only you made in the CMS are marked **Reviewed**, since you saw them while making them.
+**Publish** becomes available once every other change has been opened, and a later save starts the review over.
+Without the assistant and browser agents, there is usually nothing to open.
+A change needs opening when any of the following holds:
+
+- The assistant or a [browser agent](/astronaut-cms/guides/browser-agents/) using WebMCP touched the file at any time in this draft, including a file it moved or copied from. A file collection is one file for all its entries.
+- The draft holds a commit the CMS did not make, such as a manual push, which applies to every change of this draft.
+
+An agent that drives the admin UI by clicking and typing counts as you, and so do the attachments you save to the media library.
+Each draft commit records who wrote which files in an `Astronaut-Authorship` trailer, which the squashed commit on the production branch leaves out.
+The browser says which writes are the assistant's, so an editor could claim otherwise.
+The review protects editors from changes they have not seen, not against themselves.
+
 Choose **Publish** and confirm once after reviewing the whole draft.
 Publishing sends the reviewed version directly to the website.
 Use **Discard all** in the actions menu to abandon the entire draft.

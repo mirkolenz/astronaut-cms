@@ -175,7 +175,7 @@ const de: TranslationShape<typeof en> = {
     updated: "Entwurf aktualisiert. Prüfen Sie die Änderungen vor der Veröffentlichung.",
     discarding: "Wird verworfen...",
     review: "Änderungen prüfen",
-    reviewProgress: "{{reviewed}} von {{count}} geöffnet",
+    reviewProgress: "{{reviewed}} von {{count}} geprüft",
     confirmTitle: "Auf der Website veröffentlichen?",
     confirmMessage_one:
       "Diese Änderung wird veröffentlicht. Bestätigen Sie, dass Sie Inhalt und Fakten geprüft haben.",
@@ -196,6 +196,7 @@ const de: TranslationShape<typeof en> = {
     modified: "Bearbeitet",
     deleted: "Gelöscht",
     renamed: "Verschoben oder umbenannt",
+    reviewed: "Geprüft",
     openEntry: "Eintrag bearbeiten",
     before: "Vorher",
     after: "Entwurf",

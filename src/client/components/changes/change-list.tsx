@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Check } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { formatSize } from "@/client/lib/media";
@@ -209,6 +210,12 @@ function ChangeRow({
           <Badge variant={kind === "deleted" ? "destructive" : "secondary"}>
             {t(($) => $.changes[kind])}
           </Badge>
+          {change.preReviewed && (
+            <Badge variant="outline">
+              <Check />
+              {t(($) => $.changes.reviewed)}
+            </Badge>
+          )}
         </ItemTitle>
       }
     >
@@ -229,12 +236,15 @@ export function ChangeList({ changes, digest }: { changes: FileChange[]; digest:
 
   if (!changes.length) return <p>{t(($) => $.changes.empty)}</p>;
 
+  // The first change still to review starts open.
+  const first = changes.find((change) => !change.preReviewed);
+
   return (
     <ItemGroup>
-      {changes.map((change, index) => (
+      {changes.map((change) => (
         <ChangeRow
           key={digest + change.path}
-          first={index === 0}
+          first={change === first}
           change={change}
           digest={digest}
           preview={phase === "success" ? url : undefined}

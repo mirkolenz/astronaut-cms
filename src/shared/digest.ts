@@ -18,8 +18,8 @@ export function changesetDigest(
   base?: string,
 ): Promise<string> {
   const identities = changes
-    .map(({ kind, path, previousPath, version }) =>
-      JSON.stringify([kind, path, previousPath, version]),
+    .map(({ kind, path, previousPath, version, preReviewed }) =>
+      JSON.stringify([kind, path, previousPath, version, preReviewed]),
     )
     .sort();
 

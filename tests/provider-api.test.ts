@@ -3,6 +3,7 @@ import { ApiClient, Base64Content } from "@/server/storage/api";
 import { ApiError } from "@/server/errors";
 import { GitHubStorage } from "@/server/storage/github";
 import { GitLabStorage } from "@/server/storage/gitlab";
+import { commitMessage } from "@/server/storage/authorship";
 import { getErrorStatus, MergeConflictError, StaleWriteError } from "@/server/storage/types";
 import { changesetDigest } from "@/shared/digest";
 import type { StorageOptions } from "@/server/storage/base";
@@ -57,6 +58,8 @@ function stubFetch(
     });
   });
 }
+
+const PNG_SHA256 = lfsObject(new TextEncoder().encode("png")).oid;
 
 // The fetch stub answers with JSON, so a stored file is these quoted bytes.
 const STORED = JSON.stringify("png");
@@ -492,6 +495,34 @@ describe("GitHub requests", () => {
     expect(calls).toHaveLength(1);
   });
 
+  // Without the assistant every commit records an editor's change, so publishing asks to open none.
+  it("flags the changes of a draft that records them as the editor's", async () => {
+    const message = commitMessage("Update", {
+      assistant: false,
+      touched: [{ path: trackedChange.filename }],
+    });
+    const comparison = (total_commits: number, ...messages: string[]) => ({
+      body: {
+        ...draftComparison.body,
+        total_commits,
+        commits: messages.map((message) => ({ commit: { message } })),
+      },
+    });
+
+    stubFetch([githubHead("head"), comparison(2, message, "Build preview")]);
+
+    await expect(storage().getChanges()).resolves.toMatchObject({
+      changes: [{ path: trackedChange.filename, preReviewed: true }],
+    });
+
+    // A list short of its total may miss a commit of the assistant.
+    stubFetch([githubHead("head"), comparison(2, message)]);
+
+    const { changes } = await storage().getChanges();
+
+    expect(changes[0]?.preReviewed).toBeUndefined();
+  });
+
   it("distinguishes a missing file list from an empty changeset", async () => {
     stubFetch([githubHead("head"), { body: { behind_by: 0 } }]);
 
@@ -662,7 +693,7 @@ describe("GitHub requests", () => {
     await storage().publish(digest);
 
     expect(calls[1]?.url).toBe(
-      "https://api.github.com/repos/acme/site/compare/main...head?per_page=1",
+      "https://api.github.com/repos/acme/site/compare/main...head?per_page=100",
     );
     expect(calls.map(({ method }) => method)).toEqual([
       "GET",
@@ -1198,4 +1229,23 @@ describe("GitLab first save", () => {
     expect(JSON.parse(commits()[1]?.body ?? "")).not.toHaveProperty("start_branch");
   });
 
+  // A streamed file cannot be sent again from here.
+  it("leaves an upload that lost that race to the browser", async () => {
+    stubFetch([
+      { status: 404, body: {} },
+      { status: 404, body: {} },
+      refused,
+      gitlabHead("newer"),
+      { status: 404, body: {} },
+    ]);
+
+    await expect(
+      storage().uploadMedia(
+        "a.png",
+        { body: new Blob(["png"]).stream(), size: 3, sha256: PNG_SHA256 },
+        false,
+      ),
+    ).rejects.toMatchObject({ code: "upstream", retryAfter: 1 });
+    expect(commits()).toHaveLength(1);
+  });
 });

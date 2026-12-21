@@ -45,9 +45,9 @@ describe("batched calls", () => {
 
     expect(requests).toHaveLength(1);
     expect(requests[0]?.body).toEqual([
-      { op: "getDeployment", input: { target: "preview" } },
-      { op: "getChanges", input: {} },
-      { op: "listMedia", input: { library: "repo" } },
+      { op: "getDeployment", input: { target: "preview" }, assistant: false },
+      { op: "getChanges", input: {}, assistant: false },
+      { op: "listMedia", input: { library: "repo" }, assistant: false },
     ]);
     expect(answers).toEqual([0, 1, 2]);
     // Nothing in this batch changes anything, so the dev server is not told to

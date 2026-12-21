@@ -20,10 +20,11 @@ import {
   type StorageOptions,
   type TreeFile,
 } from "@/server/storage/base";
+import { touchedByWrites, type Touched } from "@/server/storage/authorship";
 import type { MediaContent, Precondition, VersionedContent } from "@/server/storage/types";
 import { MergeConflictError, StaleWriteError, found, getErrorStatus } from "@/server/storage/types";
 import { ApiClient, Base64Content, graphqlError, graphqlErrors } from "@/server/storage/api";
-import { ApiError } from "@/server/errors";
+import { ApiError, HttpError } from "@/server/errors";
 import { errorMessage } from "@/shared/errors";
 import { BLOB_BATCH, chunked, peek } from "@/server/parallel";
 import { BoundedCache } from "@/shared/coalesce";
@@ -306,6 +307,7 @@ export class GitLabStorage extends BranchedStorage {
     content: string | Base64Content,
     message: string,
     precondition?: Precondition,
+    copyOf?: string,
   ): Promise<string | undefined> {
     // GitLab tells create from update, which a precondition answers on its own. Only a write without one probes.
     const version = precondition && "version" in precondition ? precondition.version : undefined;
@@ -324,6 +326,7 @@ export class GitLabStorage extends BranchedStorage {
           ...(present && version !== undefined && { last_commit_id: version }),
         },
       ],
+      [{ path, from: copyOf }],
       message,
     );
   }
@@ -341,6 +344,7 @@ export class GitLabStorage extends BranchedStorage {
           ...(expectedVersion !== undefined && { last_commit_id: expectedVersion }),
         },
       ],
+      [{ path }],
       message,
     );
   }
@@ -391,7 +395,7 @@ export class GitLabStorage extends BranchedStorage {
       last_commit_id: version,
     }));
 
-    await this.commit(actions, message);
+    await this.commit(actions, touchedByWrites(writes), message);
   }
 
   /** Rebases the draft through its change request, GitLab having no merge of two branches without one. */
@@ -525,8 +529,10 @@ export class GitLabStorage extends BranchedStorage {
 
     if (!base) throw incompleteComparison();
 
-    const { compare_timeout, diffs } = await this.api.json<{
+    const { compare_timeout, diffs, commits } = await this.api.json<{
       compare_timeout: boolean;
+      // Every commit of the range for a signed in caller, oldest first.
+      commits?: Array<{ message: string }>;
       diffs: Array<{
         new_path: string;
         old_path: string;
@@ -555,17 +561,19 @@ export class GitLabStorage extends BranchedStorage {
           previousPath: diff.renamed_file ? diff.old_path : undefined,
         }));
 
+    const messages = commits?.map(({ message }) => message);
+
     // A long list may be capped silently, so the tree comparison replaces it for review and writes alike.
     const capped = compare_timeout || reported.length >= COMPARE_FILE_LIMIT;
 
-    if (!verify && !capped) return { base, changes: reported };
+    if (!verify && !capped) return { base, messages, changes: reported };
 
     const [before, after] = await Promise.all([this.reviewObjects(base), this.reviewObjects(ref)]);
     const changes = compareReviewTrees(before, after, reported);
 
     if (!capped && changes.length !== reported.length) throw incompleteComparison();
 
-    return { base, changes };
+    return { base, messages, changes };
   }
 
   // Only a finished walk is cached, so no request waits on or fails with another's.
@@ -692,10 +700,13 @@ export class GitLabStorage extends BranchedStorage {
   /** One commit of every action, refused whole where any of their preconditions fails. */
   private async commit(
     actions: CommitAction[],
+    touched: readonly Touched[],
     message: string,
     retry = true,
   ): Promise<string | undefined> {
     const head = await this.writeHead();
+    // A streamed file is spent with the request, so only whoever holds it can send it again.
+    const streamed = actions.some((action) => action.content instanceof Base64Content);
 
     let created: { id?: string };
     try {
@@ -704,7 +715,7 @@ export class GitLabStorage extends BranchedStorage {
         method: "POST",
         body: {
           branch: this.branch,
-          commit_message: this.draftMessage(message),
+          commit_message: this.draftMessage(message, touched),
           actions,
           ...(head ? {} : { start_branch: this.defaultBranch }),
         },
@@ -720,8 +731,15 @@ export class GitLabStorage extends BranchedStorage {
 
       if (refusal) throw refusal;
 
-      // A concurrent first save may have created the draft branch since the head was read.
-      if (!head && retry) return this.commit(actions, message, false);
+      // A concurrent save may have created or moved the draft branch since the head was read.
+      if (streamed && (await this.writeHead()) !== head) {
+        throw new HttpError("The draft changed while the file was sent. Try again.", "upstream", {
+          cause: err,
+          retryAfter: 1,
+        });
+      }
+
+      if (!head && retry && !streamed) return this.commit(actions, touched, message, false);
 
       throw err;
     }

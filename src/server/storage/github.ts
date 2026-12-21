@@ -20,6 +20,7 @@ import {
   type TreeFile,
   PUBLISH_TITLE,
 } from "@/server/storage/base";
+import { touchedByWrites, type Touched } from "@/server/storage/authorship";
 import type { MediaContent, Precondition, VersionedContent } from "@/server/storage/types";
 import {
   MergeConflictError,
@@ -133,6 +134,8 @@ interface Comparison {
   behind_by: number;
   merge_base_commit: { sha: string };
   files?: ChangedFile[];
+  total_commits: number;
+  commits?: Array<{ commit: { message: string } }>;
 }
 
 interface TreeListing {
@@ -429,11 +432,13 @@ export class GitHubStorage extends BranchedStorage {
     content: string | Base64Content,
     message: string,
     precondition?: Precondition,
+    copyOf?: string,
   ): Promise<string> {
     const [sha, parent] = await Promise.all([this.createBlob(content), this.parent()]);
 
     await this.commitTree(
       [treeEntry(path, { sha })],
+      [{ path, from: copyOf }],
       message,
       parent,
       preconditionsFor(path, precondition),
@@ -449,6 +454,7 @@ export class GitHubStorage extends BranchedStorage {
   ): Promise<void> {
     await this.commitTree(
       [treeEntry(path, { sha: null })],
+      [{ path }],
       message,
       undefined,
       preconditionsFor(path, versioned(expectedVersion)),
@@ -486,6 +492,7 @@ export class GitHubStorage extends BranchedStorage {
 
     await this.commitTree(
       planned.flatMap(({ entries }) => entries),
+      touchedByWrites(writes),
       message,
       undefined,
       planned.flatMap(({ preconditions }) => preconditions),
@@ -558,11 +565,17 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   protected async compareDraft(ref: string): Promise<DraftComparison> {
-    const { behind_by, merge_base_commit, files } = await this.api.json<Comparison>({
-      path: `${this.repo}/compare/${encodeKeyPath(this.defaultBranch)}...${encodeKeyPath(ref)}`,
-      // Only the commits are paged, the first page listing every file.
-      query: { per_page: 1 },
-    });
+    // Only the commits are paged, the first page listing every file. Without paging they stop at 250.
+    const pages: Comparison[] = [];
+    const commits = await this.api.pages<Comparison, NonNullable<Comparison["commits"]>[number]>(
+      { path: `${this.repo}/compare/${encodeKeyPath(this.defaultBranch)}...${encodeKeyPath(ref)}` },
+      (page) => {
+        pages.push(page);
+
+        return page.commits ?? [];
+      },
+    );
+    const { behind_by, merge_base_commit, files, total_commits } = pages[0]!;
     const base = merge_base_commit?.sha;
 
     if (!base || !Array.isArray(files) || !Number.isSafeInteger(behind_by) || behind_by < 0) {
@@ -571,12 +584,14 @@ export class GitHubStorage extends BranchedStorage {
 
     const behind = behind_by > 0;
     const changes = files.map(toFileChange);
+    const messages =
+      commits.length === total_commits ? commits.map(({ commit }) => commit.message) : undefined;
 
-    if (files.length < COMPARE_FILE_LIMIT) return { base, changes, behind };
+    if (files.length < COMPARE_FILE_LIMIT) return { base, changes, behind, messages };
 
     const [before, after] = await Promise.all([this.objects(base), this.objects(ref)]);
 
-    return { base, behind, changes: compareReviewTrees(before, after, changes) };
+    return { base, behind, messages, changes: compareReviewTrees(before, after, changes) };
   }
 
   private async objects(commit: string): Promise<Map<string, ReviewObject>> {
@@ -822,13 +837,19 @@ export class GitHubStorage extends BranchedStorage {
   /** Preconditions are checked on the parent and the ref moves without `force`, so a moved branch is rebuilt. */
   private async commitTree(
     treeEntries: TreeEntry[],
+    touched: readonly Touched[],
     message: string,
     knownParent?: { sha: string; create: boolean },
     preconditions: PathPrecondition[] = [],
   ): Promise<void> {
     for (let attempt = 1; ; attempt++) {
       const parent = attempt === 1 && knownParent ? knownParent : await this.parent();
-      const sha = await this.createCommit(treeEntries, message, parent.sha, preconditions);
+      const sha = await this.createCommit(
+        treeEntries,
+        this.draftMessage(message, touched),
+        parent.sha,
+        preconditions,
+      );
 
       try {
         if (parent.create) await this.createRef(sha);
@@ -875,7 +896,7 @@ export class GitHubStorage extends BranchedStorage {
       body: { base_tree: parentTree, tree: treeEntries },
     });
 
-    return this.commitOnTree(this.draftMessage(message), tree.sha, parentSha);
+    return this.commitOnTree(message, tree.sha, parentSha);
   }
 }
 

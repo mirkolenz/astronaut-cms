@@ -129,6 +129,8 @@ export type EntryEdit = EntryContent & { collection: string };
 
 /** Content storage, as the operation registry addresses it. An object store's media library is declared apart, see `server/media.ts`. */
 export interface StorageBackend {
+  /** Set per operation, for the commits it makes. */
+  byAssistant: boolean;
   listEntries(collection: string): Promise<StoredEntryMeta[]>;
   getEntry(collection: string, id: string): Promise<EntryContent>;
   /**

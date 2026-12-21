@@ -808,16 +808,31 @@ function adminPage(value: string | null, url: URL): string | undefined {
 }
 
 /** Operations of a batch, before anything has been checked about each one. */
-const batchSchema = z.array(z.object({ op: z.unknown(), input: z.unknown() })).min(1);
+const batchSchema = z
+  .array(
+    z.object({
+      op: z.unknown(),
+      input: z.unknown(),
+      /** Whether the assistant's tools made the call. Taken at its word, the review guarding editors rather than against them. */
+      assistant: z.boolean(),
+    }),
+  )
+  .min(1);
 
 type BatchCall = z.infer<typeof batchSchema>[number];
 
-async function runOne(ctx: RequestContext, { op, input }: BatchCall): Promise<OperationResult> {
+async function runOne(
+  ctx: RequestContext,
+  { op, input, assistant }: BatchCall,
+): Promise<OperationResult> {
   if (typeof op !== "string") {
     return { ok: false, error: { code: "invalid", message: "An operation name is required." } };
   }
 
   try {
+    // A batch carrying a write runs in order, so this holds for the whole operation.
+    ctx.storage.byAssistant = assistant;
+
     return { ok: true, data: await dispatch(ctx, op, input ?? {}) };
   } catch (err) {
     return { ok: false, error: failureOf(err) };

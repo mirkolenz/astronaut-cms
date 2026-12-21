@@ -76,6 +76,7 @@ import { isWithinDir, projectPath, stripMediaPrefix } from "@/shared/paths";
 import { changesetDigest } from "@/shared/digest";
 import { HttpError, parsable } from "@/server/errors";
 import { BLOB_BATCH, chunked, peek } from "@/server/parallel";
+import { commitMessage, markPreReviewed, type Touched } from "@/server/storage/authorship";
 import { inParallel } from "@/shared/parallel";
 import { errorMessage } from "@/shared/errors";
 import type { ByteRange } from "@/shared/http";
@@ -468,6 +469,8 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   protected readonly options: StorageOptions;
   protected readonly schemas: CollectionManifest;
   protected readonly mediaDirectory: string;
+  /** Whether the current operation writes for the assistant, which a Git backend records in its commits. */
+  byAssistant = false;
   private libraryOf: (library: MediaLibraryId) => MediaSource = () => this;
 
   /** The container file of each file collection, read at most once per request. */
@@ -547,8 +550,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     content: string,
     message: string,
     precondition?: Precondition,
+    copyOf?: string,
   ): Promise<string | undefined> {
-    return this.invalidating(() => this.commitFile(path, content, message, precondition));
+    return this.invalidating(() => this.commitFile(path, content, message, precondition, copyOf));
   }
 
   /** Drops the files and listings this request read, which a write has made stale. */
@@ -596,12 +600,14 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   /**
    * The two file primitives every content write comes down to.
    * The `precondition` is what the write requires of the path as it is claimed, which a backend that cannot enforce ignores.
+   * `copyOf` names the file the content was copied from.
    */
   protected abstract commitFile(
     path: string,
     content: string,
     message: string,
     precondition?: Precondition,
+    copyOf?: string,
   ): Promise<string | undefined>;
   protected abstract removeFile(
     path: string,
@@ -678,7 +684,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     const precondition: Precondition | undefined =
       version !== undefined ? { version } : data.createOnly ? { absent: true } : undefined;
 
-    return this.persist(path, content, `Update ${collection}/${id}`, precondition);
+    const message = `Update ${collection}/${id}`;
+
+    return this.persist(path, content, message, precondition, container ? undefined : origin?.path);
   }
 
   async deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void> {
@@ -1125,6 +1133,8 @@ export interface DraftComparison {
   changes: FileChange[];
   /** Some providers include this in the comparison itself. */
   behind?: boolean;
+  /** The draft's commit messages oldest first, missing where the provider does not list them all. */
+  messages?: string[];
 }
 
 /** `reviewed` is the commit a review names, see {@link BranchedStorage.reviewedSha}. */
@@ -1145,6 +1155,7 @@ export abstract class BranchedStorage extends StorageBase {
     content: string | Base64Content,
     message: string,
     precondition?: Precondition,
+    copyOf?: string,
   ): Promise<string | undefined>;
 
   constructor(options: StorageOptions, { builds, deploymentChecks }: BranchOptions) {
@@ -1162,9 +1173,12 @@ export abstract class BranchedStorage extends StorageBase {
       .map((branch) => branch.slice(DRAFT_PREFIX.length));
   }
 
-  /** A commit message for the draft branch, which on-demand builds mark for hosts and CI to skip. */
-  protected draftMessage(message: string): string {
-    return this.builds === "on-demand" ? `${SKIP_BUILD} ${message}` : message;
+  /** A commit message for the draft branch recording who wrote `touched`. On-demand builds mark it for hosts and CI to skip. */
+  protected draftMessage(message: string, touched: readonly Touched[]): string {
+    return commitMessage(this.builds === "on-demand" ? `${SKIP_BUILD} ${message}` : message, {
+      assistant: this.byAssistant,
+      touched: [...touched],
+    });
   }
 
   protected abstract get defaultBranch(): string;
@@ -1402,7 +1416,11 @@ export abstract class BranchedStorage extends StorageBase {
       this.reviewedSha(head),
       this.compareDraft(head.sha, verify),
     ]);
-    const draft = { head, reviewed, ...comparison };
+    const changes = markPreReviewed(
+      comparison.changes,
+      comparison.messages?.filter((message) => message !== BUILD_MESSAGE),
+    );
+    const draft = { head, reviewed, ...comparison, changes };
 
     // A branch whose deletion failed after its publication only holds what is live already.
     if ((await this.isBehind(draft)) && (await this.isPublished(head.sha))) {
@@ -1498,7 +1516,7 @@ export abstract class BranchedStorage extends StorageBase {
 
     if (!draft || !(await this.isBehind(draft))) return;
 
-    const message = this.draftMessage(`Merge ${this.defaultBranch} into ${this.branch}`);
+    const message = this.draftMessage(`Merge ${this.defaultBranch} into ${this.branch}`, []);
 
     await this.invalidating(() => this.doUpdate(message));
   }

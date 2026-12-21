@@ -51,6 +51,8 @@ export async function unwrap<T>(response: Response): Promise<T> {
 interface Queued {
   op: OperationName;
   input: unknown;
+  /** Whether the assistant's tools made the call, which publishing asks to review. */
+  assistant: boolean;
   /** What the operation ages once it succeeded. */
   keys: QueryKey[];
   resolve: (data: unknown) => void;
@@ -82,7 +84,7 @@ async function send(batch: Queued[]): Promise<void> {
         // `astro dev` reads this to keep a save from reloading the page.
         ...(batch.some(({ op }) => isWriteOperation(op)) && { [WRITE_HEADER]: "1" }),
       },
-      body: JSON.stringify(batch.map(({ op, input }) => ({ op, input }))),
+      body: JSON.stringify(batch.map(({ op, input, assistant }) => ({ op, input, assistant }))),
     });
 
     // A failure of the request itself, such as the whole batch being refused,
@@ -133,12 +135,14 @@ async function resend(calls: Queued[]): Promise<void> {
 export function call<K extends OperationName>(
   op: K,
   input: OperationInput<K>,
+  assistant = false,
 ): Promise<OperationOutput<K>> {
   const { promise, resolve, reject } = Promise.withResolvers<OperationOutput<K>>();
 
   queue.push({
     op,
     input,
+    assistant,
     keys: keysFor(op, input),
     resolve: resolve as (data: unknown) => void,
     reject,

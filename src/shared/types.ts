@@ -436,6 +436,8 @@ export interface FileChange {
   previousPath?: string;
   /** Local files have no immutable commit to identify their contents. */
   version?: string;
+  /** Only the editor changed it, so publishing does not ask to open it. */
+  preReviewed?: boolean;
 }
 
 /** One commit status or check run, reduced to what deciding whether a preview is ready needs. */

@@ -44,12 +44,13 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
   const remote = config.storageType !== "local";
   const { changes: files = [], digest = "", behind = false } = changes.data ?? {};
   const count = files.length;
-  // Every change has to have been opened, which loads its comparison, so nothing
-  // is published unseen. A later save changes the digest and starts over.
+  // Every change not already seen by the editor who made it has to have been opened,
+  // which loads its comparison. A later save changes the digest and starts over.
   const reviewed = useSyncExternalStore(subscribe, () =>
     reviewing
       ? files.filter(
-          ({ path }) =>
+          ({ path, preReviewed }) =>
+            preReviewed ||
             cache.find({ queryKey: [...cmsKeys.comparisons(digest), path], exact: true })?.state
               .status === "success",
         ).length

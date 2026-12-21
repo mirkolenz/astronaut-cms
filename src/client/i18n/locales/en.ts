@@ -169,7 +169,7 @@ const en = {
     updated: "Draft updated. Check the changes before publishing.",
     discarding: "Discarding...",
     review: "Review changes",
-    reviewProgress: "Opened {{reviewed}} of {{count}}",
+    reviewProgress: "Reviewed {{reviewed}} of {{count}}",
     confirmTitle: "Publish to the website?",
     confirmMessage_one:
       "This change will go live. Confirm that you have checked its content and facts.",
@@ -190,6 +190,7 @@ const en = {
     modified: "Edited",
     deleted: "Deleted",
     renamed: "Moved or renamed",
+    reviewed: "Reviewed",
     openEntry: "Edit entry",
     before: "Before",
     after: "Draft",
