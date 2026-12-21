@@ -28,6 +28,13 @@ Object.assign(config, {
 
 it("saves an attachment named with a # or ? to the library", async () => {
   vi.stubGlobal("createImageBitmap", () => Promise.resolve({ width: 8, height: 8, close() {} }));
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      getContext = () => ({ drawImage() {} });
+      convertToBlob = ({ type }: { type: string }) => Promise.resolve(new Blob(["xx"], { type }));
+    },
+  );
 
   const file = new File(["x"], "Logo #2?.png", { type: "image/png" });
   const parts = await prepareMessage("", [{ id: "1", file, save: true }]);

@@ -331,26 +331,16 @@ See [Media Library](../../guides/media-library/#image-optimization-on-upload) fo
 
 ```ts
 interface ImageOptimizationConfig {
-  maxWidth?: number;
-  maxHeight?: number;
-  maxFileSize?: number;
+  maxDimension?: number;
   format?: "jpeg" | "png" | "webp" | "avif";
   quality?: number;
-  minQuality?: number;
 }
 ```
 
-| Property      | Type                                  | Default           | Description                                                                           |
-| ------------- | ------------------------------------- | ----------------- | ------------------------------------------------------------------------------------- |
-| `maxWidth`    | `number`                              | `2048`            | Widest an upload may be, in pixels. Wider images are scaled down, aspect ratio intact |
-| `maxHeight`   | `number`                              | `2048`            | Tallest an upload may be, in pixels                                                   |
-| `maxFileSize` | `number`                              | `8388608` (8 MiB) | Size in bytes above which an image is re-encoded even when its dimensions already fit |
-| `format`      | `"jpeg" \| "png" \| "webp" \| "avif"` | keep the original | Convert every upload into one format                                                  |
-| `quality`     | `number`                              | `0.92`            | Encoder quality for lossy formats, between 0 and 1                                    |
-| `minQuality`  | `number`                              | `0.5`             | Lowest quality the `maxFileSize` ladder descends to                                   |
+| Property       | Type                                  | Default           | Description                                                                                    |
+| -------------- | ------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------- |
+| `maxDimension` | `number`                              | `2560`            | Longest edge an upload may have, in pixels. Larger images are scaled down, aspect ratio intact |
+| `format`       | `"jpeg" \| "png" \| "webp" \| "avif"` | keep the original | Convert every upload into one format                                                           |
+| `quality`      | `number`                              | `0.9`             | Encoder quality for lossy formats, between 0 and 1, ignored by PNG                             |
 
-`maxFileSize` is a threshold rather than a guarantee: the image is encoded at `quality`, then at steadily lower ones down to `minQuality`, and the first result that fits is uploaded.
-An image that will not compress that far is uploaded at `minQuality` anyway, still smaller than the original.
-PNG output ignores the ladder entirely, since a canvas has no lossy PNG encoder.
-
-It is distinct from a library's own `maxFileSize`: that one refuses an upload, this one shrinks it first.
+A re-encode that neither scales nor converts the image replaces the original only where it saves at least 10%, so an image compressed well already is uploaded as it is.

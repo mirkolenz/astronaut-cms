@@ -99,8 +99,8 @@ export const isTransactionalMedia = (library: MediaLibraryId): boolean => librar
 
 const SIZE_UNITS = ["B", "KB", "MB", "GB"];
 
-/** A size in English for the server's messages, the admin formats its own with `formatSize`. */
-function formatBytes(bytes: number): string {
+/** A size in English for the server's and the command line's messages, the admin formats its own with `formatSize`. */
+export function formatBytes(bytes: number): string {
   const power = Math.min(Math.max(Math.floor(Math.log2(bytes) / 10), 0), SIZE_UNITS.length - 1);
 
   return `${Math.round((bytes / 1024 ** power) * 10) / 10} ${SIZE_UNITS[power]}`;
@@ -265,13 +265,38 @@ export function markdownImageUrl(
     : ref;
 }
 
-/** A library path nothing occupies yet, numbering the name until it is free, for an upload nobody can ask. */
-export function uniqueMediaPath(path: string, taken: Pick<ReadonlySet<string>, "has">): string {
+/** Hex digits of the SHA-256 an object-store file's name carries, enough that two files of one name never share them. */
+const CONTENT_HASH_LENGTH = 16;
+
+const CONTENT_HASH = new RegExp(`\\.([0-9a-f]{${CONTENT_HASH_LENGTH}})$`);
+
+/** A path without its extension, and the extension with its dot. */
+export function splitExtension(path: string): [stem: string, ext: string] {
   const ext = extname(path);
 
-  return (
-    uniqueName(path.slice(0, path.length - ext.length), (stem) => taken.has(`${stem}${ext}`)) + ext
-  );
+  return [path.slice(0, path.length - ext.length), ext];
+}
+
+/** The content hash an object-store file's name carries before its extension, null for a name without one. */
+export function contentHashOf(path: string): string | null {
+  return CONTENT_HASH.exec(splitExtension(path)[0])?.[1] ?? null;
+}
+
+/**
+ * Where an object store keeps the bytes whose SHA-256 is `sha256`: the name with its content hash
+ * before the extension, replacing any it had, so a key never comes to hold other bytes.
+ */
+export function hashedMediaPath(path: string, sha256: string): string {
+  const [stem, ext] = splitExtension(path);
+
+  return `${stem.replace(CONTENT_HASH, "")}.${sha256.slice(0, CONTENT_HASH_LENGTH)}${ext}`;
+}
+
+/** A library path nothing occupies yet, numbering the name until it is free, for an upload nobody can ask. */
+export function uniqueMediaPath(path: string, taken: Pick<ReadonlySet<string>, "has">): string {
+  const [name, ext] = splitExtension(path);
+
+  return uniqueName(name, (stem) => taken.has(`${stem}${ext}`)) + ext;
 }
 
 /** A bucket's S3 API: where requests go, and the region they are signed for. */

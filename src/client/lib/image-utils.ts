@@ -1,30 +1,17 @@
 import { extname } from "pathe";
-import { mediaContentType } from "@/shared/media";
+import { mediaContentType, splitExtension } from "@/shared/media";
 import type { ImageOutputFormat } from "@/integration/config-schema";
 import type { ResolvedImageOptimization } from "@/integration/types";
-import type { AstroImageFormat } from "@/shared/image-formats";
+import {
+  OPTIMIZABLE_FORMATS,
+  encodingPlan,
+  isOptimizableExtension,
+  keepsEncoding,
+  type OptimizableExtension,
+} from "@/shared/image-optimization";
 
-/** How many quality attempts the `maxFileSize` ladder makes, endpoints included. */
-const QUALITY_STEPS = 4;
-
-// The Canvas-encodable subset of astro's accepted input formats, which is also what
-// an `ImageOutputFormat` may name. Content types come from the library's own table
-// rather than a second one here, so the two can never disagree.
-const OPTIMIZABLE_FORMATS = {
-  jpg: true,
-  jpeg: true,
-  png: true,
-  webp: true,
-  avif: true,
-} as const satisfies Partial<Record<AstroImageFormat, true>>;
-
-type OptimizableExtension = keyof typeof OPTIMIZABLE_FORMATS;
-
+// Content types come from the library's own table rather than a second one here, so the two can never disagree.
 const mimeType = (ext: OptimizableExtension): string => mediaContentType(`.${ext}`);
-
-function isOptimizableExtension(ext: string): ext is OptimizableExtension {
-  return Object.hasOwn(OPTIMIZABLE_FORMATS, ext);
-}
 
 /** The optimizable formats by content type, `jpeg` for both of its extensions. */
 const FORMAT_OF_TYPE = new Map(
@@ -45,11 +32,50 @@ function sourceFormat(file: File): OptimizableExtension | undefined {
   return isOptimizableExtension(ext) ? ext : undefined;
 }
 
+/** Encodes a pixel, with a context since Chrome refuses to encode a canvas without one. */
+function probeEncoding(type: string): Promise<boolean> {
+  const canvas = new OffscreenCanvas(1, 1);
+
+  canvas.getContext("2d");
+
+  return canvas.convertToBlob({ type }).then(
+    (blob) => blob.type === type,
+    () => false,
+  );
+}
+
+/** Whether a type's encoding was probed, and with what result. */
+const encodable = new Map<string, Promise<boolean>>();
+
+/** Whether this browser's canvas encodes `type`, which Safari does for neither WebP nor AVIF. */
+function canEncode(type: string): Promise<boolean> {
+  const probe = encodable.get(type) ?? probeEncoding(type);
+
+  encodable.set(type, probe);
+
+  return probe;
+}
+
+/** Whether an image has several frames, of which a canvas would keep the first. False where the browser cannot tell. */
+async function isAnimated(file: File, type: string): Promise<boolean> {
+  if (!("ImageDecoder" in globalThis) || !(await ImageDecoder.isTypeSupported(type))) return false;
+
+  const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type });
+
+  try {
+    await decoder.tracks.ready;
+
+    return decoder.tracks.selectedTrack?.animated ?? false;
+  } finally {
+    decoder.close();
+  }
+}
+
 /**
  * Optimizes an image by resizing, converting and compressing it, as the library's `optimizeImages` says.
- * With optimization disabled, for non-optimizable files and for images already within every limit,
- * the file is returned as-is, as it is where the browser cannot encode the target format (AVIF, typically).
- * Lossy output is encoded at decreasing quality until it fits `maxFileSize`, PNG is only resized.
+ * With optimization disabled, for non-optimizable and animated files and where a re-encode saves too little,
+ * the file is returned as-is. A `format` the browser cannot encode gives way to the image's own,
+ * and an image whose own format it cannot encode either (a WebP original in Safari) is returned as-is.
  */
 export async function optimizeImage(
   file: File,
@@ -59,83 +85,43 @@ export async function optimizeImage(
 
   const source = sourceFormat(file);
 
-  if (!source) return file;
+  if (!source || (await isAnimated(file, mimeType(source)))) return file;
 
-  const target = mimeType(settings.format ?? source);
   const img = await createImageBitmap(file).catch((cause: unknown) => {
     throw new Error(`Failed to load image: ${file.name}`, { cause });
   });
-  const { width, height } = scaledDimensions(img.width, img.height, settings);
-  const unchanged =
-    width === img.width &&
-    height === img.height &&
-    target === mimeType(source) &&
-    file.size <= settings.maxFileSize;
 
-  if (unchanged) {
-    img.close();
+  try {
+    const wanted =
+      settings.format && mimeType(settings.format) !== mimeType(source)
+        ? settings.format
+        : undefined;
+    const format = wanted && (await canEncode(mimeType(wanted))) ? wanted : undefined;
+    const { size, reshaped } = encodingPlan(img, format !== undefined, settings);
+    const target = mimeType(format ?? source);
 
-    return file;
-  }
+    if (!(await canEncode(target))) return file;
 
-  const canvas = new OffscreenCanvas(width, height);
-  canvas.getContext("2d")!.drawImage(img, 0, 0, width, height);
-  img.close();
+    const canvas = new OffscreenCanvas(size.width, size.height);
+    const context = canvas.getContext("2d")!;
+    // The default "low" is bilinear, which aliases fine detail when scaling down by more than half.
+    context.imageSmoothingQuality = "high";
+    context.drawImage(img, 0, 0, size.width, size.height);
 
-  const name = settings.format ? withExtension(file.name, settings.format) : file.name;
+    const name = format ? withExtension(file.name, format) : file.name;
+    // Canvas ignores `quality` for PNG.
+    const blob = await canvas.convertToBlob({ type: target, quality: settings.quality });
 
-  const encode = async (quality?: number): Promise<File | null> => {
-    const blob = await canvas.convertToBlob({ type: target, quality });
-
-    // A browser that cannot encode the type (e.g. AVIF) falls back to PNG.
-    return blob.type === target
+    return keepsEncoding(blob.size, file.size, reshaped)
       ? new File([blob], name, { type: target, lastModified: file.lastModified })
-      : null;
-  };
-
-  // Canvas ignores `quality` for PNG, so the ladder would encode the same bytes
-  // four times over.
-  if (target === "image/png") return (await encode()) ?? file;
-
-  let encoded: File | null = null;
-
-  for (const quality of qualityLadder(settings)) {
-    encoded = await encode(quality);
-
-    if (!encoded) return file; // browser doesn't support this format (e.g. AVIF)
-    if (encoded.size <= settings.maxFileSize) return encoded;
+      : file;
+  } finally {
+    img.close();
   }
-
-  // Even at the lowest quality it is over the limit. Keep that attempt anyway,
-  // as it's still likely smaller than the original.
-  return encoded ?? file;
-}
-
-/** Quality attempts from `quality` down to `minQuality`, evenly spaced. */
-function qualityLadder({ quality, minQuality }: ResolvedImageOptimization): number[] {
-  if (minQuality >= quality) return [quality];
-
-  const step = (quality - minQuality) / (QUALITY_STEPS - 1);
-
-  return Array.from({ length: QUALITY_STEPS }, (_, i) => quality - i * step);
 }
 
 function withExtension(fileName: string, format: ImageOutputFormat): string {
-  const stem = fileName.slice(0, fileName.length - extname(fileName).length);
+  const [stem] = splitExtension(fileName);
 
   return `${stem}.${format === "jpeg" ? "jpg" : format}`;
-}
-
-function scaledDimensions(
-  width: number,
-  height: number,
-  { maxWidth, maxHeight }: ResolvedImageOptimization,
-): { width: number; height: number } {
-  const ratio = Math.min(maxWidth / width, maxHeight / height, 1);
-
-  // An extreme aspect ratio would round one side to nothing, which cannot be encoded.
-  return {
-    width: Math.max(1, Math.round(width * ratio)),
-    height: Math.max(1, Math.round(height * ratio)),
-  };
 }

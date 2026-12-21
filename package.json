@@ -151,6 +151,7 @@
     "class-variance-authority": "^0.7",
     "react": "^19",
     "react-dom": "^19",
+    "sharp": "^0.35",
     "vite": "^8"
   },
   "peerDependenciesMeta": {
@@ -164,6 +165,9 @@
       "optional": true
     },
     "class-variance-authority": {
+      "optional": true
+    },
+    "sharp": {
       "optional": true
     }
   },

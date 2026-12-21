@@ -42,14 +42,14 @@ const MAX_FILE_BYTES = 20 * 1024 * 1024;
 /** The most of one document the model reads, about 25k tokens. */
 const MAX_DOCUMENT_CHARS = 100_000;
 
-/** An image as the model is shown it, enough for any detail it can use. */
+/**
+ * An image as the model is shown it, at the long edge most vision models scale to anyway.
+ * Larger ones cost more tokens and relay bytes, and resend with every step of the turn.
+ */
 const MODEL_IMAGE: ResolvedImageOptimization = {
-  maxWidth: 2048,
-  maxHeight: 2048,
+  maxDimension: 1568,
   // No `format`, since a transparent PNG turned JPEG would turn black.
-  maxFileSize: 1024 * 1024,
   quality: 0.85,
-  minQuality: 0.5,
 };
 
 /** What the attachments of one message may take of a relay request, the rest left to the history. */

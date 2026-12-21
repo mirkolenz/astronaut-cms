@@ -342,35 +342,29 @@ const imageFormatSchema = z.enum(["jpeg", "png", "webp", "avif"]);
 export type ImageOutputFormat = z.input<typeof imageFormatSchema>;
 
 const imageOptimizationSchema = z.strictObject({
-  /** Widest an upload may be, in pixels. Wider ones are scaled down, aspect ratio intact (default: 2048). */
-  maxWidth: positiveInt.default(2048),
-  /** Tallest an upload may be, in pixels (default: 2048). */
-  maxHeight: positiveInt.default(2048),
   /**
-   * Size in bytes above which an image is re-encoded even when its dimensions
-   * already fit (default: 8 MiB). Quality steps down from `quality` towards
-   * `minQuality` until the result fits, so this is a threshold rather than a
-   * guarantee: an image that will not compress that far is uploaded at
-   * `minQuality`. Lossless PNG output ignores it entirely.
+   * Longest edge an upload may have, in pixels, whether it is landscape or portrait.
+   * Larger ones are scaled down, aspect ratio intact (default: 2560, a full-width retina hero).
    */
-  maxFileSize: positiveInt.default(8 * 1024 * 1024),
+  maxDimension: positiveInt.default(2560),
   /**
    * Convert every upload into this format, e.g. `"webp"` to keep the library in
    * one modern format. Omitted, each image keeps the format it arrived in.
-   * `"avif"` falls back to the original in browsers that cannot encode it.
+   * A browser that cannot encode it, such as Safari for WebP and AVIF, keeps each image's own format.
    */
   format: imageFormatSchema.optional(),
-  /** Encoder quality for lossy formats, between 0 and 1 (default: 0.92). */
-  quality: fraction.default(0.92),
-  /** Lowest quality the `maxFileSize` ladder descends to (default: 0.5). */
-  minQuality: fraction.default(0.5),
+  /**
+   * Encoder quality for lossy formats, between 0 and 1 (default: 0.9).
+   * Above the usual delivery qualities, since the build encodes the variants a page serves from this master.
+   */
+  quality: fraction.default(0.9),
 });
 
 /**
  * Client-side image processing, applied to every upload the browser can decode
  * (JPEG, PNG, WebP, AVIF). SVG, GIF and non-images are never touched, and an
- * image already inside every limit is passed through as its original bytes
- * rather than re-encoded.
+ * image that a re-encode at its size and format barely shrinks is passed
+ * through as its original bytes.
  *
  * It is a guard against the 12 MP phone original, not a substitute for astro's
  * asset pipeline: the library keeps one sensible master, and the build still

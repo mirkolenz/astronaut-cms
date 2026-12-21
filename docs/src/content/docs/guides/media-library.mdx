@@ -96,8 +96,7 @@ cms({
   media: {
     repo: {
       optimizeImages: {
-        maxWidth: 1600,
-        maxHeight: 1600,
+        maxDimension: 1600,
         format: "webp",
         quality: 0.85,
       },
@@ -107,7 +106,8 @@ cms({
 ```
 
 Only formats a browser can decode and encode are touched (JPEG, PNG, WebP, AVIF).
-SVG, GIF, documents and any image already inside every limit are uploaded byte for byte.
+A browser that cannot encode `format`, such as Safari for WebP and AVIF, keeps the image's own format and still scales it.
+SVG, GIF, animated WebP and PNG, documents and any image already inside every limit are uploaded byte for byte.
 Each library has its own settings, and `optimizeImages: false` turns it off for that library, which is what you want when editors upload masters an object store is meant to hold.
 
 <Aside type="note">
@@ -116,6 +116,12 @@ Each library has its own settings, and `optimizeImages: false` turns it off for 
 </Aside>
 
 See [`ImageOptimizationConfig`](/astronaut-cms/reference/configuration/#imageoptimizationconfig) for every option.
+
+`astronaut-cms media optimize` applies the repository library's settings to the images already in it, with sharp in place of the browser, which astro installs by default.
+It rewrites each image under its own name and in its own format, so no reference changes, and `--dry-run` lists what it would change.
+Hidden files, files the library does not list and animations stay as they are.
+An object store is left alone, since its keys are written once.
+With Git LFS, every rewritten image is a new object, and the old ones stay in the history and count toward the storage quota.
 
 ## Where files are stored
 

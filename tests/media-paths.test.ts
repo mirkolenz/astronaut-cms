@@ -2,6 +2,8 @@ import { assert, describe, expect, it } from "vitest";
 import { matchPattern } from "astro/assets/utils";
 import { mediaRemotePattern } from "@/integration/resolve-config";
 import {
+  contentHashOf,
+  hashedMediaPath,
   isActiveContentType,
   isLibraryFile,
   mediaContentType,
@@ -291,4 +293,15 @@ describe("the trash", () => {
     expect(objects.has(`lib/${id}`)).toBe(true);
     expect(objects.get("lib/photos/hero.png")).toBe(12);
   });
+});
+
+it("names an object-store file by its content hash, replacing the one it had", () => {
+  const sha256 = "0123456789abcdef".repeat(4);
+
+  expect(hashedMediaPath("photos/my hero.jpg", sha256)).toBe("photos/my hero.0123456789abcdef.jpg");
+  expect(hashedMediaPath("photos/hero.ffffffffffffffff.jpg", sha256)).toBe(
+    "photos/hero.0123456789abcdef.jpg",
+  );
+  expect(contentHashOf("photos/hero.0123456789abcdef.jpg")).toBe("0123456789abcdef");
+  expect(contentHashOf("photos/v1.2.jpg")).toBeNull();
 });

@@ -1,3 +1,5 @@
+import { errorMessage } from "@/shared/errors";
+
 /** How many reads may be in flight at once, which keeps a provider's rate limit in reach. */
 const CONCURRENCY = 10;
 
@@ -23,6 +25,24 @@ export async function inParallel<T, R>(
   );
 
   return results;
+}
+
+/** Runs `step` for every path, and names each one that failed rather than stopping at the first. */
+export async function attemptAll(
+  paths: readonly string[],
+  step: (path: string) => Promise<void>,
+): Promise<string[]> {
+  const failures: string[] = [];
+
+  await inParallel(paths, async (path) => {
+    try {
+      await step(path);
+    } catch (err) {
+      failures.push(`${path}: ${errorMessage(err)}`);
+    }
+  });
+
+  return failures;
 }
 
 /** `response` with `release` run once its body has ended, failed or been cancelled, so a slot is held for the whole stream. */
