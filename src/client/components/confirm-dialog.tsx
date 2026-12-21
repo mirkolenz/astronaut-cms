@@ -57,6 +57,7 @@ export function ConfirmDialog({
     >
       {/* What opened the dialog is often gone or disabled once the action ran. */}
       <AlertDialogContent
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
         finalFocus={() => !isConfirmed.current || document.getElementById(PAGE_ID)}
       >
         <AlertDialogHeader>

@@ -44,7 +44,11 @@ interface MediaPickerDialogProps {
 /** Picks a library file. Its state mounts only while open, so every opening starts at the top. */
 export function MediaPickerDialog({ open, ...props }: MediaPickerDialogProps) {
   return (
-    <FormDialog open={open} onCancel={props.onCancel} className="sm:max-w-3xl">
+    <FormDialog
+      open={open}
+      onCancel={props.onCancel}
+      className="flex flex-col sm:max-w-[min(48rem,calc(100%-2rem))]"
+    >
       <MediaPicker {...props} />
     </FormDialog>
   );
@@ -110,14 +114,14 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
         </ToggleGroup>
       )}
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           type="text"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           placeholder={t(($) => $.media.filterPlaceholder)}
           aria-label={t(($) => $.media.filterPlaceholder)}
-          className="flex-1"
+          className="flex-1 basis-full sm:basis-0"
         />
         <NewFolderButton dir={dir} files={data} onCreate={setDir} />
         <UploadButton
