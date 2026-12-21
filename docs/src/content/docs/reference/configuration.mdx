@@ -25,7 +25,6 @@ interface CmsConfig {
   platform?: PlatformConfig;
   access?: AccessConfig;
   session?: SessionConfig;
-  lfs?: LfsConfig;
 }
 ```
 
@@ -46,7 +45,6 @@ interface CmsConfig {
 | `platform`          | `PlatformConfig`       | from the adapter          | The host's limits, see [`platform`](#platform)                                                                        |
 | `access`            | `AccessConfig`         | -                         | The access proxy in front of the site, see [`access`](#access)                                                        |
 | `session`           | `SessionConfig`        | -                         | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                     |
-| `lfs`               | `LfsConfig`            | -                         | Which Git LFS objects a build fetches, see [`lfs`](#lfs)                                                              |
 
 ### `i18n`
 
@@ -169,22 +167,6 @@ How long an editor stays signed in and how often the provider confirms that they
 
 A shorter check costs one provider request per editor and window.
 
-### `lfs`
-
-Which Git LFS objects a build fetches where the host cloned without them, see [Git LFS](../../guides/media-library/#large-files-with-git-lfs).
-
-```ts
-{ include?: string[]; exclude?: string[]; skipDownloadErrors?: boolean }
-```
-
-| Property             | Default            | Description                                                                                           |
-| -------------------- | ------------------ | ----------------------------------------------------------------------------------------------------- |
-| `include`            | every tracked path | Only these paths are fetched, as gitignore patterns relative to the project root                      |
-| `exclude`            | -                  | These paths are never fetched, leaving their pointers in place                                        |
-| `skipDownloadErrors` | `false`            | Leave a pointer whose object fails to download in place, with a warning, instead of failing the build |
-
-`.lfsconfig` is not read, since a server a repository file names is one anybody who can push gets to point your deployment at.
-
 ## `StorageConfig`
 
 A discriminated union defining the storage backend.
@@ -286,41 +268,22 @@ An object store beside the repository library.
 It is independent of `storage`: content lives in Git either way.
 
 ```ts
-type S3MediaConfig =
-  | {
-      provider?: "s3";
-      bucket: string;
-      endpoint: string;
-      publicUrl: string;
-      region?: string;
-      prefix?: string;
-      forcePathStyle?: boolean;
-      devDirectory?: string;
-      cacheControl?: string;
-    }
-  | {
-      provider: "r2";
-      bucket: string;
-      publicUrl: string;
-      accountId: string;
-      prefix?: string;
-      devDirectory?: string;
-      cacheControl?: string;
-    };
+interface S3MediaConfig {
+  url: string;
+  publicUrl: string;
+  region?: string;
+  devDirectory?: string;
+}
 ```
 
-| Property         | Provider | Description                                                                                             |
-| ---------------- | -------- | ------------------------------------------------------------------------------------------------------- |
-| `provider`       | both     | `"s3"` (default) for any S3-compatible store, `"r2"` for Cloudflare R2                                  |
-| `bucket`         | both     | Bucket holding the library                                                                              |
-| `endpoint`       | `s3`     | API endpoint, e.g. `https://s3.eu-central-1.amazonaws.com`                                              |
-| `publicUrl`      | both     | Public base URL the library is served under. Content stores each file's URL under it. Required          |
-| `region`         | `s3`     | Signing region (default: inferred from `endpoint` on AWS, R2 and Backblaze B2, otherwise `"us-east-1"`) |
-| `prefix`         | both     | Key prefix the library is rooted at (default: the bucket root)                                          |
-| `forcePathStyle` | `s3`     | Address objects as `<endpoint>/<bucket>/<key>`                                                          |
-| `accountId`      | `r2`     | Cloudflare account id, for the S3 API endpoint                                                          |
-| `devDirectory`   | both     | Where `astro dev` keeps the library instead of the bucket (default: `".astronaut-cms/s3"`)              |
-| `cacheControl`   | both     | `Cache-Control` stored with every upload (default: `"public, max-age=31536000, immutable"`)             |
+| Property       | Description                                                                                                                                                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`          | S3 API URL, the bucket as its first path segment and any further segments the key prefix, e.g. `https://s3.eu-central-1.amazonaws.com/my-bucket`. Required |
+| `publicUrl`    | Public base URL the library is served under. Content stores each file's URL under it. Required                                                             |
+| `region`       | Signing region (default: inferred from the host of `url` on AWS, R2 and Backblaze B2, otherwise `"us-east-1"`)                                             |
+| `devDirectory` | Where `astro dev` keeps the library instead of the bucket (default: `".astronaut-cms/s3"`)                                                                 |
+
+It also takes every [library option](../../guides/media-library/#options).
 
 See the [Media Library](../../guides/media-library/#where-files-are-stored) guide for the setup an object store needs.
 

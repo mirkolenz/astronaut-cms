@@ -303,26 +303,13 @@ export function uniqueMediaPath(path: string, taken: Pick<ReadonlySet<string>, "
   return uniqueName(name, (stem) => taken.has(`${stem}${ext}`)) + ext;
 }
 
-/** A bucket's S3 API: where requests go, and the region they are signed for. */
+/** A bucket on a store's S3 API, addressed path-style. */
 export interface S3Target {
-  endpoint: string;
-  /** Absent to infer it from the endpoint (AWS, R2, B2), falling back to "us-east-1". */
-  region?: string;
-  pathStyle: boolean;
+  /** Origin of the API. */
+  origin: string;
   bucket: string;
-}
-
-/** Bucket URL for requests, including a custom endpoint's path. */
-export function s3BaseUrl(target: S3Target): URL {
-  const url = new URL(target.endpoint);
-
-  if (target.pathStyle) {
-    url.pathname = joinUrl(url.pathname, target.bucket);
-  } else {
-    url.hostname = `${target.bucket}.${url.hostname}`;
-  }
-
-  return url;
+  /** Absent to infer it from the host (AWS, R2, B2), falling back to "us-east-1". */
+  region?: string;
 }
 
 /**

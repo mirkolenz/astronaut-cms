@@ -1,6 +1,6 @@
 import type { FileChange } from "@/shared/types";
 
-/** A hex SHA-256 of a string or bytes, the same in the browser and on the server. */
+/** A hex SHA-256 of a string or bytes by native crypto, which a browser offers on secure origins only. */
 export async function sha256(content: string | ArrayBuffer): Promise<string> {
   const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
   const hashed = await crypto.subtle.digest("SHA-256", bytes);

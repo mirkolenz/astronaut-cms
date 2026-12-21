@@ -19,7 +19,14 @@ import {
   type StorageOptions,
   type TreeFile,
 } from "@/server/storage/base";
-import type { Draft, MediaContent, MediaUpload, VersionedContent } from "@/server/storage/types";
+import type {
+  Draft,
+  MediaContent,
+  MediaUpload,
+  UploadIntent,
+  UploadTicket,
+  VersionedContent,
+} from "@/server/storage/types";
 import {
   StaleWriteError,
   found,
@@ -35,7 +42,7 @@ import {
   type ManagedPaths,
 } from "@/server/storage/git-changes";
 import { assertWithinBase, isWithin } from "@/server/storage/paths";
-import { claim, listFiles, writeAtomic } from "@/server/storage/files";
+import { claim, claimContent, listFiles, writeAtomic } from "@/server/storage/files";
 import { partialContent, type ByteRange } from "@/shared/http";
 import { changesetDigest, sha256 } from "@/shared/digest";
 import { occupied } from "@/server/library-path";
@@ -80,7 +87,7 @@ export class LocalStorage extends StorageBase {
   }
 
   /** A project-relative path as an absolute one the CMS may touch, bounded to the managed directories. */
-  private async resolve(path: string): Promise<string> {
+  protected async resolve(path: string): Promise<string> {
     const fullPath = join(this.rootDir, path);
 
     assertWithinBase(fullPath, this.rootDir);
@@ -123,7 +130,7 @@ export class LocalStorage extends StorageBase {
 
   private async writeFileAt(
     path: string,
-    content: string | ReadableStream<Uint8Array>,
+    content: string | Uint8Array | ReadableStream<Uint8Array>,
     createOnly = false,
   ): Promise<void> {
     try {
@@ -194,24 +201,6 @@ export class LocalStorage extends StorageBase {
     await this.writeFileAt(repoPath, body, !overwrite);
   }
 
-  /** The object store's stand-in copies as the store does, keeping the original for whatever still uses it. */
-  override async renameMedia(from: string, to: string): Promise<void> {
-    if (!this.writeOnce) return super.renameMedia(from, to);
-
-    const [source, target] = await Promise.all([
-      this.resolve(this.mediaRepoPath(from)),
-      this.resolve(this.mediaRepoPath(to)),
-    ]);
-
-    await mkdir(dirname(target), { recursive: true });
-    await this.invalidating(() =>
-      // A taken key holds these bytes already, since its name carries their hash.
-      claim(source, target).catch((error: unknown) => {
-        if (!isErrnoCode(error, "EEXIST")) throw error;
-      }),
-    );
-  }
-
   /** One write after another, with every version and move destination checked first. */
   protected async commitFiles(writes: readonly FileWrite[]): Promise<void> {
     await Promise.all(
@@ -223,7 +212,9 @@ export class LocalStorage extends StorageBase {
     );
 
     for (const { path, content, from } of writes) {
-      if (content !== undefined) await this.writeFileAt(path, content, from !== undefined);
+      if (content !== undefined) {
+        await this.writeFileAt(path, content, from !== undefined);
+      }
 
       if (from === undefined) continue;
 
@@ -302,6 +293,29 @@ export class LocalStorage extends StorageBase {
 
   getChangeDetail(path: string, digest: string): Promise<ChangeDetail> {
     return readChangeDetail(this.rootDir, this.managed, path, digest);
+  }
+}
+
+/** The object store's dev stand-in, a directory whose keys are written once like the store's. */
+export class LocalObjectStore extends LocalStorage {
+  protected override assertWritableMediaPath(_path: string): void {}
+
+  /** The stand-in's ticket, which sends the bytes through this server, where the write claims the key. */
+  async beginUpload(path: string, { size }: UploadIntent): Promise<UploadTicket> {
+    this.assertUploadable(path, size);
+
+    return { direct: false };
+  }
+
+  /** Copies as the store does, keeping the original for whatever still uses it. */
+  override async renameMedia(from: string, to: string): Promise<void> {
+    const [source, target] = await Promise.all([
+      this.resolve(this.mediaRepoPath(from)),
+      this.resolve(this.mediaRepoPath(to)),
+    ]);
+
+    await mkdir(dirname(target), { recursive: true });
+    await this.invalidating(() => claimContent(source, target));
   }
 }
 

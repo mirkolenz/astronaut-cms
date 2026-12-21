@@ -7,6 +7,9 @@
 
 import { Sweeper } from "@/shared/sweep";
 
+/** How long a call is joined while it has not settled, which one of a cancelled request on Workers may never do. */
+const PENDING_MS = 30_000;
+
 interface Entry<T> {
   /** When the result stops being worth reusing. */
   expiry: number;
@@ -33,12 +36,7 @@ export class Coalesced<T> {
 
     this.sweeper.run(this.entries, now, (entry) => entry.expiry <= now);
 
-    // Held for the window, or, with none, for as long as the call is on its
-    // way, which is what `forget` below then ends.
-    const entry: Entry<T> = {
-      expiry: this.ttlMs > 0 ? now + this.ttlMs : Infinity,
-      value: Promise.try(work),
-    };
+    const entry: Entry<T> = { expiry: now + PENDING_MS, value: Promise.try(work) };
 
     this.entries.set(key, entry);
 
@@ -50,6 +48,7 @@ export class Coalesced<T> {
     entry.value.then(
       () => {
         if (this.ttlMs <= 0) forget();
+        else entry.expiry = now + this.ttlMs;
       },
       () => {
         if (this.failureTtlMs <= 0) forget();

@@ -84,7 +84,7 @@ class MemoryStorage extends StubStorage {
 
       if (from !== undefined) this.files.delete(from);
 
-      if (content !== undefined) this.seed(path, content);
+      if (typeof content === "string") this.seed(path, content);
       else if (file) this.files.set(path, file);
     }
 
@@ -143,7 +143,7 @@ class ContainerStorage extends StubStorage {
 
   protected override async commitFiles(writes: readonly FileWrite[]): Promise<void> {
     for (const { path, content, version } of writes) {
-      if (content !== undefined) await this.commitFile(path, content, "", versioned(version));
+      if (typeof content === "string") await this.commitFile(path, content, "", versioned(version));
     }
   }
 }

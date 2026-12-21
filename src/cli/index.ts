@@ -17,15 +17,15 @@ import { formatBytes } from "@/shared/media";
 
 const USAGE = `Usage: astronaut-cms media <pull|push|optimize> [options]
 
-  pull         Copy the bucket's files into media.s3.devDirectory
-  push         Upload the dev directory's files into the bucket
+  pull         Copy the bucket's files the dev directory lacks into media.s3.devDirectory
+  push         Upload the dev directory's files the bucket lacks, each named by its content hash
   optimize     Re-encode the repository library's images in place, as media.repo.optimizeImages
                reshapes an upload, keeping their names and formats
 
 Options:
   --dry-run    Show what would change, change nothing
-  --overwrite  Replace local files that differ (pull only, a bucket key is written once)
   --delete     Delete files the source side does not have (push moves them to the trash)
+  --rename     Rename local files to their content-hashed names (push only)
   --root       Project root (default: the current directory)`;
 
 const isCms = (value: unknown): value is CmsIntegration =>
@@ -118,16 +118,16 @@ async function syncCommand(
     options,
   );
   const lines = [
+    ...plan.renamed.map(([from, to]) => `~ ${from} -> ${to}`),
     ...plan.copy.map((path) => `+ ${path}`),
-    ...plan.replace.map((path) => `~ ${path}`),
     ...plan.remove.map((path) => `- ${path}`),
-    ...plan.conflicts.map((path) => `! ${path} (differs, pass --overwrite to replace)`),
-    ...plan.unverified.map(
-      (path) => `? ${path} (same size, contents not comparable, pass --overwrite to replace)`,
-    ),
+    ...plan.differing.map((path) => `! ${path} differs in size, neither side is changed`),
   ];
 
-  console.log(lines.length ? lines.join("\n") : "Already in sync.");
+  if (lines.length) console.log(lines.join("\n"));
+  else if (!failures.length) console.log("Already in sync.");
+
+  if (plan.renamed.length) console.log("Update references to renamed files in content by hand.");
 
   if (options.dryRun) console.log("Dry run, nothing changed.");
 
@@ -147,8 +147,8 @@ async function main(argv: string[]): Promise<number> {
     allowPositionals: true,
     options: {
       "dry-run": { type: "boolean", default: false },
-      overwrite: { type: "boolean", default: false },
       delete: { type: "boolean", default: false },
+      rename: { type: "boolean", default: false },
       root: { type: "string", default: "." },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -164,14 +164,12 @@ async function main(argv: string[]): Promise<number> {
 
   if (action === "optimize") return optimizeCommand(root, values["dry-run"]);
 
-  if (action === "push" && values.overwrite) {
-    throw new Error("A bucket key is written once, so --overwrite only applies to pull.");
-  }
+  if (action === "pull" && values.rename) throw new Error("--rename only applies to push.");
 
   return syncCommand(action, root, {
     dryRun: values["dry-run"],
-    overwrite: values.overwrite,
     delete: values.delete,
+    rename: values.rename,
   });
 }
 

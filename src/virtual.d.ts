@@ -19,10 +19,15 @@ declare module "virtual:astronaut-cms/server" {
 
 /** The filesystem backend, linked only into the dev API, the one build that runs in Node for certain. */
 declare module "virtual:astronaut-cms/local-storage" {
-  import type { LocalStorage as LocalStorageClass } from "@/server/storage/local";
+  import type {
+    LocalObjectStore as LocalObjectStoreClass,
+    LocalStorage as LocalStorageClass,
+  } from "@/server/storage/local";
 
   /** The filesystem backend, or null in any build that is not the dev API. */
   export const LocalStorage: typeof LocalStorageClass | null;
+  /** The object store's stand-in on the same filesystem. */
+  export const LocalObjectStore: typeof LocalObjectStoreClass | null;
 }
 
 declare module "virtual:astronaut-cms/media" {

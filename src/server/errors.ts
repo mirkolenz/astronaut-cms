@@ -26,11 +26,14 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
 /** An error with the code it reaches the browser as. */
 export class HttpError extends Error {
   readonly code: ErrorCode;
+  /** Seconds after which asking again may succeed, sent as `Retry-After`. */
+  readonly retryAfter?: number;
 
-  constructor(message: string, code: ErrorCode, options?: ErrorOptions) {
+  constructor(message: string, code: ErrorCode, options?: ErrorOptions & { retryAfter?: number }) {
     super(message, options);
     this.name = "HttpError";
     this.code = code;
+    this.retryAfter = options?.retryAfter;
   }
 }
 
@@ -61,11 +64,14 @@ export async function readJson(request: Request, maxBytes: number): Promise<unkn
 /** A failed call to an upstream API, a Git provider or the object store, with the status it answered. */
 export class ApiError extends Error {
   readonly status: number;
+  /** Seconds a rate limit asks to wait. */
+  readonly retryAfter?: number;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, retryAfter?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 
   get code(): ErrorCode {
@@ -102,9 +108,12 @@ export async function apiError(response: Response, label?: string): Promise<ApiE
   const message =
     reason(body?.message) ?? reason(body?.error) ?? `${response.status} ${response.statusText}`;
 
+  const wait = rateLimitWait(response);
+
   return new ApiError(
-    rateLimitWait(response) === undefined ? response.status : 429,
+    wait === undefined ? response.status : 429,
     label ? `${label}: ${message}` : message,
+    wait !== undefined && Number.isFinite(wait) ? Math.ceil(wait / 1000) : undefined,
   );
 }
 

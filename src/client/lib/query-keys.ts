@@ -41,8 +41,7 @@ export const cmsKeys = {
  */
 const mediaWrite = ({ library }: { library: MediaLibraryId }): QueryKey[] => [
   cmsKeys.media(library),
-  cmsKeys.trash(library),
-  ...(isTransactionalMedia(library) ? [cmsKeys.changes] : []),
+  isTransactionalMedia(library) ? cmsKeys.changes : cmsKeys.trash(library),
 ];
 
 /**
@@ -102,7 +101,7 @@ export const INVALIDATIONS: { [K in OperationName]?: (input: OperationInput<K>) 
   trashUnusedMedia: mediaWrite,
   restoreMedia: mediaWrite,
   purgeTrash: mediaWrite,
-  // The bytes land afterwards, so `uploadMedia` is what ages the library.
+  // The bytes land afterwards, so whoever calls `uploadMedia` ages the library.
   beginUpload: () => [],
 };
 

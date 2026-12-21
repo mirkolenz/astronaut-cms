@@ -2,7 +2,7 @@
  * Git LFS objects, fetched before anything reads the project, since a host that
  * clones without LFS leaves pointer files that the image pipeline reports as
  * corrupt images. `.lfsconfig` is not read, as anybody who can push gets to
- * point its servers at the build, and its fetch filters are `CmsConfig.lfs`.
+ * point its servers at the build.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
@@ -11,60 +11,25 @@ import { join, relative } from "pathe";
 import { globFiles } from "@/integration/glob-files";
 import type { ParsedCmsConfig } from "@/integration/config-schema";
 import {
-  gitPattern,
-  githubLfs,
-  gitlabLfs,
   LFS_TOKEN_ENV,
   LfsClient,
   lfsMatcher,
+  lfsRemote,
   MAX_POINTER_SIZE,
   parsePointer,
   type LfsObject,
-  type LfsRemote,
 } from "@/server/lfs";
-import { inParallel } from "@/server/parallel";
+import { inParallel } from "@/shared/parallel";
 import { writeAtomic } from "@/server/storage/files";
 import { found } from "@/server/storage/types";
-import { unreachable } from "@/shared/unreachable";
 import { errorMessage } from "@/shared/errors";
 import { parseRepo } from "@/shared/repo";
 
-/** The LFS server of the repository the site is built from, as the configured backend names it. */
-function lfsRemote(storage: ParsedCmsConfig["storage"], token?: string): LfsRemote | null {
-  switch (storage.type) {
-    case "github": {
-      const { owner, repo } = parseRepo(storage.repo);
-
-      return githubLfs(owner, repo, token);
-    }
-    case "gitlab":
-      return gitlabLfs(storage.instanceUrl, storage.project, token);
-    case "local":
-      return null;
-    default:
-      return unreachable(storage, "Unknown storage type");
-  }
-}
-
-/** Whether a build fetches the object of a path, as `include` and `exclude` decide. */
-function fetchFilter({
-  include = [],
-  exclude = [],
-}: ParsedCmsConfig["lfs"]): (path: string) => boolean {
-  const included = include.map((pattern) => gitPattern(pattern, true));
-  const excluded = exclude.map((pattern) => gitPattern(pattern, true));
-
-  return (path) =>
-    (included.length === 0 || included.some((isMatch) => isMatch(path))) &&
-    !excluded.some((isMatch) => isMatch(path));
-}
-
-/** Every pointer file below `rootDir`, outside `outDir`, on a path `tracked` and `fetches` both take, with the object it names. */
+/** Every pointer file below `rootDir`, outside `outDir`, on a path `tracked` takes, with the object it names. */
 function findPointers(
   rootDir: string,
   outDir: string,
   tracked: (path: string) => boolean,
-  fetches: (path: string) => boolean,
 ): { path: string; object: LfsObject }[] {
   // Hidden directories hold no site content, `node_modules` none of the project's,
   // and the build output only copies of it.
@@ -79,8 +44,7 @@ function findPointers(
 
   return files.flatMap((path) => {
     const repoPath = relative(rootDir, path);
-    const candidate =
-      tracked(repoPath) && fetches(repoPath) && statSync(path).size < MAX_POINTER_SIZE;
+    const candidate = tracked(repoPath) && statSync(path).size < MAX_POINTER_SIZE;
     const object = candidate ? parsePointer(readFileSync(path, "utf8")) : null;
 
     return object ? [{ path, object }] : [];
@@ -95,34 +59,33 @@ const guidance = (count: number, reason: string): string =>
 
 /**
  * Replaces every pointer file with its object, written beside it and moved into
- * place once complete. Answers how many files it replaced, and how many it left
- * as pointers where `lfs.skipDownloadErrors` lets a failed download pass.
+ * place once complete, and answers how many it replaced.
  * `token` reads the repository where it is private.
  */
 export async function fetchLfsObjects(
   rootDir: string,
   outDir: string,
-  config: ParsedCmsConfig,
+  storage: ParsedCmsConfig["storage"],
   token: string | undefined,
-): Promise<{ fetched: number; skipped: number }> {
+): Promise<number> {
   const tracked = lfsMatcher(
     (await found(readFile(join(rootDir, ".gitattributes"), "utf8"))) ?? "",
   );
 
   // Without a rule routing anything through LFS, there is nothing to walk the project for.
-  if (!tracked) return { fetched: 0, skipped: 0 };
+  if (!tracked) return 0;
 
-  const pointers = findPointers(rootDir, outDir, tracked, fetchFilter(config.lfs));
+  const pointers = findPointers(rootDir, outDir, tracked);
 
-  if (pointers.length === 0) return { fetched: 0, skipped: 0 };
+  if (pointers.length === 0) return 0;
 
-  const remote = lfsRemote(config.storage, token);
-
-  if (!remote) {
+  if (storage.type === "local") {
     throw new Error(guidance(pointers.length, "local storage names no remote repository"));
   }
 
-  const lfs = new LfsClient(remote);
+  const host =
+    storage.type === "github" ? { type: storage.type, ...parseRepo(storage.repo) } : storage;
+  const lfs = new LfsClient(lfsRemote(host, token));
   // Awaited by every pointer, so a failed batch fails each of them.
   const downloads = lfs.downloads(pointers.map(({ object }) => object));
   const failures: unknown[] = [];
@@ -158,11 +121,11 @@ export async function fetchLfsObjects(
 
   const [failure] = failures;
 
-  if (failures.length > 0 && !config.lfs.skipDownloadErrors) {
+  if (failures.length > 0) {
     throw new Error(guidance(failures.length, errorMessage(failure, "unknown error")), {
       cause: failure,
     });
   }
 
-  return { fetched: pointers.length - failures.length, skipped: failures.length };
+  return pointers.length;
 }

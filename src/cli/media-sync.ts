@@ -1,151 +1,115 @@
 /**
- * `astronaut-cms media pull` and `push`: moves object-store files between the bucket and the dev directory.
- * Both directions are additive unless asked otherwise, and a push deletes into the trash.
- * A push never replaces a file, since a bucket key is written once and served as immutable.
+ * `astronaut-cms media pull` and `push`: copies what one side is missing between the bucket and the dev directory.
+ * A key is written once and named by its content, so a file on both sides under one hashed name is the same file.
+ * Both directions are additive unless asked to delete, and a push deletes into the trash.
  */
 import { openAsBlob } from "node:fs";
 import { rm, stat } from "node:fs/promises";
 import { join } from "pathe";
 import type { ObjectStoreLibrary } from "@/server/media";
-import { hashFile, listFiles, writeAtomic } from "@/server/storage/files";
-import { found, isErrnoCode } from "@/server/storage/types";
-import { attemptAll, inParallel } from "@/server/parallel";
+import { claimContent, hashFile, listFiles, writeAtomic } from "@/server/storage/files";
+import { found } from "@/server/storage/types";
+import { attemptAll } from "@/server/parallel";
+import { inParallel } from "@/shared/parallel";
+import { contentHashOf, hashedMediaPath } from "@/shared/media";
 
 export type SyncDirection = "pull" | "push";
 
 export interface SyncOptions {
-  /** Replace a file that differs on the target side. */
-  overwrite: boolean;
   /** Delete a file the source side does not have. */
   delete: boolean;
+  /** Rename a file a push refuses for its name to the name carrying its content hash. */
+  rename: boolean;
   /** Plan the sync without carrying it out. */
   dryRun: boolean;
-}
-
-/** One side's view of a file: its size, and its MD5 where known. */
-interface SyncFile {
-  size: number;
-  md5?: string;
 }
 
 interface SyncPlan {
   /** Missing on the target. */
   copy: string[];
-  /** Differing, and replaced because `overwrite` is set. */
-  replace: string[];
-  /** Differing, and left alone. */
-  conflicts: string[];
-  /** Of equal size, without digests on both sides to compare, and left alone. */
-  unverified: string[];
   /** Missing on the source, and deleted because `delete` is set. */
   remove: string[];
+  /** Local files renamed to the name carrying their content hash. */
+  renamed: [from: string, to: string][];
+  /** On both sides under a name without a content hash, in different sizes. */
+  differing: string[];
 }
 
-function compare(a: SyncFile, b: SyncFile): "same" | "differs" | "unknown" {
-  if (a.size !== b.size) return "differs";
-
-  if (a.md5 === undefined || b.md5 === undefined) return "unknown";
-
-  return a.md5 === b.md5 ? "same" : "differs";
-}
-
-/** What a sync from `source` to `target` does, in path order. */
-export function planSync(
-  source: ReadonlyMap<string, SyncFile>,
-  target: ReadonlyMap<string, SyncFile>,
-  options: Pick<SyncOptions, "overwrite" | "delete">,
-): SyncPlan {
-  const plan: SyncPlan = { copy: [], replace: [], conflicts: [], unverified: [], remove: [] };
-
-  for (const [path, file] of [...source].toSorted(([a], [b]) => a.localeCompare(b))) {
-    const existing = target.get(path);
-    const outcome = existing && compare(file, existing);
-
-    if (!outcome) plan.copy.push(path);
-    else if (outcome === "differs") (options.overwrite ? plan.replace : plan.conflicts).push(path);
-    else if (outcome === "unknown") (options.overwrite ? plan.replace : plan.unverified).push(path);
-  }
-
-  if (options.delete) {
-    plan.remove = [...target.keys()].filter((path) => !source.has(path)).toSorted();
-  }
-
-  return plan;
-}
-
-/** The entity tag as an MD5 digest, which it is for an object uploaded in one piece. Detects change only. */
-function md5Of(etag: string | undefined): string | undefined {
-  if (!etag) return undefined;
-
-  try {
-    const digest = Uint8Array.fromHex(etag);
-
-    return digest.length === 16 ? digest.toHex() : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Sizes by library path, hashing a file only where its counterpart has the same size and a digest. */
-async function localFiles(
+/**
+ * The files of `local` a push may upload with their SHA-256. Every one it would, and every one claiming a
+ * content hash, has to be named by its content, and is renamed where asked. `local` follows the renames.
+ */
+async function hashedFiles(
   directory: string,
-  paths: string[],
-  library: ObjectStoreLibrary,
-  remote: ReadonlyMap<string, SyncFile>,
-): Promise<Map<string, SyncFile>> {
-  const files = new Map<string, SyncFile>();
+  local: Set<string>,
+  remote: ReadonlySet<string>,
+  { rename, dryRun }: SyncOptions,
+): Promise<{
+  digests: Map<string, string>;
+  refused: Set<string>;
+  renamed: SyncPlan["renamed"];
+  failures: string[];
+}> {
+  const digests = new Map<string, string>();
+  const refused = new Set<string>();
+  const renamed: SyncPlan["renamed"] = [];
+  const candidates = [...local].filter((path) => !remote.has(path) || contentHashOf(path) !== null);
+  const failures = await attemptAll(candidates.toSorted(), async (path) => {
+    const file = join(directory, path);
 
-  await inParallel(
-    paths.filter((path) => library.admits(path)),
-    async (path) => {
-      const file = join(directory, path);
-      const { size } = await stat(file);
-      const counterpart = remote.get(path);
+    // Taken back once named right, a refused file still counting as present for `delete`.
+    refused.add(path);
 
-      files.set(path, {
-        size,
-        md5:
-          counterpart?.md5 && counterpart.size === size ? await hashFile(file, "md5") : undefined,
-      });
-    },
-  );
+    const sha256 = await hashFile(file, "sha256");
+    const named = hashedMediaPath(path, sha256);
 
-  return files;
+    if (named !== path) {
+      if (!rename) {
+        throw new Error(
+          `rename it to ${named} (or pass --rename) and update references to it in content by hand`,
+        );
+      }
+
+      if (!dryRun) {
+        // Claimed, so no file of other bytes already under that name is replaced.
+        await claimContent(file, join(directory, named));
+        await rm(file);
+      }
+
+      local.delete(path);
+      local.add(named);
+      renamed.push([path, named]);
+    }
+
+    refused.delete(path);
+    digests.set(named, sha256);
+  });
+
+  return {
+    digests,
+    refused,
+    renamed: renamed.toSorted(([a], [b]) => a.localeCompare(b)),
+    failures,
+  };
 }
 
-async function remoteFiles(library: ObjectStoreLibrary): Promise<Map<string, SyncFile>> {
-  const files = await library.listMedia();
-
-  return new Map(files.map(({ path, size, version }) => [path, { size, md5: md5Of(version) }]));
-}
-
-/** Streams one file from the bucket into the dev directory, a new one never replacing a file created since planning. */
+/** Streams one file from the bucket into the dev directory, never replacing a file created since planning. */
 async function pullFile(
   library: ObjectStoreLibrary,
   directory: string,
   path: string,
-  overwrite: boolean,
 ): Promise<void> {
-  try {
-    await writeAtomic(join(directory, path), await library.download(path), {
-      exclusive: !overwrite,
-    });
-  } catch (error) {
-    if (isErrnoCode(error, "EEXIST"))
-      throw new Error("created locally after planning, pass --overwrite");
-
-    throw error;
-  }
+  await writeAtomic(join(directory, path), await library.download(path), { exclusive: true });
 }
 
-/** Uploads one file of the dev directory onto a free key, a key being written once whatever was asked. */
+/** Uploads one file of the dev directory onto its key. */
 async function pushFile(
   library: ObjectStoreLibrary,
   directory: string,
   path: string,
+  sha256: string,
 ): Promise<void> {
-  const file = join(directory, path);
-  const [body, sha256] = await Promise.all([openAsBlob(file), hashFile(file, "sha256")]);
+  const body = await openAsBlob(join(directory, path));
   const ticket = await library.beginUpload(path, { size: body.size, sha256 });
   const response = await fetch(ticket.url, { method: "PUT", headers: ticket.headers, body });
 
@@ -165,24 +129,55 @@ export async function syncMedia(
   options: SyncOptions,
 ): Promise<{ plan: SyncPlan; failures: string[] }> {
   const pull = direction === "pull";
-  const remote = await remoteFiles(library);
+  const sizes = new Map((await library.listMedia()).map(({ path, size }) => [path, size]));
+  const remote = new Set(sizes.keys());
   const listing = pull ? ((await found(listFiles(directory))) ?? []) : await listFiles(directory);
-  const local = await localFiles(directory, listing, library, remote);
-  const plan = pull ? planSync(remote, local, options) : planSync(local, remote, options);
+  const local = new Set(listing.filter((path) => library.admits(path)));
+  const { digests, refused, renamed, failures } = pull
+    ? { digests: new Map<string, string>(), refused: new Set<string>(), renamed: [], failures: [] }
+    : await hashedFiles(directory, local, remote, options);
+  const [source, target] = pull ? [remote, local] : [local, remote];
+  // Content may still name a renamed file by its old name.
+  const kept = new Set(renamed.map(([from]) => from));
+  const unhashed = [...local.intersection(remote)].filter((path) => contentHashOf(path) === null);
+  const differing = await inParallel(unhashed, async (path) =>
+    (await stat(join(directory, path))).size === sizes.get(path) ? null : path,
+  );
+  const plan: SyncPlan = {
+    copy: [...source.difference(target).difference(refused)].toSorted(),
+    remove: options.delete ? [...target.difference(source).difference(kept)].toSorted() : [],
+    renamed,
+    differing: differing.filter((path) => path !== null).toSorted(),
+  };
+  // Content may need what a push would remove, in place of a file that did not get there.
+  const withholdRemovals = (): void => {
+    if (pull || failures.length === 0 || plan.remove.length === 0) return;
 
-  if (options.dryRun) return { plan, failures: [] };
+    failures.push(
+      `removed nothing of ${plan.remove.length} files, since not every file was uploaded`,
+    );
+    plan.remove = [];
+  };
 
-  const replaced = new Set(plan.replace);
-  const write = pull ? pullFile : pushFile;
-  const failures = [
-    ...(await attemptAll([...plan.copy, ...plan.replace], (path) =>
-      write(library, directory, path, replaced.has(path)),
+  withholdRemovals();
+
+  if (options.dryRun) return { plan, failures };
+
+  failures.push(
+    ...(await attemptAll(plan.copy, (path) =>
+      pull
+        ? pullFile(library, directory, path)
+        : // A push copies only files it has hashed.
+          pushFile(library, directory, path, digests.get(path)!),
     )),
-    // A push deletes into the trash, as the admin does.
+  );
+  withholdRemovals();
+  // A push deletes into the trash, as the admin does.
+  failures.push(
     ...(await attemptAll(plan.remove, (path) =>
       pull ? rm(join(directory, path)) : library.deleteMedia(path),
     )),
-  ];
+  );
 
   return { plan, failures };
 }

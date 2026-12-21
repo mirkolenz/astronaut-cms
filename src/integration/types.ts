@@ -37,8 +37,6 @@ export interface MediaServerConfig {
   publicUrl: string;
   /** Normalized to "" or "prefix/". */
   prefix: string;
-  /** Stored with every upload. */
-  cacheControl: string;
   /** The store's S3 API. */
   s3: S3Target;
 }

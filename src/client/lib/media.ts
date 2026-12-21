@@ -3,7 +3,7 @@
  *
  * A library served from a public base needs no server, as the key is the URL. Any other
  * goes through `GET .../media/<path>`, which answers with the bytes, never a redirect to the Git host,
- * so the CSP need not name it. Versioned URLs let private media revalidate and keep CDN objects distinct.
+ * so the CSP need not name it. Versioned URLs let private media revalidate.
  */
 import config from "@/client/lib/config";
 // The shared instance `@/client/i18n` initializes, without the browser storage that module reads on import.
@@ -35,7 +35,6 @@ import { hooks } from "virtual:astronaut-cms/user-config";
 import { call, unwrap } from "@/client/lib/api";
 import { dirSegments } from "@/client/lib/entry-tree";
 import { CmsError } from "@/client/lib/errors";
-import { invalidateMedia } from "@/client/lib/query-keys";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
 
 /** What the admin calls a library: the configured label, or the translated default. */
@@ -53,14 +52,11 @@ export function mediaUrl(
   { path, version }: Pick<MediaFile, "path" | "version">,
 ): string {
   const s3 = library === "s3" ? config.media.s3 : null;
-  // A public base is a CDN, and a CDN holds what it was given until it expires:
-  // without the version, replacing a file leaves every editor looking at the old
-  // one. So the version goes on both kinds of URL, and means the same thing on
-  // each. This address is these bytes.
-  const url =
-    s3 && s3.directory == null
-      ? remoteMediaUrl(path, s3.publicUrl)
-      : apiUrl(`${API_MEDIA}/${library}/${encodeKeyPath(path)}`);
+
+  // A store's key is written once, so its public URL already names these bytes.
+  if (s3 && s3.directory == null) return remoteMediaUrl(path, s3.publicUrl);
+
+  const url = apiUrl(`${API_MEDIA}/${library}/${encodeKeyPath(path)}`);
 
   return version ? `${url}?v=${encodeURIComponent(version)}` : url;
 }
@@ -131,6 +127,13 @@ export function formatSize(bytes: number): string {
   }).format(value);
 }
 
+/** Failures that may pass: too many requests at once, or an upstream that failed or did not answer. */
+const RETRYABLE = new Set([429, 502, 503, 504]);
+const UPLOAD_ATTEMPTS = 5;
+const RETRY_BACKOFF = 1000;
+/** A server asking to wait longer is answered to the editor instead. */
+const MAX_RETRY_WAIT = 60_000;
+
 type UploadInfo = Pick<File, "name" | "size">;
 
 /** Why a library refuses a file, in the editor's language, or null when it takes it. */
@@ -200,11 +203,8 @@ export async function uploadPath(location: MediaLocation): Promise<string> {
 }
 
 /**
- * Uploads a file, straight to an object store or through the server into a repository library, as the server says,
- * and answers with where it landed. An object store names the file by its content, so a key is written once.
- *
- * The direct route is the object store's: the server signs a URL for this exact file and key, and the
- * browser sends the bytes to the store, which applies the library's rules signed into it.
+ * Uploads a file through the server into a repository library, or into the object store,
+ * and answers with where it landed. The caller ages the library with `invalidateMedia`, once per batch.
  */
 export async function uploadMedia(
   location: MediaLocation,
@@ -216,26 +216,34 @@ export async function uploadMedia(
 
   if (refusal) throw new Error(refusal);
 
-  const writeOnce = !isTransactionalMedia(location.library);
-  const ticket = await call("beginUpload", {
-    ...location,
-    size: file.size,
-    // An object store never replaces a key, the replacement lands beside it.
-    ...(writeOnce ? { sha256: await sha256Of(file) } : { overwrite }),
-  });
+  const digest = await sha256Of(file);
+
+  if (!isTransactionalMedia(location.library)) return putIntoStore(location, file, digest);
+
+  await putThroughServer(location, file, digest, overwrite);
+
+  return location;
+}
+
+/**
+ * An object store names the file by its content, so a key is written once and a replacement lands beside it.
+ * The server answers with a URL signed for this exact file and key, or, for the dev stand-in, takes the bytes itself.
+ */
+async function putIntoStore(
+  location: MediaLocation,
+  file: File,
+  sha256: string,
+): Promise<MediaLocation> {
+  const ticket = await call("beginUpload", { ...location, size: file.size, sha256 });
   const stored = { library: location.library, path: ticket.path };
 
   try {
     if (ticket.direct) await putDirect(ticket, stored.path, file);
-    else await putThroughServer(stored, file, overwrite, ticket.lfs);
+    else await putThroughServer(stored, file, sha256);
   } catch (error) {
     // A key named by the content that is taken holds these very bytes already.
-    if (!writeOnce || !(error instanceof CmsError && error.code === "occupied")) throw error;
+    if (!(error instanceof CmsError && error.code === "occupied")) throw error;
   }
-
-  // One exit, so no route can be added that forgets to age the library. The
-  // ticket alone does not: the bytes only land here.
-  invalidateMedia(location.library);
 
   return stored;
 }
@@ -263,7 +271,7 @@ async function putDirect(
 
 /**
  * Through `unwrap` like every other CMS call, so a refusal reads as everywhere else.
- * A file Git LFS stores carries its SHA-256, which names the object before the server has seen a byte of it.
+ * The SHA-256 names the Git LFS object of a tracked path before the server has seen a byte of it.
  *
  * A 413 is the host refusing the body before the CMS saw it, which only whoever
  * runs the site can get past.
@@ -271,24 +279,45 @@ async function putDirect(
 async function putThroughServer(
   { library, path }: MediaLocation,
   file: File,
-  overwrite: boolean,
-  lfs: boolean,
+  sha256: string,
+  overwrite = false,
 ): Promise<void> {
   const query = new URLSearchParams({
     library,
     path,
     size: String(file.size),
+    sha256,
     ...(overwrite && { overwrite: "true" }),
-    ...(lfs && { sha256: await sha256Of(file) }),
   });
-  const response = await apiFetch(apiUrl(`${API_UPLOAD}?${query}`), { method: "PUT", body: file });
+  const url = apiUrl(`${API_UPLOAD}?${query}`);
 
-  if (response.status === 413) throw new Error(contactRefusal(file));
+  // The server streams the file on and keeps none of it, so only the browser can send it again.
+  for (let attempt = 1; ; attempt++) {
+    const last = attempt === UPLOAD_ATTEMPTS;
+    // A refusal sent before the whole file arrived can reach the browser as a network failure.
+    const response = await apiFetch(url, { method: "PUT", body: file }).catch((error: unknown) => {
+      if (!(error instanceof TypeError) || last) throw error;
+    });
 
-  await unwrap(response);
+    if (response?.status === 413) throw new Error(contactRefusal(file));
+
+    const wait = Math.max(
+      Number(response?.headers.get("retry-after") ?? 0) * 1000,
+      RETRY_BACKOFF * 2 ** (attempt - 1),
+    );
+
+    if (response && (last || !RETRYABLE.has(response.status) || wait > MAX_RETRY_WAIT)) {
+      await unwrap(response);
+
+      return;
+    }
+
+    await response?.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
 }
 
-/** Read in chunks, so a large file is never held whole. */
+/** Read in chunks, so a large file is never held whole, and without `crypto.subtle`, which insecure origins lack. */
 async function sha256Of(file: File): Promise<string> {
   const hash = sha256.create();
 

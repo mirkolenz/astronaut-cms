@@ -5,6 +5,7 @@ import { server } from "virtual:astronaut-cms/server";
 import { handle } from "@/server/handler";
 import { API_UPLOAD } from "@/shared/auth";
 import { project } from "@tests/fixtures/project";
+import { lfsObject } from "@tests/fixtures/lfs";
 
 // The route relays an upload as it arrives, held to the size it declared,
 // rather than gathering it in memory first.
@@ -33,7 +34,8 @@ const put = (query: string, body: BodyInit) =>
 
 it("streams an upload of its declared size to the library", async () => {
   const bytes = new Uint8Array(3 * 1024 * 1024).fill(7);
-  const response = await put(`&size=${bytes.byteLength}`, new Blob([bytes]).stream());
+  const query = `&size=${bytes.byteLength}&sha256=${lfsObject(bytes).oid}`;
+  const response = await put(query, new Blob([bytes]).stream());
 
   expect(response.status).toBe(200);
   expect(await readFile(file)).toEqual(Buffer.from(bytes));

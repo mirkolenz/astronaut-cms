@@ -48,6 +48,20 @@ export async function claim(source: string, target: string): Promise<void> {
   }
 }
 
+/** {@link claim}s a content-named `target`, one already holding the same bytes being as good. */
+export async function claimContent(source: string, target: string): Promise<void> {
+  try {
+    await claim(source, target);
+  } catch (error) {
+    if (
+      !isErrnoCode(error, "EEXIST") ||
+      (await hashFile(source, "sha256")) !== (await hashFile(target, "sha256"))
+    ) {
+      throw error;
+    }
+  }
+}
+
 /** Writes `content` beside `path` and moves it into place whole. `exclusive` refuses an existing `path` with `EEXIST`. */
 export async function writeAtomic(
   path: string,

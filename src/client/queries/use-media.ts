@@ -9,7 +9,7 @@ import {
 } from "@/shared/media";
 import { weakMemo } from "@/shared/memo";
 import { call } from "@/client/lib/api";
-import { cmsKeys } from "@/client/lib/query-keys";
+import { cmsKeys, invalidateMedia } from "@/client/lib/query-keys";
 import { mediaUrl, uploadMedia } from "@/client/lib/media";
 import { useEntryContext } from "@/client/lib/entry-context";
 import type { MediaFile } from "@/shared/types";
@@ -31,9 +31,7 @@ export function useMedia(library: MediaLibraryId) {
   return useQuery(mediaQuery(library));
 }
 
-// An upload does not finish inside an operation, so `uploadMedia` invalidates for itself.
-
-/** What a restore could bring back, empty for a repository library, whose deletions git keeps. */
+/** What a restore could bring back, asked of an object-store library alone, a repository keeping its deletions in git. */
 export const trashQuery = (library: MediaLibraryId) =>
   queryOptions({
     queryKey: cmsKeys.trash(library),
@@ -45,8 +43,22 @@ export function useTrash(library: MediaLibraryId) {
 }
 
 /**
- * Uploads files, each into its library, one after another, since each lands as a write
- * of its own, resolving with where they landed and those that failed. `overwrite` allows
+ * Uploads a batch one file after another, since each lands as a write of its own. An upload does not
+ * finish inside an operation, so it ages every library here, once per batch and however it ends.
+ */
+export async function uploadBatch<T extends MediaLocation>(
+  writes: readonly T[],
+  upload: (write: T) => Promise<void>,
+): Promise<void> {
+  try {
+    for (const write of writes) await upload(write);
+  } finally {
+    for (const library of new Set(writes.map((write) => write.library))) invalidateMedia(library);
+  }
+}
+
+/**
+ * Uploads files, each into its library, resolving with where they landed and those that failed. `overwrite` allows
  * replacing files of a repository library at their paths. An object-store file is written once,
  * so its replacement lands beside it and the draft's references follow.
  */
@@ -62,7 +74,7 @@ export function useUploadMedia() {
       const uploaded: MediaLocation[] = [];
       const failures: { path: string; error: unknown }[] = [];
 
-      for (const { library, path, file, replacing } of writes) {
+      await uploadBatch(writes, async ({ library, path, file, replacing }) => {
         try {
           const stored = await uploadMedia({ library, path }, file, overwrite);
 
@@ -74,9 +86,26 @@ export function useUploadMedia() {
         } catch (error) {
           failures.push({ path, error });
         }
-      }
+      });
 
       return { uploaded, failures };
+    },
+  });
+}
+
+/** Trashes every unused file of an object store, a batch per call, answering with how many. */
+export function useTrashUnused() {
+  return useMutation({
+    mutationFn: async (library: MediaLibraryId) => {
+      let trashed = 0;
+
+      for (;;) {
+        const batch = await call("trashUnusedMedia", { library });
+
+        trashed += batch.trashed.length;
+
+        if (batch.remaining === 0) return trashed;
+      }
     },
   });
 }

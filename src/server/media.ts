@@ -7,6 +7,7 @@
 import type {
   MediaBackend,
   MediaContent,
+  MediaTrash,
   UploadIntent,
   UploadTicket,
 } from "@/server/storage/types";
@@ -16,7 +17,7 @@ import { HttpError } from "@/server/errors";
 import { getErrorStatus } from "@/server/storage/types";
 import { libraryPathError } from "@/shared/validation";
 import { mediaPathIssue } from "@/shared/paths";
-import { inParallel } from "@/server/parallel";
+import { inParallel } from "@/shared/parallel";
 import {
   isLibraryFile,
   isActiveContentType,
@@ -52,7 +53,7 @@ function parseTrashId(id: string): { path: string; deletedAt: number } | null {
   return issued ? { deletedAt, path } : null;
 }
 
-export class ObjectStoreLibrary implements MediaBackend {
+export class ObjectStoreLibrary implements MediaBackend, MediaTrash {
   private readonly store: MediaStore;
   private readonly config: MediaServerConfig;
   private readonly library: ClientLibrary;
@@ -90,7 +91,6 @@ export class ObjectStoreLibrary implements MediaBackend {
       sha256,
       contentType,
       attachment: isActiveContentType(contentType),
-      cacheControl: this.config.cacheControl,
     };
   }
 
@@ -99,7 +99,7 @@ export class ObjectStoreLibrary implements MediaBackend {
    * honours the copy condition. Answers whether it copied.
    */
   private async copyInto(from: string, key: string): Promise<boolean> {
-    if (await this.store.head(key)) return false;
+    if (await this.store.exists(key)) return false;
 
     try {
       await this.store.copy(from, key);
@@ -123,7 +123,7 @@ export class ObjectStoreLibrary implements MediaBackend {
     const candidates = [...new Set(paths)].filter((path) => this.admits(path));
 
     await inParallel(candidates, async (path) => {
-      if (await this.store.head(`${this.config.prefix}${path}`)) found.add(path);
+      if (await this.store.exists(`${this.config.prefix}${path}`)) found.add(path);
     });
 
     return found;
@@ -133,13 +133,12 @@ export class ObjectStoreLibrary implements MediaBackend {
     const objects = await this.store.list(this.config.prefix);
 
     return objects
-      .map(({ key, size, version, modified }) => ({
+      .map(({ key, size, modified }) => ({
         path: key.slice(this.config.prefix.length),
         size,
-        ...(version && { version }),
         ...(modified !== undefined && { modified }),
       }))
-      .filter((file) => isLibraryFile(file.path, this.library.extensions));
+      .filter((file) => this.admits(file.path));
   }
 
   /** The public URL a library file is served under, which the admin addresses directly. */
@@ -160,8 +159,6 @@ export class ObjectStoreLibrary implements MediaBackend {
     path: string,
     { size, sha256 }: UploadIntent,
   ): Promise<Extract<UploadTicket, { direct: true }>> {
-    if (!sha256) throw new Error("An object-store upload needs the SHA-256 of its bytes.");
-
     const key = this.toKey(path);
     const presigned = await this.store.presignUpload(key, this.terms(path, size, sha256));
 

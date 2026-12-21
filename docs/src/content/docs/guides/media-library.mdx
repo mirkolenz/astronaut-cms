@@ -23,8 +23,7 @@ cms({
       maxFileSize: 1_000_000,
     },
     s3: {
-      bucket: "my-media",
-      endpoint: "https://s3.eu-central-1.amazonaws.com",
+      url: "https://s3.eu-central-1.amazonaws.com/my-media",
       publicUrl: "https://cdn.example.com",
       allowedExtensions: [".jpg", ".png", ".webp", ".avif", ".mp4"],
       minFileSize: 500_000,
@@ -59,6 +58,8 @@ Replacing a file is checked the same way, so a replacement outside the library's
 ### Host limits
 
 Repository uploads stream through the CMS route, so the host's request limit applies to them, and the files deploy with the site, so does its limit on a single file.
+The server passes each file on as it arrives and keeps no copy, so the admin sends an upload again if it failed for a passing reason, such as a rate limit.
+An upload that reached Git although its response was lost is therefore not reported as a conflict when sent again.
 The CMS reads both off the adapter: 4.5 MB on Vercel and Netlify, and on Cloudflare 100 MB per request and 25 MiB per deployed file.
 The repository's `maxFileSize` never exceeds them, and [`platform`](/astronaut-cms/reference/configuration/#platform) overrides them for a plan the adapter does not tell apart.
 
@@ -84,7 +85,7 @@ Renaming a file to `2026/summer/hero.png` moves it into that folder.
 ### Naming uploads
 
 A file is stored under its own name in the open folder, unless the site's [`uploadPath` hook](/astronaut-cms/guides/cms-config/#uploadpath) names it, such as with a timestamp that sorts a gallery by upload.
-An upload onto a taken name asks before it replaces the file. An image dropped into the editor gets a numbered name instead.
+An upload onto a taken name asks before it replaces the file, unless that file holds the very same bytes, in which case a repository library that commits to Git simply counts it as done. An image dropped into the editor gets a numbered name instead.
 An object store adds the first 16 hex digits of the file's SHA-256 before the extension (`photos/hero.3f9a2c1b0d4e5f67.jpg`), so no name is ever taken and a key never comes to hold other bytes.
 The full SHA-256 is signed into the upload, so the store refuses bytes that do not match it.
 
@@ -134,15 +135,15 @@ Uploads are commits on the same draft branch as content, so an image and the ent
 An object store beside it is what you want when some media outgrows the repository: large or numerous files, editors uploading originals, or assets you would rather keep out of Git.
 Content stores each of its files as its public URL under `publicUrl`, which astro resolves as a remote image by itself.
 
+The `url` is the bucket's S3 API URL, always addressed path-style: the first path segment is the bucket, and any further ones prefix every key.
+
 <Tabs>
   <TabItem label="S3-compatible">
     ```ts title="astro.config.ts"
     cms({
       media: {
         s3: {
-          bucket: "my-media",
-          endpoint: "https://s3.eu-central-1.amazonaws.com",
-          region: "eu-central-1",
+          url: "https://s3.eu-central-1.amazonaws.com/my-media",
           publicUrl: "https://cdn.example.com",
         },
       },
@@ -150,8 +151,7 @@ Content stores each of its files as its public URL under `publicUrl`, which astr
     ```
 
     Use an S3-compatible endpoint that enforces `If-None-Match: *` and `x-amz-checksum-sha256` on object uploads, as S3, R2 and MinIO do.
-    Add `forcePathStyle: true` for a store that addresses objects as `<endpoint>/<bucket>/<key>`.
-    Set `region` for a store whose endpoint does not name it and that rejects the `us-east-1` fallback.
+    Set `region` for a store whose host does not name it and that rejects the `us-east-1` fallback.
 
   </TabItem>
 
@@ -160,16 +160,14 @@ Content stores each of its files as its public URL under `publicUrl`, which astr
     cms({
       media: {
         s3: {
-          provider: "r2",
-          bucket: "my-media",
-          accountId: "<cloudflare-account-id>",
-          publicUrl: "https://cdn.example.com",
+          url: "https://<account-id>.r2.cloudflarestorage.com/my-media/media",
+          publicUrl: "https://cdn.example.com/media",
         },
       },
     });
     ```
 
-    R2 speaks the S3 API, so this is the same store with Cloudflare's endpoint filled in.
+    The bucket's settings in the Cloudflare dashboard show this exact S3 API URL, to which you may append a key prefix such as `/media`.
 
   </TabItem>
 </Tabs>
@@ -279,8 +277,8 @@ The integration already registers `publicUrl` in astro's `image.remotePatterns`,
 
 ### How it differs from the repository library
 
-- **Every key is written once.** An upload is named by its content hash, so the same bytes land on the same key and other bytes never do. Whatever a key serves can be cached as immutable, which is what `media.s3.cacheControl` defaults to (`public, max-age=31536000, immutable`).
-- **Uploads are immediate, changes to their use are drafted.** A new file is in the bucket at once, but nothing shows it until an entry referencing it is published. Replacing a file uploads the new one beside it, and renaming copies it under its new name, and either rewrites the draft's references, so the live site switches with the published changes. The original stays for the published site and the other drafts until [cleanup](#usage-and-unused-files) trashes it.
+- **Every key is written once.** An upload is named by its content hash, so the same bytes land on the same key and other bytes never do. Every upload is therefore served with `Cache-Control: public, max-age=31536000, immutable`.
+- **Uploads are immediate, changes to their use are drafted.** A new file is in the bucket at once, but nothing shows it until an entry referencing it is published. Replacing a file uploads the new one beside it, and renaming copies it under its new name, and either rewrites the draft's references, so the live site switches with the published changes. The original stays for the published site and the other drafts until [cleanup](#usage-and-unused-files) trashes it. Renaming reads the file once to hash it, whatever its name says.
 - **Deletions are immediate.** A file is deleted only while neither the draft, the published content nor any other editor's draft references it, and it stops being served at once, though a CDN may keep a cached copy until it expires.
 - **Deletion is recoverable.** The object is moved to a `.trash/` prefix inside the library rather than dropped, and the media view restores it. See [Deleting and restoring](#deleting-and-restoring).
 - **Uploads go browser-to-store.** The server signs a URL for that key, that byte count and that content type, and the store enforces all three as the write happens (see [Security Model](/astronaut-cms/guides/security/#uploads)). An occupied key is refused by a signed precondition, which nothing clears. The stored content type comes from the file extension rather than from the uploader, and active types get `Content-Disposition: attachment` signed in as well, so the store serves them as downloads.
@@ -303,9 +301,15 @@ astronaut-cms media pull   # bucket -> dev directory
 astronaut-cms media push   # dev directory -> bucket
 ```
 
-Both copy what is missing on the other side and report a file that differs without touching it.
-A file of the same size whose contents cannot be compared, because the bucket names it by no MD5 (a multipart or SSE-KMS upload), is reported as unverified rather than taken as the same.
-`--overwrite` replaces such files on a pull, `--delete` removes what the source does not have (a push moves it to the trash), and `--dry-run` only shows the plan.
+Both copy what is missing on the other side and leave the rest, since a key is written once and named by its content.
+Of a file under a name without a content hash, only the sizes can be compared, and a difference is reported.
+`--delete` removes what the source does not have (a push moves it to the trash), and `--dry-run` only shows the plan.
+A push removes nothing unless every file was uploaded, and never the old name of a file it renamed in the same run.
+
+A push uploads a file only if its name carries its own content hash, as an upload through the admin does, and fails one that does not, naming the name it needs.
+This includes a hashed file you edited in place.
+`--rename` renames such files and lists each old and new name.
+References in content are not updated, so change them by hand.
 A push uploads with the same signed terms and size limits as the admin, under the paths the dev directory has, and never replaces a key.
 Both read the credentials from the environment or the project's `.env` files.
 
@@ -314,7 +318,8 @@ Both read the credentials from the environment or the project's `.env` files.
 ## Large files with Git LFS
 
 A media file on a path the repository's `.gitattributes` routes through [Git LFS](https://git-lfs.com) is stored as `git lfs` would store it: the upload goes to the repository's LFS server and the commit carries the pointer file.
-Reading it resolves the pointer back to the file, so nothing else about the library changes.
+Reading it resolves the pointer back to the file, and the library lists the file's size rather than the pointer's, so nothing else about the library changes.
+Renaming a file onto or off such a path is refused, since it would have to be converted, so upload a separate copy there.
 
 ```sh
 git lfs track "*.mp4" "*.psd"
@@ -327,20 +332,10 @@ git lfs track "*.mp4" "*.psd"
   Put `filter=lfs` directly on file patterns.
   A macro that sets or clears `filter` stops the build or upload with an error.
 - Uploads use the editor's own token, which needs write access as for every other change.
+  Objects always move through the provider's own LFS server.
 - A build replaces pointer files with their objects before it reads the project, so a host that clones without LFS builds the same site. Each object is checked against the SHA-256 and size its pointer names. A public repository needs nothing for it. A private one needs `ASTRONAUT_CMS_LFS_TOKEN` set to a token that reads it (GitHub: a fine-grained token with Contents read, GitLab: a project access token with `read_repository`), unless the host fetches LFS itself (Vercel: Settings › Git › Git Large File Storage, Netlify: the `GIT_LFS_ENABLED` environment variable, GitHub Actions: `lfs: true` on `actions/checkout`).
 - Uploads, previews in the admin and the build's downloads count against the provider's LFS quota, which is 10 GiB of storage and 10 GiB of bandwidth per month on GitHub's free plans.
 - Uploads still pass through the host, so its [limits](#host-limits) apply.
-
-### Choosing what a build fetches
-
-Objects always move through the provider's own LFS server, with the editor's token in the admin and `ASTRONAUT_CMS_LFS_TOKEN` in a build.
-A build fetches every tracked file by default. Leave out what the site never uses, such as masters, with [`lfs`](../../reference/configuration/#lfs):
-
-```ts title="astro.config.ts"
-cms({
-  lfs: { exclude: ["masters"] },
-});
-```
 
 ## Using Media in Content
 
@@ -391,8 +386,8 @@ See [Asset Handling](/astronaut-cms/guides/asset-handling/).
 
 The media library supports the following operations through the admin panel:
 
-- **Upload**: drag and drop or click to upload files into the library you have open.
-- **Rename**: change the file name, or move the file into another folder.
+- **Upload**: drop files onto the media page or click to upload them into the folder you have open.
+- **Rename**: edit the file's full path, which renames it or moves it into another folder.
 - **Replace**: upload a new file to replace an existing one, at the same path in the repository library and beside it in an object store.
 - **Delete**: remove a file from the library.
 
@@ -405,8 +400,10 @@ Choose the cloud library before uploading if the file should be live immediately
 
 The media page counts content references and also marks files used directly by the site through [`isSiteMedia`](/astronaut-cms/guides/cms-config/#issitemedia).
 **Unused only** narrows the library to those.
+The file of a source collection is read as text, so a file it mentions counts as used.
 An object store keeps what a discarded draft uploaded and every file a rename or replacement left behind, so its media view offers **Move unused to trash**.
 It trashes every file older than a week that neither the draft, the published content, any other editor's draft nor `isSiteMedia` uses, and the lifecycle rule on `.trash/` deletes it for good.
+The admin moves them 20 at a time, to stay within the host's subrequest limit, until none are left.
 The week counts from the upload and covers a file whose entry is not saved yet. A rollback to a deployment that still shows a trashed file needs it restored from the trash first, which **Restore** does.
 The scan remembers what each entry references by its contents, so it reads only the entries that changed since the last one.
 The labels stay current as content is edited in the admin, and the page scans anew whenever it is opened again after a few minutes.

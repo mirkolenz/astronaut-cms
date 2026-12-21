@@ -32,11 +32,29 @@ export function MediaThumbnail({
   // A video's thumbnail is its first frame, which `preload="metadata"` is enough
   // to paint without fetching the whole file.
   if (kind === "video") {
-    return <video src={src} className={className} preload="metadata" muted onError={onError} />;
+    return (
+      <video
+        src={src}
+        className={className}
+        preload="metadata"
+        muted
+        draggable={false}
+        onError={onError}
+      />
+    );
   }
 
   if (kind === "image") {
-    return <img src={src} alt="" loading="lazy" className={className} onError={onError} />;
+    return (
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        draggable={false}
+        className={className}
+        onError={onError}
+      />
+    );
   }
 
   return (

@@ -66,6 +66,10 @@ export function parsePointer(text: string): LfsObject | null {
   return OID.test(hash) && Number.isSafeInteger(length) ? { oid: hash, size: length } : null;
 }
 
+/** The pointer `bytes` are, null for anything else. */
+export const pointerIn = (bytes: Uint8Array): LfsObject | null =>
+  bytes.length < MAX_POINTER_SIZE ? parsePointer(new TextDecoder().decode(bytes)) : null;
+
 /** The pointer file committed in place of an object, byte for byte as `git lfs` writes it. */
 export const formatPointer = ({ oid, size }: LfsObject): string =>
   `version ${POINTER_VERSION}\noid sha256:${oid}\nsize ${size}\n`;
@@ -125,13 +129,12 @@ export function lfsMatcher(gitattributes: string): ((path: string) => boolean) |
 /** Picomatch reduced to git's wildmatch, which knows no braces, extglobs or leading `!`. */
 const WILDMATCH = { dot: true, nobrace: true, noextglob: true, nonegate: true };
 
-/** A git wildmatch pattern, anchored at the root if it has a slash before its end. With `subtree` it also matches below a directory. */
-export function gitPattern(pattern: string, subtree = false): (path: string) => boolean {
+/** A git wildmatch pattern, anchored at the root if it has a slash before its end. */
+function gitPattern(pattern: string): (path: string) => boolean {
   const name = pattern.endsWith("/") ? pattern.slice(0, -1) : pattern;
   const anchored = name.startsWith("/") ? name.slice(1) : name;
-  const glob = name.includes("/") ? anchored : `**/${name}`;
 
-  return picomatch(subtree ? [glob, `${glob}/**`] : glob, WILDMATCH);
+  return picomatch(name.includes("/") ? anchored : `**/${name}`, WILDMATCH);
 }
 
 /** Where a repository's objects live, and the credential that reaches them. */
@@ -142,24 +145,27 @@ export interface LfsRemote {
   credential?: { origin: string; authorization: string };
 }
 
-/** A git host's server, `<repository>.git/info/lfs`. */
-const lfsServer = (url: string, authorization?: string): LfsRemote => ({
-  url,
-  ...(authorization && { credential: { origin: new URL(url).origin, authorization } }),
-});
+/** A repository as the git host that serves its LFS objects names it. */
+export type LfsHost =
+  | { type: "github"; owner: string; repo: string }
+  | { type: "gitlab"; instanceUrl: string; project: string };
 
-export const githubLfs = (owner: string, repo: string, token?: string): LfsRemote =>
-  lfsServer(
-    `https://github.com/${owner}/${repo}.git/info/lfs`,
-    token && basicAuthorization("x-access-token", token),
-  );
+/** The git host's own LFS server, `<repository>.git/info/lfs`, reached with `token` where one is given. */
+export function lfsRemote(host: LfsHost, token?: string): LfsRemote {
+  const url =
+    host.type === "github"
+      ? `https://github.com/${host.owner}/${host.repo}.git/info/lfs`
+      : joinUrl(host.instanceUrl, `${host.project}.git/info/lfs`);
+  // GitLab ignores the user name of a token, `oauth2` is the one its docs use.
+  const user = host.type === "github" ? "x-access-token" : "oauth2";
 
-/** GitLab ignores the user name of a token, `oauth2` is the one its docs use. */
-export const gitlabLfs = (instanceUrl: string, project: string, token?: string): LfsRemote =>
-  lfsServer(
-    joinUrl(instanceUrl, `${project}.git/info/lfs`),
-    token && basicAuthorization("oauth2", token),
-  );
+  return {
+    url,
+    ...(token && {
+      credential: { origin: new URL(url).origin, authorization: basicAuthorization(user, token) },
+    }),
+  };
+}
 
 /** Headers of one connection, which the fetch sets itself, such as the `Transfer-Encoding` GitLab hands out for its uploads. */
 const HOP_BY_HOP = new Set([
@@ -233,12 +239,10 @@ export class LfsClient {
     }
 
     const sized = withLength(body, object.size);
-    // `duplex` is what Node requires of a streamed body, which `RequestInit` does not list yet.
     const init = {
+      ...sized,
       method: "PUT",
       headers: { "content-type": "application/octet-stream", ...sized.headers, ...upload.header },
-      body: sized.body,
-      duplex: "half",
     };
 
     await send(upload.href, init, "upload", true);

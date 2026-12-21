@@ -39,22 +39,6 @@ const sessionSchema = z.strictObject({
  */
 export type SessionConfig = z.input<typeof sessionSchema>;
 
-const lfsSchema = z.strictObject({
-  /** Only these paths are fetched (default: every path `.gitattributes` routes through LFS). */
-  include: z.array(z.string()).optional(),
-  /** These paths are never fetched, their pointers stay in place. */
-  exclude: z.array(z.string()).optional(),
-  /** Keep a pointer whose object fails to download, with a warning, instead of failing the build (default: false). */
-  skipDownloadErrors: z.boolean().default(false),
-});
-
-/**
- * Which Git LFS objects a build fetches where the host cloned without them.
- * Paths are gitignore patterns relative to the project root, so `masters`
- * matches that directory at any depth and `/masters` only at the root.
- */
-export type LfsConfig = z.input<typeof lfsSchema>;
-
 // Optional, since only a build that ships the admin needs it, see `resolveAccess`.
 const audience = required(
   "Expected the audience, without it any token the proxy signs would do",
@@ -430,20 +414,31 @@ const repoMediaSchema = z.strictObject({
  */
 export type RepoMediaConfig = z.input<typeof repoMediaSchema>;
 
-const objectStoreShape = {
+const s3MediaSchema = z.strictObject({
   ...libraryShape,
-  /** Bucket holding the library. */
-  bucket: z.string().min(1),
-  /** Key prefix the library is rooted at, e.g. "media" (default: the bucket root). */
-  prefix: z.string().overwrite(trimSlashes).default(""),
+  /**
+   * The S3 API URL of the library, addressed path-style: the bucket as the first path segment,
+   * any further ones the key prefix, such as `https://<account>.r2.cloudflarestorage.com/<bucket>/media`
+   * or `https://s3.eu-central-1.amazonaws.com/<bucket>`.
+   */
+  url: httpUrl(
+    'Expected the S3 API URL of the bucket, such as "https://s3.eu-central-1.amazonaws.com/my-bucket"',
+  )
+    .overwrite(trimSlashes)
+    .refine((url) => URL.parse(url)?.pathname !== "/", {
+      error: "Expected the bucket as the first path segment of the URL",
+    }),
+  /** Signing region (default: inferred from the host on AWS, R2 and B2, falling back to "us-east-1"). */
+  region: z.string().optional(),
   /**
    * Public base URL the library's keys are served under, e.g.
-   * `https://cdn.example.com`. It must serve the same `prefix` root, since a
-   * key is appended to it verbatim.
+   * `https://cdn.example.com`. It must serve the same root as `url`, key prefix
+   * included, since a key is appended to it verbatim.
    *
    * A CDN that holds the bucket credential itself (CloudFront with an origin
    * access control, an R2 custom domain) is a public base as far as this is
-   * concerned: set it to the CDN and the bucket stays closed.
+   * concerned: set it to the CDN and the bucket stays closed. The `*.r2.dev`
+   * hostname is rate-limited and not meant for production traffic.
    */
   publicUrl: httpUrl(
     'Expected the base URL the library\'s keys are served under, such as "https://cdn.example.com"',
@@ -458,52 +453,14 @@ const objectStoreShape = {
    * entry edited in dev builds unchanged.
    */
   devDirectory: z.string().overwrite(trimSlashes).default(".astronaut-cms/s3"),
-  /**
-   * The `Cache-Control` every upload is stored with (default: "public, max-age=31536000, immutable").
-   * A key is written once, named by its content, so whatever it serves never changes.
-   */
-  cacheControl: z.string().default("public, max-age=31536000, immutable"),
-};
-
-const s3EndpointSchema = z.strictObject({
-  ...objectStoreShape,
-  provider: z.literal("s3").optional(),
-  /** API endpoint, e.g. `https://s3.eu-central-1.amazonaws.com`. */
-  endpoint: httpUrl(
-    'Expected the S3 API endpoint, such as "https://s3.eu-central-1.amazonaws.com"',
-  ).overwrite(trimSlashes),
-  /** Signing region (default: inferred from `endpoint` on AWS, R2 and B2, falling back to "us-east-1"). */
-  region: z.string().optional(),
-  /** Address objects as `<endpoint>/<bucket>/<key>` rather than by virtual host (default: false). */
-  forcePathStyle: z.boolean().default(false),
-});
-
-/** Any S3-compatible object store (AWS S3, MinIO, Backblaze B2, Hetzner, ...). */
-export type S3EndpointMediaConfig = z.input<typeof s3EndpointSchema>;
-
-const r2Schema = z.strictObject({
-  ...objectStoreShape,
-  provider: z.literal("r2"),
-  /** Cloudflare account id, for the S3 API endpoint. */
-  accountId: z.string().min(1),
 });
 
 /**
- * Cloudflare R2 through its S3 API.
- *
- * Public serving needs a custom domain on the bucket: the `*.r2.dev` hostname is
- * rate-limited and not meant for production traffic.
- */
-export type R2MediaConfig = z.input<typeof r2Schema>;
-
-const s3MediaSchema = z.discriminatedUnion("provider", [s3EndpointSchema, r2Schema]);
-
-/**
- * An object store, addressed through its S3 API. Uploads go straight from the
- * browser to the bucket and take effect immediately rather than joining the
- * changeset. Content stores each file's public URL, which astro optimizes as a
- * remote image at build time (the integration authorizes `publicUrl` for it),
- * so visitors are served the optimized variants rather than the originals.
+ * An object store (AWS S3, Cloudflare R2, Backblaze B2, MinIO, ...), addressed through
+ * its S3 API. Uploads go straight from the browser to the bucket and take effect
+ * immediately rather than joining the changeset. Content stores each file's public URL,
+ * which astro optimizes as a remote image at build time (the integration authorizes
+ * `publicUrl` for it), so visitors are served the optimized variants rather than the originals.
  *
  * It needs the injected media route, and therefore an SSR adapter, because no
  * bucket credential may ever reach the browser. Credentials come exclusively
@@ -584,8 +541,6 @@ export const cmsConfigSchema = z.strictObject({
   access: accessSchema.optional(),
   /** How long a sign-in lasts and how often it is confirmed. See {@link SessionConfig}. */
   session: sessionSchema.prefault({}),
-  /** How a build fetches the Git LFS objects a checkout lacks. See {@link LfsConfig}. */
-  lfs: lfsSchema.prefault({}),
 });
 
 export type CmsConfig = z.input<typeof cmsConfigSchema>;

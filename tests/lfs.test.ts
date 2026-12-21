@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "pathe";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatPointer, githubLfs, LfsClient, lfsMatcher, parsePointer } from "@/server/lfs";
+import { formatPointer, LfsClient, lfsMatcher, lfsRemote, parsePointer } from "@/server/lfs";
 import { fetchLfsObjects } from "@/integration/lfs-objects";
 import { cmsConfigSchema } from "@/integration/config-schema";
 import { lfsObject } from "@tests/fixtures/lfs";
@@ -108,7 +108,9 @@ describe("lfsMatcher", () => {
 });
 
 describe("LfsClient", () => {
-  const client = new LfsClient(githubLfs("acme", "site", "ghu_token"));
+  const client = new LfsClient(
+    lfsRemote({ type: "github", owner: "acme", repo: "site" }, "ghu_token"),
+  );
 
   it("uploads with the declared length and verifies, sending its credential only to the LFS server", async () => {
     const calls = stubFetch({
@@ -160,12 +162,11 @@ describe("fetchLfsObjects", () => {
       fetchLfsObjects(
         root,
         join(root, "dist"),
-        cmsConfigSchema.parse({
-          storage: { type: "github", repo: "acme/site", clientId: "id" },
-        }),
+        cmsConfigSchema.parse({ storage: { type: "github", repo: "acme/site", clientId: "id" } })
+          .storage,
         undefined,
       ),
-    ).resolves.toEqual({ fetched: 2, skipped: 0 });
+    ).resolves.toBe(2);
     await expect(readFile(join(root, "src/assets/a.png"), "utf8")).resolves.toBe("hello lfs");
     await expect(readFile(join(root, "src/assets/b.png"), "utf8")).resolves.toBe("hello lfs");
     // Untracked, so a pointer-shaped text file is left as it is.
@@ -189,37 +190,11 @@ describe("fetchLfsObjects", () => {
       fetchLfsObjects(
         root,
         join(root, "dist"),
-        cmsConfigSchema.parse({ storage: { type: "github", repo: "acme/site", clientId: "id" } }),
+        cmsConfigSchema.parse({ storage: { type: "github", repo: "acme/site", clientId: "id" } })
+          .storage,
         undefined,
       ),
     ).rejects.toThrow(/does not match its pointer/);
-    await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
-  });
-
-  it("honors the fetch filter and skipped download errors", async () => {
-    const root = project({
-      ".gitattributes": "*.png filter=lfs\n",
-      "src/a.png": formatPointer(object),
-      "src/masters/b.png": formatPointer(object),
-      "public/c.png": formatPointer(object),
-    });
-
-    stubFetch({
-      [BATCH]: () =>
-        Response.json({ objects: [{ ...object, error: { code: 404, message: "missing" } }] }),
-    });
-
-    await expect(
-      fetchLfsObjects(
-        root,
-        join(root, "dist"),
-        cmsConfigSchema.parse({
-          storage: { type: "github", repo: "acme/site", clientId: "id" },
-          lfs: { include: ["src/"], exclude: ["masters"], skipDownloadErrors: true },
-        }),
-        undefined,
-      ),
-    ).resolves.toEqual({ fetched: 0, skipped: 1 });
     await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
   });
 });

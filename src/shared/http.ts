@@ -58,24 +58,34 @@ async function* chunks(
 }
 
 /** The body as a stream of exactly `size` bytes, which errors when it ends short so no truncated file is committed. */
-export function readStream(request: Request, size: number): ReadableStream<Uint8Array> {
+export function readStream(
+  request: Request,
+  size: number,
+  onError?: (error: unknown) => void,
+): ReadableStream<Uint8Array> {
   const source = chunks(request, size);
   let received = 0;
 
   return new ReadableStream({
     async pull(controller) {
-      const { done, value } = await source.next();
+      try {
+        const { done, value } = await source.next();
 
-      if (done) {
-        if (received < size) throw new IncompleteBodyError(size, received);
+        if (done) {
+          if (received < size) throw new IncompleteBodyError(size, received);
 
-        controller.close();
+          controller.close();
 
-        return;
+          return;
+        }
+
+        received += value.length;
+        controller.enqueue(value);
+      } catch (error) {
+        onError?.(error);
+
+        throw error;
       }
-
-      received += value.length;
-      controller.enqueue(value);
     },
     async cancel() {
       await source.return(undefined);
@@ -94,12 +104,18 @@ declare global {
 export function withLength(
   stream: ReadableStream<Uint8Array>,
   length: number,
-): { body: ReadableStream<Uint8Array>; headers: { "content-length": string } } {
+): {
+  body: ReadableStream<Uint8Array>;
+  headers: { "content-length": string };
+  /** What Node requires of a streamed body, which `RequestInit` does not list yet. */
+  duplex: "half";
+} {
   return {
     body: globalThis.FixedLengthStream
       ? stream.pipeThrough(new globalThis.FixedLengthStream(length))
       : stream,
     headers: { "content-length": String(length) },
+    duplex: "half",
   };
 }
 
@@ -136,7 +152,7 @@ export function readCookie(cookies: string | null, name: string): string | undef
 }
 
 /** An entity tag without the `W/` that marks a weak one. */
-export const strongTag = (etag: string): string => (etag.startsWith("W/") ? etag.slice(2) : etag);
+const strongTag = (etag: string): string => (etag.startsWith("W/") ? etag.slice(2) : etag);
 
 /** Whether an `If-None-Match` list names `etag`, by weak comparison as RFC 9110 prescribes. */
 export function matchesEtag(header: string | null, etag: string): boolean {

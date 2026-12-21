@@ -5,7 +5,7 @@ import { backend, context, type Media, type Storage } from "@tests/fixtures/cont
 import type { EntryMeta } from "@/shared/types";
 import { HttpError } from "@/server/errors";
 import { READ_ONLY_OPERATIONS, isWriteOperation } from "@/shared/operations";
-import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
+import { ContentValidationError } from "@/shared/diagnostics";
 
 // The operation registry is the security boundary: a compromised admin can call
 // anything here and nothing else. These pin the two properties that make it
@@ -58,16 +58,16 @@ describe("dispatch", () => {
       { id: "hello", collection: "posts", path: "posts/hello.md", format: "md", title: "Hello" },
       { id: "world", collection: "posts", path: "posts/world.md", format: "md" },
     ];
-    const readEntry = vi.fn();
+    const readEntries = vi.fn();
     const ctx = context({
       storage: backend<Storage>({
         listEntries: () => Promise.resolve(listed.map((entry) => ({ ...entry, blob: "private" }))),
-        readEntry,
+        readEntries,
       }),
     });
 
     await expect(dispatch(ctx, "listEntries", { collection: "posts" })).resolves.toEqual(listed);
-    expect(readEntry).not.toHaveBeenCalled();
+    expect(readEntries).not.toHaveBeenCalled();
   });
 
   // `READ_ONLY_OPERATIONS` lives in shared/ because the browser cannot import the
@@ -118,7 +118,7 @@ describe("media references", () => {
       listEntries: async (collection: string) => [
         { collection, id: entry.id, format: entry.format, path: entry.path },
       ],
-      readEntry: async () => entry,
+      readEntries: async (metas: readonly unknown[]) => metas.map(() => entry),
       getEntry: async () => entry,
       updateReferences: async (...args: unknown[]) => void writes.push(args),
     });
@@ -157,9 +157,7 @@ describe("media references", () => {
       listEntries: async (collection: string) => [
         { collection, id: "broken", format: "md", path: "src/content/blog/broken.md" },
       ],
-      readEntry: async () => {
-        throw new ContentValidationError([diagnostic("Cannot parse this YAML file.")]);
-      },
+      readEntries: async (metas: readonly unknown[]) => metas.map(() => undefined),
       readText: async () => text,
     });
     const media = backend<Media>({

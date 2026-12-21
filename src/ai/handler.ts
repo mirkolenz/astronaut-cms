@@ -134,6 +134,7 @@ async function relay(
         ? "Too many assistant requests at once. Wait for the current one to finish."
         : "Too many assistant requests. Wait a moment and try again.",
       "rateLimited",
+      { retryAfter: slot.retryAfter },
     );
   }
 

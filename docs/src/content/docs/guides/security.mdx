@@ -164,7 +164,14 @@ The work runs on the server, so it costs your compute and your provider quota. T
 | ------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Sign-in (`/login`, `/callback`) | 20/min, 4 at once, per caller address               | An unauthenticated flood of code exchanges, each an outbound request to the provider |
 | Everything else (`/rpc`)        | 300 operations/min, 12 requests at once, per editor | A runaway assistant loop or a compromised tab                                        |
-| Uploads (`/upload`)             | 300/min, 4 at once and 100 queued, per editor       | A burst of uploads holding the slots operations need                                 |
+| Uploads (`/upload`)             | 300/min, 4 at once, per editor                      | A burst of uploads holding the slots operations need                                 |
+| Media (`/media`)                | 1200/min, per editor                                | A runaway page reading the whole library over and over                               |
+
+Nothing waits for a free slot: a request beyond a limit is refused at once with a `429` and a `Retry-After`.
+A slot lapses after five minutes at the latest, so a request that Cloudflare Workers cancelled without finishing it cannot keep one.
+
+Files stream through the server rather than being held in memory, so their size does not bound how many are handled at once.
+The server therefore keeps no copy to send again: when the provider fails an upload, the admin sends the file again, up to five times.
 
 The sign-in cap matters more than its size suggests. Redeeming a code means calling the provider, so a flood costs invocations _and_ risks the provider rate-limiting your deployment's address, which would break sign-in for everyone. PKCE narrows what can reach that call at all: a callback is checked against the sign-in cookie first, so only a caller who started a real sign-in gets as far as spending one.
 
@@ -177,7 +184,7 @@ The sign-in cap matters more than its size suggests. Redeeming a code means call
 </Aside>
 
 The admin sends whatever it needs in the same tick as one request, so a navigation is one invocation rather than five.
-The reference scans a deletion or rename is checked against run one at a time per editor and branch, and read only the entries that changed since the last one, so a loop of agent calls cannot multiply them.
+The reference scans a deletion or rename is checked against read only the entries that changed since the last one, so a loop of agent calls cannot multiply them.
 The budget is charged per operation rather than per request, and a batch is capped at twenty, so batching spends fewer invocations on the same budget instead of working around it.
 
 The one amplification left is reading an entry whose format the caller did not name: the server tries each extension the collection allows, so up to four provider requests for one call. It is bounded and charged to the editor's own provider quota rather than to a shared one.
@@ -190,6 +197,7 @@ The version is opaque, the server compares it and never dereferences it, so it s
 Each backend lowers it to a precondition the provider enforces: `last_commit_id` on GitLab's commit API, a blob-hash check against the very commit the write will name as its parent on GitHub (where the branch is then advanced without `force`, so a branch that moved in between fails as a non-fast-forward), and a content digest against the working tree in development.
 A mismatch is refused with the error code `staleVersion`, kept distinct from the `mergeConflict` of a branch the provider cannot merge: both are the editor's to resolve, but only one of them is resolved by reloading the entry.
 A create, a duplicate or a rename onto an id or a path that is already taken is refused with `occupied` instead, since reloading cannot resolve it either.
+The exception is an upload to Git of the very bytes the file there holds, which succeeds, so a retry whose first attempt landed reports no conflict.
 Every refusal carries such a code in its `error` envelope, since an HTTP status alone is shared by several of them.
 
 For a file collection the version is the _container's_, so editing one entry conflicts with a concurrent edit to any other.
@@ -296,11 +304,15 @@ An object-store library never sends its bytes through the CMS server.
 It is addressed at its public base directly, so a page of thumbnails costs no function invocations and leaks nothing the base does not already serve.
 A bucket that must stay closed sits behind a CDN holding the credential, which is the public base as far as the CMS is concerned, and the credential never leaves the server or the CDN.
 
-Library URLs carry the file version when storage provides one.
-On a public base this lets a replaced file get a new URL.
-Through the CMS's own media route, a response whose `?v` matches the version the backend just read back is cached by the browser for good, and any other gets a five-minute cache.
+On a public base, a library URL is the key alone, which is named by its content, so a replaced file gets a new URL.
+URLs of the CMS's own media route carry the file version as `?v` when storage provides one.
+A response whose `?v` matches the version the backend just read back is cached by the browser for good, and any other gets a five-minute cache.
 The version is also the `ETag`, so the short cache ends in a `304` with no body rather than in the file again.
 Signing out sends `Clear-Site-Data: "cache"`, so the browser drops these copies with the session.
+
+On a Git backend, a `?v` naming a blob sha is answered with that blob, fetched under the editor's own token without checking that the path still holds it.
+The response is typed from the path and sandboxed like every other media response.
+An old blob therefore stays readable under its old URL, also after its file was replaced or deleted.
 Custom page responses, assistant responses and the rest of the authenticated API use `Cache-Control: private, no-store`.
 Site middleware should preserve these headers.
 

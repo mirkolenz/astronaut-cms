@@ -1,24 +1,41 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { cmsConfigSchema } from "@/integration/config-schema";
+import { resolveMediaServer } from "@/integration/resolve-config";
 import { S3Store } from "@/media/s3-store";
 
 const SHA256 = "0123456789abcdef".repeat(4);
 const credentials = { accessKeyId: "key", secretAccessKey: "secret" };
 const target = {
-  endpoint: "https://objects.example.com/gateway",
+  origin: "https://objects.example.com",
   bucket: "media",
-  pathStyle: true,
   region: "auto",
 };
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("S3Store", () => {
-  it("preserves the endpoint path and reads XML keys", async () => {
+  it("splits the bucket URL into the bucket and the key prefix", () => {
+    const { media } = cmsConfigSchema.parse({
+      media: { s3: { url: "https://s3.example.com/bucket/a%20b/c/", publicUrl: "https://cdn.x" } },
+    });
+
+    expect(resolveMediaServer(media)).toMatchObject({
+      prefix: "a b/c/",
+      s3: { origin: "https://s3.example.com", bucket: "bucket" },
+    });
+    expect(() =>
+      cmsConfigSchema.parse({
+        media: { s3: { url: "https://s3.example.com", publicUrl: "https://cdn.x" } },
+      }),
+    ).toThrow("bucket");
+  });
+
+  it("addresses the bucket path-style and reads XML keys", async () => {
     const fetcher = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(
         new Response(
-          `<ListBucketResult xmlns="urn:s3"><Contents><Key><![CDATA[image<one>.png]]></Key><Size>7</Size><ETag>"abc"</ETag></Contents><IsTruncated>false</IsTruncated></ListBucketResult>`,
+          `<ListBucketResult xmlns="urn:s3"><Contents><Key><![CDATA[image<one>.png]]></Key><Size>7</Size></Contents><IsTruncated>false</IsTruncated></ListBucketResult>`,
         ),
       );
 
@@ -26,23 +43,8 @@ describe("S3Store", () => {
     const request = fetcher.mock.calls[0]?.[0];
 
     expect(request).toBeInstanceOf(Request);
-    expect(new URL((request as Request).url).pathname).toBe("/gateway/media");
-    expect(objects).toEqual([{ key: "image<one>.png", size: 7, version: "abc" }]);
-  });
-
-  it("preserves the endpoint path with virtual host addressing", async () => {
-    const store = new S3Store({ ...target, pathStyle: false }, credentials);
-    const upload = await store.presignUpload("photo.png", {
-      length: 7,
-      sha256: SHA256,
-      contentType: "image/png",
-      cacheControl: "public, max-age=60",
-      attachment: false,
-    });
-    const url = new URL(upload?.url ?? "");
-
-    expect(url.hostname).toBe("media.objects.example.com");
-    expect(url.pathname).toBe("/gateway/photo.png");
+    expect(new URL((request as Request).url).pathname).toBe("/media");
+    expect(objects).toEqual([{ key: "image<one>.png", size: 7 }]);
   });
 
   it("rejects an XML error within a successful copy response", async () => {
@@ -62,7 +64,6 @@ describe("S3Store", () => {
       length: 3,
       sha256: SHA256,
       contentType: "image/svg+xml",
-      cacheControl: "public, max-age=60",
       attachment: true,
     });
 
@@ -78,17 +79,16 @@ describe("S3Store", () => {
     expect(signed).toContain("x-amz-checksum-sha256");
   });
 
-  it("infers the signing region from the endpoint when none is set", async () => {
+  it("infers the signing region from the host when none is set", async () => {
     const { region: _, ...regionless } = target;
     const store = new S3Store(
-      { ...regionless, endpoint: "https://s3.eu-central-1.amazonaws.com" },
+      { ...regionless, origin: "https://s3.eu-central-1.amazonaws.com" },
       credentials,
     );
     const { url } = await store.presignUpload("photo.png", {
       length: 7,
       sha256: SHA256,
       contentType: "image/png",
-      cacheControl: "public, max-age=60",
       attachment: false,
     });
 

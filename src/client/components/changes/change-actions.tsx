@@ -31,7 +31,8 @@ interface BarAction {
 export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
   const { t } = useTranslation();
   const reviewing = useMatch({ from: "/changes", shouldThrow: false });
-  const changes = useChanges(true);
+  // Only a review has to hear of changes made elsewhere while it is open.
+  const changes = useChanges(!!reviewing);
   const [dialog, setDialog] = useState<Decision>();
   const publishing = dialog?.action === "publish";
   const submit = useMutation({

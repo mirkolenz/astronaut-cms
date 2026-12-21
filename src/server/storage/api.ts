@@ -1,11 +1,84 @@
 /** A REST client for one Git provider over `fetch` alone, since the SDKs are too heavy for Workers. */
-import { hasLinkRelation } from "@/shared/http";
+import { z } from "astro/zod";
+import { hasLinkRelation, withLength } from "@/shared/http";
 import { apiError, rateLimitWait } from "@/server/errors";
 import { upstreamFetch } from "@/server/upstream";
 import { joinUrl } from "@/shared/url";
 
 /** The longest rate limit wait a request sits out rather than failing. */
 const MAX_RETRY_WAIT = 10_000;
+
+/** The `errors` of a GraphQL answer, which arrives with a 200. */
+export const graphqlErrors = z.array(z.object({ message: z.string() })).optional();
+
+/** The failure of a GraphQL query of `provider`, by its errors or for answering without its data. */
+export const graphqlError = (provider: string, errors: z.output<typeof graphqlErrors>): Error =>
+  new Error(`${provider}: ${errors?.map(({ message }) => message).join(", ") || "unreadable"}`);
+
+/** A file a JSON body carries as a base64 string, encoded as it streams, so it is sent once. */
+export class Base64Content {
+  /** Opens the file's bytes, only once the body is sent. */
+  readonly open: () => ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>;
+  /** Their exact count, which the length of the body follows from. */
+  readonly size: number;
+
+  constructor(open: Base64Content["open"], size: number) {
+    this.open = open;
+    this.size = size;
+  }
+}
+
+/** Encodes a stream as base64 between `head` and `tail`, the rest of each group of three bytes waiting for the next chunk. */
+export function base64Stream(head = "", tail = ""): TransformStream<Uint8Array, Uint8Array> {
+  const encoder = new TextEncoder();
+  let rest = new Uint8Array(0);
+
+  return new TransformStream({
+    start: (controller) => controller.enqueue(encoder.encode(head)),
+    transform(chunk, controller) {
+      let bytes = chunk;
+
+      // Copied only to join what the last chunk left over.
+      if (rest.length > 0) {
+        bytes = new Uint8Array(rest.length + chunk.length);
+        bytes.set(rest);
+        bytes.set(chunk, rest.length);
+      }
+
+      const whole = bytes.length - (bytes.length % 3);
+      // Copied, since `slice` of a Node buffer is a view that would hold the whole chunk.
+      rest = new Uint8Array(bytes.subarray(whole));
+
+      if (whole > 0) controller.enqueue(encoder.encode(bytes.subarray(0, whole).toBase64()));
+    },
+    flush: (controller) => controller.enqueue(encoder.encode(rest.toBase64() + tail)),
+  });
+}
+
+type Payload = { body: string } | ReturnType<typeof withLength>;
+
+/** The request body of `value`. One holding a file is streamed as the file arrives, at a length known up front. */
+async function jsonPayload(value: unknown): Promise<Payload> {
+  const files: Base64Content[] = [];
+  const placeholder = crypto.randomUUID();
+  const json = JSON.stringify(value, (_key, item: unknown) => {
+    if (!(item instanceof Base64Content)) return item;
+
+    files.push(item);
+
+    return placeholder;
+  });
+  const [file, ...others] = files;
+
+  if (!file) return { body: json };
+
+  if (others.length > 0) throw new Error("A request body carries one file at most.");
+
+  const [head = "", tail = ""] = json.split(placeholder);
+  const length = new TextEncoder().encode(head + tail).length + 4 * Math.ceil(file.size / 3);
+
+  return withLength((await file.open()).pipeThrough(base64Stream(head, tail)), length);
+}
 
 interface ApiRequest {
   /** Appended to the base URL, with its segments already encoded. */
@@ -51,22 +124,30 @@ export class ApiClient {
       }
     }
 
-    const init: RequestInit = {
-      method,
-      headers: {
-        ...this.headers,
-        ...headers,
-        ...(accept && { accept }),
-        ...(body !== undefined && { "content-type": "application/json" }),
-      },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
+    const sent = body === undefined ? undefined : await jsonPayload(body);
+    const attempt = () => {
+      const init = {
+        ...sent,
+        method,
+        headers: {
+          ...this.headers,
+          ...headers,
+          ...(accept && { accept }),
+          ...(sent && { "content-type": "application/json" }),
+          ...(sent && "headers" in sent && sent.headers),
+        },
+      };
+
+      return upstreamFetch(url, init, { slow: upload });
     };
-    const attempt = () => upstreamFetch(url, init, { slow: upload });
     let response = await attempt();
     const wait = rateLimitWait(response);
 
     // A rate limit refuses a request before it takes effect, so a short one is sat out once, a write included.
-    if (wait !== undefined && wait <= MAX_RETRY_WAIT) {
+    // A streamed file is spent though, so whoever holds it sends it again.
+    const spent = sent && typeof sent.body !== "string";
+
+    if (!spent && wait !== undefined && wait <= MAX_RETRY_WAIT) {
       await response.body?.cancel();
       await new Promise((resolve) => setTimeout(resolve, wait));
       response = await attempt();

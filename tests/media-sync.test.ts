@@ -1,48 +1,15 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "pathe";
 import { describe, expect, it } from "vitest";
-import { planSync, syncMedia } from "@/cli/media-sync";
+import { syncMedia } from "@/cli/media-sync";
+import { hashedMediaPath } from "@/shared/media";
 import { listFiles } from "@/server/storage/files";
 import type { ObjectStoreLibrary } from "@/server/media";
 import { project } from "@tests/fixtures/project";
 import type { Root } from "mdast";
 import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
 import { s3Media } from "@tests/fixtures/media";
-
-describe("planSync", () => {
-  const source = new Map([
-    ["new.png", { size: 1 }],
-    ["same.png", { size: 2, md5: "a" }],
-    ["changed.png", { size: 2, md5: "b" }],
-  ]);
-  const target = new Map([
-    ["same.png", { size: 2 }],
-    ["changed.png", { size: 2, md5: "c" }],
-    ["stale.png", { size: 3 }],
-  ]);
-
-  // Additive unless asked: a differing file is reported, nothing is deleted,
-  // and equal sizes without digests to compare prove nothing.
-  it("copies what is missing and leaves the rest", () => {
-    expect(planSync(source, target, { overwrite: false, delete: false })).toEqual({
-      copy: ["new.png"],
-      replace: [],
-      conflicts: ["changed.png"],
-      unverified: ["same.png"],
-      remove: [],
-    });
-  });
-
-  it("replaces and deletes when asked", () => {
-    expect(planSync(source, target, { overwrite: true, delete: true })).toEqual({
-      copy: ["new.png"],
-      replace: ["changed.png", "same.png"],
-      conflicts: [],
-      unverified: [],
-      remove: ["stale.png"],
-    });
-  });
-});
 
 describe("syncMedia", () => {
   const library = (
@@ -51,10 +18,48 @@ describe("syncMedia", () => {
   ) =>
     ({
       admits: () => true,
-      listMedia: async () => [{ path: "a.png", size: 3, version: "" }],
+      listMedia: async () => [{ path: "a.png", size: 3 }],
       download,
       deleteMedia: async (path: string) => void calls.push(`delete ${path}`),
     }) as unknown as ObjectStoreLibrary;
+  const empty = async () => new Blob().stream();
+  const options = { delete: false, rename: false, dryRun: false };
+
+  it("pushes only files named by their content, renaming the others where asked", async () => {
+    const directory = project({ "hero.png": "hero" });
+    const sha256 = createHash("sha256").update("hero").digest("hex");
+    const named = hashedMediaPath("hero.png", sha256);
+    const plan = (rename: boolean) =>
+      syncMedia("push", library([], empty), directory, {
+        delete: true,
+        rename,
+        dryRun: true,
+      });
+
+    // A refused file withholds every removal, as content may still need what would go.
+    await expect(plan(false)).resolves.toEqual({
+      plan: { copy: [], remove: [], renamed: [], differing: [] },
+      failures: [
+        expect.stringContaining(`hero.png: rename it to ${named}`),
+        expect.stringContaining("removed nothing"),
+      ],
+    });
+    await expect(plan(true)).resolves.toEqual({
+      plan: { copy: [named], remove: ["a.png"], renamed: [["hero.png", named]], differing: [] },
+      failures: [],
+    });
+
+    await writeFile(join(directory, "stale.0000000000000000.png"), "hero");
+    await syncMedia("push", library([], empty), directory, {
+      delete: false,
+      rename: true,
+      dryRun: true,
+    });
+    expect((await listFiles(directory)).toSorted()).toEqual([
+      "hero.png",
+      "stale.0000000000000000.png",
+    ]);
+  });
 
   it("lists a symlinked file, which a push must not delete, and skips a dangling link", async () => {
     const root = project({ "media/a.png": "a" });
@@ -71,16 +76,7 @@ describe("syncMedia", () => {
     const root = project({});
 
     await expect(
-      syncMedia(
-        "push",
-        library(calls, async () => new Blob().stream()),
-        join(root, "missing"),
-        {
-          overwrite: false,
-          delete: true,
-          dryRun: false,
-        },
-      ),
+      syncMedia("push", library(calls, empty), join(root, "missing"), { ...options, delete: true }),
     ).rejects.toThrow();
     expect(calls).toEqual([]);
   });
@@ -94,13 +90,9 @@ describe("syncMedia", () => {
 
       return new Blob(["new"]).stream();
     };
-    const { failures } = await syncMedia("pull", library([], created), directory, {
-      overwrite: false,
-      delete: false,
-      dryRun: false,
-    });
+    const { failures } = await syncMedia("pull", library([], created), directory, options);
 
-    expect(failures).toEqual([expect.stringContaining("created locally after planning")]);
+    expect(failures).toEqual([expect.stringContaining("EEXIST")]);
     expect(await readFile(join(directory, "a.png"), "utf8")).toBe("local");
   });
 });

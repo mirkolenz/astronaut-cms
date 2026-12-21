@@ -68,8 +68,9 @@ export const handlers = ${lazyImports(files("handler"))};`,
     // the dev API, which runs in Node whatever the adapter.
     "virtual:astronaut-cms/local-storage": ({ devApi }) =>
       serverConfig?.storage.type === "local" && devApi
-        ? `export { LocalStorage } from "astronaut-cms/server-local";`
-        : `export const LocalStorage = null;`,
+        ? `export { LocalObjectStore, LocalStorage } from "astronaut-cms/server-local";`
+        : `export const LocalObjectStore = null;
+export const LocalStorage = null;`,
     "virtual:astronaut-cms/content": ({ watch }) =>
       generateContentModule(clientConfig, options.rootDir, watch),
     "virtual:astronaut-cms/user-config": generateUserConfigModule(

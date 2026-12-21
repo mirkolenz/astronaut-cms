@@ -1,7 +1,7 @@
 import { DRAFT_PREFIX } from "@/shared/repo";
 import { dirname, join } from "pathe";
 import { rebased, rewriteEntry } from "@/server/rewrite";
-import { contentDate, repoMediaWriteError } from "@/shared/validation";
+import { contentDate, libraryPathError, repoMediaWriteError } from "@/shared/validation";
 import type {
   Draft,
   MediaBackend,
@@ -11,8 +11,6 @@ import type {
   EntryEdit,
   StorageBackend,
   StoredEntryMeta,
-  UploadIntent,
-  UploadTicket,
 } from "@/server/storage/types";
 import {
   found,
@@ -23,7 +21,6 @@ import {
   type VersionedContent,
 } from "@/server/storage/types";
 import type {
-  TrashedFile,
   CollectionManifest,
   CollectionManifestEntry,
   DataFormat,
@@ -50,7 +47,7 @@ import {
   globRoots,
   type EntryFormat,
 } from "@/shared/types";
-import { weakMemo } from "@/shared/memo";
+import { memoized, weakMemo } from "@/shared/memo";
 import {
   parseContent,
   parseMultiEntryFile,
@@ -77,15 +74,24 @@ import { isRecord, type ComponentSchemaMap, type FieldSchema } from "@/shared/fi
 import { activeVariant } from "@/shared/field-to-zod";
 import { isWithinDir, projectPath, stripMediaPrefix } from "@/shared/paths";
 import { changesetDigest } from "@/shared/digest";
-import { HttpError } from "@/server/errors";
+import { HttpError, parsable } from "@/server/errors";
+import { BLOB_BATCH, chunked, peek } from "@/server/parallel";
+import { inParallel } from "@/shared/parallel";
 import { errorMessage } from "@/shared/errors";
 import type { ByteRange } from "@/shared/http";
 import { ContentValidationError, diagnostic, type DiagnosticPath } from "@/shared/diagnostics";
-import { assertLibraryPath, assertSize, occupied } from "@/server/library-path";
-import { formatPointer, LfsClient, lfsMatcher, parsePointer, type LfsRemote } from "@/server/lfs";
-
-const untrashable =
-  "This library keeps its deletions in the changeset rather than a trash. Discard the pending changes to bring a deleted file back.";
+import { assertLibraryPath, assertSize, mediaStream } from "@/server/library-path";
+import {
+  formatPointer,
+  LfsClient,
+  lfsMatcher,
+  MAX_POINTER_SIZE,
+  pointerIn,
+  type LfsObject,
+  type LfsRemote,
+} from "@/server/lfs";
+import { Base64Content } from "@/server/storage/api";
+import { sha256Stream } from "@/server/digest";
 
 // The marker leads the message, since Cloudflare Pages only reads it as a prefix.
 // GitHub Actions, GitLab CI, Netlify and Cloudflare Workers Builds read it anywhere.
@@ -251,26 +257,8 @@ const MERGE_STATES: Partial<Record<string, Refusal | "mergeConflict">> = {
 /** Merge states that hold the change request back for its checks, which tell a slow check from a failed one. */
 const CHECKED_STATES = new Set(["blocked", "ci_must_pass", "status_checks_must_pass"]);
 
-/** What `load` answers for `key`, loaded at most once into `cache`. A failure is dropped, so the next caller retries. */
-export function memoized<K, V>(
-  cache: Map<K, Promise<V>>,
-  key: K,
-  load: () => Promise<V>,
-): Promise<V> {
-  const cached = cache.get(key);
-
-  if (cached) return cached;
-
-  const pending = load().catch((error: unknown): never => {
-    if (cache.get(key) === pending) cache.delete(key);
-
-    throw error;
-  });
-
-  cache.set(key, pending);
-
-  return pending;
-}
+/** A git object id, SHA-1 or SHA-256. */
+const GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** One blob of a repository tree, reduced to what a listing needs. */
 export interface TreeFile {
@@ -286,6 +274,13 @@ export interface FileWrite {
   content?: string;
   from?: string;
   version?: string;
+}
+
+/** A blob as a batched query reports it, `size` counting its bytes. */
+export interface BatchedBlob extends Pick<VersionedContent, "version"> {
+  path: string;
+  text?: string | null;
+  size?: number;
 }
 
 /** A file collection's container rewritten by `mutate`, at `version` where one is named. */
@@ -382,7 +377,6 @@ function buildLogUrl(value: string): string | undefined {
 
 /** Source text is bounded so an unusually large change cannot stall the review. */
 export const MAX_REVIEW_BYTES = 1024 * 1024;
-const MAX_INLINE_IMAGE_BYTES = 128 * 1024;
 
 function reviewText(bytes: Uint8Array): string | undefined {
   if (bytes.length > MAX_REVIEW_BYTES || bytes.includes(0)) return undefined;
@@ -405,11 +399,15 @@ function rasterMime(bytes: Uint8Array): string | undefined {
     return "image/gif";
   if (startsWith([82, 73, 70, 70]) && startsWith([87, 69, 66, 80], 8)) return "image/webp";
 
+  // The `ftyp` box of an AVIF image or image sequence, past its length.
+  if (startsWith([102, 116, 121, 112, 97, 118, 105], 4) && (bytes[11] === 102 || bytes[11] === 115))
+    return "image/avif";
+
   return undefined;
 }
 
 export function reviewFile(bytes: Uint8Array, url?: string): ReviewFile {
-  const mime = bytes.length <= MAX_INLINE_IMAGE_BYTES ? rasterMime(bytes) : undefined;
+  const mime = bytes.length <= MAX_REVIEW_BYTES ? rasterMime(bytes) : undefined;
 
   return {
     text: mime ? undefined : reviewText(bytes),
@@ -476,8 +474,8 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   private readonly containers = new Map<string, Promise<FileCollection>>();
   /** Each collection's listing, made at most once between writes. */
   private readonly listings = new Map<string, Promise<StoredEntryMeta[]>>();
-  /** Each file this request read, so a lookup that probed it and the read after it share one fetch. */
-  private readonly reads = new Map<string, Promise<VersionedContent>>();
+  /** Each file this request read, a batched one maybe without its version, so no file is fetched twice for the same answer. */
+  protected readonly reads = new Map<string, Promise<VersionedContent>>();
 
   constructor(options: StorageOptions) {
     this.options = options;
@@ -560,9 +558,39 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     this.reads.clear();
   }
 
-  /** A repository file, fetched at most once between writes. */
-  protected readFile(path: string): Promise<VersionedContent> {
+  /** A repository file, fetched at most once between writes. Unless `versioned`, a batched read without a version answers too. */
+  protected async readFile(path: string, versioned = true): Promise<VersionedContent> {
+    const cached = versioned ? this.reads.get(path) : undefined;
+
+    // A batch that named no version does not answer this, unless another caller fetched the file since.
+    if (cached && (await cached).version === undefined && this.reads.get(path) === cached) {
+      this.reads.delete(path);
+    }
+
     return memoized(this.reads, path, () => this.fetchFileContent(path));
+  }
+
+  /** Reads ahead in batches, so the reads after it cost no request each. */
+  protected async prefetch(paths: readonly string[], versioned = false): Promise<void> {
+    const unread = paths.filter((path) => !this.reads.has(path));
+    const batches = await inParallel(chunked(unread, BLOB_BATCH), (batch) =>
+      this.readBatch(batch, versioned),
+    );
+
+    for (const { path, text, size, version } of batches.flat()) {
+      // A truncated or transcoded text differs from its blob in length, and is left to a single read.
+      if (text == null || new TextEncoder().encode(text).length !== size) continue;
+
+      // A byte order mark is dropped, as decoding a file's bytes drops it.
+      const content = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+
+      this.reads.set(path, Promise.resolve({ content, version }));
+    }
+  }
+
+  /** One request for the blobs at `paths`, none from a backend without batches. */
+  protected readBatch(_paths: readonly string[], _versioned: boolean): Promise<BatchedBlob[]> {
+    return Promise.resolve([]);
   }
 
   /**
@@ -719,10 +747,24 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   }
 
   async readText(path: string): Promise<string> {
-    return (await this.readFile(path)).content;
+    return (await this.readFile(path, false)).content;
   }
 
-  async readEntry({ collection, id, path, format }: EntryMeta): Promise<EntryContent> {
+  async readEntries(
+    metas: readonly EntryMeta[],
+    versioned = false,
+  ): Promise<(EntryContent | undefined)[]> {
+    await this.prefetch(
+      metas.flatMap(({ collection, path }) => (this.isFileCollection(collection) ? [] : [path])),
+      versioned,
+    );
+
+    return inParallel(metas, (meta) => parsable(this.readEntry(meta, versioned)));
+  }
+
+  private async readEntry(meta: EntryMeta, versioned = true): Promise<EntryContent> {
+    const { collection, id, path, format } = meta;
+
     if (this.isFileCollection(collection)) {
       const { entries, version } = await this.readFileCollection(collection);
       const data = entries.get(id);
@@ -732,7 +774,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       return { id, path, data, body: "", format, ...(version && { version }) };
     }
 
-    const { content, version } = await this.readFile(path);
+    const { content, version } = await this.readFile(path, versioned);
     const { data, body } = parseContent(content, format);
 
     return { id, path, data, body, format, ...(version && { version }) };
@@ -830,6 +872,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     await this.commitEdits(edits, message, { move });
   }
 
+  /** Refuses a move of a repository media file that the backend cannot make. */
   protected async assertMediaMove(_from: string, _to: string): Promise<void> {}
 
   /**
@@ -850,17 +893,16 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       inContainers.set(container.collection, []);
     }
 
+    const files = edits.filter((edit) => !this.isFileCollection(edit.collection));
     const writes: FileWrite[] = await Promise.all([
-      ...edits
-        .filter((edit) => !this.isFileCollection(edit.collection))
-        .map(async (edit) => {
-          const source = (await found(this.readFile(edit.path)))?.content;
-          const content = serializeContent(edit.data, edit.body, edit.format, source);
+      ...files.map(async (edit) => {
+        const source = (await found(this.readFile(edit.path)))?.content;
+        const content = serializeContent(edit.data, edit.body, edit.format, source);
 
-          return edit.path === move?.from
-            ? { ...move, content }
-            : { path: edit.path, content, version: edit.version };
-        }),
+        return edit.path === move?.from
+          ? { ...move, content }
+          : { path: edit.path, content, version: edit.version };
+      }),
       ...inContainers.entries().map(async ([collection, group]) => {
         const own = container?.collection === collection ? container : undefined;
         const file = await this.readFileCollection(collection);
@@ -915,38 +957,15 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return join(this.mediaDirectory, path);
   }
 
-  /** A repository library has no URL to hand out, so the bytes arrive here, checked first so an oversized or occupied upload is refused before it is sent. */
-  async beginUpload(
-    path: string,
-    { size, overwrite = false }: UploadIntent,
-  ): Promise<Extract<UploadTicket, { direct: false }>> {
-    this.assertUploadable(path, size);
-
-    // Replacing a file is a different act from adding one: an upload that did
-    // not ask to replace does not get to. A taken write-once key holds these
-    // bytes already, which the upload finds and the admin takes as done.
-    if (!overwrite && !this.writeOnce && (await this.existingMedia([path])).has(path)) {
-      throw occupied(path);
-    }
-
-    return { direct: false, lfs: false };
-  }
-
-  private assertUploadable(path: string, size: number): string {
+  /** Checks a write before any of its bytes are read, answering with its repository path. */
+  protected assertUploadable(path: string, size: number): string {
     assertSize(size, this.options.library);
     this.assertWritableMediaPath(path);
 
     return this.mediaRepoPath(path);
   }
 
-  /** Whether this is the object store's dev stand-in, whose keys are written once like the store's. */
-  protected get writeOnce(): boolean {
-    return this.mediaDirectory !== this.options.media.repo.directory;
-  }
-
-  private assertWritableMediaPath(path: string): void {
-    if (this.writeOnce) return;
-
+  protected assertWritableMediaPath(path: string): void {
     const error = repoMediaWriteError(path, this.options.library.extensions);
 
     if (error) throw new HttpError(error, "invalid");
@@ -969,19 +988,6 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     await this.invalidating(() => this.removeFile(repoPath, `Delete ${repoPath}`));
   }
 
-  /** A repository library needs no trash, since a deletion is a commit that git keeps. */
-  async listTrash(): Promise<TrashedFile[]> {
-    return [];
-  }
-
-  restoreMedia(): Promise<never> {
-    return Promise.reject(new HttpError(untrashable, "invalid"));
-  }
-
-  purgeTrash(): Promise<never> {
-    return Promise.reject(new HttpError(untrashable, "invalid"));
-  }
-
   /** Checked here, so no backend's read can reach a path a write could not. */
   async readMedia(path: string, range?: ByteRange): Promise<MediaContent> {
     return this.readRepoMedia(this.mediaRepoPath(path), range);
@@ -990,16 +996,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   /** The bytes of a repository path {@link mediaRepoPath} has already checked. */
   protected abstract readRepoMedia(repoPath: string, range?: ByteRange): Promise<MediaContent>;
 
-  /** The paths alone, which a backend may list without the sizes `listMedia` adds. */
-  protected listPaths(): Promise<{ path: string }[]> {
-    return this.listMedia();
-  }
-
   async existingMedia(paths: readonly string[]): Promise<Set<string>> {
     const wanted = new Set(paths);
 
     return new Set(
-      (await this.listPaths()).map(({ path }) => path).filter((path) => wanted.has(path)),
+      (await this.listMedia()).map(({ path }) => path).filter((path) => wanted.has(path)),
     );
   }
 
@@ -1138,6 +1139,14 @@ export abstract class BranchedStorage extends StorageBase {
   private readonly deploymentChecks: readonly string[];
   protected readonly branch: string;
 
+  /** A Git host also commits a file's bytes, see {@link writeMedia}. */
+  protected abstract override commitFile(
+    path: string,
+    content: string | Base64Content,
+    message: string,
+    precondition?: Precondition,
+  ): Promise<string | undefined>;
+
   constructor(options: StorageOptions, { builds, deploymentChecks }: BranchOptions) {
     super(options);
     this.builds = builds;
@@ -1173,15 +1182,6 @@ export abstract class BranchedStorage extends StorageBase {
   protected abstract isPublished(sha: string): Promise<boolean>;
 
   // --- Repository listings ---
-
-  /** The blob hash of `path` in a listing this request already made, so it is not asked for again. */
-  protected async listedVersion(path: string): Promise<string | undefined> {
-    const listings = await Promise.allSettled(this.trees.values());
-
-    return listings
-      .flatMap((listing) => (listing.status === "fulfilled" ? listing.value : []))
-      .find((file) => file.path === path)?.version;
-  }
 
   /** The listings this request made, keyed by ref, depth and path, so a scan lists a shared subtree once. */
   private readonly trees = new Map<string, Promise<TreeFile[]>>();
@@ -1222,23 +1222,42 @@ export abstract class BranchedStorage extends StorageBase {
     this.draft = undefined;
   }
 
+  override async existingMedia(paths: readonly string[]): Promise<Set<string>> {
+    const wanted = new Map(
+      paths
+        .filter((path) => libraryPathError(path, this.options.library.extensions) == null)
+        .map((path) => [join(this.mediaDirectory, path), path]),
+    );
+
+    if (wanted.size === 0) return new Set();
+
+    const present = await this.presentFiles([...wanted.keys()]);
+
+    return new Set(
+      Iterator.from(present)
+        .map((path) => wanted.get(path))
+        .filter((path) => path !== undefined),
+    );
+  }
+
+  /** The repository paths among `repoPaths` that hold a file, others possibly listed with them. */
+  protected abstract presentFiles(repoPaths: readonly string[]): Promise<Iterable<string>>;
+
+  /** A blob's bytes by its id. */
+  protected abstract fetchBlob(sha: string): Promise<Response>;
+
   // --- Git LFS ---
   //
   // A media path `.gitattributes` routes through LFS goes to the LFS server and the commit carries the pointer.
 
   /** The git host's LFS server, reached with the editor's own token. */
   protected abstract readonly lfsRemote: LfsRemote;
-  protected abstract commitMedia(
-    repoPath: string,
-    bytes: Uint8Array<ArrayBuffer>,
-    overwrite: boolean,
-  ): Promise<void>;
 
   /** The draft branch's `.gitattributes`, read at most once per request. */
   private readonly attributes = new Map<string, Promise<((path: string) => boolean) | null>>();
   private lfsClient?: LfsClient;
 
-  private async isLfsTracked(path: string): Promise<boolean> {
+  protected async isLfsTracked(path: string): Promise<boolean> {
     const tracked = await memoized(this.attributes, ".gitattributes", async () =>
       lfsMatcher((await found(this.fetchFileContent(".gitattributes")))?.content ?? ""),
     );
@@ -1246,6 +1265,7 @@ export abstract class BranchedStorage extends StorageBase {
     return tracked?.(path) ?? false;
   }
 
+  /** A file cannot cross what `.gitattributes` routes through LFS, which would take converting it. */
   protected override async assertMediaMove(from: string, to: string): Promise<void> {
     const [source, target] = await Promise.all([this.isLfsTracked(from), this.isLfsTracked(to)]);
 
@@ -1257,34 +1277,68 @@ export abstract class BranchedStorage extends StorageBase {
     }
   }
 
+  /** The pointer the draft holds at `path` in place of the file, null where it holds the file's own bytes. */
+  protected abstract readPointer(path: string): Promise<LfsObject | null>;
+
   /** The git host's own LFS server, whatever `.lfsconfig` names, since anybody who can push could point the CMS elsewhere. */
   private lfs(): LfsClient {
     return (this.lfsClient ??= new LfsClient(this.lfsRemote));
   }
 
-  /** The object `content` points to, from the git host's LFS server, or null where it is no pointer. */
+  /** The object `bytes` point to, from the git host's LFS server, or null where they are no pointer. */
   protected async servePointer(
-    content: string,
+    bytes: Uint8Array,
     version: string,
     range?: ByteRange,
   ): Promise<MediaContent | null> {
-    const pointer = parsePointer(content);
+    const pointer = pointerIn(bytes);
 
     return pointer && { ...(await this.lfs().serve(pointer, range)), version };
   }
 
-  /** The ticket tells the admin whether to name the file by its SHA-256, which LFS needs up front. */
-  override async beginUpload(
+  /** A URL naming the blob it shows is answered by that blob, so no ref is read. A range stays on the path, since the blob APIs serve none. */
+  override async readMedia(
     path: string,
-    intent: UploadIntent,
-  ): Promise<Extract<UploadTicket, { direct: false }>> {
-    const [ticket, tracked] = await Promise.all([
-      super.beginUpload(path, intent),
-      this.isLfsTracked(this.mediaRepoPath(path)),
-    ]);
+    range?: ByteRange,
+    version?: string,
+  ): Promise<MediaContent> {
+    if (range || !version || !GIT_SHA.test(version)) return super.readMedia(path, range);
 
-    // An empty file is the pointer of an empty file, so LFS passes it through as it is.
-    return { ...ticket, lfs: tracked && intent.size > 0 };
+    // Only checked, the blob itself being all that is read.
+    this.mediaRepoPath(path);
+
+    const response = await this.fetchBlob(version);
+
+    if (!response.body) return { body: null, version };
+
+    const { head, body } = await peek(response.body, MAX_POINTER_SIZE);
+    const object = await this.servePointer(head, version);
+
+    if (!object) return { body, version };
+
+    await body.cancel();
+
+    return object;
+  }
+
+  /** A changed file as the review shows it, the object where the file is an LFS pointer. */
+  protected async reviewBytes(bytes: Uint8Array, url: string): Promise<ReviewFile> {
+    const pointer = pointerIn(bytes);
+
+    if (!pointer) return reviewFile(bytes, url);
+
+    const unread = { url, size: pointer.size };
+
+    if (pointer.size > MAX_REVIEW_BYTES) return unread;
+
+    // An object the LFS server does not hand out is no reason to block the review.
+    try {
+      const object = await mediaStream(await this.lfs().serve(pointer));
+
+      return reviewFile(await new Response(object).bytes(), url);
+    } catch {
+      return unread;
+    }
   }
 
   protected async writeMedia(
@@ -1292,25 +1346,39 @@ export abstract class BranchedStorage extends StorageBase {
     { body, size, sha256 }: MediaUpload,
     overwrite: boolean,
   ): Promise<void> {
-    if (size === 0 || !(await this.isLfsTracked(repoPath))) {
-      await this.commitMedia(repoPath, await new Response(body).bytes(), overwrite);
-
-      return;
-    }
-
-    if (!sha256) {
-      await body.cancel();
-
-      throw new HttpError(
-        `"${repoPath}" is stored with Git LFS, which needs its SHA-256.`,
-        "invalid",
+    // A stale listing must not turn a create into a replace.
+    const commit = (content: string | Base64Content) =>
+      this.commitFile(
+        repoPath,
+        content,
+        `Upload ${repoPath}`,
+        overwrite ? undefined : { absent: true },
       );
+
+    // An empty file is the pointer of an empty file, so LFS passes it through as it is.
+    const tracked = size > 0 && (await this.isLfsTracked(repoPath));
+
+    try {
+      if (tracked) {
+        const object = { oid: sha256, size };
+
+        await this.lfs().upload(object, body);
+        await commit(formatPointer(object));
+      } else {
+        await commit(new Base64Content(() => body, size));
+      }
+    } catch (error) {
+      if (overwrite || !(error instanceof HttpError && error.code === "occupied")) throw error;
+
+      // A create that landed, its response lost, is sent again and finds its own bytes there.
+      this.invalidate();
+
+      const stored = tracked
+        ? await this.readPointer(repoPath)
+        : await sha256Stream(await mediaStream(await this.readRepoMedia(repoPath)), size);
+
+      if (stored?.oid !== sha256 || stored.size !== size) throw error;
     }
-
-    const object = { oid: sha256, size };
-
-    await this.lfs().upload(object, body);
-    await this.commitMedia(repoPath, new TextEncoder().encode(formatPointer(object)), overwrite);
   }
 
   /** The draft branch's head, read once per request. The branch exists exactly while there is a draft. */
@@ -1319,7 +1387,7 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   /** The default branch's head commit, read once per request, so a publish mid-request cannot mix revisions. */
-  private defaultHead(): Promise<string> {
+  protected defaultHead(): Promise<string> {
     return (this.defaultSha ??= this.readHead(this.defaultBranch).then(({ sha }) => sha));
   }
 

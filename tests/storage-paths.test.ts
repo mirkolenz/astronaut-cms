@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { LocalStorage } from "@/server/storage/local";
 import type { FileWrite } from "@/server/storage/base";
 import type { MediaUpload } from "@/server/storage/types";
+import { lfsObject } from "@tests/fixtures/lfs";
 import type { CollectionManifest } from "@/shared/types";
 import { authorsCollection, blogCollection } from "@tests/fixtures/collections";
 import { project } from "@tests/fixtures/project";
@@ -28,7 +29,7 @@ const localOptions = storageOptions({});
 function upload(text: string): MediaUpload {
   const bytes = new TextEncoder().encode(text);
 
-  return { body: new Blob([bytes]).stream(), size: bytes.byteLength };
+  return { body: new Blob([bytes]).stream(), size: bytes.byteLength, sha256: lfsObject(bytes).oid };
 }
 
 describe("LocalStorage paths", () => {
@@ -94,9 +95,9 @@ describe("LocalStorage paths", () => {
 
     const storage = new LocalStorage({ rootDir: parent }, localOptions);
 
-    await expect(storage.uploadMedia("target.png", { body, size: 7 }, true)).rejects.toThrow(
-      "aborted",
-    );
+    const failing = { body, size: 7, sha256: "0".repeat(64) };
+
+    await expect(storage.uploadMedia("target.png", failing, true)).rejects.toThrow("aborted");
     await expect(readFile(join(directory, "target.png"), "utf8")).resolves.toBe("existing");
     await expect(readdir(directory)).resolves.toEqual(["target.png"]);
   });

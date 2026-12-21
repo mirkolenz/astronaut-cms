@@ -2,40 +2,53 @@
  * Per-caller request and concurrency ceilings for a relay that spends a shared credential.
  * In memory and per warm instance, since a shared store would sit on the request path, which stops
  * a runaway agent loop or a stolen token, while the hard ceiling belongs at the gateway.
+ * A slot is a lease and nothing waits for one, since a cancelled request on Workers may never release it.
  */
 
 import { Sweeper } from "@/shared/sweep";
+
+/** How long a slot is held at most, past the slowest request, so one never released frees itself. */
+export const LEASE_MS = 5 * 60_000;
+
+/** The seconds a caller refused for want of a slot is asked to wait. */
+const BUSY_WAIT = 2;
+
+interface Lease {
+  until: number;
+}
 
 interface Caller {
   /** When the current counting window ends. */
   until: number;
   count: number;
-  inFlight: number;
-  /** Requests waiting for a slot, each handed the next one released. */
-  waiting: (() => void)[];
+  leases: Set<Lease>;
 }
 
 interface RateLimitConfig {
   /** Requests one caller may start per window. */
   requests: number;
   windowMs: number;
-  /** Requests one caller may have running at once. */
-  concurrency: number;
-  /** Requests one caller may have waiting for a slot rather than being refused, none by default. */
-  queue?: number;
+  /** Requests one caller may have running at once, unbounded by default. */
+  concurrency?: number;
 }
 
 /** Why a request was refused, as the text the caller is shown. */
 type RateLimitDenial = "rate" | "concurrency";
 
-type Slot = ({ ok: true; release: () => void } | { ok: false; reason: RateLimitDenial }) &
+type Slot = (
+  | { ok: true; release: () => void }
+  | { ok: false; reason: RateLimitDenial; retryAfter: number }
+) &
   Disposable;
 
-const denial = (reason: RateLimitDenial): Slot => ({
+const denial = (reason: RateLimitDenial, retryAfter: number): Slot => ({
   ok: false,
   reason,
+  retryAfter,
   [Symbol.dispose]: () => {},
 });
+
+const lapsed = (lease: Lease, now: number): boolean => lease.until <= now;
 
 export class RateLimiter {
   private readonly config: RateLimitConfig;
@@ -51,36 +64,36 @@ export class RateLimiter {
    * `cost` is what it spends of the budget, so a batch counts every operation it carries.
    */
   acquire(caller: string, cost = 1): Slot {
-    const state = this.caller(caller, Date.now());
+    const now = Date.now();
+    const state = this.caller(caller, now);
 
-    if (state.inFlight >= this.config.concurrency) return denial("concurrency");
+    for (const lease of state.leases) {
+      if (lapsed(lease, now)) state.leases.delete(lease);
+    }
 
-    if (state.count + cost > this.config.requests) return denial("rate");
+    if (state.leases.size >= (this.config.concurrency ?? Infinity)) {
+      return denial("concurrency", BUSY_WAIT);
+    }
 
-    state.count += cost;
-    state.inFlight++;
+    if (state.count + cost > this.config.requests) {
+      return denial("rate", Math.ceil((state.until - now) / 1000));
+    }
 
-    return granted(state);
-  }
-
-  /** {@link acquire}, but waiting in line while the queue has room, charged up front. */
-  async claim(caller: string, cost = 1): Promise<Slot> {
-    const state = this.caller(caller, Date.now());
-
-    if (state.inFlight < this.config.concurrency) return this.acquire(caller, cost);
-
-    if (state.waiting.length >= (this.config.queue ?? 0)) return denial("concurrency");
-
-    if (state.count + cost > this.config.requests) return denial("rate");
+    const lease = { until: now + LEASE_MS };
+    const release = () => void state.leases.delete(lease);
 
     state.count += cost;
-    await new Promise<void>((resolve) => state.waiting.push(resolve));
+    state.leases.add(lease);
 
-    return granted(state);
+    return { ok: true, release, [Symbol.dispose]: release };
   }
 
   private caller(caller: string, now: number): Caller {
-    this.sweeper.run(this.callers, now, (value) => value.until <= now && value.inFlight === 0);
+    this.sweeper.run(
+      this.callers,
+      now,
+      (value) => value.until <= now && value.leases.values().every((lease) => lapsed(lease, now)),
+    );
 
     const existing = this.callers.get(caller);
 
@@ -95,12 +108,7 @@ export class RateLimiter {
       return existing;
     }
 
-    const fresh: Caller = {
-      until: now + this.config.windowMs,
-      count: 0,
-      inFlight: 0,
-      waiting: [],
-    };
+    const fresh: Caller = { until: now + this.config.windowMs, count: 0, leases: new Set() };
 
     this.callers.set(caller, fresh);
 
@@ -108,35 +116,17 @@ export class RateLimiter {
   }
 }
 
-/** A slot held in `state`, which releasing hands straight to the next request in line. */
-function granted(state: Caller): Slot {
-  let released = false;
-
-  const release = () => {
-    if (released) return;
-
-    released = true;
-
-    const next = state.waiting.shift();
-
-    if (next) next();
-    else state.inFlight--;
-  };
-
-  return { ok: true, release, [Symbol.dispose]: release };
-}
-
-/** Runs `work` in a slot, waiting for one where the limiter has a queue, and releasing it however it ends. */
+/** Runs `work` in a slot, releasing it however it ends. */
 export async function limited<T>(
   limiter: RateLimiter,
   caller: string,
-  denied: (reason: RateLimitDenial) => Error,
+  denied: (reason: RateLimitDenial, retryAfter: number) => Error,
   work: () => Promise<T>,
   cost = 1,
 ): Promise<T> {
-  using slot = await limiter.claim(caller, cost);
+  using slot = limiter.acquire(caller, cost);
 
-  if (!slot.ok) throw denied(slot.reason);
+  if (!slot.ok) throw denied(slot.reason, slot.retryAfter);
 
   return await work();
 }

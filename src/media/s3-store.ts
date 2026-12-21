@@ -2,7 +2,6 @@
 import { AwsClient } from "aws4fetch";
 import { z } from "astro/zod";
 import { ensureOk } from "@/server/errors";
-import { strongTag } from "@/shared/http";
 import { upstreamFetch } from "@/server/upstream";
 import {
   encodeKeyPath,
@@ -10,7 +9,6 @@ import {
   S3_ACCESS_KEY_ID_ENV,
   S3_SECRET_ACCESS_KEY_ENV,
   S3_SESSION_TOKEN_ENV,
-  s3BaseUrl,
   type S3Target,
 } from "@/shared/media";
 import { parseXml, xmlList } from "@/shared/xml";
@@ -25,8 +23,6 @@ export interface UploadTerms {
   contentType: string;
   /** Set for a type a browser would otherwise run as a document. */
   attachment: boolean;
-  /** The `Cache-Control` the store serves the object with. */
-  cacheControl: string;
 }
 
 /** A delegated upload: where the browser may PUT, and the signed headers it has to send verbatim. */
@@ -39,8 +35,6 @@ export interface PresignedUpload {
 interface StoredObject {
   key: string;
   size: number;
-  /** The store's entity tag, so a replaced object gets a new URL. Absent when the store reports none. */
-  version?: string;
   /** When the object was written, in milliseconds since the epoch, as a listing reports it. */
   modified?: number;
 }
@@ -48,7 +42,7 @@ interface StoredObject {
 /** The store as the library uses it, an interface so tests can stand in for it. */
 export interface MediaStore {
   list(prefix: string): Promise<StoredObject[]>;
-  head(key: string): Promise<StoredObject | null>;
+  exists(key: string): Promise<boolean>;
   /** A URL the browser may PUT these exact terms to once, an occupied key being refused by the store. */
   presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload>;
   /** The object's bytes from the store itself, which a CDN in front may serve stale, as they stream. */
@@ -61,18 +55,13 @@ export interface MediaStore {
 /** How long a presigned upload URL stays valid. Long enough for a slow upload of a large file. */
 const UPLOAD_EXPIRY_MS = 15 * 60_000;
 
+/** What every upload is served with. A key is written once, named by its content, so whatever it serves never changes. */
+const CACHE_CONTROL = "public, max-age=31536000, immutable";
+
 const MAX_KEYS = 1000;
 
 /** A key ending in a slash is a directory placeholder some tools write, never a library file. */
 const isFileKey = (key: string): boolean => !key.endsWith("/");
-
-/** An entity tag's opaque value (RFC 9110 `W/"..."` or `"..."`), absent rather than empty. */
-function versionOf(etag: string | undefined): string | undefined {
-  const tag = etag && strongTag(etag);
-  const quoted = tag !== undefined && tag.length >= 2 && tag.startsWith('"') && tag.endsWith('"');
-
-  return (quoted ? tag.slice(1, -1) : tag) || undefined;
-}
 
 interface S3Credentials {
   accessKeyId: string;
@@ -100,7 +89,6 @@ const ListBucketResult = z.object({
       z.object({
         Key: z.string(),
         Size: z.coerce.number(),
-        ETag: z.string().optional(),
         LastModified: z.string().optional(),
       }),
     ),
@@ -120,7 +108,7 @@ export class S3Store implements MediaStore {
 
   constructor(target: S3Target, credentials: S3Credentials) {
     this.bucket = target.bucket;
-    this.base = s3BaseUrl(target).href;
+    this.base = `${target.origin}/${target.bucket}`;
     // Three attempts rather than aws4fetch's eleven.
     this.client = new AwsClient({
       ...credentials,
@@ -161,14 +149,9 @@ export class S3Store implements MediaStore {
       const response = await ensureOk(await this.send(url), `S3 list of "${prefix}"`);
       const { ListBucketResult: result } = parseXml(await response.text(), ListBucketResult);
 
-      for (const { Key: key, Size: size, ETag: etag, LastModified: date } of result.Contents) {
+      for (const { Key: key, Size: size, LastModified: date } of result.Contents) {
         if (key && isFileKey(key)) {
-          objects.push({
-            key,
-            size,
-            version: versionOf(etag),
-            ...(date && { modified: Date.parse(date) }),
-          });
+          objects.push({ key, size, ...(date && { modified: Date.parse(date) }) });
         }
       }
 
@@ -178,18 +161,14 @@ export class S3Store implements MediaStore {
     return objects;
   }
 
-  async head(key: string): Promise<StoredObject | null> {
+  async exists(key: string): Promise<boolean> {
     const response = await this.send(this.url(key), { method: "HEAD" });
 
-    if (response.status === 404) return null;
+    if (response.status === 404) return false;
 
     await ensureOk(response, `S3 HEAD ${key}`);
 
-    return {
-      key,
-      size: Number(response.headers.get("content-length") ?? 0),
-      version: versionOf(response.headers.get("etag") ?? undefined),
-    };
+    return true;
   }
 
   /**
@@ -200,7 +179,7 @@ export class S3Store implements MediaStore {
     // A signed header the request omits invalidates the signature, so the browser gets them back.
     const headers = {
       "content-type": terms.contentType,
-      "cache-control": terms.cacheControl,
+      "cache-control": CACHE_CONTROL,
       ...(terms.attachment && { "content-disposition": "attachment" }),
       "if-none-match": "*",
       "x-amz-checksum-sha256": Uint8Array.fromHex(terms.sha256).toBase64(),

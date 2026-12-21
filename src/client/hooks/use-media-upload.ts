@@ -19,6 +19,7 @@ import {
   type MediaLocation,
 } from "@/shared/media";
 import { errorMessage } from "@/shared/errors";
+import { inParallel } from "@/shared/parallel";
 
 export type UploadStatus = "idle" | "preparing" | "uploading";
 
@@ -28,6 +29,9 @@ export interface PendingWrite extends MediaLocation {
   /** Picked to replace that file, rather than uploaded under its own name. */
   replacing: boolean;
 }
+
+/** How many picked images are decoded at once, each held uncompressed while it is. */
+const OPTIMIZE_CONCURRENCY = 2;
 
 interface AddOptions {
   /** Numbers a taken name instead of asking. */
@@ -166,7 +170,7 @@ export function useMediaUpload(
 
   const add = (picked: File[], dir: string, options?: AddOptions): Promise<void> =>
     prepare(async () => {
-      const files = await Promise.all(picked.map((raw) => optimize(raw, false)));
+      const files = await inParallel(picked, (raw) => optimize(raw, false), OPTIMIZE_CONCURRENCY);
 
       return Promise.all(
         files

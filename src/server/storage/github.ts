@@ -1,4 +1,5 @@
 import { basename, dirname } from "pathe";
+import { z } from "astro/zod";
 import type { ChangeKind, CommitCheck, FileChange, MediaFile, ReviewFile } from "@/shared/types";
 import {
   BranchedStorage,
@@ -8,7 +9,7 @@ import {
   compareReviewTrees,
   MAX_REVIEW_BYTES,
   fromBase64,
-  reviewFile,
+  type BatchedBlob,
   type BranchHead,
   type DraftComparison,
   type Revision,
@@ -29,8 +30,19 @@ import {
   satisfies,
   versioned,
 } from "@/server/storage/types";
-import { ApiClient } from "@/server/storage/api";
-import { githubLfs, MAX_POINTER_SIZE, type LfsRemote } from "@/server/lfs";
+import { ApiClient, Base64Content, graphqlError, graphqlErrors } from "@/server/storage/api";
+import {
+  lfsRemote,
+  MAX_POINTER_SIZE,
+  parsePointer,
+  pointerIn,
+  type LfsObject,
+  type LfsRemote,
+} from "@/server/lfs";
+import { BoundedCache } from "@/shared/coalesce";
+import { memoized } from "@/shared/memo";
+import { HttpError } from "@/server/errors";
+import { projectPath } from "@/shared/paths";
 import { encodeKeyPath } from "@/shared/media";
 import type { ByteRange } from "@/shared/http";
 
@@ -123,6 +135,11 @@ interface Comparison {
   files?: ChangedFile[];
 }
 
+interface TreeListing {
+  tree: TreeObject[];
+  truncated?: boolean;
+}
+
 interface TreeObject {
   type: string;
   path: string;
@@ -130,6 +147,30 @@ interface TreeObject {
   size?: number;
   sha: string;
 }
+
+/** The size of each small file by its blob, a pointer's being its object's, so each is read once per instance. */
+const lfsSizes = new BoundedCache<number>(10_000);
+
+/** A batch of aliased blob lookups, `text` being null for a binary file. */
+const blobTextsSchema = z.object({
+  data: z
+    .object({
+      repository: z
+        .record(
+          z.string(),
+          z
+            .object({
+              oid: z.string().optional(),
+              text: z.string().nullish(),
+              byteSize: z.number().optional(),
+            })
+            .nullable(),
+        )
+        .nullable(),
+    })
+    .nullish(),
+  errors: graphqlErrors,
+});
 
 /** The compare API lists at most this many files, and stops there without saying so. */
 const COMPARE_FILE_LIMIT = 300;
@@ -164,12 +205,18 @@ export class GitHubStorage extends BranchedStorage {
   private readonly config: GitHubConfig;
   private readonly api: ApiClient;
   protected readonly lfsRemote: LfsRemote;
+  /** The tree of each commit read as a branch head, which the next commit builds on. */
+  private readonly treeShas = new Map<string, string>();
+  /** Tree listings by ref, path and depth, which never change, a ref being a sha. */
+  private readonly treeListings = new Map<string, Promise<TreeListing | undefined>>();
+  /** The symlinks the listings found, which only the contents API follows. */
+  private readonly symlinks = new Set<string>();
 
   constructor(config: GitHubConfig, options: StorageOptions, token: string) {
     super(options, config);
     this.config = config;
     this.api = githubClient(token);
-    this.lfsRemote = githubLfs(config.owner, config.repo, token);
+    this.lfsRemote = lfsRemote({ ...config, type: "github" }, token);
   }
 
   /** The `repos/owner/repo` prefix every call repeats. */
@@ -187,15 +234,14 @@ export class GitHubStorage extends BranchedStorage {
     recursive: boolean,
     complete = false,
   ): Promise<TreeObject[]> {
-    const listing = await found(
-      this.api.json<{
-        tree: TreeObject[];
-        truncated?: boolean;
-      }>({
-        path: `${this.repo}/git/trees/${encodeKeyPath(ref)}${path ? `:${encodeKeyPath(path)}` : ""}`,
-        // Any value asks for the recursive tree, so the parameter is left out without it.
-        ...(recursive && { query: { recursive: 1 } }),
-      }),
+    const listing = await memoized(this.treeListings, `${ref}:${path}:${recursive}`, () =>
+      found(
+        this.api.json<TreeListing>({
+          path: `${this.repo}/git/trees/${encodeKeyPath(ref)}${path ? `:${encodeKeyPath(path)}` : ""}`,
+          // Any value asks for the recursive tree, so the parameter is left out without it.
+          ...(recursive && { query: { recursive: 1 } }),
+        }),
+      ),
     );
 
     if (!listing && complete) throw incompleteComparison();
@@ -232,20 +278,29 @@ export class GitHubStorage extends BranchedStorage {
   protected async walkTree(path: string, ref: string, recursive: boolean): Promise<TreeFile[]> {
     return (await this.tree(path, ref, recursive))
       .filter((item) => item.type === "blob")
-      .map((item) => ({
-        path: path ? `${path}/${item.path}` : item.path,
-        size: item.size,
-        version: item.sha,
-      }));
+      .map((item) => {
+        const file = { path: path ? `${path}/${item.path}` : item.path, size: item.size };
+
+        // A symlink's blob holds its target's path, so it names no version of the contents.
+        if (item.mode !== "120000") return { ...file, version: item.sha };
+
+        this.symlinks.add(file.path);
+
+        return file;
+      });
   }
 
   /** The `object` media type raises the 1 MB ceiling to 100 MB and guarantees an object, not a directory array. */
-  private async getRepoFile(path: string, ref?: string): Promise<RepoFile> {
-    const file = await this.api.json<RepoFile>({
+  private async getRepoObject(path: string, ref?: string): Promise<RepoFile> {
+    return this.api.json<RepoFile>({
       path: `${this.repo}/contents/${encodeKeyPath(path)}`,
       query: { ref: ref ?? (await this.readRef()) },
       accept: "application/vnd.github.object+json",
     });
+  }
+
+  private async getRepoFile(path: string): Promise<RepoFile> {
+    const file = await this.getRepoObject(path);
 
     if (file.type !== "file") throw new Error(`Expected file at ${path}`);
 
@@ -268,22 +323,123 @@ export class GitHubStorage extends BranchedStorage {
     return { content: fromBase64(blob.content, path), version: file.sha };
   }
 
-  /** The blob hash at `path` on one commit, so what is checked is what the write is based on. */
+  /**
+   * The hash of what stands at `path` on one commit, so what is checked is what the write is based on.
+   * Read off the directory's listing, which downloads no content.
+   */
   private async blobShaAt(path: string, ref: string): Promise<string | undefined> {
-    return (await found(this.getRepoFile(path, ref)))?.sha;
+    const objects = await this.tree(projectPath(dirname(path)), ref, false);
+
+    const object = objects.find((item) => item.path === basename(path));
+
+    // The contents API reads through a symlink, so the version a write names is the target's.
+    return object?.mode === "120000" ? (await this.getRepoObject(path, ref)).sha : object?.sha;
   }
 
+  // An LFS file's size in the tree is its pointer's, so the pointers are read for the real one.
   async listMedia(): Promise<MediaFile[]> {
-    return this.mediaFiles(await this.listTree(this.mediaDirectory));
+    const files = await this.listTree(this.mediaDirectory);
+    const small = files.filter((file) => (file.size ?? 0) < MAX_POINTER_SIZE);
+    const tracked = await Promise.all(small.map((file) => this.isLfsTracked(file.path)));
+    const sizes = new Map<string, number>();
+    const unread: TreeFile[] = [];
+
+    for (const [index, file] of small.entries()) {
+      if (!tracked[index] || !file.version) continue;
+
+      const size = lfsSizes.get(file.version);
+
+      if (size === undefined) unread.push(file);
+      else sizes.set(file.path, size);
+    }
+
+    await this.prefetch(unread.map((file) => file.path));
+
+    for (const { path, version, size = 0 } of unread) {
+      const pointer = await this.reads.get(path);
+
+      if (!pointer || !version) continue;
+
+      const real = parsePointer(pointer.content)?.size ?? size;
+
+      lfsSizes.set(version, real);
+      sizes.set(path, real);
+    }
+
+    return this.mediaFiles(
+      files.map((file) => ({ ...file, size: sizes.get(file.path) ?? file.size })),
+    );
+  }
+
+  /** One listing answers for every path, however many directories they lie in. */
+  protected async presentFiles(): Promise<string[]> {
+    return (await this.listTree(this.mediaDirectory)).map((file) => file.path);
+  }
+
+  protected override async readBatch(paths: readonly string[]): Promise<BatchedBlob[]> {
+    const ref = await this.readRef();
+    const declarations = paths.map((_, index) => `$f${index}: String!`).join(", ");
+    const fields = paths
+      .map(
+        (_, index) =>
+          `f${index}: object(expression: $f${index}) { ... on Blob { oid text byteSize } }`,
+      )
+      .join("\n");
+    const { data, errors } = blobTextsSchema.parse(
+      await this.api.json({
+        path: "graphql",
+        method: "POST",
+        body: {
+          query: `query ($owner: String!, $repo: String!, ${declarations}) {
+            repository(owner: $owner, name: $repo) { ${fields} }
+          }`,
+          variables: {
+            owner: this.config.owner,
+            repo: this.config.repo,
+            ...Object.fromEntries(paths.map((path, index) => [`f${index}`, `${ref}:${path}`])),
+          },
+        },
+      }),
+    );
+    const repository = data?.repository;
+
+    if (errors?.length || !repository) {
+      throw graphqlError("GitHub", errors);
+    }
+
+    return paths.flatMap((path, index) => {
+      const blob = repository[`f${index}`];
+
+      // A symlink's blob holds its target's path, which only the contents API follows.
+      return blob?.oid && !this.symlinks.has(path)
+        ? [{ path, text: blob.text, size: blob.byteSize, version: blob.oid }]
+        : [];
+    });
+  }
+
+  protected fetchBlob(sha: string): Promise<Response> {
+    return this.api.send({
+      path: `${this.repo}/git/blobs/${sha}`,
+      accept: "application/vnd.github.raw+json",
+    });
   }
 
   protected async commitFile(
     path: string,
-    content: string,
+    content: string | Base64Content,
     message: string,
     precondition?: Precondition,
-  ): Promise<string | undefined> {
-    return this.commitBlob(path, content, "utf-8", message, precondition);
+  ): Promise<string> {
+    const [sha, parent] = await Promise.all([this.createBlob(content), this.parent()]);
+
+    await this.commitTree(
+      [treeEntry(path, { sha })],
+      message,
+      parent,
+      preconditionsFor(path, precondition),
+    );
+
+    return sha;
   }
 
   protected async removeFile(
@@ -299,37 +455,26 @@ export class GitHubStorage extends BranchedStorage {
     );
   }
 
-  protected async commitMedia(
-    repoPath: string,
-    bytes: Uint8Array<ArrayBuffer>,
-    overwrite: boolean,
-  ): Promise<void> {
-    await this.commitBlob(
-      repoPath,
-      bytes.toBase64(),
-      "base64",
-      `Upload ${repoPath}`,
-      overwrite ? undefined : { absent: true },
-    );
+  // A pointer is small enough to come with the lookup.
+  protected async readPointer(path: string): Promise<LfsObject | null> {
+    const { content, encoding } = await this.getRepoFile(path);
+
+    return encoding === "base64" ? pointerIn(Uint8Array.fromBase64(content ?? "")) : null;
   }
 
   /**
-   * The `download_url` carries its own short-lived token for a private repository.
+   * Content up to 1 MB comes with the lookup, anything else from its `download_url`,
+   * which carries its own short-lived token for a private repository.
    * An LFS file comes back as its pointer, which is served from the LFS server instead.
    */
   protected async readRepoMedia(repoPath: string, range?: ByteRange): Promise<MediaContent> {
-    const { download_url, sha, content } = await this.getRepoFile(repoPath);
-    // Only content small enough to be a pointer is decoded, never an inline image.
-    const object =
-      content && content.length <= 2 * MAX_POINTER_SIZE
-        ? await this.servePointer(
-            new TextDecoder().decode(Uint8Array.fromBase64(content)),
-            sha,
-            range,
-          )
-        : null;
+    const { download_url, sha, content, encoding } = await this.getRepoFile(repoPath);
+    const bytes = encoding === "base64" ? Uint8Array.fromBase64(content ?? "") : undefined;
+    const object = bytes && (await this.servePointer(bytes, sha, range));
 
     if (object) return object;
+
+    if (bytes && !range) return { body: bytes, version: sha };
 
     if (!download_url) throw new Error(`No download URL for ${repoPath}`);
 
@@ -347,22 +492,31 @@ export class GitHubStorage extends BranchedStorage {
     );
   }
 
-  /** The tree entries of one write and what it requires of its paths. A moved file keeps its blob. */
+  /** The tree entries of one write and what it requires of its paths. A file moved without content keeps its blob. */
   private async planWrite({ path, content, from, version }: FileWrite): Promise<{
     entries: TreeEntry[];
     preconditions: PathPrecondition[];
   }> {
     const source = from ?? path;
-    const written =
-      content === undefined
-        ? treeEntry(path, {
-            sha:
-              version ?? (await this.listedVersion(source)) ?? (await this.getRepoFile(source)).sha,
-          })
-        : treeEntry(path, { content });
+    let written: TreeEntry;
+    let sourceSha = version;
+
+    if (typeof content === "string") {
+      written = treeEntry(path, { content });
+    } else {
+      // A move keeps the source's blob, which has to still be there.
+      sourceSha ??= await this.blobShaAt(source, await this.readRef());
+
+      if (sourceSha === undefined) {
+        throw new HttpError(`"${source}" does not exist.`, "notFound");
+      }
+
+      written = treeEntry(path, { sha: sourceSha });
+    }
+
     const entries = [written, ...(from === undefined ? [] : [treeEntry(from, { sha: null })])];
     const preconditions = [
-      ...preconditionsFor(source, versioned(version ?? written.sha ?? undefined)),
+      ...preconditionsFor(source, versioned(sourceSha)),
       ...(from === undefined ? [] : preconditionsFor(path, { absent: true })),
     ];
 
@@ -389,26 +543,25 @@ export class GitHubStorage extends BranchedStorage {
 
   protected async changeFile(path: string, ref: string): Promise<ReviewFile> {
     const url = `https://github.com/${this.config.owner}/${this.config.repo}/blob/${ref}/${encodeKeyPath(path)}`;
-    const directory = dirname(path);
-    const items = await this.tree(directory === "." ? "" : directory, ref, false);
-    const item = items.find((object) => object.path === basename(path));
+    const file = await found(this.getRepoObject(path, ref));
 
-    if (!item || item.type !== "blob" || (item.size ?? 0) > MAX_REVIEW_BYTES) {
-      return { url, size: item?.size };
+    // Content is left out past 1 MB.
+    if (
+      file?.type !== "file" ||
+      file.encoding !== "base64" ||
+      (file.size ?? 0) > MAX_REVIEW_BYTES
+    ) {
+      return { url, size: file?.size };
     }
 
-    const { content, encoding } = await this.api.json<{ content: string; encoding: string }>({
-      path: `${this.repo}/git/blobs/${item.sha}`,
-    });
-
-    return encoding === "base64"
-      ? reviewFile(Uint8Array.fromBase64(content), url)
-      : { url, size: item.size };
+    return this.reviewBytes(Uint8Array.fromBase64(file.content ?? ""), url);
   }
 
   protected async compareDraft(ref: string): Promise<DraftComparison> {
     const { behind_by, merge_base_commit, files } = await this.api.json<Comparison>({
       path: `${this.repo}/compare/${encodeKeyPath(this.defaultBranch)}...${encodeKeyPath(ref)}`,
+      // Only the commits are paged, the first page listing every file.
+      query: { per_page: 1 },
     });
     const base = merge_base_commit?.sha;
 
@@ -470,6 +623,7 @@ export class GitHubStorage extends BranchedStorage {
       commit: { sha: string; parents?: Array<{ sha: string }>; commit: CommitData };
     }>({ path: `${this.repo}/branches/${encodeKeyPath(branch)}` });
     const tree = commit.commit.tree.sha;
+    this.treeShas.set(commit.sha, tree);
 
     return {
       ...this.commitOf(commit.sha, commit.commit, commit.parents),
@@ -510,6 +664,10 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   private async commitTreeSha(sha: string): Promise<string> {
+    const known = this.treeShas.get(sha);
+
+    if (known) return known;
+
     const { tree } = await this.api.json<{ tree: { sha: string } }>({
       path: `${this.repo}/git/commits/${sha}`,
     });
@@ -642,45 +800,23 @@ export class GitHubStorage extends BranchedStorage {
     });
   }
 
-  /** A file's new content, uploaded as a blob and committed in one tree entry. */
-  private async commitBlob(
-    path: string,
-    content: string,
-    encoding: "utf-8" | "base64",
-    message: string,
-    precondition?: Precondition,
-  ): Promise<string> {
-    const [blob, parent] = await Promise.all([
-      this.api.json<{ sha: string }>({
-        path: `${this.repo}/git/blobs`,
-        method: "POST",
-        body: { content, encoding },
-        upload: encoding === "base64",
-      }),
-      this.parent(),
-    ]);
+  private async createBlob(content: string | Base64Content): Promise<string> {
+    const binary = content instanceof Base64Content;
+    const { sha } = await this.api.json<{ sha: string }>({
+      path: `${this.repo}/git/blobs`,
+      method: "POST",
+      body: { content, encoding: binary ? "base64" : "utf-8" },
+      upload: binary,
+    });
 
-    await this.commitTree(
-      [treeEntry(path, { sha: blob.sha })],
-      message,
-      parent,
-      preconditionsFor(path, precondition),
-    );
-
-    return blob.sha;
+    return sha;
   }
 
   /** The commit the next one builds on: the draft branch's tip, or the default branch's. */
   private async parent() {
     const sha = await this.writeHead();
 
-    if (sha) return { sha, create: false };
-
-    const { object } = await this.api.json<{ object: { sha: string } }>({
-      path: `${this.repo}/git/ref/heads/${encodeKeyPath(this.defaultBranch)}`,
-    });
-
-    return { sha: object.sha, create: true };
+    return sha ? { sha, create: false } : { sha: await this.defaultHead(), create: true };
   }
 
   /** Preconditions are checked on the parent and the ref moves without `force`, so a moved branch is rebuilt. */

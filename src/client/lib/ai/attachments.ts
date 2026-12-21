@@ -5,7 +5,7 @@ import type { ResolvedImageOptimization } from "@/integration/types";
 import { hasAllowedExtension, mediaRef, repoAssetName, uniqueMediaPath } from "@/shared/media";
 import { formatSize, refusalOf, takenPaths, uploadMedia, uploadPath } from "@/client/lib/media";
 import { queryClient } from "@/client/lib/query-client";
-import { mediaQuery } from "@/client/queries/use-media";
+import { mediaQuery, uploadBatch } from "@/client/queries/use-media";
 import { optimizeImage } from "@/client/lib/image-utils";
 import { jsonBytes, requestBudget, truncate } from "@/client/lib/ai/history";
 import type { CmsUIPart } from "@/client/lib/ai/messages";
@@ -186,15 +186,22 @@ export async function prepareMessage(
     ? takenPaths(await queryClient.fetchQuery({ ...mediaQuery(library), staleTime: 0 }))
     : new Set<string>();
 
+  const writes = [];
+
+  // Named one after another, each taking its path from those after it.
   for (const { file, optimized } of placed) {
     const named = await uploadPath({ library, path: optimized.name });
     const path = uniqueMediaPath(named, names);
 
     names.add(path);
+    writes.push({ library, path, file, optimized } as const);
+  }
+
+  await uploadBatch(writes, async ({ file, optimized, ...location }) => {
     // The model is handed the reference content stores, not the library path,
     // since the only thing it does with it is write it into a field.
-    saved.set(file, mediaRef(await uploadMedia({ library, path }, optimized), config.media));
-  }
+    saved.set(file, mediaRef(await uploadMedia(location, optimized), config.media));
+  });
 
   const refs = images.flatMap(({ file, save }) => {
     const ref = save ? saved.get(file) : undefined;

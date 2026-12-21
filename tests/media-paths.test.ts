@@ -187,11 +187,7 @@ function fakeStore() {
   const store: MediaStore = {
     list: async (prefix) =>
       [...objects].filter(([key]) => key.startsWith(prefix)).map(([key, size]) => ({ key, size })),
-    head: async (key) => {
-      const size = objects.get(key);
-
-      return size === undefined ? null : { key, size };
-    },
+    exists: async (key) => objects.has(key),
     presignUpload: async (key) => ({ url: `https://s3.example.com/${key}`, headers: {} }),
     get: async () => new Blob().stream(),
     copy: async (from, to) => {
@@ -216,8 +212,7 @@ const libraryOf = (store: MediaStore) =>
     {
       publicUrl: "https://cdn.example.com",
       prefix: "lib/",
-      cacheControl: "public, max-age=60",
-      s3: { endpoint: "https://s3.example.com", region: "auto", pathStyle: true, bucket: "b" },
+      s3: { origin: "https://s3.example.com", region: "auto", bucket: "b" },
     },
     repoMedia(["png"]).repo,
   );

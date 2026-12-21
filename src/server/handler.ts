@@ -40,7 +40,6 @@ import { conformPath, isWithinPath, joinUrl, withoutTrailingSlash } from "@/shar
 import { RateLimiter, limited } from "@/shared/rate-limit";
 import { Coalesced } from "@/shared/coalesce";
 import { createRelay } from "@/ai/handler";
-import { releasedAfter } from "@/server/parallel";
 import { createContext, type RequestContext } from "@/server/context";
 import { proxySubject } from "@/server/access-proxy";
 import { ApiError, ERROR_STATUS, HttpError, readJson } from "@/server/errors";
@@ -95,22 +94,17 @@ const exchanges = new RateLimiter({ requests: 120, windowMs: 60_000, concurrency
 /** Operations per editor, well above what a person produces, to bound a runaway agent loop. */
 const rpc = new RateLimiter({ requests: 300, windowMs: 60_000, concurrency: 12 });
 
-/** Uploads per editor, apart from {@link rpc} and queued since a drop of many files is a burst. */
-const uploads = new RateLimiter({ requests: 300, windowMs: 60_000, concurrency: 4, queue: 100 });
+/** Uploads per editor, apart from {@link rpc} so they do not take the slots operations need. */
+const uploads = new RateLimiter({ requests: 300, windowMs: 60_000, concurrency: 4 });
 
-/** Media reads per editor, queued since a grid asks for every thumbnail at once. */
-const mediaReads = new RateLimiter({
-  requests: 1200,
-  windowMs: 60_000,
-  concurrency: 24,
-  queue: 200,
-});
+/** Media reads per editor. No concurrency ceiling, since a grid asks for every thumbnail at once and an image does not retry. */
+const mediaReads = new RateLimiter({ requests: 1200, windowMs: 60_000 });
 
 /** The assistant's relay, which exists only where the assistant does. */
 const assistant = serverConfig.ai && createRelay(serverConfig.ai);
 
-const tooManyRequests = () =>
-  new HttpError("Too many requests. Wait a moment and try again.", "rateLimited");
+const tooManyRequests = (_reason: string, retryAfter: number) =>
+  new HttpError("Too many requests. Wait a moment and try again.", "rateLimited", { retryAfter });
 
 /** Ends a sign-in, which the admin is told of only as one of a closed set of reasons. */
 class SignInFailure extends Error {
@@ -544,21 +538,9 @@ async function route(
   const media = request.method === "GET" && MEDIA_ROUTE.exec({ pathname: path })?.pathname.groups;
 
   if (media) {
-    // The slot is held until the body ends, since the stream is what the limit bounds.
-    const slot = await mediaReads.claim(session.login);
-
-    if (!slot.ok) throw tooManyRequests();
-
-    try {
-      return releasedAfter(
-        await serveMedia(ctx, media.library ?? "", media[0] ?? "", request, url),
-        slot.release,
-      );
-    } catch (err) {
-      slot.release();
-
-      throw err;
-    }
+    return limited(mediaReads, session.login, tooManyRequests, () =>
+      serveMedia(ctx, media.library ?? "", media[0] ?? "", request, url),
+    );
   }
 
   if (assistant && path === "/ai/chat/completions" && request.method === "POST") {
@@ -661,9 +643,10 @@ async function serveMedia(
   const library = ctx.media(libraryId);
   // Safari will not play audio or video without a range.
   const range = parseByteRange(request.headers.get("range"));
-  const content = await library.readMedia(filePath, range ?? undefined);
+  const version = url.searchParams.get("v") ?? undefined;
+  const content = await library.readMedia(filePath, range ?? undefined, version);
   // Kept for good only when the URL names the bytes that came back, else a stale `v` would pin wrong bytes for a year.
-  const addressed = content.version != null && url.searchParams.get("v") === content.version;
+  const addressed = content.version != null && version === content.version;
   // Two answers with one version are the same bytes, so a revalidation ends in a bodiless 304.
   const etag = content.version == null ? undefined : `"${content.version}"`;
   // Cached per browser and never by a shared proxy, and only the whole file is promised for good.
@@ -714,8 +697,8 @@ const uploadSchema = z.object({
   path: z.string().min(1),
   library: z.string(),
   size: z.coerce.number().pipe(z.int().nonnegative()),
-  /** The object id, for a path Git LFS tracks, where it goes into the committed pointer. */
-  sha256: sha256Schema.optional(),
+  /** The object id, which the pointer of a path Git LFS tracks carries. */
+  sha256: sha256Schema,
   overwrite: z.stringbool().default(false),
 });
 
@@ -723,7 +706,8 @@ const uploadSchema = z.object({
 async function upload(ctx: RequestContext, request: Request, url: URL): Promise<Response> {
   const { data: params } = uploadSchema.safeParse(Object.fromEntries(url.searchParams));
 
-  if (!params) throw new HttpError("An upload needs a path, a library and its size.", "invalid");
+  if (!params)
+    throw new HttpError("An upload needs a path, a library, its size and its SHA-256.", "invalid");
 
   const libraryId = parseMediaLibrary(clientConfig.media, params.library);
 
@@ -736,16 +720,20 @@ async function upload(ctx: RequestContext, request: Request, url: URL): Promise<
   // An object store takes every upload straight from the browser.
   if (!library.uploadMedia) throw new HttpError("This library takes uploads directly.", "invalid");
 
+  // A fetch wraps the error of the body it sends, so what was wrong with this one is kept aside.
+  let failure: unknown;
+  const body = readStream(request, params.size, (error) => (failure = error));
+
   // The declared size is checked against the limits before the body is read, and held to as it streams.
-  await library.uploadMedia(
-    params.path,
-    {
-      body: readStream(request, params.size),
-      size: params.size,
-      ...(params.sha256 && { sha256: params.sha256 }),
-    },
-    params.overwrite,
-  );
+  try {
+    await library.uploadMedia(
+      params.path,
+      { body, size: params.size, sha256: params.sha256 },
+      params.overwrite,
+    );
+  } catch (error) {
+    throw failure ?? error;
+  }
 
   return Response.json({ ok: true });
 }
@@ -881,6 +869,10 @@ function toResponse(err: unknown): Response {
   const response = Response.json({ error: failure }, { status: ERROR_STATUS[failure.code] });
 
   if (failure.code === "signedOut") response.headers.set(ANSWER_HEADER, SIGNED_OUT);
+
+  if ((err instanceof HttpError || err instanceof ApiError) && err.retryAfter !== undefined) {
+    response.headers.set("retry-after", String(err.retryAfter));
+  }
 
   return response;
 }

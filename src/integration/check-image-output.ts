@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { relative } from "pathe";
 import { globFiles } from "@/integration/glob-files";
-import { inParallel } from "@/server/parallel";
+import { inParallel } from "@/shared/parallel";
 import { hashFile } from "@/server/storage/files";
 import { isImagePath } from "@/shared/image-formats";
 

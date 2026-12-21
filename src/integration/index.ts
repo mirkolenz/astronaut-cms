@@ -38,7 +38,6 @@ export type {
   AiLimits,
   CmsConfig,
   ImageOptimizationConfig,
-  LfsConfig,
   PlatformConfig,
   DeploymentsConfig,
   SessionConfig,
@@ -47,8 +46,6 @@ export type {
   MediaConfig,
   RepoMediaConfig,
   S3MediaConfig,
-  S3EndpointMediaConfig,
-  R2MediaConfig,
   SupportedLocale,
 } from "@/integration/config-schema";
 export type { ContentI18n } from "@/shared/i18n";
@@ -234,15 +231,9 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           const outDir = resolve(fileURLToPath(astroConfig.outDir));
           // As the CLI reads it, so a token in `.env` counts.
           const token = loadEnv("production", rootDir, LFS_TOKEN_ENV)[LFS_TOKEN_ENV];
-          const { fetched, skipped } = await fetchLfsObjects(rootDir, outDir, options, token);
+          const fetched = await fetchLfsObjects(rootDir, outDir, options.storage, token);
 
           if (fetched > 0) logger.info(`Fetched ${fetched} Git LFS files the checkout lacked`);
-
-          if (skipped > 0) {
-            logger.warn(
-              `Left ${skipped} Git LFS pointers whose objects failed to download, as lfs.skipDownloadErrors allows`,
-            );
-          }
         }
 
         // Dev holds uploads to the same limits, so what it accepts also deploys.

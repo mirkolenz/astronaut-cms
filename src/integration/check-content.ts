@@ -11,7 +11,7 @@ import {
 import type { ResolvableLeaf } from "@/shared/resolvable-leaves";
 import { checkedAssets, unresolvable } from "@/shared/entry-assets";
 import { checkEntry } from "@/shared/entry-checks";
-import { inParallel } from "@/server/parallel";
+import { inParallel } from "@/shared/parallel";
 import { upstreamFetch } from "@/server/upstream";
 import type { ContentEntry } from "@/integration/content-files";
 import type { CollectionManifest } from "@/shared/types";

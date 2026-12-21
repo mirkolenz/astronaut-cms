@@ -6,11 +6,13 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
-import { basename, dirname, join } from "pathe";
+import { basename } from "pathe";
 import { useQuery } from "@tanstack/react-query";
+import { cn } from "cn";
 import { ImageOff, Trash2 } from "lucide-react";
 import {
   mediaQuery,
@@ -18,6 +20,7 @@ import {
   trashQuery,
   useMedia,
   useTrash,
+  useTrashUnused,
 } from "@/client/queries/use-media";
 import config from "@/client/lib/config";
 import { hooks } from "virtual:astronaut-cms/user-config";
@@ -93,7 +96,10 @@ export const Route = createFileRoute("/media/$library")({
   },
   validateSearch: validateDirSearch,
   loader: ({ params: { library } }) =>
-    Promise.all([preload(mediaQuery(library)), preload(trashQuery(library))]),
+    Promise.all([
+      preload(mediaQuery(library)),
+      !isTransactionalMedia(library) && preload(trashQuery(library)),
+    ]),
   pendingComponent: MediaSkeleton,
   component: MediaRoute,
 });
@@ -211,7 +217,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const { data: files, error } = useMedia(library);
   const deleteMutation = useOperation("deleteMedia");
   const renameMutation = useOperation("renameMedia");
-  const trashUnusedMutation = useOperation("trashUnusedMedia");
+  const trashUnusedMutation = useTrashUnused();
   const upload = useMediaUpload(library);
   const live = !isTransactionalMedia(library);
 
@@ -221,6 +227,12 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const [unusedOnly, setUnusedOnly] = useState(false);
   const [confirmingTrash, setConfirmingTrash] = useState(false);
   const [filter, setFilter] = useState("");
+  // Whether files are dragged over the page, which a drop uploads into the open folder.
+  const [dragging, setDragging] = useState(false);
+  // Dragged from the page, an image carries files too, which are in the library already.
+  const ownDrag = useRef(false);
+  const carriesFiles = ({ dataTransfer }: DragEvent) =>
+    !ownDrag.current && dataTransfer.types.includes("Files");
   // The toggle answers at once, the tiles follow.
   const hidesUsed = useDeferredValue(unusedOnly);
   const query = useDeferredValue(filter.trim());
@@ -285,19 +297,15 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
 
   const handleTrashUnused = () => {
     setConfirmingTrash(false);
-    void run(
-      trashUnusedMutation,
-      { library },
-      {
-        messages: {
-          loading: t(($) => $.common.deleting),
-          success: ({ trashed }) => ({
-            type: "success",
-            title: t(($) => $.media.trashedUnused, { count: trashed.length }),
-          }),
-        },
+    void run(trashUnusedMutation, library, {
+      messages: {
+        loading: t(($) => $.common.deleting),
+        success: (count) => ({
+          type: "success",
+          title: t(($) => $.media.trashedUnused, { count }),
+        }),
       },
-    );
+    });
   };
 
   const handleRename = (name: string) => {
@@ -305,7 +313,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
 
     void run(
       renameMutation,
-      { library, from: renameTarget.path, to: join(dirname(renameTarget.path), name) },
+      { library, from: renameTarget.path, to: name },
       {
         messages: { loading: t(($) => $.common.renaming), success: t(($) => $.media.renamed) },
         onSuccess: () => setRenameTarget(null),
@@ -318,7 +326,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
       name,
       mediaLibrary(config.media, library).extensions,
       library === "repo",
-      (value) => !!renameTarget && taken.has(join(dirname(renameTarget.path), value)),
+      (value) => taken.has(value),
     );
 
   const failure = error && (
@@ -331,7 +339,37 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   if (!files) return failure || <MediaSkeleton />;
 
   return (
-    <div className="-m-1 min-h-0 flex-1 overflow-auto p-1">
+    <div
+      className={cn(
+        "-m-1 min-h-0 flex-1 overflow-auto p-1",
+        dragging && "rounded-lg outline-2 -outline-offset-2 outline-ring outline-dashed",
+      )}
+      onDragStart={() => {
+        ownDrag.current = true;
+      }}
+      onDragEnd={() => {
+        ownDrag.current = false;
+      }}
+      onDragOver={(event) => {
+        if (!carriesFiles(event)) return;
+
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={({ currentTarget, relatedTarget }) => {
+        // Also fired on moving between children, which stays over the page.
+        if (!(relatedTarget instanceof Node && currentTarget.contains(relatedTarget))) {
+          setDragging(false);
+        }
+      }}
+      onDrop={(event) => {
+        if (!carriesFiles(event)) return;
+
+        event.preventDefault();
+        setDragging(false);
+        void upload.add([...event.dataTransfer.files], dir);
+      }}
+    >
       <PageHeader
         title={libraryLabel(library)}
         // An object store has no draft branch: what is uploaded or deleted here
@@ -446,7 +484,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
         ))}
       </div>
 
-      <TrashPanel library={library} />
+      {live && <TrashPanel library={library} />}
 
       <OverwriteDialog {...upload.overwrite} />
 
@@ -471,8 +509,8 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
       <PathDialog
         open={renameTarget !== null}
         title={t(($) => $.media.renameFile)}
-        description={t(($) => $.media.current, { name: basename(renaming?.path ?? "") })}
-        initialValue={basename(renaming?.path ?? "")}
+        description={t(($) => $.media.current, { name: renaming?.path ?? "" })}
+        initialValue={renaming?.path ?? ""}
         confirmLabel={t(($) => $.common.rename)}
         pendingLabel={t(($) => $.common.renaming)}
         isPending={renameMutation.isPending}
@@ -490,13 +528,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   );
 }
 
-/**
- * Deletions that can still be undone.
- *
- * Renders nothing at all when there are none, which is also how a repository
- * library behaves: its deletions are a commit, so `listTrash` answers empty and
- * this never appears. No branch on the backend is needed here.
- */
+/** An object store's deletions that can still be undone, nothing where there are none. */
 function TrashPanel({ library }: { library: MediaLibraryId }) {
   const { t, i18n } = useTranslation();
   const run = useRunMutation();

@@ -4,7 +4,7 @@ import {
   loadCollections,
   server as serverConfig,
 } from "virtual:astronaut-cms/server";
-import { LocalStorage } from "virtual:astronaut-cms/local-storage";
+import { LocalObjectStore, LocalStorage } from "virtual:astronaut-cms/local-storage";
 import { GitHubStorage } from "@/server/storage/github";
 import { GitLabStorage } from "@/server/storage/gitlab";
 import type { StorageBase, StorageOptions } from "@/server/storage/base";
@@ -42,11 +42,14 @@ export function createStorage(
     case "gitlab":
       return new GitLabStorage(storage, options, session.token);
 
-    case "local":
-      // Every build but a dev run resolves the module to a stub, so `node:fs` stays out.
-      if (!LocalStorage) throw new Error("Local storage is only available in `astro dev`.");
+    case "local": {
+      const Local = library === "repo" ? LocalStorage : LocalObjectStore;
 
-      return new LocalStorage(storage, options);
+      // Every build but a dev run resolves the module to a stub, so `node:fs` stays out.
+      if (!Local) throw new Error("Local storage is only available in `astro dev`.");
+
+      return new Local(storage, options);
+    }
 
     default:
       return unreachable(storage, "Unknown storage type");

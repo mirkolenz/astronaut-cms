@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readJson } from "@/server/errors";
 import { BodyTooLargeError, IncompleteBodyError, readBody, readStream } from "@/shared/http";
-import { RateLimiter, limited } from "@/shared/rate-limit";
+import { LEASE_MS, RateLimiter, limited } from "@/shared/rate-limit";
 import { releasedAfter } from "@/server/parallel";
 
 // The injected routes spend something the caller does not own, a gateway
@@ -171,19 +171,22 @@ describe("limited", () => {
     await first;
   });
 
-  // A thumbnail grid asks for every file at once, which a queue serves in turn.
-  it("queues work beyond the concurrency while the queue has room", async () => {
-    const limiter = new RateLimiter({ requests: 10, windowMs: 60_000, concurrency: 1, queue: 1 });
-    let release = () => {};
-    const first = limited(limiter, "alice", denied, () => new Promise<void>((r) => (release = r)));
-    const queued = limited(limiter, "alice", denied, () => Promise.resolve("queued"));
+  // A cancelled request on Workers may never release its slot.
+  it("refuses at once while the slot is held, until its lease runs out", async () => {
+    vi.useFakeTimers();
+
+    const limiter = new RateLimiter({ requests: 10, windowMs: 60_000, concurrency: 1 });
+
+    void limited(limiter, "alice", denied, () => new Promise<never>(() => {}));
 
     await expect(limited(limiter, "alice", denied, () => Promise.resolve("x"))).rejects.toThrow(
       "too many",
     );
 
-    release();
-    await first;
-    await expect(queued).resolves.toBe("queued");
+    vi.advanceTimersByTime(LEASE_MS);
+
+    await expect(limited(limiter, "alice", denied, () => Promise.resolve("x"))).resolves.toBe("x");
+
+    vi.useRealTimers();
   });
 });

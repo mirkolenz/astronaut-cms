@@ -194,6 +194,7 @@ Expand a change to compare **Before** with **Draft**.
 For entries with a field summary, select **Exact source** to see the file path and the unprocessed text of both versions.
 Files without a field summary show the original versions directly.
 For binary files, use the image preview or the links to open the corresponding versions when available.
+PNG, JPEG, GIF, WebP and AVIF images up to 1 MiB are previewed, also those stored with Git LFS.
 
 **Publish** becomes available once every change has been opened, and a later save starts the review over.
 Choose **Publish** and confirm once after reviewing the whole draft.
@@ -250,7 +251,7 @@ cms({
 
 How _often_ an editor may call is not configured, it follows from `maxSteps`.
 A turn is up to `maxSteps` relay requests, so the per-minute ceiling is four turns' worth and a raised `maxSteps` cannot make a single turn throttle itself halfway through.
-Concurrency is capped at four in flight per editor, each slot held until its stream ends.
+Concurrency is capped at four in flight per editor, each slot held until its stream ends, five minutes at the most.
 Gateways meter usage as well: Netlify limits a team's AI Gateway usage per minute in credits, 90 on the Free plan, which a few steps of a frontier model can use up.
 
 The browser keeps a conversation within `maxRequestBytes` itself.

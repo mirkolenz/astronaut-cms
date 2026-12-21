@@ -23,12 +23,7 @@ import type {
   ResolvedPlatform,
   ServerStorageConfig,
 } from "@/integration/types";
-import {
-  s3BaseUrl,
-  type ClientLibrary,
-  type ClientMediaConfig,
-  type S3Target,
-} from "@/shared/media";
+import type { ClientLibrary, ClientMediaConfig } from "@/shared/media";
 import type { ContentI18n } from "@/shared/i18n";
 import { parseRepo } from "@/shared/repo";
 import type { CollectionManifest } from "@/shared/types";
@@ -210,7 +205,7 @@ export function resolveClientMedia({ repo, s3 }: ParsedMedia, dev: boolean): Cli
           ...resolveLibrary(s3),
           publicUrl: s3.publicUrl,
           // Where every presigned upload goes, which the admin's CSP has to allow.
-          storeOrigin: s3BaseUrl(storeS3(s3)).origin,
+          storeOrigin: new URL(s3.url).origin,
           ...(dev && { directory: s3.devDirectory }),
         }
       : null,
@@ -221,29 +216,14 @@ export function resolveClientMedia({ repo, s3 }: ParsedMedia, dev: boolean): Cli
 export function resolveMediaServer({ s3 }: ParsedMedia): MediaServerConfig | null {
   if (!s3) return null;
 
+  // Path-style, so the first segment is the bucket and the rest roots the keys.
+  const { origin, pathname } = new URL(s3.url);
+  const [bucket = "", ...prefix] = pathname.slice(1).split("/").map(decodeURIComponent);
+
   return {
     publicUrl: s3.publicUrl,
-    prefix: s3.prefix && `${s3.prefix}/`,
-    cacheControl: s3.cacheControl,
-    s3: storeS3(s3),
-  };
-}
-
-/** The R2 preset is the S3 API with Cloudflare's endpoint filled in. */
-function storeS3(s3: ParsedS3): S3Target {
-  if (s3.provider === "r2") {
-    return {
-      endpoint: `https://${s3.accountId}.r2.cloudflarestorage.com`,
-      pathStyle: true,
-      bucket: s3.bucket,
-    };
-  }
-
-  return {
-    endpoint: s3.endpoint,
-    region: s3.region,
-    pathStyle: s3.forcePathStyle,
-    bucket: s3.bucket,
+    prefix: prefix.map((segment) => `${segment}/`).join(""),
+    s3: { origin, bucket, region: s3.region },
   };
 }
 

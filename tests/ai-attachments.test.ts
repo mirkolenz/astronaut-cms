@@ -7,7 +7,8 @@ import type { MediaLocation } from "@/shared/media";
 
 vi.mock("@/client/lib/ai/workers/docx?worker&url", () => ({ default: "" }));
 vi.mock("@/client/lib/ai/workers/pdf?worker&url", () => ({ default: "" }));
-vi.mock("@/client/queries/use-media", () => ({
+vi.mock("@/client/queries/use-media", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/client/queries/use-media")>()),
   mediaQuery: () => ({ queryKey: ["media"], queryFn: () => [] }),
 }));
 vi.mock("@/client/lib/media", async (importOriginal) => ({

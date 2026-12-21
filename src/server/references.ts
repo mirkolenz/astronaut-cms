@@ -2,7 +2,9 @@
  * What reaches which library file and which entry, declared by a schema or, for
  * a library file, mentioned in prose, which blocks a deletion but no rename updates.
  */
+import { basename } from "pathe";
 import { client as config, components } from "virtual:astronaut-cms/server";
+import { inParallel } from "@/shared/parallel";
 import { libraryAdmits, mediaPath } from "@/shared/media";
 import type { Nodes, Root } from "mdast";
 import { parseBody, validateTree } from "@/shared/body-validation";
@@ -10,14 +12,13 @@ import { descendants } from "@/shared/markdown-images";
 import { isAttribute, isJsxElement } from "@/shared/mdx-attributes";
 import { dataLeaves } from "@/shared/resolvable-leaves";
 import { declaredAssets } from "@/shared/entry-assets";
-import { BoundedCache } from "@/shared/coalesce";
 import { formatPath } from "@/shared/diagnostics";
 import { isAbsoluteUrl } from "@/shared/url";
-import type { CollectionManifestEntry, EntryContent, EntryMeta } from "@/shared/types";
+import type { CollectionManifestEntry, EntryContent } from "@/shared/types";
+import { found } from "@/server/storage/types";
 import { targetKey, type Reference, type ReferenceIndex, type Target } from "@/shared/references";
 import type { EntryReader, StoredEntryMeta } from "@/server/storage/types";
-import { inParallel } from "@/server/parallel";
-import { parsable } from "@/server/errors";
+import { entryMemo } from "@/server/entry-memo";
 
 /** A reference as one entry holds it, before it is filed under its target. */
 interface Mention {
@@ -26,9 +27,12 @@ interface Mention {
   declared: boolean;
 }
 
-/** An entry and everything it references. */
+/** A source collection's file, which holds no entries. */
+type SourceFile = Pick<StoredEntryMeta, "collection" | "id" | "path">;
+
+/** An entry, or a source file, and everything it references. */
 export interface ScannedEntry {
-  entry: EntryMeta;
+  entry: StoredEntryMeta | SourceFile;
   mentions: Mention[];
 }
 
@@ -128,42 +132,44 @@ function proseMentions(
   return mentions;
 }
 
-/** Each entry's mentions by the contents they were read from, so a scan reads only what changed. */
-const memo = new BoundedCache<Mention[]>(20_000);
+/** An entry that does not parse is read as prose, so the files it mentions still block their deletion. */
+const mentionsOf = entryMemo(async (entry, content, reader) => {
+  const col = config.collections[entry.collection];
 
-async function mentionsOf(
-  reader: EntryReader,
-  col: CollectionManifestEntry,
-  entry: StoredEntryMeta,
-): Promise<Mention[]> {
-  const key = entry.blob && `${entry.collection}\0${entry.id}\0${entry.path}\0${entry.blob}`;
-  const cached = key && memo.get(key);
-
-  if (cached) return cached;
-
-  const content = await parsable(reader.readEntry(entry));
-  // An entry that does not parse is read as prose, so the files it mentions still block their deletion.
-  const mentions = content
+  return content && col
     ? entryMentions(col, content)
     : proseMentions(await reader.readText(entry.path), null, entry.path);
+});
 
-  if (key) memo.set(key, mentions);
-
-  return mentions;
-}
-
-/** Every entry of every collection with what it references, as `reader` sees them, reading only contents not seen before. */
-export async function scanEntries(reader: EntryReader): Promise<ScannedEntry[]> {
-  const listings = await Promise.all(
-    Object.values(config.collections).map(async (col) =>
-      (await reader.listEntries(col.name)).map((entry) => ({ col, entry })),
-    ),
+/** Every source collection's file, which only the site's parser reads, so as prose. */
+async function scanSources(reader: EntryReader): Promise<ScannedEntry[]> {
+  const sources = Object.values(config.collections).flatMap(
+    ({ name, loaderType, loaderFileName: path }) =>
+      loaderType === "source" && path ? [{ collection: name, id: basename(path), path }] : [],
   );
 
-  return inParallel(listings.flat(), async ({ col, entry }) => ({
-    entry,
-    mentions: await mentionsOf(reader, col, entry),
-  }));
+  return inParallel(sources, async (entry) => {
+    const text = await found(reader.readText(entry.path));
+
+    return { entry, mentions: proseMentions(text ?? "", null, entry.path) };
+  });
+}
+
+/**
+ * Every entry of every collection, and every source file, with what it references,
+ * as `reader` sees them, reading only contents not seen before.
+ */
+export async function scanEntries(reader: EntryReader): Promise<ScannedEntry[]> {
+  const listings = await Promise.all(
+    Object.values(config.collections).map((col) => reader.listEntries(col.name)),
+  );
+  const entries = listings.flat();
+  const [mentions, sources] = await Promise.all([mentionsOf(reader, entries), scanSources(reader)]);
+
+  return [
+    ...entries.map((entry, index) => ({ entry, mentions: mentions[index] ?? [] })),
+    ...sources,
+  ];
 }
 
 /** Another editor's draft, scanned. */
