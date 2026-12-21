@@ -165,7 +165,7 @@ Only such a model shows the effort selector, and its `Default` option sends none
 | `enabled`      | `boolean`   | `false`   | Enable the assistant and inject the relay route                             |
 | `gateway`      | `AiGateway` | required  | Which gateway to reach, and where its credential comes from                 |
 | `models`       | `AiModel[]` | required  | Gateway-qualified models, the first is the default                          |
-| `maxSteps`     | `number`    | `24`      | Maximum model/tool round-trips per turn, a positive integer                 |
+| `maxSteps`     | `number`    | `64`      | Maximum model/tool round-trips per turn, a positive integer                 |
 | `limits`       | `AiLimits`  | see below | Request and output ceilings, positive integers                              |
 | `instructions` | `string`    | none      | Site-specific guidance appended to the system prompt, such as a style guide |
 

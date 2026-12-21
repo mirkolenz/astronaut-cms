@@ -9,7 +9,7 @@ import { API_BASE } from "@/shared/auth";
 export const AI_API_BASE = `${API_BASE}/ai`;
 
 /** Default maximum model/tool round-trips per assistant turn. */
-export const DEFAULT_AI_MAX_STEPS = 24;
+export const DEFAULT_AI_MAX_STEPS = 64;
 
 /** Reasoning efforts a model may offer, which OpenAI-compatible gateways take as `reasoning_effort`. */
 export const REASONING_EFFORTS = ["low", "medium", "high"] as const;
