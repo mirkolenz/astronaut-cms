@@ -344,9 +344,9 @@ function EntryEditor() {
         <BlockDragProvider>
           {/* Edits made while saving stay unsaved, so the focus stays where it is. */}
           <div aria-busy={saving} className="flex min-h-0 flex-1 gap-6">
-            {/* Padded, so scrolling does not cut off the focus ring of a control,
-                and what is at the end comes out from under the inspector as a drawer. */}
-            <div className="-m-1 min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto p-1 in-[body:has([data-slot=drawer-content])]:scroll-pb-[55dvh] in-[body:has([data-slot=drawer-content])]:pb-[55dvh]">
+            {/* Padded, so scrolling does not cut off the focus ring of a control, and followed by
+                space, so what is at the end comes out from under the inspector as a drawer. */}
+            <div className="-m-1 min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto p-1 in-[body:has([data-slot=drawer-content])]:scroll-pb-[55dvh] in-[body:has([data-slot=drawer-content])]:after:block in-[body:has([data-slot=drawer-content])]:after:h-[55dvh]">
               {failure}
               {shape && <EntryFields form={form} />}
               {!isDataFormat(format) && (

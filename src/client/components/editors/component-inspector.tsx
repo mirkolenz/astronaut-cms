@@ -46,7 +46,7 @@ import { BlockTree } from "@/client/components/editors/block-outline";
 import { buttonVariants } from "@/client/components/ui/button";
 import { Drawer, DrawerContent, DrawerTitle } from "@/client/components/ui/drawer";
 import { usePageStore } from "@/client/stores/page-store";
-import { useSidebar } from "@/client/components/ui/sidebar";
+import { useIsWide } from "@/client/hooks/use-is-wide";
 
 export const InspectorPanel = memo(function InspectorPanel() {
   const { t } = useTranslation();
@@ -55,7 +55,7 @@ export const InspectorPanel = memo(function InspectorPanel() {
   const editor = useBodyEditor();
   const form = selection && "form" in selection ? selection.form : undefined;
   const locked = usePageStore((state) => form !== undefined && form === state.creating);
-  const docked = !useSidebar().isMobile;
+  const docked = useIsWide();
   const hasFormOutline = useHasFormOutline();
   const block = selection && "block" in selection ? selection.block : undefined;
   const content = form ? (
@@ -143,7 +143,7 @@ interface BlockProps {
 /** A block of the body selected as a whole, or the component around the caret. */
 function BlockInspector({ editor, block, field }: BlockProps & { field: ValuePath }) {
   const { t } = useTranslation();
-  const docked = !useSidebar().isMobile;
+  const docked = useIsWide();
   const description = useNodeValue(editor, block, $describeNode);
   const component = useNodeValue(editor, block, $componentOf);
   const ancestors = useNodeValue(editor, block, $ancestorsOf) ?? [];

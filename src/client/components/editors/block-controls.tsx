@@ -17,7 +17,7 @@ import type { ComponentIcon } from "@/config";
 import type { ClientComponentDef } from "@/internal/user-config";
 import type { ItemActions } from "@/client/lib/item-actions";
 import { select } from "@/client/stores/inspector-store";
-import { useSidebar } from "@/client/components/ui/sidebar";
+import { useIsWide } from "@/client/hooks/use-is-wide";
 import { ButtonBreadcrumbs, type ButtonCrumb } from "@/client/components/button-breadcrumbs";
 import { IconButton, LabelTooltip } from "@/client/components/icon-button";
 import { ActionsMenu } from "@/client/components/actions-menu";
@@ -54,7 +54,7 @@ export function InspectorView({
 }) {
   const { t } = useTranslation();
   // Docked, the inspector stays. As a drawer over the content, it closes.
-  const docked = !useSidebar().isMobile;
+  const docked = useIsWide();
   const heading = useRef<HTMLHeadingElement>(null);
 
   // What led here may be gone or hidden, and the focus with it.

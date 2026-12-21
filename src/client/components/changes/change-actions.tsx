@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import config from "@/client/lib/config";
 import { describeChange } from "@/client/lib/changes";
 import { useBranchStatus, useChanges } from "@/client/queries/use-entries";
-import { useIsMobile } from "@/client/hooks/use-mobile";
+import { useIsWide } from "@/client/hooks/use-is-wide";
 import { useOperation } from "@/client/hooks/use-operation";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { ActionsMenu } from "@/client/components/actions-menu";
@@ -51,7 +51,7 @@ function removesEntry(changes: FileChange[], open: { collection: string; entry: 
 export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const narrow = useIsMobile();
+  const narrow = !useIsWide();
   const status = useBranchStatus();
   const changes = useChanges();
   const publish = useOperation("publish");

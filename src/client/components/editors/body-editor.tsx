@@ -36,7 +36,7 @@ import { registerBodyEditor } from "@/client/stores/inspector-store";
 import { ActionsMenu } from "@/client/components/actions-menu";
 import { SourceView } from "@/client/components/editors/source-view";
 import { DropdownMenuItem } from "@/client/components/ui/dropdown-menu";
-import { useSidebar } from "@/client/components/ui/sidebar";
+import { useIsWide } from "@/client/hooks/use-is-wide";
 
 /** The way from the page to the body, whose content its editor alone has. */
 export interface BodyHandle extends Pick<MarkdownSource, "save"> {
@@ -82,7 +82,7 @@ function BodyView({ ref }: { ref: Ref<BodyHandle> }) {
   const { apply, check, load, read, save } = useExtensionDependency(MarkdownSourceExtension).output;
   // Whether the source has no reading, be it that of the body itself or a text typed since.
   const [hasFailed, setFailed] = useState(false);
-  const { isMobile } = useSidebar();
+  const docked = useIsWide();
   const source = useEditorValue(editor, $getSource);
   const isVisual = source === undefined;
   const isUploading = usePageStore((state) => state.isUploading);
@@ -100,8 +100,8 @@ function BodyView({ ref }: { ref: Ref<BodyHandle> }) {
 
   // The inspector covers the text as a drawer, so there it opens by the header of a component alone.
   useEffect(
-    () => (isVisual ? registerBodyEditor(editor, !isMobile) : undefined),
-    [editor, isVisual, isMobile],
+    () => (isVisual ? registerBodyEditor(editor, docked) : undefined),
+    [editor, isVisual, docked],
   );
 
   const textarea = useRef<HTMLTextAreaElement>(null);
