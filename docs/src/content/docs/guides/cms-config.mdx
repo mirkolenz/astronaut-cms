@@ -88,7 +88,8 @@ A link opens in place of the admin, and the browser asks before discarding unsav
 
 The `component` module's default export is a React component that receives `PageProps`.
 Its `segments` are the decoded path below the page, so `/cms/pages/shop/orders/42/` renders it with `["orders", "42"]`.
-It is built from the admin's own components, each its own entry below `astronaut-cms/ui/`, and from `astronaut-cms/admin`:
+The admin ships the [shadcn/ui](https://ui.shadcn.com/docs/components) components that need no library beyond Base UI, such as a table or tabs, while a site installs the others, such as a calendar or a chart, itself.
+A page is built from these components, each its own entry below `astronaut-cms/ui/`, and from `astronaut-cms/admin`:
 
 ```tsx title="src/admin/shop/Page.tsx"
 import { PageHeader, PageLink, usePageQuery, type PageProps } from "astronaut-cms/admin";
