@@ -1,19 +1,9 @@
 # The two static sites this repo builds. They differ only in the workspace npm
 # builds and what the CMS integration targets, so they share one derivation.
-{
-  buildNpmPackage,
-  importNpmLock,
-  nodejs,
-}:
+{ npmWorkspace }:
 { workspace }:
-buildNpmPackage (finalAttrs: {
+npmWorkspace {
   pname = "astronaut-cms-${workspace}";
-  inherit (finalAttrs.npmDeps) version;
-  inherit nodejs;
-  inherit (importNpmLock) npmConfigHook;
-  npmDeps = importNpmLock { npmRoot = finalAttrs.src; };
-
-  src = ../.;
 
   npmBuildFlags = [
     "--workspace"
@@ -28,4 +18,4 @@ buildNpmPackage (finalAttrs: {
 
     runHook postInstall
   '';
-})
+}

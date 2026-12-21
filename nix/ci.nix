@@ -2,10 +2,8 @@
 # all: nix schedules them in parallel, caches each on its own inputs, and a
 # failure re-runs only the job that failed.
 {
-  buildNpmPackage,
+  npmWorkspace,
   gitMinimal,
-  importNpmLock,
-  nodejs,
   oxlint,
 }:
 let
@@ -15,14 +13,8 @@ let
       script,
       nativeBuildInputs ? [ ],
     }:
-    buildNpmPackage (finalAttrs: {
+    npmWorkspace {
       pname = "astronaut-cms-${name}";
-      inherit (finalAttrs.npmDeps) version;
-      inherit nodejs;
-      inherit (importNpmLock) npmConfigHook;
-      npmDeps = importNpmLock { npmRoot = finalAttrs.src; };
-
-      src = ../.;
       nativeBuildInputs = [ gitMinimal ] ++ nativeBuildInputs;
 
       buildPhase = ''
@@ -36,7 +28,7 @@ let
         touch "$out"
         runHook postInstall
       '';
-    });
+    };
 in
 {
   test = job {

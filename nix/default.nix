@@ -17,7 +17,8 @@
     }:
     let
       nodejs = pkgs.nodejs_26;
-      site = pkgs.callPackage ./site.nix { inherit nodejs; };
+      npmWorkspace = pkgs.callPackage ./npm-workspace.nix { inherit nodejs; };
+      site = pkgs.callPackage ./site.nix { inherit npmWorkspace; };
     in
     {
       packages = {
@@ -28,7 +29,7 @@
       checks = {
         inherit (config.packages) docs demo;
       }
-      // pkgs.callPackages ./ci.nix { inherit nodejs; };
+      // pkgs.callPackages ./ci.nix { inherit npmWorkspace; };
       devShells.default = pkgs.callPackage ./shell.nix {
         inherit nodejs;
         treefmt = config.treefmt.build.wrapper;
