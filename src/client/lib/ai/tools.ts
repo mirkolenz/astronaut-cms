@@ -2,15 +2,13 @@
  * The tool catalog as the in-app assistant's AI SDK sees it.
  *
  * One of three projections of the same object (the WebMCP surface is another, an
- * MCP server would be a third). Each input schema reaches the SDK as JSON Schema
- * with a validator, both from astro's Zod that built it, since the SDK would
- * otherwise convert it with the Zod it bundles, a second copy reading the first's
- * internals. The SDK validates a tool call with it, which is why this binding does not.
+ * MCP server would be a third). Each input schema reaches the SDK through
+ * {@link sdkSchema}, and each call runs through {@link runTool}, which orders the writes.
  */
-import { jsonSchema, tool, type Schema, type ToolSet } from "ai";
-import { z } from "astro/zod";
-import { cmsToolCatalog } from "@/client/lib/tools";
+import { tool, type ToolSet } from "ai";
+import { cmsToolCatalog, runTool } from "@/client/lib/tools";
 import { truncate } from "@/client/lib/ai/history";
+import { sdkSchema } from "@/client/lib/ai/schema";
 
 /** The most of one result the model reads, about 8k tokens, while the chat keeps all of it. */
 const MAX_RESULT_CHARS = 32_000;
@@ -35,41 +33,13 @@ function resultText(output: unknown): string {
   return text;
 }
 
-/**
- * A tool's input schema as the SDK's own Zod conversion would give it: the input
- * side, and every object closed, as providers with strict tool calls require.
- */
-function sdkSchema<T extends z.ZodType>(schema: T): Schema<z.output<T>> {
-  return jsonSchema(
-    () =>
-      z.toJSONSchema(schema, {
-        target: "draft-07",
-        io: "input",
-        override: ({ jsonSchema: node }) => {
-          if (node.type === "object" && typeof node.additionalProperties !== "object") {
-            node.additionalProperties = false;
-          }
-        },
-      }),
-    {
-      validate: async (value) => {
-        const result = await schema.safeParseAsync(value);
-
-        return result.success
-          ? { success: true, value: result.data }
-          : { success: false, error: result.error };
-      },
-    },
-  );
-}
-
 export const cmsTools: ToolSet = Object.fromEntries(
   Object.entries(cmsToolCatalog).map(([name, cmsTool]) => [
     name,
     tool({
       description: cmsTool.description,
       inputSchema: sdkSchema(cmsTool.inputSchema),
-      execute: (input) => cmsTool.execute(input),
+      execute: (input, { abortSignal }) => runTool(cmsTool, input, abortSignal),
       toModelOutput: ({ output }) => ({ type: "text", value: resultText(output) }),
     }),
   ]),

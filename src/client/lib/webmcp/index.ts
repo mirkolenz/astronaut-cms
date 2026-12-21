@@ -23,7 +23,7 @@ import { useEffect } from "react";
 import { z } from "astro/zod";
 import config from "@/client/lib/config";
 import { abortable } from "@/client/lib/abort";
-import { cmsToolCatalog } from "@/client/lib/tools";
+import { cmsToolCatalog, runTool } from "@/client/lib/tools";
 import { TOOL_NAME_PATTERN } from "@/shared/tools/exposable";
 import { INTERRUPTED, type AnyCmsTool, type ToolAnnotations } from "@/shared/tools/types";
 import type {
@@ -59,7 +59,9 @@ async function run(
 
   // A started operation cannot be called back, so a stop only ends the wait,
   // and says so as the assistant does for a call its turn left behind.
-  return asResult(await abortable(tool.execute(parsed.data), signal, new Error(INTERRUPTED)));
+  return asResult(
+    await abortable(runTool(tool, parsed.data, signal), signal, new Error(INTERRUPTED)),
+  );
 }
 
 // The catalog states what a tool does in the CMS's terms, these are WebMCP's

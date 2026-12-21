@@ -21,6 +21,9 @@ The relay holds no secret of its own: credentials come only from the server envi
 Keeping the loop in the browser is deliberate.
 Each relay call is a single model round-trip rather than a whole multi-step conversation, so no serverless duration limit can cut a turn in half.
 
+Reads run in parallel, while writes run one at a time in the order they were called.
+This also holds across tabs and for [browser agents](../browser-agents/), so an edit never interleaves with another and every commit builds on the one before it.
+
 ## Requirements
 
 The CMS needs an Astro server adapter regardless (`@astrojs/node`, `@astrojs/netlify`, `@astrojs/vercel`, `@astrojs/cloudflare`), so the assistant adds no new deployment requirement beyond the gateway itself.

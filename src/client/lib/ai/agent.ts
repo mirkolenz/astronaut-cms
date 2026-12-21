@@ -35,8 +35,6 @@ export const cmsAgent = new ToolLoopAgent({
   tools: cmsTools,
   stopWhen: isStepCount(config.ai?.maxSteps ?? DEFAULT_AI_MAX_STEPS),
   maxOutputTokens: config.ai?.limits.maxOutputTokens,
-  // One at a time, so the writes of a step land in the order the model gave them.
-  toolCallConcurrency: 1,
   // Once, so a gateway that cannot be reached fails in seconds rather than after a long wait.
   maxRetries: 1,
   // A gateway that stops answering fails the step rather than hanging the turn. The first
