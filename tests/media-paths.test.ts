@@ -1,4 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
+import { matchPattern } from "astro/assets/utils";
+import { mediaRemotePattern } from "@/integration/resolve-config";
 import {
   isActiveContentType,
   isLibraryFile,
@@ -36,6 +38,14 @@ describe("media paths", () => {
       library: "repo",
       path: "photos/hero.png",
     });
+  });
+
+  it("limits Astro remote images to the library path and port", () => {
+    const pattern = mediaRemotePattern("https://cdn.example.com/art");
+
+    expect(matchPattern(new URL("https://cdn.example.com/art/a.png"), pattern)).toBe(true);
+    expect(matchPattern(new URL("https://cdn.example.com/articles/a.png"), pattern)).toBe(false);
+    expect(matchPattern(new URL("https://cdn.example.com:8443/art/a.png"), pattern)).toBe(false);
   });
 
   // The public URL is what astro resolves itself, and has to read back as the key it serves.

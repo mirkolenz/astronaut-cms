@@ -309,6 +309,11 @@ git lfs track "*.mp4" "*.psd"
 ```
 
 - The CMS reads the `.gitattributes` at the root of the draft branch, so commit it before editors upload.
+- Use double quotes for paths with spaces, such as `"art/my file.psd" filter=lfs`.
+  Write characters literally.
+  Escape sequences in quoted filter patterns are unsupported.
+  Put `filter=lfs` directly on file patterns.
+  A macro that sets or clears `filter` stops the build or upload with an error.
 - Uploads use the editor's own token, which needs write access as for every other change.
 - A build replaces pointer files with their objects before it reads the project, so a host that clones without LFS builds the same site. Each object is checked against the SHA-256 and size its pointer names. A public repository needs nothing for it. A private one needs `ASTRONAUT_CMS_LFS_TOKEN` set to a token that reads it (GitHub: a fine-grained token with Contents read, GitLab: a project access token with `read_repository`), unless the host fetches LFS itself (Vercel: Settings › Git › Git Large File Storage, Netlify: the `GIT_LFS_ENABLED` environment variable, GitHub Actions: `lfs: true` on `actions/checkout`).
 - Uploads and the build's downloads count against the provider's LFS quota, which is 10 GiB of storage and 10 GiB of bandwidth per month on GitHub's free plans.

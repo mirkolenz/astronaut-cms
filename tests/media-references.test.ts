@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { entryMentions, referenceIndex, type ScannedEntry } from "@/server/references";
+import { validateBody } from "@/shared/body-validation";
 import { rebased, renamed, rewriteEntry } from "@/server/rewrite";
 import {
   blockingReferences,
@@ -131,6 +132,20 @@ describe("rewriting references", () => {
 
     expect(image?.body).toContain("![alt](<../../assets/a (1).png>)");
     expect(image?.data).toBe(hello.data);
+  });
+
+  it("keeps Markdown entity names literal in image destinations and definitions", () => {
+    const body =
+      "![one](../../assets/inline.png 'label') ![two][ref]\n\n[ref]: ../../assets/inline.png";
+    const to = "a )&copy;.png";
+    const visit = renamed({ library: "repo", path: "inline.png" }, to, hello.path);
+    const updated = rewriteEntry(posts, { ...hello, body }, visit)!;
+
+    expect(updated.body).toContain("'label'");
+    expect(validateBody(updated.body, hello.format, {}).images).toEqual([
+      `../../assets/${to}`,
+      `../../assets/${to}`,
+    ]);
   });
 
   // A rename into another directory would otherwise break the entry's own relative images.

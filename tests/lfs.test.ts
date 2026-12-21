@@ -92,6 +92,16 @@ describe("lfsMatcher", () => {
     expect(lfsMatcher("my[[:space:]]file.psd filter=lfs\n")?.("art/my file.psd")).toBe(true);
   });
 
+  it("reads quoted paths and refuses macros that change the filter", () => {
+    const match = lfsMatcher('"art/my ä.png" filter=lfs\n"other\\377" text');
+
+    expect(match?.("art/my ä.png")).toBe(true);
+    expect(() => lfsMatcher(String.raw`"art/my \303\244.png" filter=lfs`)).toThrow(/Escapes/);
+    expect(() => lfsMatcher("[attr]asset filter=lfs\n*.psd asset")).toThrow(/macro.*filter/);
+    expect(() => lfsMatcher("[attr]small -filter")).toThrow(/macro.*filter/);
+    expect(lfsMatcher("[attr]binary -text")).toBeNull();
+  });
+
   it("has nothing to match where no line routes a path through LFS", () => {
     expect(lfsMatcher("* text=auto\n*.png binary\n")).toBeNull();
   });

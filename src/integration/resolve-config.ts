@@ -6,6 +6,7 @@
  * accident.
  */
 import type { AstroConfig } from "astro";
+import type { RemotePattern } from "astro/assets/utils";
 import { join } from "pathe";
 import {
   DEFAULT_MAX_FILE_SIZE,
@@ -31,6 +32,18 @@ import {
 import type { ContentI18n } from "@/shared/i18n";
 import { parseRepo } from "@/shared/repo";
 import type { CollectionManifest } from "@/shared/types";
+
+/** Limit Astro's image optimizer to the library origin and path. An omitted port matches any. */
+export function mediaRemotePattern(publicUrl: string): RemotePattern {
+  const url = new URL(publicUrl);
+
+  return {
+    protocol: url.protocol.slice(0, -1),
+    hostname: url.hostname,
+    port: url.port || (url.protocol === "https:" ? "443" : "80"),
+    pathname: join(url.pathname, "**"),
+  };
+}
 
 type ParsedMedia = ParsedCmsConfig["media"];
 

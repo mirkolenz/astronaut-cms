@@ -3,6 +3,7 @@
  * read from: a field, a component prop, a markdown image. A textual mention is left as it is.
  */
 import type { Handle } from "mdast-util-from-markdown";
+import { toMarkdown } from "mdast-util-to-markdown";
 import { client as config, components } from "virtual:astronaut-cms/server";
 import { parseBody } from "@/shared/body-validation";
 import { findComponent } from "@/shared/component-lookup";
@@ -62,9 +63,26 @@ export function rebased(from: string, to: string): LeafVisitor {
   };
 }
 
-// A destination as markdown spells it, in angle brackets where a bare one would end early.
-const destination = (url: string): string =>
-  /[\s<>()]/u.test(url) ? `<${url.replaceAll(/[<>\\]/gu, "\\$&")}>` : url;
+/** Serialize only the destination, keeping the original label, title and surrounding Markdown. */
+function destination(url: string): string {
+  return toMarkdown(
+    { type: "image", url },
+    {
+      unsafe: [{ character: "|" }],
+      handlers: {
+        image(_, __, state) {
+          const literal = /\s/u.test(url);
+          const exit = state.enter(literal ? "destinationLiteral" : "destinationRaw");
+          const safe = state.safe(url, { before: literal ? "<" : "(", after: literal ? ">" : ")" });
+
+          exit();
+
+          return literal ? `<${safe}>` : safe;
+        },
+      },
+    },
+  ).trimEnd();
+}
 
 /**
  * `body` with every image, definition and component prop `visit` replaces a

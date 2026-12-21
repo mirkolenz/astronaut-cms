@@ -9,7 +9,7 @@
  */
 import picomatch from "picomatch/posix.js";
 import { z } from "astro/zod";
-import { ApiError, ensureOk } from "@/server/errors";
+import { ApiError, ensureOk, HttpError } from "@/server/errors";
 import { chunked } from "@/server/parallel";
 import { fetchRange, type RelayedBytes } from "@/server/ranges";
 import { upstreamFetch } from "@/server/upstream";
@@ -80,17 +80,21 @@ export const formatPointer = ({ oid, size }: LfsObject): string =>
  */
 export function lfsMatcher(gitattributes: string): ((path: string) => boolean) | null {
   const rules = gitattributes.split("\n").flatMap((line) => {
-    const [pattern, ...attributes] = line.trim().split(/\s+/);
+    const text = line.trim();
 
-    if (
-      !pattern ||
-      pattern.startsWith("#") ||
-      pattern.startsWith("[attr]") ||
-      pattern.endsWith("/")
-    ) {
-      return [];
-    }
+    if (!text || text.startsWith("#")) return [];
 
+    const quoted = text.startsWith('"');
+    const end = quoted ? text.indexOf('"', 1) : text.search(/[ \t]/);
+
+    if (quoted && end < 0) throw new HttpError("Unclosed quote in .gitattributes.", "invalid");
+    if (end < 0) return [];
+
+    const pattern = text.slice(quoted ? 1 : 0, end);
+    const attributes = text
+      .slice(end + 1)
+      .trim()
+      .split(/[ \t]+/);
     const filter = attributes.findLast(
       (attribute) =>
         attribute === "filter" ||
@@ -100,6 +104,22 @@ export function lfsMatcher(gitattributes: string): ((path: string) => boolean) |
     );
 
     if (filter === undefined) return [];
+
+    if (quoted && pattern.includes("\\")) {
+      throw new HttpError(
+        "Escapes in quoted .gitattributes filter patterns are unsupported. Use literal characters.",
+        "invalid",
+      );
+    }
+
+    if (!pattern || pattern.endsWith("/")) return [];
+
+    if (text.startsWith("[attr]")) {
+      throw new HttpError(
+        `.gitattributes macro ${pattern} sets filter. Put the filter directly on each file pattern.`,
+        "invalid",
+      );
+    }
 
     return [{ isMatch: gitPattern(pattern), lfs: filter === "filter=lfs" }];
   });

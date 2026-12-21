@@ -4,7 +4,7 @@ import { join, resolve } from "pathe";
 import { defaultClientConditions, loadEnv } from "vite";
 import type { CmsConfig } from "@/integration/config-schema";
 import { ADMIN_PATTERN, API_CALLBACK, API_PATTERN, LICENSES_PATH } from "@/shared/auth";
-import { conformPath, trimSlashes } from "@/shared/url";
+import { conformPath } from "@/shared/url";
 import { parseConfig } from "@/integration/parse-config";
 import { cmsVitePlugin } from "@/integration/vite-plugin";
 import { cmsDevPlugin } from "@/integration/dev-api";
@@ -19,6 +19,7 @@ import { contentEntries } from "@/integration/content-files";
 import { componentModules, componentTypes, writeModules } from "@/integration/component-codegen";
 import { unexposable } from "@/shared/tools/exposable";
 import {
+  mediaRemotePattern,
   resolveClientConfig,
   resolveContentI18n,
   resolveMediaServer,
@@ -60,22 +61,6 @@ export type {
 
 // This module, which the package's watch build rewrites on every server rebuild.
 const INTEGRATION_PATH = fileURLToPath(import.meta.url);
-
-/**
- * Astro only optimizes a remote image whose host it was told to trust, and the
- * site already named that host as `publicUrl`, so it is authorized here rather
- * than asked for again in `image.remotePatterns`.
- */
-function mediaRemotePattern(publicUrl: string) {
-  const url = new URL(publicUrl);
-  const pathname = trimSlashes(url.pathname);
-
-  return {
-    protocol: url.protocol.slice(0, -1),
-    hostname: url.hostname,
-    ...(pathname && { pathname: `/${pathname}/**` }),
-  };
-}
 
 /** The names as a TypeScript union of string literals, `never` for none. */
 const typeUnion = (names: string[]) =>
