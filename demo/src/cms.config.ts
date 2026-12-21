@@ -7,15 +7,16 @@ import {
   MousePointerClick,
   Quote as QuoteIcon,
   Image as ImageIcon,
+  Images,
   Building2,
   ChartColumn,
 } from "lucide-react";
 
 // A small, curated palette of blocks. Editors compose pages by inserting these
 // and filling short forms, so the set stays intentionally tight: a hero, a
-// feature grid, a call to action, a pull quote, and a captioned figure. Each
-// block names the `.astro` component that renders it, which every MDX body then
-// uses by name, with the schema's defaults applied.
+// feature grid, a call to action, a pull quote, a captioned figure, and a
+// gallery. Each block names the `.astro` component that renders it, which every
+// MDX body then uses by name, with the schema's defaults applied.
 //
 // A block whose props name an asset or a link takes the function form and reads
 // `image` / `file` / `link` off the helpers it is handed,
@@ -97,6 +98,18 @@ export const components = {
     label: "Figure",
     description: "An image with a caption.",
     icon: ImageIcon,
+  }),
+
+  // A list of objects, edited in place as a card per image.
+  Gallery: defineComponent({
+    props: ({ image }) =>
+      z.object({
+        images: z.array(z.object({ src: image(), alt: z.string() })).min(1),
+      }),
+    component: "@/components/Gallery.astro",
+    label: "Gallery",
+    description: "A grid of images.",
+    icon: Images,
   }),
 };
 

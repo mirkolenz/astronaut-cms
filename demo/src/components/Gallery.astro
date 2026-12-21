@@ -1,0 +1,18 @@
+---
+import Image from "astronaut-cms/Image.astro";
+import type { ComponentProps } from "astronaut-cms:components";
+
+type Props = ComponentProps["Gallery"];
+
+const { images } = Astro.props;
+---
+
+<ul class="gallery">
+  {
+    images.map(({ src, alt }) => (
+      <li>
+        <Image src={src} alt={alt} width={600} height={400} />
+      </li>
+    ))
+  }
+</ul>

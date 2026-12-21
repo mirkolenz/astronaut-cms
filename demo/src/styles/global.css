@@ -455,6 +455,22 @@ figure.figure figcaption {
   text-align: center;
 }
 
+ul.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 1rem;
+  margin: 2.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+ul.gallery img {
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  width: 100%;
+  height: auto;
+}
+
 /* --- Prose (markdown body) --- */
 
 .prose {
