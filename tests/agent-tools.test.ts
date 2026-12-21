@@ -14,6 +14,7 @@ import { components } from "virtual:astronaut-cms/user-config";
 import { createCmsTools } from "@/shared/tools/catalog";
 import { TOOL_NAME_PATTERN, unexposable } from "@/shared/tools/exposable";
 import type { CmsCall, CmsToolSet, ToolConfig } from "@/shared/tools/types";
+import { authorsCollection } from "@tests/fixtures/collections";
 import { s3Media } from "@tests/fixtures/media";
 
 const config: ToolConfig = {
@@ -86,6 +87,21 @@ describe("the tool catalog", () => {
     expect(schema).toMatchObject({
       properties: { data: { properties: { title: { type: "string" } } } },
     });
+  });
+
+  // A data file has no body, whatever type the collection was declared with.
+  it("offers a body only where a format has one", () => {
+    const team = { ...authorsCollection, name: "team", type: "content" } as const;
+    const tools = createCmsTools({
+      call: unreachable,
+      config: { ...config, collections: { team } },
+    });
+    const properties = (name: string) =>
+      Object.keys(z.toJSONSchema(tools[name]!.inputSchema, { io: "input" }).properties ?? {});
+
+    expect(properties("writeEntry_team")).not.toContain("body");
+    expect(properties("editEntry_team")).not.toContain("body");
+    expect(properties("writeEntry_team")).toContain("data");
   });
 
   // Without them an agent can only imitate existing bodies: the content model

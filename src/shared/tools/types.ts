@@ -79,7 +79,7 @@ export const INTERRUPTED =
   "Interrupted before a result was recorded. The change may or may not have been applied. Call getChanges to check before repeating it.";
 
 /** A refusal the content caused, which is an answer rather than a failure. */
-export interface ToolRefusal {
+interface ToolRefusal {
   error: string;
 }
 

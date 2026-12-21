@@ -11,11 +11,13 @@ import {
 } from "@/shared/collection-schema";
 import { componentEntries } from "@/shared/component-lookup";
 import { ContentValidationError } from "@/shared/diagnostics";
+import { nonEmpty } from "@/shared/field-schema";
 import { mediaLibraries, mediaRef } from "@/shared/media";
 import { unexposable } from "@/shared/tools/exposable";
 import {
   entryFormats,
   fixedIds,
+  isDataFormat,
   type CollectionManifestEntry,
   type SaveEntryRequest,
 } from "@/shared/types";
@@ -109,8 +111,8 @@ function applyDataPatch(
   const result = { ...current };
 
   for (const [key, value] of Object.entries(patch)) {
-    if (value === null || value === undefined) delete result[key];
-    else result[key] = value;
+    if (value === null) delete result[key];
+    else if (value !== undefined) result[key] = value;
   }
 
   return result;
@@ -231,6 +233,10 @@ function createSourceTools(call: CmsCall, names: string[]): CmsToolSet {
   };
 }
 
+/** Whether an entry of the collection can have a markdown body, which no data format has. */
+const hasBody = (col: CollectionManifestEntry): boolean =>
+  entryFormats(col).some((format) => !isDataFormat(format));
+
 /**
  * The catalog, bound to one runtime. Everything a tool needs beyond its own
  * arguments arrives in {@link ToolContext}, so the same definitions serve any binding.
@@ -273,7 +279,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
 
   /** One full-overwrite tool per collection with its exact data schema and format set, a markdown `body` where a format has one. */
   function writeEntryTool(name: string, col: CollectionManifestEntry) {
-    const content = col.type === "content";
+    const content = hasBody(col);
     const fields = content ? "frontmatter" : "fields";
     const common = {
       title: `Write ${name} entry`,
@@ -326,7 +332,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
 
   /** One partial-update tool per collection: `data` is a patch (null removes a field) and a body edit is optional. */
   function editEntryTool(name: string, col: CollectionManifestEntry) {
-    const content = col.type === "content";
+    const content = hasBody(col);
     const fields = content ? "frontmatter fields" : "fields";
     const common = {
       title: `Edit ${name} entry`,
@@ -382,7 +388,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
   // Offered only where there is a component to describe, since an empty enum
   // would leave a tool no call could satisfy.
   const componentNames = [...new Set(componentEntries(config.components).map(([name]) => name))];
-  const componentTools: CmsToolSet = componentNames.length
+  const componentTools: CmsToolSet = nonEmpty(componentNames)
     ? {
         getComponents: defineTool({
           title: "Describe MDX components",
@@ -390,7 +396,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
             'Describe MDX components by name: the JSON Schema of their `props` and the prop that names an instance. getContentModel lists every component with what it is for, its kind and its children. In an MDX body a component is a JSX tag with literal props: a string in quotes (`title="Hi"`) and any other value as JSON in braces (`count={3}`, `items={[{ "label": "A" }]}`), never a variable, spread or other expression. A `block` component stands on lines of its own, an `inline` one within a line of text. Between its tags goes markdown with top-level components when its children are "markdown", only its listed child components when they are a set, and nothing when it has none, so the tag closes itself (`<Name />`). A component listing `collections` renders their entries, so what it shows is changed by editing those entries, not the component. Besides components, a body may only use `<div>` and `<span>` with a literal `class`. A body never imports anything, every component is available by name.',
           inputSchema: z.object({
             names: z
-              .array(z.enum(componentNames as [string, ...string[]]))
+              .array(z.enum(componentNames))
               .min(1)
               .describe("Components to describe, as getContentModel lists them."),
           }),

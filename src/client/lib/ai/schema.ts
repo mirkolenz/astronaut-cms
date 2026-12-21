@@ -1,5 +1,6 @@
 import { jsonSchema, type Schema } from "ai";
 import { z } from "astro/zod";
+import { isRecord } from "@/shared/field-schema";
 
 /**
  * A tool's input schema as the SDK's own Zod conversion would give it: the input
@@ -14,7 +15,12 @@ export function sdkSchema<T extends z.ZodType>(schema: T): Schema<z.output<T>> {
         target: "draft-07",
         io: "input",
         override: ({ jsonSchema: node }) => {
-          if (node.type === "object" && typeof node.additionalProperties !== "object") {
+          // A record names its keys and is open on purpose, other objects are closed unless they type their extras.
+          const typesExtras =
+            isRecord(node.additionalProperties) &&
+            Object.keys(node.additionalProperties).length > 0;
+
+          if (node.type === "object" && node.propertyNames === undefined && !typesExtras) {
             node.additionalProperties = false;
           }
         },

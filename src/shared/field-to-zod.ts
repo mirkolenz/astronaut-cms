@@ -1,6 +1,6 @@
 import { z } from "astro/zod";
 import { contentDate } from "@/shared/validation";
-import { isRecord, type FieldSchema } from "@/shared/field-schema";
+import { isRecord, nonEmpty, type FieldSchema } from "@/shared/field-schema";
 import {
   allowedLinks,
   containsLink,
@@ -114,13 +114,11 @@ function base(field: FieldSchema): z.ZodType {
         .describe('ISO date, e.g. "2026-01-31".');
 
     case "enum": {
-      if (field.options.length === 0) return z.never();
+      const names = field.options.filter((option) => typeof option === "string");
 
-      if (field.options.every((option): option is string => typeof option === "string")) {
-        return z.enum(field.options as [string, ...string[]]);
-      }
+      if (names.length === field.options.length && nonEmpty(names)) return z.enum(names);
 
-      return z.literal(field.options);
+      return field.options.length === 0 ? z.never() : z.literal(field.options);
     }
 
     case "literal":
@@ -148,16 +146,18 @@ function base(field: FieldSchema): z.ZodType {
       return a;
     }
 
-    case "tuple":
-      return field.items.length
-        ? z.tuple(field.items.map(fieldSchemaToZod) as [z.ZodType, ...z.ZodType[]])
-        : z.array(UNKNOWN);
+    case "tuple": {
+      const items = field.items.map(fieldSchemaToZod);
+
+      return nonEmpty(items) ? z.tuple(items) : z.array(UNKNOWN);
+    }
 
     case "object": {
       const shape: Record<string, z.ZodType> = {};
 
       for (const [key, value] of Object.entries(field.shape)) shape[key] = fieldSchemaToZod(value);
-      return field.strict ? z.strictObject(shape) : z.object(shape);
+
+      return field.strict ? z.strictObject(shape) : z.looseObject(shape);
     }
 
     case "record":
@@ -190,8 +190,10 @@ function withMeta(schema: z.ZodType, { label, description }: FieldSchema): z.Zod
   const meta: { title?: string; description?: string } = {};
 
   if (label !== undefined) meta.title = label;
-  if (description !== undefined)
+
+  if (description !== undefined) {
     meta.description = [description, schema.description].filter(Boolean).join("\n");
+  }
 
   return Object.keys(meta).length ? schema.meta(meta) : schema;
 }
@@ -208,11 +210,9 @@ export const fieldSchemaToZod = weakMemo((field: FieldSchema): z.ZodType => {
   if (field.optional) schema = schema.optional();
 
   if (field.default !== undefined) schema = schema.default(field.default);
-  // Outermost, so it covers every other modifier: a caught field never fails,
-  // which is the whole point of representing `.catch()` rather than peeling it.
-  // The fallback is immaterial,
-  // since every caller reads the issues, not the output.
-  if (field.catch) schema = schema.catch(undefined as never);
+
+  // Outermost, so a caught field never fails, and it keeps the input since a patch reads `undefined` as a removal.
+  if (field.catch) schema = schema.catch((ctx: z.core.$ZodCatchCtx) => ctx.input);
 
   return schema;
 });
