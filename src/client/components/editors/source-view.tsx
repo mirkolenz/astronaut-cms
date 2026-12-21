@@ -18,7 +18,8 @@ export function SourceView({
   value: string;
   error?: string;
   onChange: (value: string) => void;
-  onLeave: () => void;
+  /** Where nothing else switches back to the visual editor. */
+  onLeave?: () => void;
 }) {
   const { t } = useTranslation();
   const own = useRef<HTMLTextAreaElement>(null);
@@ -46,9 +47,11 @@ export function SourceView({
   return (
     <div data-source-view className="space-y-3">
       {error && <ErrorBanner title={t(($) => $.editors.sourceFailed)}>{error}</ErrorBanner>}
-      <Button type="button" variant="outline" size="sm" onClick={onLeave}>
-        {t(($) => $.editors.visualEditor)}
-      </Button>
+      {onLeave && (
+        <Button type="button" variant="outline" size="sm" onClick={onLeave}>
+          {t(($) => $.editors.visualEditor)}
+        </Button>
+      )}
       <Textarea
         ref={textarea}
         aria-label={label}

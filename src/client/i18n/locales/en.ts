@@ -350,6 +350,7 @@ const en = {
     deleteColumn: "Delete column",
     unknownComponent: "This component is not set up here. Edit it in the source view.",
     editSource: "Edit source",
+    editVisually: "Edit visually",
     visualEditor: "Visual editor",
     sourceFailed: "The visual editor cannot read this content",
     imagesOnly: "Only images can be added here.",

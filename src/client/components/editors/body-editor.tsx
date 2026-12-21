@@ -9,7 +9,6 @@ import {
   type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Code } from "lucide-react";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { useExtensionDependency } from "@lexical/react/useExtensionComponent";
 import { $getRoot, $getSelection } from "lexical";
@@ -31,17 +30,16 @@ import { $takesBlocks } from "@/client/editor/placement";
 import { TableControls } from "@/client/editor/table-controls";
 import { TextToolbar } from "@/client/editor/text-toolbar";
 import { useEditorValue } from "@/client/editor/use-editor-value";
-import { usePageStore } from "@/client/stores/page-store";
 import { registerBodyEditor } from "@/client/stores/inspector-store";
-import { ActionsMenu } from "@/client/components/actions-menu";
 import { SourceView } from "@/client/components/editors/source-view";
-import { DropdownMenuItem } from "@/client/components/ui/dropdown-menu";
 import { useIsWide } from "@/client/hooks/use-is-wide";
 
 /** The way from the page to the body, whose content its editor alone has. */
 export interface BodyHandle extends Pick<MarkdownSource, "save"> {
   /** Shows a stored body in place of the edits, unless it is the one there. */
   open: (value: string) => void;
+  /** Switches between the blocks and the source, which stays open while the blocks cannot read it. */
+  toggleSource: () => void;
 }
 
 /** The body of an entry, edited as blocks, or as its source where they cannot be read. */
@@ -49,10 +47,13 @@ export const Body = memo(function Body({
   ref,
   format,
   dropSession,
+  onSourceChange,
 }: {
   dropSession: number;
   ref: Ref<BodyHandle>;
   format: BodyFormat;
+  /** Told whether the source shows, which an undo can change as well. */
+  onSourceChange: (isSource: boolean) => void;
 }) {
   const { t } = useTranslation();
   const dropRef = useCanvasDrop();
@@ -70,13 +71,19 @@ export const Body = memo(function Body({
       >
         {/* Discarding edits detaches pending insertions while library uploads finish. */}
         <ImageDrop key={dropSession} />
-        <BodyView ref={ref} />
+        <BodyView ref={ref} onSourceChange={onSourceChange} />
       </BodyEditor>
     </div>
   );
 });
 
-function BodyView({ ref }: { ref: Ref<BodyHandle> }) {
+function BodyView({
+  ref,
+  onSourceChange,
+}: {
+  ref: Ref<BodyHandle>;
+  onSourceChange: (isSource: boolean) => void;
+}) {
   const { t } = useTranslation();
   const [editor] = useLexicalComposerContext();
   const { apply, check, load, read, save } = useExtensionDependency(MarkdownSourceExtension).output;
@@ -85,7 +92,6 @@ function BodyView({ ref }: { ref: Ref<BodyHandle> }) {
   const docked = useIsWide();
   const source = useEditorValue(editor, $getSource);
   const isVisual = source === undefined;
-  const isUploading = usePageStore((state) => state.isUploading);
 
   useImperativeHandle(
     ref,
@@ -94,9 +100,19 @@ function BodyView({ ref }: { ref: Ref<BodyHandle> }) {
       open(value) {
         if (load(value) !== undefined) setFailed(true);
       },
+      toggleSource() {
+        if (isVisual) {
+          setFailed(false);
+          showSource(editor, read());
+        } else {
+          setFailed(apply() !== undefined);
+        }
+      },
     }),
-    [load, save],
+    [apply, editor, isVisual, load, read, save],
   );
+
+  useEffect(() => onSourceChange(!isVisual), [isVisual, onSourceChange]);
 
   // The inspector covers the text as a drawer, so there it opens by the header of a component alone.
   useEffect(
@@ -132,25 +148,11 @@ function BodyView({ ref }: { ref: Ref<BodyHandle> }) {
         // It follows the text, so it is gone once that is repaired.
         error={hasFailed ? check(source) : undefined}
         onChange={(text) => typeSource(editor, text)}
-        onLeave={() => setFailed(apply() !== undefined)}
       />
     );
 
   return (
     <>
-      <ActionsMenu variant="ghost" size="icon-sm" className="absolute end-1 top-1 z-10">
-        <DropdownMenuItem
-          // An image on its way has its place among the blocks.
-          disabled={isUploading}
-          onClick={() => {
-            setFailed(false);
-            showSource(editor, read());
-          }}
-        >
-          <Code />
-          {t(($) => $.editors.editSource)}
-        </DropdownMenuItem>
-      </ActionsMenu>
       <BlockHandle />
       <DropIndicator />
       <CaretLine />

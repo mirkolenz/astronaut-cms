@@ -361,6 +361,7 @@ const de: TranslationShape<typeof en> = {
     unknownComponent:
       "Diese Komponente ist hier nicht eingerichtet. Bearbeite sie in der Quelltextansicht.",
     editSource: "Quelltext bearbeiten",
+    editVisually: "Visuell bearbeiten",
     visualEditor: "Visueller Editor",
     sourceFailed: "Der visuelle Editor kann diesen Inhalt nicht lesen",
     imagesOnly: "Hier können nur Bilder hinzugefügt werden.",

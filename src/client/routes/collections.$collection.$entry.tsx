@@ -18,7 +18,7 @@ import { Body, type BodyHandle } from "@/client/components/editors/body-editor";
 import { InspectorPanel } from "@/client/components/editors/component-inspector";
 import { HistoryControls } from "@/client/components/editors/history-controls";
 import { clearHistory, resetForms } from "@/client/stores/form-store";
-import { useUnsavedChanges } from "@/client/stores/page-store";
+import { usePageStore, useUnsavedChanges } from "@/client/stores/page-store";
 import {
   UnsavedChangesDialog,
   useUnsavedChangesBlocker,
@@ -114,6 +114,8 @@ function EntryEditor() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showRename, setShowRename] = useState(false);
   const [showDuplicate, setShowDuplicate] = useState(false);
+  const [isSource, setSource] = useState(false);
+  const isUploading = usePageStore((state) => state.isUploading);
   const deleteCheck = useReferenceCheck(
     showDeleteConfirm ? { collection, id: entryId } : null,
     "delete",
@@ -277,6 +279,8 @@ function EntryEditor() {
 
   // A new entry is written where the id puts it, an existing one stays in its file.
   const contentFilePath = entry?.path ?? (meta && entryFilePath(meta, entryId, format));
+  const hasBody = !isDataFormat(format);
+  const canManage = !isNew && !meta?.fixedEntries;
 
   return (
     <EntryContext value={contentFilePath}>
@@ -299,28 +303,42 @@ function EntryEditor() {
                 onSave={handleSave}
                 shortcut="page"
               />
-              {!isNew && !meta?.fixedEntries && (
+              {(canManage || hasBody) && (
                 <ActionsMenu>
-                  <DropdownMenuItem
-                    onClick={() => setShowRename(true)}
-                    disabled={isDirty || renameMutation.isPending}
-                  >
-                    {t(($) => $.common.rename)}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => setShowDuplicate(true)}
-                    disabled={isDirty || duplicateMutation.isPending}
-                  >
-                    {t(($) => $.entry.duplicate)}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={() => setShowDeleteConfirm(true)}
-                    disabled={deleteMutation.isPending}
-                  >
-                    {t(($) => $.common.delete)}
-                  </DropdownMenuItem>
+                  {hasBody && (
+                    <DropdownMenuItem
+                      onClick={() => bodyRef.current?.toggleSource()}
+                      // An image on its way has its place among the blocks.
+                      disabled={!isSource && isUploading}
+                    >
+                      {isSource ? t(($) => $.editors.editVisually) : t(($) => $.editors.editSource)}
+                    </DropdownMenuItem>
+                  )}
+                  {hasBody && canManage && <DropdownMenuSeparator />}
+                  {canManage && (
+                    <>
+                      <DropdownMenuItem
+                        onClick={() => setShowRename(true)}
+                        disabled={isDirty || renameMutation.isPending}
+                      >
+                        {t(($) => $.common.rename)}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => setShowDuplicate(true)}
+                        disabled={isDirty || duplicateMutation.isPending}
+                      >
+                        {t(($) => $.entry.duplicate)}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() => setShowDeleteConfirm(true)}
+                        disabled={deleteMutation.isPending}
+                      >
+                        {t(($) => $.common.delete)}
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </ActionsMenu>
               )}
             </>
@@ -349,11 +367,12 @@ function EntryEditor() {
             <div className="-m-1 min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto p-1 in-[body:has([data-slot=drawer-content])]:scroll-pb-[55dvh] in-[body:has([data-slot=drawer-content])]:after:block in-[body:has([data-slot=drawer-content])]:after:h-[55dvh]">
               {failure}
               {shape && <EntryFields form={form} />}
-              {!isDataFormat(format) && (
+              {hasBody && (
                 <Body
                   ref={bodyRef}
                   format={format}
                   dropSession={dropSession}
+                  onSourceChange={setSource}
                 />
               )}
             </div>
