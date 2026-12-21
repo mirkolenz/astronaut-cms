@@ -1,4 +1,5 @@
 import { z } from "astro/zod";
+import { ContentValidationError } from "@/shared/diagnostics";
 import { readBody } from "@/shared/http";
 import type { ErrorCode } from "@/shared/errors";
 
@@ -72,12 +73,13 @@ export class ApiError extends Error {
   }
 }
 
-const failureSchema = z.object({ message: z.string().optional(), error: z.string().optional() });
+const failureSchema = z.object({ message: z.unknown().optional(), error: z.unknown().optional() });
 
-/**
- * How long a rate limited answer asks to wait in milliseconds, Infinity when it does not say, and
- * undefined for no rate limit. GitHub spells an exhausted limit as a 403, `retry-after` is seconds or a date.
- */
+/** GitLab often answers with an object or a list of messages, which reads as its JSON. */
+const reason = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : value == null ? undefined : JSON.stringify(value);
+
+/** How long a rate limited answer asks to wait in milliseconds, Infinity when it does not say, undefined for no rate limit. */
 export function rateLimitWait({ status, headers }: Response): number | undefined {
   const header = headers.get("retry-after");
   const limited =
@@ -97,7 +99,8 @@ export function rateLimitWait({ status, headers }: Response): number | undefined
 /** The failure an upstream's non-OK response stands for, a rate limit being a 429 whatever its status. Other bodies read as the status line. */
 export async function apiError(response: Response, label?: string): Promise<ApiError> {
   const body = failureSchema.safeParse(await response.json().catch(() => null)).data;
-  const message = body?.message ?? body?.error ?? `${response.status} ${response.statusText}`;
+  const message =
+    reason(body?.message) ?? reason(body?.error) ?? `${response.status} ${response.statusText}`;
 
   return new ApiError(
     rateLimitWait(response) === undefined ? response.status : 429,
@@ -110,4 +113,15 @@ export async function ensureOk(response: Response, label: string): Promise<Respo
   if (response.ok) return response;
 
   throw await apiError(response, label);
+}
+
+/** The result of `lookup`, or undefined where the content it read is invalid, which a scan over many entries steps past. */
+export async function parsable<T>(lookup: Promise<T>): Promise<T | undefined> {
+  try {
+    return await lookup;
+  } catch (error) {
+    if (error instanceof ContentValidationError) return undefined;
+
+    throw error;
+  }
 }

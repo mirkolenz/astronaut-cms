@@ -37,7 +37,7 @@ import { inParallel } from "@/server/parallel";
 import { reviewChange } from "@/server/change-review";
 import { validateReorder } from "@/server/validation";
 import type { RequestContext } from "@/server/context";
-import { HttpError } from "@/server/errors";
+import { HttpError, parsable } from "@/server/errors";
 import type { EntryEdit } from "@/server/storage/types";
 import type { Failure } from "@/shared/errors";
 import { isTransactionalMedia, mediaLibraries, type MediaLocation } from "@/shared/media";
@@ -225,10 +225,13 @@ async function listInOrder(ctx: RequestContext, collection: string): Promise<Ent
 
   if (sort.by === "field" || (col?.titleField && col.loaderType === "glob")) {
     await inParallel(listed, async (entry) => {
-      const { data } = await ctx.storage.readEntry(entry);
+      // An entry that does not parse keeps its listed title and sorts last, rather than hiding the collection.
+      const content = await parsable(ctx.storage.readEntry(entry));
 
-      if (col) entry.title = entryTitle(data, col);
-      if (sort.by === "field") values.set(entry.id, data[sort.field]);
+      if (!content) return;
+
+      if (col) entry.title = entryTitle(content.data, col);
+      if (sort.by === "field") values.set(entry.id, content.data[sort.field]);
     });
   }
 
@@ -447,21 +450,16 @@ export type CmsCall = <K extends OperationName>(
   input: OperationInput<K>,
 ) => Promise<OperationOutput<K>>;
 
-/**
- * Runs one named operation. The name is checked against the registry's own keys
- * rather than looked up directly, so no property of `Object.prototype` can be
- * reached as an operation.
- */
+/** Own keys only, so no property of `Object.prototype` is an operation. */
+const isOperation = (name: string): name is OperationName => Object.hasOwn(operations, name);
+
+/** Runs one named operation, async so a schema rejection reaches the caller like a backend failure. */
 export async function dispatch(
   ctx: RequestContext,
   name: string,
   input: unknown,
 ): Promise<unknown> {
-  if (!Object.hasOwn(operations, name)) {
-    throw new HttpError(`Unknown operation: ${name}`, "notFound");
-  }
+  if (!isOperation(name)) throw new HttpError(`Unknown operation: ${name}`, "notFound");
 
-  // `async` so a schema rejection reaches the caller the same way a backend
-  // failure does, rather than throwing out of the call itself.
-  return operations[name as OperationName].run(ctx, input);
+  return operations[name].run(ctx, input);
 }

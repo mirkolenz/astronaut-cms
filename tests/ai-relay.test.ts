@@ -17,7 +17,10 @@ const send = (caller: string, body = '{"model":"allowed"}'): Promise<Response> =
     caller,
   );
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 it("rejects a JSON null body and releases its slot without the body being read", async () => {
   for (let i = 0; i < 5; i++) {
@@ -92,4 +95,63 @@ it("forwards only the fields a chat completion needs, under the output ceiling",
 
   await response.body?.cancel();
   expect(forwarded).toEqual({ model: "allowed", messages: [], max_tokens: 100 });
+});
+
+it("calls the gateway with the server's key and none of the browser's credentials", async () => {
+  vi.stubEnv("ASTRONAUT_CMS_AI_API_KEY", "server-key");
+
+  let call: { url: string; headers: Headers } | undefined;
+
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    call = { url, headers: new Headers(init.headers) };
+
+    return Promise.resolve(new Response("answer"));
+  });
+
+  const response = await relay(
+    new Request("https://site.example.com/ai/chat/completions", {
+      method: "POST",
+      body: '{"model":"allowed"}',
+      headers: { authorization: "Bearer browser", cookie: "session=browser" },
+    }),
+    "credentials-test",
+  );
+
+  await response.body?.cancel();
+  expect(call?.url).toBe("https://gateway.example.com/v1/chat/completions");
+  expect(call?.headers.get("authorization")).toBe("Bearer server-key");
+  expect(call?.headers.get("cookie")).toBeNull();
+});
+
+it("refuses a model outside the allow-list before calling the gateway", async () => {
+  const gateway = vi.fn();
+
+  vi.stubGlobal("fetch", gateway);
+
+  await expect(send("model-test", '{"model":"other"}')).rejects.toMatchObject({
+    code: "invalid",
+    message: "Model not allowed: other",
+  });
+  expect(gateway).not.toHaveBeenCalled();
+});
+
+it.each([
+  [413, "tooLarge"],
+  [429, "rateLimited"],
+  [400, "invalid"],
+  [503, "upstream"],
+])("maps a gateway HTTP %i to %s", async (status, code) => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response("", { status })));
+  vi.spyOn(console, "error").mockImplementationOnce(() => {});
+
+  await expect(send(`status-${status}-test`)).rejects.toMatchObject({ code });
+});
+
+it("maps an exceeded context window to tooLarge", async () => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(new Response('{"error":{"code":"context_length_exceeded"}}', { status: 400 })),
+  );
+  vi.spyOn(console, "error").mockImplementationOnce(() => {});
+
+  await expect(send("context-test")).rejects.toMatchObject({ code: "tooLarge" });
 });

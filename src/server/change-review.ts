@@ -75,8 +75,9 @@ export function reviewChange(
   const after = detail.after?.text;
   const source = { ...detail, fields: [] };
 
-  if ((detail.before && before === undefined) || (detail.after && after === undefined))
+  if ((detail.before && before === undefined) || (detail.after && after === undefined)) {
     return source;
+  }
 
   try {
     for (const col of Object.values(collections)) {

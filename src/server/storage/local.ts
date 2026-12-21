@@ -14,6 +14,7 @@ import {
 } from "@/shared/types";
 import {
   StorageBase,
+  decodeText,
   type FileWrite,
   type StorageOptions,
   type TreeFile,
@@ -39,8 +40,8 @@ import { partialContent, type ByteRange } from "@/shared/http";
 import { changesetDigest, sha256 } from "@/shared/digest";
 import { occupied } from "@/server/library-path";
 
-export interface LocalConfig {
-  /** Absolute project root. Every managed path is resolved against it. */
+interface LocalConfig {
+  /** Absolute project root. */
   rootDir: string;
 }
 
@@ -104,18 +105,20 @@ export class LocalStorage extends StorageBase {
   }
 
   /** Every file below a managed directory, or the managed file itself, project-relative. */
-  private async filesAt(path: string, file = false): Promise<string[]> {
+  private async filesAt(path: string, file = false): Promise<MediaFile[]> {
     const resolved = await this.resolve(path);
 
-    if (file) return (await found(stat(resolved)))?.isFile() ? [path] : [];
+    if (file) {
+      const stats = await found(stat(resolved));
 
-    return (await listFiles(resolved)).map((entry) => join(path, entry));
-  }
+      return stats?.isFile() ? [mediaFile(path, stats)] : [];
+    }
 
-  private async fileAt(path: string): Promise<MediaFile> {
-    const stats = await stat(await this.resolve(path));
+    const names = (await found(listFiles(resolved))) ?? [];
 
-    return { path, size: stats.size, version: statVersion(stats) };
+    return Promise.all(
+      names.map(async (name) => mediaFile(join(path, name), await stat(join(resolved, name)))),
+    );
   }
 
   private async writeFileAt(
@@ -133,16 +136,15 @@ export class LocalStorage extends StorageBase {
   }
 
   protected async globPaths(col: CollectionManifestEntry): Promise<TreeFile[]> {
-    const paths = await Promise.all(
+    const files = await Promise.all(
       globRoots(col).map(({ path, file }) => this.filesAt(path, file)),
     );
 
-    // Stamped by size and modification time, so a reference scan rereads only what changed.
-    return Promise.all(paths.flat().map((path) => this.fileAt(path)));
+    return files.flat();
   }
 
   protected override async fetchFileContent(path: string): Promise<VersionedContent> {
-    const content = await readFile(await this.resolve(path), "utf-8");
+    const content = decodeText(await readFile(await this.resolve(path)), path);
 
     return { content, version: await sha256(content) };
   }
@@ -181,9 +183,7 @@ export class LocalStorage extends StorageBase {
   }
 
   async listMedia(): Promise<MediaFile[]> {
-    const paths = await this.filesAt(this.mediaDirectory);
-
-    return this.mediaFiles(await Promise.all(paths.map((path) => this.fileAt(path))));
+    return this.mediaFiles(await this.filesAt(this.mediaDirectory));
   }
 
   protected async writeMedia(
@@ -316,3 +316,9 @@ async function canonical(path: string): Promise<string> {
 
 /** A version read off the metadata, so no listing has to hash the bytes. */
 const statVersion = ({ size, mtimeMs }: Stats): string => `${size}-${mtimeMs}`;
+
+const mediaFile = (path: string, stats: Stats): MediaFile => ({
+  path,
+  size: stats.size,
+  version: statVersion(stats),
+});

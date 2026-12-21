@@ -245,17 +245,9 @@ export class LfsClient {
     return (object) => downloadOf(entries.get(object.oid));
   }
 
-  async download(object: LfsObject): Promise<LfsAction> {
-    return (await this.downloads([object]))(object);
-  }
-
-  /**
-   * How a route answers with `object`: its download URL where that needs no
-   * header, as a presigned URL does, and its bytes otherwise, relayed with the
-   * range asked for.
-   */
+  /** How a route answers with `object`: its download URL where that needs no header, its relayed bytes otherwise. */
   async serve(object: LfsObject, range?: ByteRange): Promise<{ download: string } | RelayedBytes> {
-    const { href, header } = await this.download(object);
+    const { href, header } = (await this.downloads([object]))(object);
 
     if (Object.keys(header ?? {}).length === 0) return { download: href };
 

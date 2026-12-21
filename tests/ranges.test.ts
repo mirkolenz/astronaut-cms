@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
 import { fetchRange } from "@/server/ranges";
+import { basicAuthorization, parseByteRange } from "@/shared/http";
+
+it("ignores an inverted range and encodes credentials as UTF-8", () => {
+  expect(parseByteRange("bytes=5-2")).toBeNull();
+  expect(parseByteRange("bytes=2-5")).toEqual({ start: 2, end: 5 });
+  expect(basicAuthorization("user", "pä€")).toBe("Basic dXNlcjpww6Tigqw=");
+});
 
 it("rejects partial upstream bytes without a content range", async () => {
   const send = () => Promise.resolve(new Response("partial", { status: 206 }));
@@ -11,6 +18,17 @@ it("relays a file the source no longer has as not found", async () => {
   const send = () => Promise.resolve(new Response("gone", { status: 404 }));
 
   await expect(fetchRange(send, null)).rejects.toMatchObject({ code: "notFound" });
+});
+
+it("passes an encoded response through whole", async () => {
+  const send = () =>
+    Promise.resolve(
+      new Response("zipped", { headers: { "content-encoding": "gzip", "content-length": "6" } }),
+    );
+  const { body, partial } = await fetchRange(send, { start: 1, end: 2 });
+
+  expect(partial).toBeUndefined();
+  expect(await new Response(body).text()).toBe("zipped");
 });
 
 // A source that ignores the range sends the whole file, cut here while it streams.

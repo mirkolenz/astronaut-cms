@@ -20,3 +20,24 @@ it("resolves a gateway's address and key from its sources", () => {
   });
   expect(() => gatewayEndpoint({ type: "netlify" }, () => undefined)).toThrow("OPENAI_BASE_URL");
 });
+
+it("keys Vercel by the first credential present and Cloudflare by its gateway id", () => {
+  const read =
+    (env: Record<string, string>, header?: string) =>
+    (source: { env: string } | { header: string }) =>
+      "env" in source ? env[source.env] : header;
+
+  expect(gatewayEndpoint({ type: "vercel" }, read({}, "oidc"))).toEqual({
+    url: "https://ai-gateway.vercel.sh/v1/chat/completions",
+    headers: { authorization: "Bearer oidc" },
+  });
+  expect(
+    gatewayEndpoint({ type: "vercel" }, read({ AI_GATEWAY_API_KEY: "explicit" }, "oidc")).headers,
+  ).toEqual({ authorization: "Bearer explicit" });
+  expect(
+    gatewayEndpoint({ type: "cloudflare", accountId: "acc" }, read({ CLOUDFLARE_API_TOKEN: "t" })),
+  ).toEqual({
+    url: "https://api.cloudflare.com/client/v4/accounts/acc/ai/v1/chat/completions",
+    headers: { authorization: "Bearer t", "cf-aig-gateway-id": "default" },
+  });
+});

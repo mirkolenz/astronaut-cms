@@ -1,7 +1,6 @@
 /** Everything one request is allowed to touch, so an operation cannot reach a credential or a store it did not earn. */
 import { getSecret } from "astro:env/server";
 import { client, server as serverConfig } from "virtual:astronaut-cms/server";
-import { S3Store, s3Credentials } from "@/media/s3-store";
 import { ObjectStoreLibrary } from "@/server/media";
 import { HttpError } from "@/server/errors";
 import { createStorage } from "@/server/storage";
@@ -30,9 +29,7 @@ function openObjectStore(session: Session): MediaBackend {
   // Only a dev run leaves the server without the store, and it took the branch above.
   if (!serverConfig.media) throw new Error("The object store is not configured for this server.");
 
-  const store = new S3Store(serverConfig.media.s3, s3Credentials(getSecret));
-
-  return new ObjectStoreLibrary(store, serverConfig.media, s3);
+  return ObjectStoreLibrary.open(serverConfig.media, s3, getSecret);
 }
 
 export function createContext(session: Session): RequestContext {

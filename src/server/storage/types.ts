@@ -122,7 +122,7 @@ export type MediaContent = {
 export type StoredEntryMeta = EntryMeta & { blob?: string };
 
 /** What a reference scan reads, from the draft branch or the published one alike. */
-export type EntryReader = Pick<StorageBackend, "listEntries" | "readEntry">;
+export type EntryReader = Pick<StorageBackend, "listEntries" | "readEntry" | "readText">;
 
 /** An entry rewritten by a rename of something it references. */
 export type EntryEdit = EntryContent & { collection: string };
@@ -133,11 +133,9 @@ export interface StorageBackend {
   getEntry(collection: string, id: string): Promise<EntryContent>;
   /** The entry a listing reported, read without looking it up in the listing again. */
   readEntry(meta: EntryMeta): Promise<EntryContent>;
-  /**
-   * Answers with the version the entry now has, so the editor that saved can
-   * keep editing without its next write looking stale. Absent for a backend that
-   * names no versions.
-   */
+  /** The text of a file a listing reported, for an entry that does not parse. */
+  readText(path: string): Promise<string>;
+  /** Answers with the entry's new version, absent for a backend that names none. */
   saveEntry(collection: string, id: string, data: SaveEntryRequest): Promise<string | undefined>;
   /** Takes the {@link VersionedContent} version its caller read, so a write cannot discard one that landed in between. Absent means whatever is there. */
   deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void>;

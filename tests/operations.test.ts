@@ -2,24 +2,33 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "astro/zod";
 import { dispatch, operations } from "@/server/operations";
 import type { RequestContext } from "@/server/context";
+import type { EntryMeta } from "@/shared/types";
 import { HttpError } from "@/server/errors";
 import { READ_ONLY_OPERATIONS, isWriteOperation } from "@/shared/operations";
-import { ContentValidationError } from "@/shared/diagnostics";
+import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
 
 // The operation registry is the security boundary: a compromised admin can call
 // anything here and nothing else. These pin the two properties that make it
 // true. Only registered names run, and every input is checked before a backend
 // sees it.
 
-function context(overrides: Partial<RequestContext> = {}): RequestContext {
-  const unreachable = () => {
-    throw new Error("the backend should not have been reached");
-  };
+type Storage = RequestContext["storage"];
+type Media = ReturnType<RequestContext["media"]>;
 
+const unreachable = () => {
+  throw new Error("the backend should not have been reached");
+};
+
+/** A backend that answers the `methods` given and fails the test on any other call. */
+function backend<T extends object>(methods: Partial<T>): T {
+  return new Proxy(methods, { get: (target, key) => Reflect.get(target, key) ?? unreachable }) as T;
+}
+
+function context(overrides: Partial<RequestContext> = {}): RequestContext {
   return {
     session: { id: 1, token: "", login: "test", signedInAt: 0 },
-    storage: new Proxy({}, { get: () => unreachable }) as RequestContext["storage"],
-    media: () => new Proxy({}, { get: () => unreachable }) as never,
+    storage: backend<Storage>({}),
+    media: () => backend<Media>({}),
     published: unreachable,
     ...overrides,
   };
@@ -67,16 +76,16 @@ describe("dispatch", () => {
   });
 
   it("keeps available titles without reading files or exposing blob ids", async () => {
-    const listed = [
+    const listed: EntryMeta[] = [
       { id: "hello", collection: "posts", path: "posts/hello.md", format: "md", title: "Hello" },
       { id: "world", collection: "posts", path: "posts/world.md", format: "md" },
     ];
     const readEntry = vi.fn();
     const ctx = context({
-      storage: {
+      storage: backend<Storage>({
         listEntries: () => Promise.resolve(listed.map((entry) => ({ ...entry, blob: "private" }))),
         readEntry,
-      } as unknown as RequestContext["storage"],
+      }),
     });
 
     await expect(dispatch(ctx, "listEntries", { collection: "posts" })).resolves.toEqual(listed);
@@ -127,18 +136,18 @@ describe("media references", () => {
       data: {},
       body: "![cover](../../assets/cover.png)",
     };
-    const storage = {
+    const storage = backend<Storage>({
       listEntries: async (collection: string) => [
         { collection, id: entry.id, format: entry.format, path: entry.path },
       ],
       readEntry: async () => entry,
       getEntry: async () => entry,
       updateReferences: async (...args: unknown[]) => void writes.push(args),
-    } as unknown as RequestContext["storage"];
-    const media = {
+    });
+    const media = backend<Media>({
       existingMedia: async () => new Set(["cover.png"]),
       deleteMedia: async () => void writes.push(["delete"]),
-    } as unknown as ReturnType<RequestContext["media"]>;
+    });
     const ctx = context({
       session: { id: 1, token: "", login: name, signedInAt: 0 },
       storage,
@@ -155,6 +164,39 @@ describe("media references", () => {
       dispatch(ctx, "deleteMedia", { library: "repo", path: "cover.png" }),
     ).rejects.toBeInstanceOf(ContentValidationError);
     expect(writes).toEqual([]);
+  });
+
+  it.each([
+    ["is not blocked by an entry that does not parse", "---\ntitle: [\n---\n", ["cover.png"]],
+    [
+      "is blocked by the prose of an entry that does not parse",
+      "---\ntitle: [\n---\n\n![cover](../../assets/cover.png)\n",
+      [],
+    ],
+  ])("%s", async (_, text, expected) => {
+    const deleted: string[] = [];
+    const storage = backend<Storage>({
+      listEntries: async (collection: string) => [
+        { collection, id: "broken", format: "md", path: "src/content/blog/broken.md" },
+      ],
+      readEntry: async () => {
+        throw new ContentValidationError([diagnostic("Cannot parse this YAML file.")]);
+      },
+      readText: async () => text,
+    });
+    const media = backend<Media>({
+      existingMedia: async () => new Set(["cover.png"]),
+      deleteMedia: async (path: string) => void deleted.push(path),
+    });
+    const ctx = context({
+      session: { id: 1, token: "", login: "broken-test", signedInAt: 0 },
+      storage,
+      media: () => media,
+    });
+
+    await dispatch(ctx, "deleteMedia", { library: "repo", path: "cover.png" }).catch(() => {});
+
+    expect(deleted).toEqual(expected);
   });
 
   it("moves a file in one commit with the references it rewrites", async () => {

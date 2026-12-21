@@ -3,9 +3,9 @@ import type { ChangeKind, CommitCheck, FileChange, MediaFile, ReviewFile } from 
 import {
   BranchedStorage,
   incompleteComparison,
+  type Commit,
   compareReviewTrees,
   MAX_REVIEW_BYTES,
-  base64Text,
   fromBase64,
   reviewFile,
   type BranchHead,
@@ -61,20 +61,11 @@ interface TreeEntry {
   content?: string;
 }
 
-/** A regular file at `path` in a commit's tree, or its deletion with a null `sha`. */
-const blobEntry = (path: string, sha: string | null): TreeEntry => ({
+const treeEntry = (path: string, blob: Pick<TreeEntry, "sha" | "content">): TreeEntry => ({
   path,
   mode: "100644",
   type: "blob",
-  sha,
-});
-
-/** A file at `path` holding `content`, which GitHub writes the blob of itself. */
-const textEntry = (path: string, content: string): TreeEntry => ({
-  path,
-  mode: "100644",
-  type: "blob",
-  content,
+  ...blob,
 });
 
 /** What a commit requires of one path. */
@@ -152,6 +143,12 @@ interface RepoFile {
   encoding?: string;
   download_url?: string | null;
   size?: number;
+}
+
+interface CommitData {
+  message: string;
+  tree: { sha: string };
+  committer: { date: string };
 }
 
 interface PullRequest {
@@ -240,16 +237,12 @@ export class GitHubStorage extends BranchedStorage {
       }));
   }
 
-  /**
-   * The contents API narrowed to the one file it was asked for. The `object`
-   * media type is what raises the 1 MB ceiling to 100 MB and guarantees an
-   * object rather than a directory array, so it is what a `download_url` needs.
-   */
-  private async getRepoFile(path: string, asObject = false, ref?: string): Promise<RepoFile> {
+  /** The `object` media type raises the 1 MB ceiling to 100 MB and guarantees an object, not a directory array. */
+  private async getRepoFile(path: string, ref?: string): Promise<RepoFile> {
     const file = await this.api.json<RepoFile>({
       path: `${this.repo}/contents/${encodeKeyPath(path)}`,
       query: { ref: ref ?? (await this.readRef()) },
-      ...(asObject && { accept: "application/vnd.github.object+json" }),
+      accept: "application/vnd.github.object+json",
     });
 
     if (file.type !== "file") throw new Error(`Expected file at ${path}`);
@@ -275,7 +268,7 @@ export class GitHubStorage extends BranchedStorage {
 
   /** The blob hash at `path` on one commit, so what is checked is what the write is based on. */
   private async blobShaAt(path: string, ref: string): Promise<string | undefined> {
-    return (await found(this.getRepoFile(path, false, ref)))?.sha;
+    return (await found(this.getRepoFile(path, ref)))?.sha;
   }
 
   async listMedia(): Promise<MediaFile[]> {
@@ -297,7 +290,7 @@ export class GitHubStorage extends BranchedStorage {
     expectedVersion?: string,
   ): Promise<void> {
     await this.commitTree(
-      [blobEntry(path, null)],
+      [treeEntry(path, { sha: null })],
       message,
       undefined,
       preconditionsFor(path, versioned(expectedVersion)),
@@ -323,11 +316,15 @@ export class GitHubStorage extends BranchedStorage {
    * An LFS file comes back as its pointer, which is served from the LFS server instead.
    */
   protected async readRepoMedia(repoPath: string, range?: ByteRange): Promise<MediaContent> {
-    const { download_url, sha, content } = await this.getRepoFile(repoPath, true);
+    const { download_url, sha, content } = await this.getRepoFile(repoPath);
     // Only content small enough to be a pointer is decoded, never an inline image.
     const object =
       content && content.length <= 2 * MAX_POINTER_SIZE
-        ? await this.servePointer(base64Text(content), sha, range)
+        ? await this.servePointer(
+            new TextDecoder().decode(Uint8Array.fromBase64(content)),
+            sha,
+            range,
+          )
         : null;
 
     if (object) return object;
@@ -356,12 +353,12 @@ export class GitHubStorage extends BranchedStorage {
     const source = from ?? path;
     const written =
       content === undefined
-        ? blobEntry(
-            path,
-            version ?? (await this.listedVersion(source)) ?? (await this.getRepoFile(source)).sha,
-          )
-        : textEntry(path, content);
-    const entries = [written, ...(from === undefined ? [] : [blobEntry(from, null)])];
+        ? treeEntry(path, {
+            sha:
+              version ?? (await this.listedVersion(source)) ?? (await this.getRepoFile(source)).sha,
+          })
+        : treeEntry(path, { content });
+    const entries = [written, ...(from === undefined ? [] : [treeEntry(from, { sha: null })])];
     const preconditions = [
       ...preconditionsFor(source, versioned(version ?? written.sha ?? undefined)),
       ...(from === undefined ? [] : preconditionsFor(path, { absent: true })),
@@ -449,27 +446,40 @@ export class GitHubStorage extends BranchedStorage {
 
   // The branch rather than its commit, which would list the commit's files and patches.
   protected async readHead(branch: string): Promise<BranchHead> {
-    const { commit: head } = await this.api.json<{
-      commit: {
-        sha: string;
-        parents?: Array<{ sha: string }>;
-        commit: { message: string; tree: { sha: string }; committer: { date: string } };
-      };
+    const { commit } = await this.api.json<{
+      commit: { sha: string; parents?: Array<{ sha: string }>; commit: CommitData };
     }>({ path: `${this.repo}/branches/${encodeKeyPath(branch)}` });
-    const parent = head.parents?.length === 1 ? head.parents[0]?.sha : undefined;
+    const tree = commit.commit.tree.sha;
 
     return {
-      sha: head.sha,
-      message: head.commit.message,
-      date: Date.parse(head.commit.committer.date),
-      parent,
-      isEmpty: async () => !!parent && (await this.commitTreeSha(parent)) === head.commit.tree.sha,
+      ...this.commitOf(commit.sha, commit.commit, commit.parents),
       commitEmpty: async (message) => {
-        const sha = await this.commitOnTree(message, head.commit.tree.sha, head.sha);
+        const sha = await this.commitOnTree(message, tree, commit.sha);
 
         await this.advanceBranch(sha);
 
         return sha;
+      },
+    };
+  }
+
+  private commitOf(sha: string, commit: CommitData, parents?: Array<{ sha: string }>): Commit {
+    const parent = parents?.length === 1 ? parents[0]?.sha : undefined;
+
+    return {
+      sha,
+      message: commit.message,
+      date: Date.parse(commit.committer.date),
+      repeated: async () => {
+        if (!parent) return undefined;
+
+        const below = await this.api.json<CommitData & { parents?: Array<{ sha: string }> }>({
+          path: `${this.repo}/git/commits/${parent}`,
+        });
+
+        return below.tree.sha === commit.tree.sha
+          ? this.commitOf(parent, below, below.parents)
+          : undefined;
       },
     };
   }
@@ -609,7 +619,7 @@ export class GitHubStorage extends BranchedStorage {
     ]);
 
     await this.commitTree(
-      [blobEntry(path, blob.sha)],
+      [treeEntry(path, { sha: blob.sha })],
       message,
       parent,
       preconditionsFor(path, precondition),

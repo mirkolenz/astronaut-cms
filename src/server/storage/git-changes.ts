@@ -30,13 +30,15 @@ const run = promisify(execFile);
 const MAX_OUTPUT = 32 * 1024 * 1024;
 
 // Paths are matched literally, so a media name holding `*`, `?` or `[` names only itself.
-async function git(rootDir: string, args: string[]): Promise<string> {
-  const { stdout } = await run("git", ["--literal-pathspecs", ...args], {
+async function git(rootDir: string, args: string[], input?: string): Promise<string> {
+  const command = run("git", ["--literal-pathspecs", ...args], {
     cwd: rootDir,
     maxBuffer: MAX_OUTPUT,
   });
 
-  return stdout;
+  command.child.stdin?.end(input);
+
+  return (await command).stdout;
 }
 
 /**
@@ -107,22 +109,28 @@ async function readStatus(
   ).filter(({ path }) => includes(path));
 }
 
-/**
- * Unstaged changes to the managed paths, in the shape the git backends report.
- * Each version is the working-tree blob id, so any later edit changes the digest.
- */
-export async function readChanges(rootDir: string, paths: ManagedPaths): Promise<FileChange[]> {
+/** The status entries with each file's working-tree blob id as its version, so any later edit changes the digest. */
+async function readSnapshot(
+  rootDir: string,
+  paths: ManagedPaths,
+): Promise<{ entries: StatusEntry[]; changes: FileChange[] }> {
   const entries = await readStatus(rootDir, paths);
   const present = entries.filter(({ kind }) => kind !== "deleted").map(({ path }) => path);
   const ids = present.length
     ? (await git(rootDir, ["hash-object", "--", ...present])).split("\n")
     : [];
   const versions = new Map(present.map((path, index) => [path, ids[index]]));
+  const changes = entries.map(({ path, kind }) => ({ path, kind, version: versions.get(path) }));
 
-  return entries.map(({ path, kind }) => ({ path, kind, version: versions.get(path) }));
+  return { entries, changes };
 }
 
-/** The staged and working-tree versions of one pending file, as the editor reviewed it. */
+/** Unstaged changes to the managed paths, in the shape the git backends report. */
+export async function readChanges(rootDir: string, paths: ManagedPaths): Promise<FileChange[]> {
+  return (await readSnapshot(rootDir, paths)).changes;
+}
+
+/** The staged and working-tree versions of one pending file. */
 export async function readChangeDetail(
   rootDir: string,
   paths: ManagedPaths,
@@ -173,9 +181,10 @@ export async function discardChanges(
   paths: ManagedPaths,
   digest: string,
 ): Promise<void> {
-  await assertReviewed(await readChanges(rootDir, paths), digest);
+  const { entries, changes } = await readSnapshot(rootDir, paths);
 
-  const entries = await readStatus(rootDir, paths);
+  await assertReviewed(changes, digest);
+
   const tracked = entries.filter((entry) => !entry.untracked);
   const untracked = entries.filter((entry) => entry.untracked);
 

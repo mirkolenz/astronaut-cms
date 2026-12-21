@@ -17,7 +17,7 @@ import {
   remoteMediaUrl,
   type ClientLibrary,
 } from "@/shared/media";
-import type { MediaStore, UploadTerms } from "@/media/s3-store";
+import { S3Store, s3Credentials, type MediaStore, type UploadTerms } from "@/media/s3-store";
 import { assertLibraryPath, assertSize, occupied } from "@/server/library-path";
 
 /**
@@ -56,6 +56,15 @@ export class ObjectStoreLibrary implements MediaBackend {
     this.library = library;
   }
 
+  /** The library on its configured store, credentials read through `read`. */
+  static open(
+    config: MediaServerConfig,
+    library: ClientLibrary,
+    read: (name: string) => string | undefined,
+  ): ObjectStoreLibrary {
+    return new ObjectStoreLibrary(new S3Store(config.s3, s3Credentials(read)), config, library);
+  }
+
   /** A library path, checked and lowered to the store key it addresses. */
   private toKey(path: string): string {
     assertLibraryPath(path, this.library.extensions);
@@ -83,7 +92,7 @@ export class ObjectStoreLibrary implements MediaBackend {
     if (await this.store.head(key)) throw occupied(path);
 
     try {
-      await this.store.copy(from, key, true);
+      await this.store.copy(from, key);
     } catch (err) {
       throw getErrorStatus(err) === 412 ? occupied(path) : err;
     }
@@ -157,9 +166,7 @@ export class ObjectStoreLibrary implements MediaBackend {
   async deleteMedia(path: string): Promise<void> {
     const key = this.toKey(path);
 
-    // Conditional, so a second deletion within the same millisecond refuses
-    // rather than replacing the first one's copy.
-    await this.store.copy(key, `${this.config.prefix}${trashId(path, Date.now())}`, true);
+    await this.store.copy(key, `${this.config.prefix}${trashId(path, Date.now())}`);
     await this.store.remove(key);
   }
 

@@ -335,3 +335,9 @@ describe("storage knows the content model", () => {
     ).rejects.toBeInstanceOf(ContentValidationError);
   });
 });
+
+it("refuses a body for a data format instead of dropping it", async () => {
+  await expect(
+    assertEntryWritable(source, { ...write(complete), format: "json", body: "Dropped text" }),
+  ).rejects.toThrow(/no body/);
+});

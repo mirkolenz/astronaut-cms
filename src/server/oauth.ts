@@ -39,8 +39,12 @@ export interface ProviderConfig {
 interface Endpoints {
   authorize: string;
   token: string;
-  secretEnv: string;
 }
+
+const SECRET_ENV: Record<OAuthProvider, string> = {
+  github: GITHUB_CLIENT_SECRET_ENV,
+  gitlab: GITLAB_CLIENT_SECRET_ENV,
+};
 
 /** The GitLab instance this deployment talks to. */
 const gitlabUrl = (config: ProviderConfig): string => config.instanceUrl ?? GITLAB_CLOUD;
@@ -50,14 +54,12 @@ function endpoints(config: ProviderConfig): Endpoints {
     return {
       authorize: "https://github.com/login/oauth/authorize",
       token: "https://github.com/login/oauth/access_token",
-      secretEnv: GITHUB_CLIENT_SECRET_ENV,
     };
   }
 
   return {
     authorize: joinUrl(gitlabUrl(config), "oauth/authorize"),
     token: joinUrl(gitlabUrl(config), "oauth/token"),
-    secretEnv: GITLAB_CLIENT_SECRET_ENV,
   };
 }
 
@@ -68,7 +70,7 @@ export class AccessDeniedError extends OAuthError {}
 
 /** The OAuth client secret, which the session cookie's key is derived from. Missing, it names itself. */
 export function clientSecret(config: ProviderConfig): string {
-  const { secretEnv } = endpoints(config);
+  const secretEnv = SECRET_ENV[config.provider];
   const secret = getSecret(secretEnv);
 
   if (!secret) {
@@ -186,14 +188,19 @@ export async function exchangeCode(
     code_verifier: verifier,
   });
 
-  const [editor] = await Promise.all([
-    verifyAccess(config, token.access_token),
-    config.provider === "github" && requireGitHubApp(token.access_token),
-  ]);
+  try {
+    const [editor] = await Promise.all([
+      verifyAccess(config, token.access_token),
+      config.provider === "github" && requireGitHubApp(token.access_token),
+    ]);
+    const now = Date.now();
 
-  const now = Date.now();
+    return { ...toSession(token, editor, now), checkedAt: now };
+  } catch (error) {
+    await revokeToken(config, token.access_token);
 
-  return { ...toSession(token, editor, now), checkedAt: now };
+    throw error;
+  }
 }
 
 /** Refuses the token of a classic OAuth App, which may not list the installations of a GitHub App. */
@@ -229,53 +236,43 @@ export async function refreshSession(
   }
 }
 
-/**
- * Ends the provider's side of the session, so signing out is not only local.
- *
- * Without it the cookie goes and the token lives on for the hours it has left,
- * which is the one window in which a session outlasts the editor's intent to end
- * it. Revocation applies to the credential the CMS has on hand.
- *
- * Best effort by construction: the cookie is cleared whatever happens here, and
- * someone who asked to sign out is not the person to tell that the provider did
- * not answer.
- */
-export async function revokeSession(config: ProviderConfig, session: Session): Promise<void> {
+/** Ends the provider's side of a token, best effort since a sign-out clears the cookie whatever happens here. */
+export async function revokeToken(config: ProviderConfig, token: string): Promise<void> {
   try {
     const secret = clientSecret(config);
-
-    if (config.provider === "github") {
-      await upstreamFetch(
-        `https://api.github.com/applications/${encodeURIComponent(config.clientId)}/token`,
-        {
-          method: "DELETE",
-          redirect: "error",
-          headers: {
-            accept: "application/vnd.github+json",
-            authorization: basicAuthorization(config.clientId, secret),
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ access_token: session.token }),
-          signal: AbortSignal.timeout(3_000),
-        },
-      );
-
-      return;
-    }
-
-    const body = new URLSearchParams({
-      client_id: config.clientId,
-      client_secret: secret,
-      token: session.token,
-    });
-
-    await upstreamFetch(joinUrl(gitlabUrl(config), "oauth/revoke"), {
-      method: "POST",
+    const [url, init]: [string, RequestInit] =
+      config.provider === "github"
+        ? [
+            `https://api.github.com/applications/${encodeURIComponent(config.clientId)}/token`,
+            {
+              method: "DELETE",
+              headers: {
+                accept: "application/vnd.github+json",
+                authorization: basicAuthorization(config.clientId, secret),
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ access_token: token }),
+            },
+          ]
+        : [
+            joinUrl(gitlabUrl(config), "oauth/revoke"),
+            {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: new URLSearchParams({
+                client_id: config.clientId,
+                client_secret: secret,
+                token,
+              }),
+            },
+          ];
+    const response = await upstreamFetch(url, {
+      ...init,
       redirect: "error",
       signal: AbortSignal.timeout(3_000),
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body,
     });
+
+    await response.body?.cancel();
   } catch {
     // Nothing the editor could act on.
   }

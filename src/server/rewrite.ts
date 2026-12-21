@@ -1,7 +1,5 @@
-/**
- * The references a rename updates in the same commit, each rewritten through the structure it was
- * read from: a field, a component prop, a markdown image. A textual mention is left as it is.
- */
+/** The references a rename updates in the same commit, rewritten through the field, component prop or markdown image they were read from. */
+import type { Root } from "mdast";
 import type { Handle } from "mdast-util-from-markdown";
 import { toMarkdown } from "mdast-util-to-markdown";
 import { client as config, components } from "virtual:astronaut-cms/server";
@@ -89,9 +87,16 @@ function rewriteBody(entry: EntryContent, visit: LeafVisitor): string {
 
     if (node) destinations.set(node, { start: token.start.offset, end: token.end.offset });
   };
-  const root = parseBody(entry.body, entry.format, [
-    { exit: { resourceDestination: capture, definitionDestination: capture } },
-  ]);
+  let root: Root | null;
+
+  try {
+    root = parseBody(entry.body, entry.format, [
+      { exit: { resourceDestination: capture, definitionDestination: capture } },
+    ]);
+  } catch {
+    return entry.body;
+  }
+
   const edits: TextEdit[] = [];
 
   for (const node of root ? descendants(root) : []) {

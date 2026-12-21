@@ -40,6 +40,7 @@ import type {
 } from "@/shared/types";
 import {
   dataFormatOf,
+  duplicateIdProblems,
   entryCandidates,
   entryFilePath,
   entryTitle,
@@ -97,18 +98,19 @@ export const PUBLISH_TITLE = "Publish CMS changes";
 /** A host reports a new head within seconds, so one unreported for longer has none building it. */
 const UNREPORTED_WINDOW = 5 * 60_000;
 
-/** The head of a branch, and how to commit nothing on top of it. */
-export interface BranchHead {
+export interface Commit {
   sha: string;
   message: string;
   /** When the commit was made, in milliseconds since the epoch. */
   date: number;
+  /** The single commit below, where this one changes nothing against it. */
+  repeated(): Promise<Commit | undefined>;
+}
+
+/** The head of a branch, and how to commit nothing on top of it. */
+export interface BranchHead extends Commit {
   /** Commits nothing on top of the head, so the host builds what the branch holds. */
   commitEmpty(message: string): Promise<string>;
-  /** The commit below, where the head has exactly one. */
-  parent?: string;
-  /** Whether the head changes nothing against its parent. */
-  isEmpty(): Promise<boolean>;
 }
 
 /** A commit the draft is merged at, dated to tell whether checks could have reported on it yet. */
@@ -187,21 +189,19 @@ function storedData(
   return format === "json" ? data : restoreDates(data, previous(), schema);
 }
 
-/** Base64 as UTF-8 text, a malformed sequence replaced unless `fatal`. */
-export const base64Text = (content: string, fatal = false): string =>
-  new TextDecoder("utf-8", { fatal }).decode(Uint8Array.fromBase64(content));
-
-/**
- * File contents as both providers hand them back. Decoded strictly, so a file
- * that is not UTF-8 is refused rather than corrupted by a save.
- */
-export function fromBase64(content: string, path: string): string {
+/** Decoded strictly, so a file that is not UTF-8 is refused rather than corrupted by a save. */
+export function decodeText(bytes: Uint8Array, path: string): string {
   try {
-    return base64Text(content, true);
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    throw new HttpError(`"${path}" is not UTF-8 text, so the CMS cannot edit it.`, "invalid");
+    throw new ContentValidationError([
+      diagnostic(`"${path}" is not UTF-8 text, so the CMS cannot edit it.`),
+    ]);
   }
 }
+
+export const fromBase64 = (content: string, path: string): string =>
+  decodeText(Uint8Array.fromBase64(content), path);
 
 /** Refuses to publish anything but the changeset the editor reviewed, which `digest` names. */
 export async function assertReviewed(
@@ -494,7 +494,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
       if (this.isFileCollection(collection)) return this.listFileCollectionEntries(collection);
 
-      return Iterator.from(await this.globPaths(col))
+      const entries = Iterator.from(await this.globPaths(col))
         .flatMap((file) => {
           const entry = globEntry(col, file.path);
 
@@ -503,6 +503,11 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
             : [];
         })
         .toArray();
+      const [ambiguous] = duplicateIdProblems(collection, entries);
+
+      if (ambiguous) throw new HttpError(ambiguous, "invalid");
+
+      return entries;
     });
   }
 
@@ -645,6 +650,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     if (this.isFileCollection(collection)) {
       const file = await this.readFileCollection(collection);
+
+      if (!file.entries.has(id)) throw entryNotFound(collection, id);
+
       const content = editFileCollection(file, (entries) => {
         entries.delete(id);
       });
@@ -663,21 +671,30 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
   /** Only a file collection sorted by file order has an order to change, any other order being the site's. */
   async reorderEntries(collection: string, ids: string[], expectedVersion?: string): Promise<void> {
-    if (this.schemas[collection]?.sort.by !== "file") {
+    if (!this.isFileCollection(collection) || this.schemas[collection]?.sort.by !== "file") {
       throw new Error(`Collection is not sorted by file order: ${collection}`);
     }
 
     const file = await this.readFileCollection(collection);
+    const order = new Set(ids)
+      .union(file.entries)
+      .values()
+      .filter((id) => file.entries.has(id))
+      .toArray();
+    // A TOML table reads back as an object, which lists integer-like keys first.
+    const stored = Object.keys(Object.fromEntries(order.map((id) => [id, null])));
+
+    if (file.format === "toml" && order.some((id, index) => stored[index] !== id)) {
+      throw new ContentValidationError([
+        diagnostic(
+          "TOML lists number-like ids first and in ascending order, so it cannot hold this order.",
+        ),
+      ]);
+    }
+
     const content = editFileCollection(
       file,
-      (entries) =>
-        new Map(
-          new Set(ids)
-            .union(entries)
-            .values()
-            .filter((id) => entries.has(id))
-            .map((id) => [id, entries.get(id)!]),
-        ),
+      (entries) => new Map(order.map((id) => [id, entries.get(id)!])),
     );
 
     await this.persist(file.path, content, `Reorder ${collection}`, versioned(expectedVersion));
@@ -689,6 +706,10 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     if (!stored) throw entryNotFound(collection, id);
 
     return this.readEntry(stored);
+  }
+
+  async readText(path: string): Promise<string> {
+    return (await this.readFile(path)).content;
   }
 
   async readEntry({ collection, id, path, format }: EntryMeta): Promise<EntryContent> {
@@ -1043,26 +1064,18 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   }
 
   private async loadFileCollection(collection: string): Promise<FileCollection> {
-    // Only a file collection's file is parsed, which has a data format. A source
-    // collection's file is the site's to parse, so it reads as an empty container.
-    const path = this.isFileCollection(collection)
-      ? this.schemas[collection]?.loaderFileName
-      : null;
-    const format = (path && dataFormatOf(path)) || "json";
-    const empty: FileCollection = {
-      path: path ?? "",
-      format,
-      entries: new Map(),
-      layout: "object",
-    };
+    const path = this.schemas[collection]?.loaderFileName;
 
-    if (!path) return empty;
+    if (!path || !this.isFileCollection(collection)) {
+      throw new HttpError(`"${collection}" is not a file collection.`, "invalid");
+    }
 
+    const format = dataFormatOf(path) ?? "json";
     const file = await found(this.readFile(path));
 
     return file
       ? { path, format, version: file.version, ...parseMultiEntryFile(file.content, format) }
-      : empty;
+      : { path, format, entries: new Map(), layout: "object" };
   }
 
   /** How a file collection stores its entries, which decides whether they can be reordered, and the version a reorder is based on. */
@@ -1289,14 +1302,19 @@ export abstract class BranchedStorage extends StorageBase {
     return { head, reviewed, ...comparison };
   }
 
-  /**
-   * The commit a review names. A build commit changes nothing, so it stands for
-   * the commit below it, and starting a build keeps the review.
-   */
-  private async reviewedSha(head: BranchHead): Promise<string> {
-    return head.message === BUILD_MESSAGE && head.parent && (await head.isEmpty())
-      ? head.parent
-      : head.sha;
+  /** The commit a review names. Build commits change nothing, so they stand for the commit below, and starting a build keeps the review. */
+  private async reviewedSha(head: Commit): Promise<string> {
+    let commit = head;
+
+    while (commit.message === BUILD_MESSAGE) {
+      const below = await commit.repeated();
+
+      if (!below) break;
+
+      commit = below;
+    }
+
+    return commit.sha;
   }
 
   /** Why the provider declined to merge the draft by the state it reports, the revision's checks telling GitHub's `blocked` apart. */

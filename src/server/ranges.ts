@@ -88,7 +88,10 @@ function relayRange(response: Response, range: ByteRange | null): RelayedBytes {
 
   const size = Number(response.headers.get("content-length") ?? Number.NaN);
 
-  if (!range || !body || status !== 200 || !Number.isSafeInteger(size)) return { body };
+  // The length of an encoded answer counts the compressed bytes, which are not the ones streamed.
+  const encoded = response.headers.has("content-encoding");
+
+  if (!range || !body || status !== 200 || encoded || !Number.isSafeInteger(size)) return { body };
 
   const partial = partialContent(range, size);
 

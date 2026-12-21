@@ -5,7 +5,7 @@
 import { client as config, components } from "virtual:astronaut-cms/server";
 import { libraryAdmits, mediaPath } from "@/shared/media";
 import type { Nodes, Root } from "mdast";
-import { parseBody, validateBody } from "@/shared/body-validation";
+import { parseBody, validateTree } from "@/shared/body-validation";
 import { descendants } from "@/shared/markdown-images";
 import { isAttribute, isJsxElement } from "@/shared/mdx-attributes";
 import { dataLeaves } from "@/shared/resolvable-leaves";
@@ -17,6 +17,7 @@ import type { CollectionManifestEntry, EntryContent, EntryMeta } from "@/shared/
 import { targetKey, type Reference, type ReferenceIndex, type Target } from "@/shared/references";
 import type { EntryReader, StoredEntryMeta } from "@/server/storage/types";
 import { inParallel } from "@/server/parallel";
+import { parsable } from "@/server/errors";
 
 /** A reference as one entry holds it, before it is filed under its target. */
 interface Mention {
@@ -47,24 +48,17 @@ function literals(node: Nodes): string[] {
   return "value" in node ? [node.value] : [];
 }
 
-/**
- * Paths and object-store URLs a body mentions with no schema to declare them,
- * percent-decoded as a URL spells them: every literal of its tree whole, which
- * keeps a name with a space or a bracket intact, and each path-shaped run in
- * it, which is all prose spells a path as. A body that does not parse is read
- * as prose. Only a match under a library counts, with an extension that library
- * admits, so ordinary prose cannot produce one, and a run no file has is no
- * file's mention.
- */
-function* textualPaths({ body, format }: EntryContent): Generator<string> {
-  let root: Root | null;
-
+/** The tree of a body, null for a data format or a body that does not parse. */
+function parsed({ body, format }: EntryContent): Root | null {
   try {
-    root = parseBody(body, format);
+    return parseBody(body, format);
   } catch {
-    root = null;
+    return null;
   }
+}
 
+/** Paths and object-store URLs a body mentions with no schema to declare them: each literal whole and each path-shaped run in it. A body that does not parse is read as prose. */
+function* textualPaths(body: string, root: Root | null): Generator<string> {
   for (const text of root ? descendants(root).flatMap(literals) : [body]) {
     for (const candidate of [text.trim(), ...text.matchAll(PATH_RUN).map(([run]) => run)]) {
       // A URL is decoded where it is read as a key, and decoding it twice misreads a literal `%`.
@@ -84,7 +78,8 @@ function* textualPaths({ body, format }: EntryContent): Generator<string> {
 
 /** Everything one entry references, each target once with the strongest evidence for it. */
 export function entryMentions(col: CollectionManifestEntry, entry: EntryContent): Mention[] {
-  const body = validateBody(entry.body, entry.format, components);
+  const root = parsed(entry);
+  const body = root ? validateTree(root, components) : { leaves: [], images: [] };
   const leaves = [...dataLeaves(col.schema, entry.data), ...body.leaves];
   const mentions: Mention[] = leaves.flatMap((leaf) =>
     leaf.kind === "reference" && leaf.collection
@@ -107,8 +102,20 @@ export function entryMentions(col: CollectionManifestEntry, entry: EntryContent)
     mentions.push({ target: location, where: formatPath(leaf.path), declared: true });
   }
 
-  for (const value of textualPaths(entry)) {
-    const location = mediaPath(value, config.media, entry.path);
+  return [...mentions, ...proseMentions(entry.body, root, entry.path, seen)];
+}
+
+/** The library files `text` mentions as prose, past those in `seen`. */
+function proseMentions(
+  text: string,
+  root: Root | null,
+  path: string,
+  seen = new Set<string>(),
+): Mention[] {
+  const mentions: Mention[] = [];
+
+  for (const value of textualPaths(text, root)) {
+    const location = mediaPath(value, config.media, path);
 
     if (!location || seen.has(targetKey(location)) || !libraryAdmits(config.media, location)) {
       continue;
@@ -134,7 +141,11 @@ async function mentionsOf(
 
   if (cached) return cached;
 
-  const mentions = entryMentions(col, await reader.readEntry(entry));
+  const content = await parsable(reader.readEntry(entry));
+  // An entry that does not parse is read as prose, so the files it mentions still block their deletion.
+  const mentions = content
+    ? entryMentions(col, content)
+    : proseMentions(await reader.readText(entry.path), null, entry.path);
 
   if (key) memo.set(key, mentions);
 
@@ -167,11 +178,21 @@ export function referenceIndex(
   isLive: (target: Target) => boolean,
 ): ReferenceIndex {
   const index: ReferenceIndex = {};
+  const filed = new Map<string, Reference>();
   const file = ({ entry, mentions }: ScannedEntry, live: boolean): void => {
     for (const { target, where, declared } of mentions) {
       if (live && !isLive(target)) continue;
 
       const key = targetKey(target);
+      const id = JSON.stringify([key, entry.collection, entry.id, where]);
+      const same = filed.get(id);
+
+      if (same) {
+        if (live) same.live = true;
+
+        continue;
+      }
+
       const reference: Reference = {
         collection: entry.collection,
         entryId: entry.id,
@@ -179,20 +200,9 @@ export function referenceIndex(
         declared,
         ...(live && { live: true as const }),
       };
-      const indexed = index[key];
 
-      if (!indexed) {
-        index[key] = { ...target, references: [reference] };
-
-        continue;
-      }
-
-      const same = indexed.references.find(
-        (r) => r.collection === entry.collection && r.entryId === entry.id && r.where === where,
-      );
-
-      if (!same) indexed.references.push(reference);
-      else if (live) same.live = true;
+      filed.set(id, reference);
+      (index[key] ??= { ...target, references: [] }).references.push(reference);
     }
   };
 

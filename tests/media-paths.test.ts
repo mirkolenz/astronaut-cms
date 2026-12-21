@@ -108,6 +108,9 @@ describe("media paths", () => {
 
     expect(sizeLimitError(7 * 1024 * 1024, limits)).toBeNull();
     expect(sizeLimitError(1024, limits)).toMatch(/smaller than the 5 MB minimum/);
+    expect(sizeLimitError(1, { minFileSize: 1024, maxFileSize: limits.maxFileSize })).toMatch(
+      /smaller than the 1 KB minimum/,
+    );
     expect(sizeLimitError(11 * 1024 * 1024, limits)).toMatch(/larger than the 10 MB limit/);
   });
 
@@ -187,8 +190,8 @@ function fakeStore() {
     },
     presignUpload: async (key) => ({ url: `https://s3.example.com/${key}`, headers: {} }),
     get: async () => new Blob().stream(),
-    copy: async (from, to, ifAbsent) => {
-      if (ifAbsent && objects.has(to)) throw new Error("PreconditionFailed");
+    copy: async (from, to) => {
+      if (objects.has(to)) throw new Error("PreconditionFailed");
 
       objects.set(to, objects.get(from) ?? 0);
     },

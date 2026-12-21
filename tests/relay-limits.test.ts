@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readJson } from "@/server/errors";
 import { BodyTooLargeError, IncompleteBodyError, readBody, readStream } from "@/shared/http";
 import { RateLimiter, limited } from "@/shared/rate-limit";
+import { releasedAfter } from "@/server/parallel";
 
 // The injected routes spend something the caller does not own, a gateway
 // credential or a bucket, on a request the caller shapes. These are the three
@@ -85,7 +86,7 @@ describe("RateLimiter", () => {
     expect(limiter.acquire("alice")).toMatchObject({ ok: false, reason: "rate" });
   });
 
-  it("releases a request that outlives its rate window", () => {
+  it("keeps a request in flight past its rate window until it is released", () => {
     let now = 0;
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
     const limiter = new RateLimiter(config);
@@ -105,6 +106,34 @@ describe("RateLimiter", () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  // A batch occupies one slot but must not count as one operation, or batching
+  // would be a way around the budget rather than a way to spend fewer invocations.
+  it("charges a batch by what it carries", () => {
+    const limiter = new RateLimiter({ requests: 10, windowMs: 60_000, concurrency: 4 });
+
+    expect(limiter.acquire("alice", 6).ok).toBe(true);
+    expect(limiter.acquire("alice", 6).ok).toBe(false);
+    expect(limiter.acquire("alice", 4).ok).toBe(true);
+  });
+});
+
+describe("releasedAfter", () => {
+  it("holds the slot until the body ends or is cancelled", async () => {
+    const release = vi.fn();
+    const ended = releasedAfter(new Response("body"), release);
+
+    expect(release).not.toHaveBeenCalled();
+    await ended.text();
+    expect(release).toHaveBeenCalledOnce();
+
+    const cancelled = releasedAfter(new Response("body"), release);
+
+    await cancelled.body?.cancel();
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(releasedAfter(new Response(null), release).body).toBeNull();
+    expect(release).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -24,3 +24,37 @@ export async function inParallel<T, R>(
 
   return results;
 }
+
+/** `response` with `release` run once its body has ended, failed or been cancelled, so a slot is held for the whole stream. */
+export function releasedAfter(response: Response, release: () => void): Response {
+  if (!response.body) {
+    release();
+
+    return response;
+  }
+
+  const reader = response.body.getReader();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+
+        if (done) {
+          release();
+          controller.close();
+        } else {
+          controller.enqueue(value);
+        }
+      } catch (error) {
+        release();
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      release();
+      await reader.cancel(reason);
+    },
+  });
+
+  return new Response(body, response);
+}

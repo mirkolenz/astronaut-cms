@@ -71,6 +71,14 @@ const githubHead = (sha: string, message = "Update", parent?: string) => ({
     },
   },
 });
+const githubCommit = (message: string, parent?: string) => ({
+  body: {
+    message,
+    tree: { sha: "tree" },
+    parents: parent ? [{ sha: parent }] : [],
+    committer: { date: "" },
+  },
+});
 const gitlabHead = (id: string, message = "Update") => ({
   body: { commit: { id, message, committed_date: "" } },
 });
@@ -204,6 +212,7 @@ describe("GitHub requests", () => {
 
     expect(entry.data).toEqual({ title: "Large" });
     expect(entry.body).toBe("Body");
+    expect(calls[1]?.headers.accept).toBe("application/vnd.github.object+json");
     expect(calls[2]?.url).toBe("https://api.github.com/repos/acme/site/git/blobs/large");
   });
 
@@ -330,14 +339,7 @@ describe("GitHub requests", () => {
   // Hosts report a deployment as either kind, and a skipped run says nothing.
   it("reads the branch head's commit statuses and check runs", async () => {
     stubFetch([
-      {
-        body: {
-          commit: {
-            sha: "abc",
-            commit: { message: "Build preview", tree: { sha: "tree" }, committer: { date: "" } },
-          },
-        },
-      },
+      githubHead("abc", "Build preview"),
       {
         body: { statuses: [] },
         headers: { link: '<https://api.github.com/status?page=2>; rel="next"' },
@@ -384,18 +386,7 @@ describe("GitHub requests", () => {
   // Drafts are skipped, so a build needs a commit without the marker on top.
   it("starts a build with an empty commit on a skipped draft", async () => {
     stubFetch([
-      {
-        body: {
-          commit: {
-            sha: "head",
-            commit: {
-              message: "[skip ci] Update posts/a",
-              tree: { sha: "tree" },
-              committer: { date: "" },
-            },
-          },
-        },
-      },
+      githubHead("head", "[skip ci] Update posts/a"),
       { body: { sha: "build" } },
       { body: {} },
     ]);
@@ -412,16 +403,7 @@ describe("GitHub requests", () => {
   });
 
   it("adds no build commit on a head that builds already", async () => {
-    stubFetch([
-      {
-        body: {
-          commit: {
-            sha: "head",
-            commit: { message: "Build preview", tree: { sha: "tree" }, committer: { date: "" } },
-          },
-        },
-      },
-    ]);
+    stubFetch([githubHead("head", "Build preview")]);
 
     await storage().buildBranch();
 
@@ -553,6 +535,20 @@ describe("GitHub requests", () => {
     expect(calls[5]?.url).toBe("https://api.github.com/repos/acme/site/git/refs/heads/cms/alice");
   });
 
+  it("keeps a review across repeated build commits", async () => {
+    stubFetch([githubHead("head"), draftComparison]);
+    const { digest } = await storage().getChanges();
+
+    stubFetch([
+      githubHead("build2", "Build preview", "build1"),
+      githubCommit("Build preview", "head"),
+      draftComparison,
+      githubCommit("Update"),
+    ]);
+
+    await expect(storage().getChanges()).resolves.toMatchObject({ digest });
+  });
+
   it("keeps a review across a build commit and waits while required checks run", async () => {
     stubFetch([githubHead("head"), draftComparison]);
     const { digest } = await storage().getChanges();
@@ -561,7 +557,7 @@ describe("GitHub requests", () => {
     calls.length = 0;
     stubFetch([
       build,
-      { body: { tree: { sha: "tree" } } },
+      githubCommit("Update"),
       draftComparison,
       { body: [{ number: 7, head: ref("cms/alice"), base: ref("main") }] },
       { status: 405, body: { message: 'Required status check "build" is expected.' } },
@@ -722,6 +718,49 @@ describe("GitLab requests", () => {
     expect(calls[4]?.url).toContain("ref=head");
   });
 
+  // The diff list stops silently at a limit, so a long one is replaced by the tree comparison.
+  it("reviews the complete tree when the diff list may be capped", async () => {
+    const reported = Array.from({ length: 100 }, (_, index) => ({
+      new_path: `f${index}`,
+      new_file: true,
+    }));
+    const blobs = Array.from({ length: 101 }, (_, index) => ({
+      path: `f${index}`,
+      id: "a",
+      type: "blob",
+      mode: "100644",
+    }));
+
+    stubFetch([
+      gitlabHead("head"),
+      { body: { id: "base" } },
+      { body: { diffs: reported } },
+      { body: [] },
+      { body: blobs },
+      gitlabHead("base"),
+    ]);
+
+    const { changes } = await storage().getChanges();
+
+    expect(changes).toHaveLength(101);
+  });
+
+  // A refused commit is explained from the draft as it stands now, not as it was first read.
+  it("rereads the draft before explaining a refused commit", async () => {
+    stubFetch([
+      gitlabHead("head"),
+      { status: 404, body: {} },
+      { status: 400, body: { message: "A file with this name already exists" } },
+      gitlabHead("newer"),
+      { headers: { "x-gitlab-last-commit-id": "c" } },
+    ]);
+
+    await expect(
+      storage().uploadMedia("a.png", { body: new Blob(["png"]).stream(), size: 3 }, false),
+    ).rejects.toMatchObject({ code: "occupied" });
+    expect(calls[4]?.url).toContain("ref=newer");
+  });
+
   const path = "src/content/blog/a.md";
   const reviewedAddition = [
     gitlabHead("head"),
@@ -848,7 +887,7 @@ describe("GitLab requests", () => {
   // GitLab resolves `lfs` from its own LFS server alone and answers 404 for an object kept elsewhere.
   it("reads the statuses of the branch head's commit, none without a branch", async () => {
     stubFetch([
-      { body: { commit: { id: "abc", message: "Publish", committed_date: "" } } },
+      gitlabHead("abc", "Publish"),
       {
         body: [
           { name: "deploy", status: "running", target_url: null },
@@ -887,5 +926,38 @@ describe("GitLab requests", () => {
       actions: [],
       allow_empty: true,
     });
+  });
+});
+
+describe("GitLab first save", () => {
+  // A concurrent first save may create the draft branch between the head read and the commit.
+  it("retries without start_branch when another save created the draft branch", async () => {
+    stubFetch([
+      { status: 404, body: {} },
+      { status: 404, body: {} },
+      { status: 400, body: { message: "Branch already exists" } },
+      gitlabHead("newer"),
+      { status: 404, body: {} },
+      { body: { id: "saved" } },
+    ]);
+
+    const gitlab = new GitLabStorage(
+      {
+        project: "group/site",
+        branch: "main",
+        instanceUrl: "https://gitlab.com",
+        builds: "on-demand",
+        deploymentChecks: [],
+      },
+      options,
+      "glpat",
+    );
+
+    await gitlab.uploadMedia("a.png", { body: new Blob(["png"]).stream(), size: 3 }, false);
+
+    const commits = calls.filter(({ url }) => url.endsWith("/repository/commits"));
+
+    expect(JSON.parse(commits[0]?.body ?? "")).toHaveProperty("start_branch", "main");
+    expect(JSON.parse(commits[1]?.body ?? "")).not.toHaveProperty("start_branch");
   });
 });

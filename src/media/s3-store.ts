@@ -51,12 +51,8 @@ export interface MediaStore {
   presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload>;
   /** The object's bytes from the store itself, which a CDN in front may serve stale, as they stream. */
   get(key: string): Promise<ReadableStream<Uint8Array>>;
-  /**
-   * `ifAbsent` refuses a destination that already exists, in the store rather
-   * than in a prior check, where the store honours it on a copy. AWS S3 ignores
-   * it there, so a destination taken between a caller's check and the copy is replaced.
-   */
-  copy(from: string, to: string, ifAbsent?: boolean): Promise<void>;
+  /** Refuses an existing destination where the store honours the condition on a copy, which AWS S3 does not. */
+  copy(from: string, to: string): Promise<void>;
   remove(key: string): Promise<void>;
 }
 
@@ -206,21 +202,14 @@ export class S3Store implements MediaStore {
     return { url: signed.url, headers };
   }
 
-  /**
-   * Signed and sent once rather than through the client's retries: a retry of a
-   * copy that succeeded but whose answer was lost would fail its own
-   * precondition and report a conflict that never happened.
-   */
-  async copy(from: string, to: string, ifAbsent = false): Promise<void> {
+  /** Sent once rather than retried, since a retry of a lost success would fail its own precondition. */
+  async copy(from: string, to: string): Promise<void> {
     const request = await this.client.sign(this.url(to), {
       method: "PUT",
       headers: {
         // Parsed, not decoded, so the key has to arrive encoded.
         "x-amz-copy-source": `${this.bucket}/${encodeKeyPath(from)}`,
-        // Conditional in a store that supports it, so two renames onto one
-        // destination cannot both pass a prior existence check and the second
-        // silently win.
-        ...(ifAbsent && { "if-none-match": "*" }),
+        "if-none-match": "*",
       },
     });
     const response = await upstreamFetch(request);

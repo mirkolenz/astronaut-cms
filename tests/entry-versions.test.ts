@@ -11,7 +11,7 @@ import {
 } from "@/server/storage/types";
 import type { FileWrite } from "@/server/storage/base";
 import { occupied } from "@/server/library-path";
-import { authorsCollection, blogCollection } from "@tests/fixtures/collections";
+import { authorsCollection, blogCollection, globCollection } from "@tests/fixtures/collections";
 import { StubStorage, storageOptions } from "@tests/fixtures/storage";
 import type { CollectionManifest } from "@/shared/types";
 
@@ -152,18 +152,11 @@ const collections: CollectionManifest = { posts: blogCollection };
 const fileCollections: CollectionManifest = { authors: authorsCollection };
 
 const tomlCollections: CollectionManifest = {
-  events: {
+  events: globCollection("**/*.toml", "src/data/events", {
     name: "events",
     type: "data",
-    loaderType: "glob",
-    loaderPattern: "**/*.toml",
-    loaderBase: "src/data/events",
-    loaderFileName: null,
-    sort: { by: "id" },
-    i18n: null,
-    fixedEntries: null,
     schema: { type: "object", shape: { published: { type: "date" } } },
-  },
+  }),
 };
 
 const untypedTomlCollections: CollectionManifest = {
@@ -439,6 +432,17 @@ it("restores dates in an untyped TOML file collection", async () => {
   expect(store.file.content).toContain("published = 2026-01-01\n");
 });
 
+it("refuses a TOML order that puts a number-like id after another", async () => {
+  const events = { ...tomlFileCollections.events!, sort: { by: "file" as const } };
+  const store = new ContainerStorage(storageOptions({ events }));
+  const content = '[1]\ntitle = "a"\n\n[launch]\ntitle = "b"\n';
+
+  store.file = { content, version: "v1" };
+
+  await expect(store.reorderEntries("events", ["launch", "1"])).rejects.toThrow("TOML lists");
+  expect(store.file.content).toBe(content);
+});
+
 describe("file collections", () => {
   it("surfaces malformed container content instead of presenting an empty collection", async () => {
     const store = new FileStorage(storageOptions(fileCollections));
@@ -456,6 +460,15 @@ describe("file collections", () => {
       "Old",
       "Last",
     ]);
+  });
+
+  it("refuses to delete an entry the container does not hold", async () => {
+    const store = new ContainerStorage(storageOptions(fileCollections));
+
+    await expect(store.deleteEntry("authors", "missing")).rejects.toMatchObject({
+      code: "notFound",
+    });
+    expect(Object.keys(JSON.parse(store.file.content))).toEqual(["first", "old", "last"]);
   });
 
   // An entry's position can be the collection's order, so a rename rewrites the
@@ -522,7 +535,7 @@ describe("source collections", () => {
     store.seed(BIB, "@article{a, title = {A}}");
 
     await expect(store.listEntries("publications")).resolves.toEqual([]);
-    await expect(store.getFileLayout("publications")).resolves.toEqual({ layout: "object" });
+    await expect(store.getFileLayout("publications")).rejects.toThrow("not a file collection");
     await expect(store.listEntries("posts")).resolves.toEqual([
       expect.objectContaining({ id: "hello", path: PATH }),
     ]);

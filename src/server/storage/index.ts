@@ -51,8 +51,9 @@ export function createStorage(
 function workingTreeLibrary(id: MediaLibraryId): WorkingTreeLibrary {
   const library = mediaLibrary(client.media, id);
 
-  if (library.directory == null)
+  if (library.directory == null) {
     throw new Error(`The ${id} media library is not kept in the project.`);
+  }
 
   return { ...library, directory: library.directory };
 }

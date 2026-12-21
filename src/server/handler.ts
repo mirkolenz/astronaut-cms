@@ -40,6 +40,7 @@ import { conformPath, isWithinPath, joinUrl, withoutTrailingSlash } from "@/shar
 import { RateLimiter, limited } from "@/shared/rate-limit";
 import { Coalesced } from "@/shared/coalesce";
 import { createRelay } from "@/ai/handler";
+import { releasedAfter } from "@/server/parallel";
 import { createContext, type RequestContext } from "@/server/context";
 import { proxySubject } from "@/server/access-proxy";
 import { ApiError, ERROR_STATUS, HttpError, readJson } from "@/server/errors";
@@ -55,7 +56,7 @@ import {
   exchangeCode,
   OAuthError,
   refreshSession,
-  revokeSession,
+  revokeToken,
   verifyAccess,
   type ProviderConfig,
 } from "@/server/oauth";
@@ -73,7 +74,7 @@ import {
   type Login,
   type Session,
 } from "@/server/session";
-import { errorMessage, type ErrorCode, type Failure } from "@/shared/errors";
+import type { ErrorCode, Failure } from "@/shared/errors";
 
 /** An RPC body is entry data, which is text. A media upload takes its own route. */
 const MAX_RPC_BYTES = 4 * 1024 * 1024;
@@ -123,16 +124,7 @@ class SignInFailure extends Error {
 
 const tooManySignIns = () => new SignInFailure("busy");
 
-function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "content-type": "application/json",
-      ...headers,
-    },
-  });
-}
-
+/** For the sign-in steps, which answer a failure as a response rather than throw it. */
 const fail = (message: string, code: ErrorCode): Response =>
   toResponse(new HttpError(message, code));
 
@@ -406,7 +398,7 @@ async function answer(request: Request, clientAddress?: string): Promise<Respons
   const originError =
     clientConfig.media.s3 && mediaOriginError(clientConfig.media.s3.publicUrl, url.origin);
 
-  if (originError) return fail(originError, "internal");
+  if (originError) throw new HttpError(originError, "internal");
 
   const path = withoutTrailingSlash(url.pathname.slice(apiPath.length));
 
@@ -427,10 +419,8 @@ async function answer(request: Request, clientAddress?: string): Promise<Respons
     return signingIn(() => completeLogin(request, url, subject));
   }
 
-  // A cookie rides along with any request this origin receives, whoever caused
-  // it, a top-level `GET` from another site included, so everything else has to
-  // prove the admin itself asked.
-  if (!isSameOrigin(request, url)) return fail("Cross-origin request blocked.", "forbidden");
+  if (!isSameOrigin(request, url))
+    throw new HttpError("Cross-origin request blocked.", "forbidden");
 
   if (path === "/login" && request.method === "GET")
     return signingIn(() => startLogin(url, subject));
@@ -476,15 +466,14 @@ function endSignIn(url: URL, location: string, session?: string): Response {
 async function signOut(request: Request, url: URL, subject: string | null): Promise<Response> {
   const sealed = provider && (await unseal(request, provider, subject));
 
-  // The token as well as the cookie, so the grant ends here rather than
-  // whenever it would have lapsed. `local` has no provider and no token.
-  if (sealed && sealed.kind === "sealed") await revokeSession(provider, sealed.session);
+  // The token as well as the cookie, so the grant ends here. `local` has no provider and no token.
+  if (sealed && sealed.kind === "sealed") await revokeToken(provider, sealed.session.token);
 
-  // Media the browser keeps for good under its versioned URL goes with the session.
-  const response = json({ ok: true }, 200, {
-    "set-cookie": sessionCookie(url),
-    "clear-site-data": '"cache"',
-  });
+  // Media the browser keeps under its versioned URL goes with the session.
+  const response = Response.json(
+    { ok: true },
+    { headers: { "set-cookie": sessionCookie(url), "clear-site-data": '"cache"' } },
+  );
 
   response.headers.append("set-cookie", signedOutCookie(url, "1"));
 
@@ -499,14 +488,13 @@ async function route(
 ): Promise<Response> {
   // Answered for anyone, being how the shell asks whether it is signed in.
   if (path === "/session" && request.method === "GET") {
-    return json(sessionState(request, authenticated));
+    return Response.json(sessionState(request, authenticated));
   }
 
-  if (authenticated.kind === "revoked") return fail(authenticated.error, "forbidden");
+  if (authenticated.kind === "revoked") throw new HttpError(authenticated.error, "forbidden");
 
-  // A misconfigured deployment reads as unsigned here. It says why to the
-  // shell's probe, not to whoever sent a cookie.
-  if (authenticated.kind !== "session") return fail("Not signed in.", "signedOut");
+  // A misconfigured deployment reads as unsigned here and says why only to the shell's probe.
+  if (authenticated.kind !== "session") throw new HttpError("Not signed in.", "signedOut");
 
   const { session } = authenticated;
 
@@ -524,23 +512,46 @@ async function route(
   if (path === "/rpc" && request.method === "POST") {
     const { data: calls } = batchSchema.safeParse(await readJson(request, MAX_RPC_BYTES));
 
-    if (!calls) return fail("A batch of operations is required.", "invalid");
+    if (!calls) throw new HttpError("A batch of operations is required.", "invalid");
 
     if (calls.length > MAX_BATCH_OPS) {
-      return fail(`A batch may carry at most ${MAX_BATCH_OPS} operations.`, "invalid");
+      throw new HttpError(`A batch may carry at most ${MAX_BATCH_OPS} operations.`, "invalid");
     }
 
-    return json(
-      await limited(rpc, session.login, tooManyRequests, () => runBatch(ctx, calls), calls.length),
+    // Reads run at once, a batch carrying a write in order, and each operation fails on its own.
+    const reads = calls.every(({ op }) => typeof op === "string" && !isWriteOperation(op));
+    const results = await limited(
+      rpc,
+      session.login,
+      tooManyRequests,
+      () =>
+        reads
+          ? Promise.all(calls.map((call) => runOne(ctx, call)))
+          : Array.fromAsync(calls, (call) => runOne(ctx, call)),
+      calls.length,
     );
+
+    return Response.json(results);
   }
 
   const media = request.method === "GET" && MEDIA_ROUTE.exec({ pathname: path })?.pathname.groups;
 
   if (media) {
-    return limited(mediaReads, session.login, tooManyRequests, () =>
-      serveMedia(ctx, media.library ?? "", media[0] ?? "", request, url),
-    );
+    // The slot is held until the body ends, since the stream is what the limit bounds.
+    const slot = await mediaReads.claim(session.login);
+
+    if (!slot.ok) throw tooManyRequests();
+
+    try {
+      return releasedAfter(
+        await serveMedia(ctx, media.library ?? "", media[0] ?? "", request, url),
+        slot.release,
+      );
+    } catch (err) {
+      slot.release();
+
+      throw err;
+    }
   }
 
   if (assistant && path === "/ai/chat/completions" && request.method === "POST") {
@@ -551,7 +562,7 @@ async function route(
     return limited(uploads, session.login, tooManyRequests, () => upload(ctx, request, url));
   }
 
-  return fail("Not found.", "notFound");
+  throw new HttpError("Not found.", "notFound");
 }
 
 /** A site's page: its key, then the path its handler is asked for. */
@@ -585,19 +596,18 @@ async function servePage(
 ): Promise<Response> {
   const load = Object.hasOwn(handlers, key) ? handlers[key] : undefined;
 
-  if (!load) return fail("Unknown page.", "notFound");
+  if (!load) throw new HttpError("Unknown page.", "notFound");
 
   let segments: string[];
 
   try {
     segments = path ? path.split("/").map(decodeURIComponent) : [];
   } catch {
-    return fail("Invalid page path.", "invalid");
+    throw new HttpError("Invalid page path.", "invalid");
   }
 
-  // A handler may map segments onto files or URLs of its own, so none of them
-  // may step out of where it stands or across a separator.
-  if (segments.some(isUnsafeSegment)) return fail("Invalid page path.", "invalid");
+  // A handler may map segments onto files or URLs, so none may step out or across a separator.
+  if (segments.some(isUnsafeSegment)) throw new HttpError("Invalid page path.", "invalid");
 
   const { default: handler } = await load();
 
@@ -605,18 +615,18 @@ async function servePage(
     throw new Error(`The handler module of page "${key}" has no default export function.`);
   }
 
-  const answer = await handler({ request, segments, editor: { login: session.login } });
+  const reply = await handler({ request, segments, editor: { login: session.login } });
   const headers = new Headers({ "cache-control": "private, no-store" });
 
   for (const name of PAGE_HEADERS) {
-    const value = answer.headers.get(name);
+    const value = reply.headers.get(name);
 
     if (value !== null) headers.set(name, value);
   }
 
-  return new Response(answer.body, {
-    status: answer.status,
-    statusText: answer.statusText,
+  return new Response(reply.body, {
+    status: reply.status,
+    statusText: reply.statusText,
     headers,
   });
 }
@@ -631,14 +641,14 @@ async function serveMedia(
 ): Promise<Response> {
   const libraryId = parseMediaLibrary(clientConfig.media, id);
 
-  if (!libraryId) return fail("Unknown media library.", "notFound");
+  if (!libraryId) throw new HttpError("Unknown media library.", "notFound");
 
   let filePath: string;
 
   try {
     filePath = decodeURIComponent(path);
   } catch {
-    return fail("Invalid media path.", "invalid");
+    throw new HttpError("Invalid media path.", "invalid");
   }
 
   const library = ctx.media(libraryId);
@@ -706,20 +716,18 @@ const uploadSchema = z.object({
 async function upload(ctx: RequestContext, request: Request, url: URL): Promise<Response> {
   const { data: params } = uploadSchema.safeParse(Object.fromEntries(url.searchParams));
 
-  if (!params) return fail("An upload needs a path, a library and its size.", "invalid");
+  if (!params) throw new HttpError("An upload needs a path, a library and its size.", "invalid");
 
   const libraryId = parseMediaLibrary(clientConfig.media, params.library);
 
-  if (!libraryId) return fail("Unknown media library.", "notFound");
+  if (!libraryId) throw new HttpError("Unknown media library.", "notFound");
 
   const library = ctx.media(libraryId);
 
   if (params.overwrite) await assertSiteMediaEditable({ library: libraryId, path: params.path });
 
   // An object store takes every upload straight from the browser.
-  if (!library.uploadMedia) {
-    return fail("This library takes uploads directly.", "invalid");
-  }
+  if (!library.uploadMedia) throw new HttpError("This library takes uploads directly.", "invalid");
 
   // The declared size is checked against the limits before the body is read, and held to as it streams.
   await library.uploadMedia(
@@ -732,7 +740,7 @@ async function upload(ctx: RequestContext, request: Request, url: URL): Promise<
     params.overwrite,
   );
 
-  return json({ ok: true });
+  return Response.json({ ok: true });
 }
 
 async function startLogin(url: URL, subject: string | null): Promise<Response> {
@@ -813,22 +821,6 @@ const batchSchema = z.array(z.object({ op: z.unknown(), input: z.unknown() })).m
 
 type BatchCall = z.infer<typeof batchSchema>[number];
 
-/**
- * Every operation of a batch against one context, so its lookups are shared. Reads run at once,
- * a batch carrying a write runs in order. Each operation succeeds or fails on its own.
- */
-function runBatch(ctx: RequestContext, calls: BatchCall[]): Promise<OperationResult[]> {
-  if (calls.every(({ op }) => typeof op === "string" && !isWriteOperation(op))) {
-    return Promise.all(calls.map((call) => runOne(ctx, call)));
-  }
-
-  return serially(ctx, calls);
-}
-
-/** One call at a time, since `Array.fromAsync` awaits each mapped value before the next. */
-const serially = (ctx: RequestContext, calls: BatchCall[]): Promise<OperationResult[]> =>
-  Array.fromAsync(calls, (call) => runOne(ctx, call));
-
 async function runOne(ctx: RequestContext, { op, input }: BatchCall): Promise<OperationResult> {
   if (typeof op !== "string") {
     return { ok: false, error: { code: "invalid", message: "An operation name is required." } };
@@ -870,19 +862,20 @@ function classify(err: unknown): Failure {
     return { code: "invalid", message: err.message };
   }
 
-  if (isNotFound(err)) return { code: "notFound", message: errorMessage(err, "Not found") };
+  if (isNotFound(err)) return { code: "notFound", message: "Not found" };
 
   // What `upstreamFetch` gives up with when an upstream does not answer in time.
   if (Error.isError(err) && err.name === "TimeoutError") {
     return { code: "upstream", message: "The provider did not answer in time." };
   }
 
-  return { code: "internal", message: errorMessage(err, "Request failed") };
+  // The detail is logged by `failureOf`, and may hold keys or internals the browser has no use for.
+  return { code: "internal", message: "Request failed" };
 }
 
 function toResponse(err: unknown): Response {
   const failure = failureOf(err);
-  const response = json({ error: failure }, ERROR_STATUS[failure.code]);
+  const response = Response.json({ error: failure }, { status: ERROR_STATUS[failure.code] });
 
   if (failure.code === "signedOut") response.headers.set(ANSWER_HEADER, SIGNED_OUT);
 

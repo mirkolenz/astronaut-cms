@@ -5,6 +5,7 @@
 import type { AiServerConfig } from "@/integration/types";
 import { gatewayEndpoint } from "@/ai/gateway";
 import { codeOfStatus, HttpError, readJson } from "@/server/errors";
+import { releasedAfter } from "@/server/parallel";
 import { upstreamFetch } from "@/server/upstream";
 import { RateLimiter } from "@/shared/rate-limit";
 import { getSecret } from "astro:env/server";
@@ -139,50 +140,14 @@ async function relay(
   // A cancelled request never reaches the stream's end, so the slot is freed from here too.
   request.signal.addEventListener("abort", slot.release, { once: true });
 
-  let response: Response;
   try {
-    response = await forward(request, ai);
+    // A streaming answer occupies the gateway until its last token, which is what the limit bounds.
+    return releasedAfter(await forward(request, ai), slot.release);
   } catch (err) {
     slot.release();
 
     throw err;
   }
-
-  if (!response.ok || !response.body) {
-    slot.release();
-
-    return response;
-  }
-
-  // A streaming answer occupies the gateway until its last token, which is what
-  // the concurrency limit is meant to bound, so the slot is held until the body
-  // ends or is cancelled, not until its headers arrive.
-  const reader = response.body.getReader();
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const { done, value } = await reader.read();
-
-        if (done) {
-          slot.release();
-          controller.close();
-
-          return;
-        }
-
-        controller.enqueue(value);
-      } catch (err) {
-        slot.release();
-        controller.error(err);
-      }
-    },
-    async cancel(reason) {
-      slot.release();
-      await reader.cancel(reason);
-    },
-  });
-
-  return new Response(body, response);
 }
 
 async function forward(request: Request, ai: AiServerConfig): Promise<Response> {

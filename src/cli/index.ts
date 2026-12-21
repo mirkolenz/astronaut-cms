@@ -7,7 +7,6 @@ import type { AstroUserConfig } from "astro";
 import type { CmsIntegration } from "@/integration/index";
 import { resolveClientMedia, resolveMediaServer } from "@/integration/resolve-config";
 import { parseConfig } from "@/integration/parse-config";
-import { S3Store, s3Credentials } from "@/media/s3-store";
 import { ObjectStoreLibrary } from "@/server/media";
 import { syncMedia, type SyncDirection, type SyncOptions } from "@/cli/media-sync";
 import { findConfig } from "@/integration/config-files";
@@ -48,7 +47,7 @@ async function loadCmsConfig(root: string): Promise<CmsIntegration["config"]> {
   return cms.config;
 }
 
-async function media(
+async function syncCommand(
   direction: SyncDirection,
   root: string,
   options: SyncOptions,
@@ -68,13 +67,9 @@ async function media(
 
   // Astro's precedence: the process environment over `.env` files.
   const env = { ...loadEnv("production", root, ""), ...process.env };
-  const store = new S3Store(
-    server.s3,
-    s3Credentials((name) => env[name]),
-  );
   const { plan, failures } = await syncMedia(
     direction,
-    new ObjectStoreLibrary(store, server, library),
+    ObjectStoreLibrary.open(server, library, (name) => env[name]),
     join(root, s3.devDirectory),
     options,
   );
@@ -117,7 +112,7 @@ async function main(argv: string[]): Promise<number> {
     return values.help ? 0 : 1;
   }
 
-  return media(direction, resolve(values.root), {
+  return syncCommand(direction, resolve(values.root), {
     dryRun: values["dry-run"],
     overwrite: values.overwrite,
     delete: values.delete,

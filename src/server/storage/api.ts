@@ -80,7 +80,7 @@ export class ApiClient {
   }
 
   async json<T>(request: ApiRequest): Promise<T> {
-    return (await this.send(request)).json() as Promise<T>;
+    return (await this.send(request)).json();
   }
 
   /** Follow pagination without sending credentials to an upstream-provided URL. */
@@ -106,6 +106,6 @@ export class ApiClient {
 
   /** A call made for its effect, whose body is released unread. */
   async run(request: ApiRequest): Promise<void> {
-    await this.send(request);
+    await (await this.send(request)).body?.cancel();
   }
 }

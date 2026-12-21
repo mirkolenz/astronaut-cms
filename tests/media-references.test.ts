@@ -10,27 +10,19 @@ import {
   staleReferences,
   type Target,
 } from "@/shared/references";
-import type { CollectionManifestEntry, EntryContent } from "@/shared/types";
+import type { EntryContent } from "@/shared/types";
+import { globCollection } from "@tests/fixtures/collections";
 
 // What may be deleted, and what a rename rewrites, is decided by two kinds of
 // evidence: a schema field, a component prop or a markdown image that declares
 // a value to be an asset or a reference, and a body that merely mentions a path.
 
-const posts: CollectionManifestEntry = {
-  name: "posts",
-  type: "content",
-  loaderType: "glob",
-  loaderPattern: "**/*.mdx",
-  loaderBase: "src/content/blog",
-  loaderFileName: null,
-  sort: { by: "id" },
-  i18n: null,
-  fixedEntries: null,
+const posts = globCollection("**/*.mdx", "src/content/blog", {
   schema: {
     type: "object",
     shape: { cover: { type: "image" }, author: { type: "reference", collection: "team" } },
   },
-};
+});
 
 const hello: EntryContent = {
   id: "hello",
@@ -164,5 +156,17 @@ describe("rewriting references", () => {
 
     expect(rename("priya", "priya-k")?.data.author).toBe("priya-k");
     expect(rename("omar", "omar-k")).toBeNull();
+  });
+
+  it("still rewrites the data of an entry whose body does not parse", () => {
+    const broken = { ...hello, body: "{ unclosed" };
+    const renamedAuthor = rewriteEntry(
+      posts,
+      broken,
+      renamed({ collection: "team", id: "priya" }, "priya-k", hello.path),
+    );
+
+    expect(renamedAuthor?.data.author).toBe("priya-k");
+    expect(renamedAuthor?.body).toBe("{ unclosed");
   });
 });

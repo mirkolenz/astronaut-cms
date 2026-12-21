@@ -5,6 +5,7 @@ import { libraryPathError } from "@/shared/validation";
 import {
   BranchedStorage,
   changedAfterReview,
+  type Commit,
   incompleteComparison,
   compareReviewTrees,
   MAX_REVIEW_BYTES,
@@ -83,19 +84,24 @@ const BLOB_BATCH = 100;
 
 /** One action of a commit, in the shape GitLab's commits API takes. */
 interface CommitAction {
-  action: "create" | "update" | "delete" | "move" | "chmod";
+  action: "create" | "update" | "delete" | "move";
   file_path: string;
   content?: string;
   encoding?: "text" | "base64";
   previous_path?: string;
-  execute_filemode?: boolean;
-  /**
-   * The commit the edit was based on. GitLab refuses the whole commit when the
-   * file has moved on since, which is the precondition this backend enforces
-   * with; it is also what `last_commit_id` on a read reports.
-   */
+  /** The commit the edit was based on, which GitLab refuses the whole commit for when the file moved on. */
   last_commit_id?: string;
 }
+
+interface GitLabCommit {
+  id: string;
+  message: string;
+  committed_date: string;
+  parent_ids?: string[];
+}
+
+/** The compare API lists this many files at most before it may be truncating. */
+const COMPARE_FILE_LIMIT = 100;
 
 interface MergeRequest {
   iid: number;
@@ -155,30 +161,16 @@ export class GitLabStorage extends BranchedStorage {
 
   /** A path that does not exist answers 404 rather than nothing. */
   protected async walkTree(path: string, ref: string, recursive: boolean): Promise<TreeFile[]> {
-    const files: TreeFile[] = [];
-    let page = "1";
+    const items = await found(
+      this.api.pages(
+        { path: `${this.project}/repository/tree`, query: { path, ref, recursive } },
+        (page: unknown) => treeSchema.parse(page),
+      ),
+    );
 
-    while (page) {
-      const response = await found(
-        this.api.send({
-          path: `${this.project}/repository/tree`,
-          query: { path, ref, recursive, per_page: 100, page },
-        }),
-      );
-
-      if (!response) return files;
-
-      const items = treeSchema.parse(await response.json());
-
-      files.push(
-        ...items
-          .filter((item) => item.type === "blob")
-          .map((item) => ({ path: item.path, version: item.id })),
-      );
-      page = response.headers.get("x-next-page") ?? "";
-    }
-
-    return files;
+    return (items ?? [])
+      .filter((item) => item.type === "blob")
+      .map((item) => ({ path: item.path, version: item.id }));
   }
 
   /** A repository file's own bytes. GitLab encodes the whole path as one segment. */
@@ -199,16 +191,13 @@ export class GitLabStorage extends BranchedStorage {
     return { content: fromBase64(file.content, path), version: file.last_commit_id };
   }
 
-  /**
-   * The commit that last changed `path`, read off a HEAD request, or undefined
-   * where the ref holds no such file. It is also what `last_commit_id` compares.
-   */
-  private async lastCommitOf(path: string, ref?: string): Promise<string | undefined> {
+  /** The commit that last changed `path`, or undefined where the ref holds no such file. */
+  private async lastCommitOf(path: string): Promise<string | undefined> {
     const response = await found(
       this.api.send({
         path: this.filePath(path),
         method: "HEAD",
-        query: { ref: ref ?? (await this.readRef()) },
+        query: { ref: await this.readRef() },
       }),
     );
 
@@ -493,12 +482,15 @@ export class GitLabStorage extends BranchedStorage {
           previousPath: diff.renamed_file ? diff.old_path : undefined,
         }));
 
-    if (!verify && !compare_timeout) return { base, changes: reported };
+    // A long list may be capped silently, so the tree comparison replaces it for review and writes alike.
+    const capped = compare_timeout || reported.length >= COMPARE_FILE_LIMIT;
+
+    if (!verify && !capped) return { base, changes: reported };
 
     const [before, after] = await Promise.all([this.reviewObjects(base), this.reviewObjects(ref)]);
     const changes = compareReviewTrees(before, after, reported);
 
-    if (!compare_timeout && changes.length !== reported.length) throw incompleteComparison();
+    if (!capped && changes.length !== reported.length) throw incompleteComparison();
 
     return { base, changes };
   }
@@ -527,23 +519,12 @@ export class GitLabStorage extends BranchedStorage {
 
   // An empty commit needs GitLab 18.8, which added `allow_empty`.
   protected async readHead(branch: string): Promise<BranchHead> {
-    const { commit } = await this.api.json<{
-      commit: { id: string; message: string; committed_date: string; parent_ids?: string[] };
-    }>({ path: this.branchPath(branch) });
-    const parent = commit.parent_ids?.length === 1 ? commit.parent_ids[0] : undefined;
+    const { commit } = await this.api.json<{ commit: GitLabCommit }>({
+      path: this.branchPath(branch),
+    });
 
     return {
-      sha: commit.id,
-      message: commit.message,
-      date: Date.parse(commit.committed_date),
-      parent,
-      isEmpty: async () =>
-        !!parent &&
-        (
-          await this.api.json<unknown[]>({
-            path: `${this.project}/repository/commits/${commit.id}/diff`,
-          })
-        ).length === 0,
+      ...this.commitOf(commit),
       commitEmpty: async (message) => {
         const { id, parent_ids } = await this.api.json<{ id: string; parent_ids: string[] }>({
           path: `${this.project}/repository/commits`,
@@ -555,6 +536,31 @@ export class GitLabStorage extends BranchedStorage {
           throw changedAfterReview();
 
         return id;
+      },
+    };
+  }
+
+  private commitOf(commit: GitLabCommit): Commit {
+    const parent = commit.parent_ids?.length === 1 ? commit.parent_ids[0] : undefined;
+
+    return {
+      sha: commit.id,
+      message: commit.message,
+      date: Date.parse(commit.committed_date),
+      repeated: async () => {
+        if (!parent) return undefined;
+
+        const diff = await this.api.json<unknown[]>({
+          path: `${this.project}/repository/commits/${commit.id}/diff`,
+        });
+
+        return diff.length === 0
+          ? this.commitOf(
+              await this.api.json<GitLabCommit>({
+                path: `${this.project}/repository/commits/${parent}`,
+              }),
+            )
+          : undefined;
       },
     };
   }
@@ -607,9 +613,9 @@ export class GitLabStorage extends BranchedStorage {
   private async commit(
     actions: CommitAction[],
     message: string,
-    reviewed?: BranchHead,
+    retry = true,
   ): Promise<string | undefined> {
-    const head = reviewed?.sha ?? (await this.writeHead());
+    const head = await this.writeHead();
 
     let created: { id?: string };
     try {
@@ -625,13 +631,19 @@ export class GitLabStorage extends BranchedStorage {
         upload: actions.some((action) => action.encoding === "base64"),
       });
     } catch (err) {
-      const status = getErrorStatus(err);
+      if (getErrorStatus(err) !== 400) throw err;
 
-      if (reviewed && (status === 400 || status === 409)) throw changedAfterReview();
+      // The cached head may be the stale one the refusal is about.
+      this.invalidate();
 
-      const refused = status === 400 ? await this.refusal(actions) : undefined;
+      const refusal = await this.refusal(actions);
 
-      throw refused ?? err;
+      if (refusal) throw refusal;
+
+      // A concurrent first save may have created the draft branch since the head was read.
+      if (!head && retry) return this.commit(actions, message, false);
+
+      throw err;
     }
 
     return created.id;

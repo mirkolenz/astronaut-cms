@@ -7,6 +7,7 @@ import { rm, stat } from "node:fs/promises";
 import { join } from "pathe";
 import type { ObjectStoreLibrary } from "@/server/media";
 import { listFiles, md5File, writeAtomic } from "@/server/storage/files";
+import { found, isErrnoCode } from "@/server/storage/types";
 import { inParallel } from "@/server/parallel";
 import { errorMessage } from "@/shared/errors";
 
@@ -88,13 +89,14 @@ function md5Of(etag: string | undefined): string | undefined {
 /** Sizes by library path, hashing a file only where its counterpart has the same size and a digest. */
 async function localFiles(
   directory: string,
+  paths: string[],
   library: ObjectStoreLibrary,
   remote: ReadonlyMap<string, SyncFile>,
 ): Promise<Map<string, SyncFile>> {
   const files = new Map<string, SyncFile>();
 
   await inParallel(
-    (await listFiles(directory)).filter((path) => library.admits(path)),
+    paths.filter((path) => library.admits(path)),
     async (path) => {
       const file = join(directory, path);
       const { size } = await stat(file);
@@ -136,8 +138,18 @@ async function pullFile(
   library: ObjectStoreLibrary,
   directory: string,
   path: string,
+  overwrite: boolean,
 ): Promise<void> {
-  await writeAtomic(join(directory, path), await library.download(path));
+  try {
+    await writeAtomic(join(directory, path), await library.download(path), {
+      exclusive: !overwrite,
+    });
+  } catch (error) {
+    if (isErrnoCode(error, "EEXIST"))
+      throw new Error("created locally after planning, pass --overwrite");
+
+    throw error;
+  }
 }
 
 /** Uploads one file of the dev directory as the admin would. */
@@ -150,6 +162,8 @@ async function pushFile(
   const body = await openAsBlob(join(directory, path));
   const ticket = await library.beginUpload(path, body.size, overwrite);
   const response = await fetch(ticket.url, { method: "PUT", headers: ticket.headers, body });
+
+  await response.body?.cancel();
 
   if (!response.ok) throw new Error(`upload failed (${response.status})`);
 }
@@ -164,26 +178,25 @@ export async function syncMedia(
   directory: string,
   options: SyncOptions,
 ): Promise<{ plan: SyncPlan; failures: string[] }> {
+  const pull = direction === "pull";
   const remote = await remoteFiles(library);
-  const local = await localFiles(directory, library, remote);
-  const plan =
-    direction === "pull" ? planSync(remote, local, options) : planSync(local, remote, options);
+  const listing = pull ? ((await found(listFiles(directory))) ?? []) : await listFiles(directory);
+  const local = await localFiles(directory, listing, library, remote);
+  const plan = pull ? planSync(remote, local, options) : planSync(local, remote, options);
 
   if (options.dryRun) return { plan, failures: [] };
 
-  const writes = [...plan.copy, ...plan.replace];
   const replaced = new Set(plan.replace);
-  const failures =
-    direction === "pull"
-      ? [
-          ...(await each(writes, (path) => pullFile(library, directory, path))),
-          ...(await each(plan.remove, (path) => rm(join(directory, path)))),
-        ]
-      : [
-          ...(await each(writes, (path) => pushFile(library, directory, path, replaced.has(path)))),
-          // Into the trash, as the admin deletes, so a mistaken push is undone from there.
-          ...(await each(plan.remove, (path) => library.deleteMedia(path))),
-        ];
+  const write = pull ? pullFile : pushFile;
+  const failures = [
+    ...(await each([...plan.copy, ...plan.replace], (path) =>
+      write(library, directory, path, replaced.has(path)),
+    )),
+    // A push deletes into the trash, as the admin does.
+    ...(await each(plan.remove, (path) =>
+      pull ? rm(join(directory, path)) : library.deleteMedia(path),
+    )),
+  ];
 
   return { plan, failures };
 }

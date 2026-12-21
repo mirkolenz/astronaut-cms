@@ -1,16 +1,28 @@
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { copyFile, link, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "pathe";
-import { found, isErrnoCode } from "@/server/storage/types";
+import { isErrnoCode } from "@/server/storage/types";
 
 /** Every file below `directory`, relative to it, a symlink by what it points to. A missing directory throws. */
 export async function listFiles(directory: string): Promise<string[]> {
-  const entries = await found(readdir(directory, { withFileTypes: true, recursive: true }));
+  const entries = await readdir(directory, { withFileTypes: true, recursive: true });
+  const files = await Promise.all(
+    entries.map(async (entry) => {
+      const path = join(entry.parentPath, entry.name);
+      // A dangling link is nothing to list.
+      const isFile = entry.isSymbolicLink()
+        ? await stat(path).then(
+            (stats) => stats.isFile(),
+            () => false,
+          )
+        : entry.isFile();
 
-  return (entries ?? [])
-    .filter((entry) => !entry.isDirectory())
-    .map((entry) => relative(directory, join(entry.parentPath, entry.name)));
+      return isFile ? [relative(directory, path)] : [];
+    }),
+  );
+
+  return files.flat();
 }
 
 /** The hex MD5 of a file's bytes, streamed. It detects changes, it secures nothing. */

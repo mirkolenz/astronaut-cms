@@ -6,7 +6,12 @@ import { errorMessage } from "@/shared/errors";
 import { idError } from "@/shared/validation";
 import type { ClientMediaConfig, MediaLibraryId } from "@/shared/media";
 import { checkedAssets } from "@/shared/entry-assets";
-import { fixedIds, type CollectionManifestEntry, type EntryFormat } from "@/shared/types";
+import {
+  fixedIds,
+  isDataFormat,
+  type CollectionManifestEntry,
+  type EntryFormat,
+} from "@/shared/types";
 import { weakMemo } from "@/shared/memo";
 import type { ResolvableLeaf } from "@/shared/resolvable-leaves";
 import { validateBody } from "@/shared/body-validation";
@@ -109,13 +114,6 @@ export interface ContentSource {
   components: ComponentSchemaMap;
 }
 
-/** An entry id must be a safe, slug-like path (the same rule the storage layer enforces). */
-function validateEntryId(id: string): Diagnostic[] {
-  const error = idError(id, "entry id");
-
-  return error ? [diagnostic(error)] : [];
-}
-
 /** A reorder must list every existing id exactly once: no unknown, missing, or duplicate ids. */
 export function validateReorder(existing: string[], ids: string[]): Diagnostic[] {
   const existingSet = new Set(existing);
@@ -206,9 +204,16 @@ interface EntryWrite {
 /** Everything that has to hold before an entry is written: a slug-safe id, {@link checkEntry}, and every asset and reference existing. */
 export async function assertEntryWritable(source: ContentSource, write: EntryWrite): Promise<void> {
   const { col, id, path, data, body, format } = write;
+
+  // A data file has nowhere to keep a body, so it would be dropped without a word.
+  if (isDataFormat(format) && body.trim() !== "") {
+    throw new ContentValidationError([diagnostic(`A ${format} entry has no body, only fields.`)]);
+  }
+
   const parsed = validateBody(body, format, source.components);
   const { diagnostics, leaves } = checkEntry(col, { id, path, data, body: parsed });
-  const invalidId = [...validateEntryId(id), ...fixedIdProblems(col, id)];
+  const idIssue = idError(id, "entry id");
+  const invalidId = [...(idIssue ? [diagnostic(idIssue)] : []), ...fixedIdProblems(col, id)];
 
   if (invalidId.length) throw new ContentValidationError([...diagnostics, ...invalidId]);
 
