@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, notFound, useLocation, useNavigate } from "@tanstack/react-router";
 import { entriesQuery, entryQuery, useEntries, useEntry } from "@/client/queries/use-entries";
 import { useOperation } from "@/client/hooks/use-operation";
 import { EntryFields } from "@/client/components/editors/field-inspector";
@@ -95,6 +95,7 @@ function EntryEditor() {
   const { collection, entry: entryId } = Route.useParams();
   const { new: newFormat } = Route.useSearch();
   const isNew = newFormat !== undefined;
+  const newTitle = useLocation({ select: ({ state }) => state.title });
   const navigate = useNavigate();
   const { data: entry, error } = useEntry(collection, isNew ? undefined : entryId);
   const { data: entries } = useEntries(collection);
@@ -135,6 +136,7 @@ function EntryEditor() {
     label,
     entry,
     newFormat,
+    newTitle,
     dirty: isDirty,
     onLoad: ({ body }) => bodyRef.current?.open(body),
   });

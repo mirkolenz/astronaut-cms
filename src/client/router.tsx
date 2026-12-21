@@ -24,4 +24,9 @@ declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
   }
+
+  interface HistoryState {
+    /** The title a new entry starts with, as typed when creating it. */
+    title?: string;
+  }
 }

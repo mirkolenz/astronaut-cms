@@ -103,7 +103,7 @@ import {
   pageHistory,
   registerPageHistory,
 } from "@/client/lib/page-history";
-import { redo, syncHistory, undo } from "@/client/stores/form-store";
+import { redo, undo } from "@/client/stores/form-store";
 import { setBodyDirty } from "@/client/stores/page-store";
 
 // ── Shared ──────────────────────────────────────────────────────────
@@ -390,7 +390,7 @@ const BodyExtension = defineExtension({
   ],
   register: (editor) =>
     mergeRegister(
-      registerPageHistory(editor, syncHistory),
+      registerPageHistory(editor),
       () => forgetEditor(editor),
       editor.registerRootListener((root) =>
         root

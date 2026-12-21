@@ -80,7 +80,9 @@ export function FileCollectionEditor({
   const deleteCheck = useReferenceCheck(deleteTarget, "delete");
   // A new entry is held here until its first save creates it, so an abandoned
   // one never lands in the file as an empty (schema-invalid) record.
-  const [draft, setDraft] = useState<{ id: string; expanded: boolean } | null>(null);
+  const [draft, setDraft] = useState<{ id: string; title?: string; expanded: boolean } | null>(
+    null,
+  );
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // Leaving the page drops the history, so unsaved changes are confirmed first.
   const blocker = useUnsavedChangesBlocker(useUnsavedChanges());
@@ -226,6 +228,7 @@ export function FileCollectionEditor({
                 canPreview={canPreview(draft.id, true)}
                 shape={shape}
                 newFormat={format}
+                newTitle={draft.title}
                 expanded={draft.expanded}
                 onToggle={() => setDraft({ ...draft, expanded: !draft.expanded })}
                 onDelete={() => discardDraft()}
@@ -241,9 +244,9 @@ export function FileCollectionEditor({
             open={showAddDialog}
             collection={collection}
             existingIds={entries.map((entry) => entry.id)}
-            onSubmit={(id) => {
+            onSubmit={(id, _format, title) => {
               setShowAddDialog(false);
-              setDraft({ id, expanded: true });
+              setDraft({ id, title, expanded: true });
             }}
             onCancel={() => setShowAddDialog(false)}
           />
@@ -280,6 +283,7 @@ function FileEntryCard({
   entryId,
   shape,
   newFormat,
+  newTitle,
   expanded,
   handle,
   onToggle,
@@ -293,6 +297,8 @@ function FileEntryCard({
   shape: Record<string, FieldSchema>;
   /** File format, needed for a draft that has nothing stored to read it from. */
   newFormat?: EntryFormat;
+  /** The title a draft starts with. */
+  newTitle?: string;
   expanded: boolean;
   /** The drag handle, for a collection in file order. */
   handle?: ReactNode;
@@ -318,6 +324,7 @@ function FileEntryCard({
     label: entryId,
     entry,
     newFormat,
+    newTitle,
     dirty: isDirty,
     shared: true,
   });

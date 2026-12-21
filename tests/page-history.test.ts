@@ -31,7 +31,7 @@ function sharingEditors(): [LexicalEditor, LexicalEditor] {
     const editor = newEditor();
 
     registerHistory(editor, pageHistory, 300);
-    registerPageHistory(editor, () => {});
+    registerPageHistory(editor);
 
     return editor;
   };

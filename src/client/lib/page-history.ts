@@ -31,6 +31,26 @@ import type { ValuePath } from "@/client/lib/field-values";
 /** The history of the page, which starts over with each page. */
 export const pageHistory: HistoryState = createEmptyHistoryState();
 
+const listeners = new Set<() => void>();
+
+/** Tells whoever shows the history that its stacks may have changed, as every change of them does. */
+function historyChanged(): void {
+  for (const listener of listeners) listener();
+}
+
+/** For `useSyncExternalStore`, so the undo and redo controls read the stacks themselves. */
+export function subscribeHistory(listener: () => void): () => void {
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export const canUndo = (): boolean => pageHistory.undoStack.length > 0;
+
+export const canRedo = (): boolean => pageHistory.redoStack.length > 0;
+
 /** Keystrokes in one field within this window make a single undo step. */
 const MERGE_WINDOW = 1000;
 
@@ -103,6 +123,7 @@ export function clearPageHistory(): void {
   pageHistory.redoStack.length = 0;
   pageHistory.current = null;
   lastEdit = undefined;
+  historyChanged();
 }
 
 /**
@@ -170,10 +191,12 @@ export function forgetEditor(editor: LexicalEditor): void {
     stack.splice(0, stack.length, ...stack.filter((entry) => entry.editor !== editor));
 
   if (pageHistory.current?.editor === editor) pageHistory.current = null;
+
+  historyChanged();
 }
 
-/** Shares the page's history with an editor that already records into it, and calls `sync` after each of its updates. */
-export function registerPageHistory(editor: LexicalEditor, sync: () => void): () => void {
+/** Shares the page's history with an editor that already records into it. */
+export function registerPageHistory(editor: LexicalEditor): () => void {
   const prepare = (stack: HistoryStateEntry[]) => {
     const entry = stack.at(-1);
 
@@ -210,7 +233,7 @@ export function registerPageHistory(editor: LexicalEditor, sync: () => void): ()
       )
         pageHistory.undoStack.pop();
 
-      sync();
+      historyChanged();
     }),
   );
 }

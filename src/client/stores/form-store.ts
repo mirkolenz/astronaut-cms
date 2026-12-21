@@ -3,6 +3,7 @@
  * headless editor that shares the page's history, so undo takes back their
  * changes in order with those of the body, and the same on a page without one.
  */
+import { useSyncExternalStore } from "react";
 import {
   $createParagraphNode,
   $getRoot,
@@ -33,10 +34,13 @@ import { sameJson } from "@/shared/json";
 import { formatPath, propPath, type Diagnostic } from "@/shared/diagnostics";
 import {
   baseUpdate,
+  canRedo,
+  canUndo,
   clearPageHistory,
   historicUpdate,
   pageHistory,
   registerPageHistory,
+  subscribeHistory,
 } from "@/client/lib/page-history";
 import {
   $getComponent,
@@ -45,7 +49,7 @@ import {
 } from "@/client/editor/nodes/component-nodes";
 import { readProps } from "@/client/lib/component-tree";
 import { getBodyEditor, getSelection, select } from "@/client/stores/inspector-store";
-import { NO_STEPS, usePageStore, type Form, type FormValues } from "@/client/stores/page-store";
+import { usePageStore, type Form, type FormValues } from "@/client/stores/page-store";
 
 const formsState = createState("cms-forms", {
   parse: (value): Record<string, FormValues> =>
@@ -62,23 +66,13 @@ const formsEditor = createEditor({
   },
 });
 
-/** Takes note of whether the page's history has steps, after an update of an editor sharing it. */
-export function syncHistory(): void {
-  const undo = pageHistory.undoStack.length > 0;
-  const redo = pageHistory.redoStack.length > 0;
-  const { history } = usePageStore.getState();
-
-  if (undo !== history.undo || redo !== history.redo)
-    usePageStore.setState({ history: { undo, redo } });
-}
-
 // Lexical restores no state whose root is empty.
 formsEditor.update(() => $getRoot().append($createParagraphNode()), {
   discrete: true,
   tag: HISTORIC_TAG,
 });
 registerHistory(formsEditor, pageHistory, 300);
-registerPageHistory(formsEditor, syncHistory);
+registerPageHistory(formsEditor);
 formsEditor.registerUpdateListener(({ editorState }) => {
   const values = formsOf(editorState);
   const { forms } = usePageStore.getState();
@@ -202,7 +196,6 @@ export function closeForm(id: string): void {
 /** Forgets the history, such as once the changes have been discarded. */
 export function clearHistory(): void {
   clearPageHistory();
-  usePageStore.setState({ history: NO_STEPS });
 }
 
 /** Starts the page over, with no forms and no history. */
@@ -356,9 +349,13 @@ export const redo = (): boolean =>
   !usePageStore.getState().creating && formsEditor.dispatchCommand(REDO_COMMAND, undefined);
 
 export function useCanUndo(): boolean {
-  return usePageStore((state) => !state.creating && state.history.undo);
+  const steps = useSyncExternalStore(subscribeHistory, canUndo);
+
+  return usePageStore((state) => !state.creating) && steps;
 }
 
 export function useCanRedo(): boolean {
-  return usePageStore((state) => !state.creating && state.history.redo);
+  const steps = useSyncExternalStore(subscribeHistory, canRedo);
+
+  return usePageStore((state) => !state.creating) && steps;
 }

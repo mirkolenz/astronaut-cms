@@ -1,5 +1,4 @@
 import { useId, useState } from "react";
-import { usePageStore } from "@/client/stores/page-store";
 import { Input } from "@/client/components/ui/input";
 import { slugId } from "@/shared/validation";
 import { objectShape } from "@/shared/field-schema";
@@ -28,7 +27,8 @@ interface NewEntryDialogProps {
   locales?: string[];
   /** Language preselected in that case, i.e. the one being browsed. */
   locale?: string | null;
-  onSubmit: (id: string, format: EntryFormat) => void;
+  /** Takes the title typed for the entry, if the collection has a title field, which the draft starts with. */
+  onSubmit: (id: string, format: EntryFormat, title?: string) => void;
   onCancel: () => void;
 }
 
@@ -64,7 +64,7 @@ function NewEntryForm({
     Object.keys(components).length ? "mdx" : undefined,
   );
   const input = useId();
-  const { titleField: key, titleLocale } = col;
+  const { titleField: key } = col;
   const suggestion = key
     ? slugId(title.trim().replaceAll("/", " ").split(/\s+/).join("-"))
     : undefined;
@@ -95,19 +95,7 @@ function NewEntryForm({
 
         if (!format) return;
 
-        usePageStore.setState({
-          draftTitle:
-            key && title.trim()
-              ? {
-                  collection,
-                  id: fullId(id),
-                  key,
-                  // A localized title starts out in the default language.
-                  value: titleLocale ? { [titleLocale]: title.trim() } : title.trim(),
-                }
-              : undefined,
-        });
-        onSubmit(fullId(id), format);
+        onSubmit(fullId(id), format, (key && title.trim()) || undefined);
       }}
       onCancel={onCancel}
     >

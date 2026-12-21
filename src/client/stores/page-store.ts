@@ -21,26 +21,15 @@ export interface Form {
   refusals?: number;
 }
 
-export const NO_STEPS = { undo: false, redo: false };
-
 export const usePageStore = create<{
   forms: Record<string, Form>;
-  draftTitle?: {
-    collection: string;
-    id: string;
-    key: string;
-    /** A localized title holds the default language alone. */
-    value: string | Record<string, string>;
-  };
   /** The file collection draft locked until its first save completes. */
   creating?: string;
   /** Whether the page's body, which no form holds, has unsaved edits. */
   bodyDirty: boolean;
   /** Whether images on their way into the body are still to come. */
   isUploading: boolean;
-  /** Whether the page's history has a step to undo and to redo. */
-  history: { undo: boolean; redo: boolean };
-}>()(() => ({ forms: {}, bodyDirty: false, isUploading: false, history: NO_STEPS }));
+}>()(() => ({ forms: {}, bodyDirty: false, isUploading: false }));
 
 // An undo back to the stored values gives the very object back, so the form is clean again.
 const isDirty = (form: Form | undefined) => form !== undefined && form.values !== form.saved;

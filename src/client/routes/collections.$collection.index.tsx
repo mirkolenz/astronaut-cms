@@ -175,12 +175,13 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
 
   // Nothing is written yet: the editor holds the new entry until its first save,
   // so an abandoned one leaves no invalid file behind.
-  const handleCreate = (id: string, format: EntryFormat) => {
+  const handleCreate = (id: string, format: EntryFormat, title?: string) => {
     setShowNewDialog(false);
     void navigate({
       to: "/collections/$collection/$entry",
       params: { collection, entry: id },
       search: { new: format },
+      state: { title },
     });
   };
 

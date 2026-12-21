@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { useSaveEntry } from "@/client/queries/use-entries";
 import { sameJson } from "@/shared/json";
-import { usePageStore } from "@/client/stores/page-store";
+import config from "@/client/lib/config";
 import { getForm, markSaved, openForm, setField, showErrors } from "@/client/stores/form-store";
 import { schemaDefaults } from "@/shared/collection-schema";
 import type { FieldSchema } from "@/shared/field-schema";
@@ -21,6 +21,8 @@ interface EntryFormOptions {
   entry: EntryContent | undefined;
   /** Supplying a format opens a draft with the schema defaults. */
   newFormat?: EntryFormat;
+  /** The title the draft starts with, in the collection's title field. */
+  newTitle?: string;
   /** Whether there are edits, which the stored entry then does not replace. */
   dirty: boolean;
   /** Whether other entries share the version, as in a file collection. */
@@ -38,6 +40,7 @@ export function useEntryForm({
   label,
   entry,
   newFormat,
+  newTitle,
   dirty,
   shared = false,
   onLoad,
@@ -61,13 +64,12 @@ export function useEntryForm({
     if (!draft) return;
 
     openForm(form, { values: schemaDefaults(fields), shape: fields, label });
-    const title = usePageStore.getState().draftTitle;
+    const { titleField, titleLocale } = config.collections[collection] ?? {};
 
-    if (title?.collection === collection && title.id === id) {
-      setField(form, title.key, title.value);
-      usePageStore.setState({ draftTitle: undefined });
-    }
-  }, [form, draft, fields, label, collection, id]);
+    // A localized title starts out in the default language.
+    if (newTitle && titleField)
+      setField(form, titleField, titleLocale ? { [titleLocale]: newTitle } : newTitle);
+  }, [form, draft, fields, label, collection, newTitle]);
 
   useLayoutEffect(() => {
     if (!entry) return;
