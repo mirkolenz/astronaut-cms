@@ -3,7 +3,7 @@ import config from "@/client/lib/config";
 import { toolConfig } from "@/client/lib/tools";
 
 // Compact view of the content model: which collections exist, their kind, and the
-// file formats they accept, plus the MDX components and where each may go. Field
+// loader patterns and formats, plus the MDX components and where each may go. Field
 // and prop schemas are not repeated here, because `writeEntry_<collection>` and
 // `getComponents` expose them as JSON Schema. The same description is what
 // `getContentModel` answers with, for an agent that arrives without this prompt.
@@ -50,7 +50,7 @@ export const SYSTEM_PROMPT = [
   "- Read with listEntries, a page at a time, and getEntry. To create an entry or fully replace one, use `writeEntry_<collection>`, whose parameter schema defines that collection's fields. To change part of an existing entry, use `editEntry_<collection>`: it updates only the `data` fields you provide (set a field to null to remove one) and replaces one passage of the `body` that occurs exactly once.",
   "- Prefer editEntry for small changes to existing entries; reach for writeEntry when creating an entry or rewriting it wholesale.",
   "- Content collections store a markdown `body` plus frontmatter `data`; data collections store only `data`.",
-  "- Every write to an existing entry carries the `version` getEntry or your last write of it returned, and is refused when the entry changed since, so read it again then. Omit `version` only to create an entry, in one of the collection's listed `formats`. An existing entry keeps its `format`.",
+  "- Existing entries keep their `format` and require the latest `version` from getEntry or your last write. Read again if the version is stale. Omit `version` only for new entries. Choose from `formats` so that `id.format` matches the collection's `loaderPatterns` when present.",
   "- Reorganize entries with renameEntry (change an id) and duplicateEntry (copy under a new id); both fail if the target id already exists.",
   mediaGuideline,
   "- Writes are validated before they commit: the resulting entry must satisfy its collection's schema (an edit that drops a required field is rejected), images and files must exist in the media library, references must resolve to an existing entry, MDX component props and placement must match each component's schema, entry ids must be slug-safe, and a reorder must list every id exactly once. A blocked write returns an `error` describing exactly what to fix, so correct it and retry.",

@@ -215,8 +215,6 @@ export function FileCollectionEditor({
           <NewEntryDialog
             open={showAddDialog}
             collection={collection}
-            collectionType="data"
-            allowedFormats={[format]}
             existingIds={entries.map((entry) => entry.id)}
             onSubmit={(id) => {
               setShowAddDialog(false);

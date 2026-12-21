@@ -28,13 +28,12 @@ import type {
   CommitCheck,
   Deployment,
   DeploymentTarget,
-  GlobEntry,
   SourceContent,
   TrashedFile,
 } from "@/shared/types";
 import {
-  ALL_FORMATS,
   dataFormatOf,
+  entryCandidates,
   entryFilePath,
   globEntry,
   globRoots,
@@ -799,9 +798,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     if (!col || this.isFileCollection(collection)) return listed();
 
-    const candidates = ALL_FORMATS.map((format) =>
-      globEntry(col, entryFilePath(col, id, format)),
-    ).filter((entry): entry is GlobEntry => entry?.id === id);
+    const candidates = entryCandidates(col, id);
     const probed = await Promise.all(candidates.map((entry) => found(this.readFile(entry.path))));
     const hit = candidates.find((_, index) => probed[index]);
 

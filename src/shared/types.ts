@@ -166,7 +166,7 @@ export function findFixedEntries(
   const patterns = loaderPatterns(col);
   const [pattern] = patterns;
 
-  if (col.loaderType !== "glob" || !pattern || patterns.some((p) => p.startsWith("!"))) return null;
+  if (col.loaderType !== "glob" || !pattern || patterns.some(isExclusion)) return null;
 
   const roots = globRoots(col);
 
@@ -220,54 +220,51 @@ export const fixedIds = (col: CollectionManifestEntry): string[] =>
 // Astro's glob loader skips its legacy content config wherever a pattern matches it.
 const ASTRO_CONFIG_FILES = new Set(["js", "ts", "mjs"].map((ext) => `src/content/config.${ext}`));
 
+type GlobCollection = Pick<CollectionManifestEntry, "loaderPattern" | "loaderBase">;
+
 /** A glob collection's patterns, none for a loader that is neither `glob()` nor `file()`. */
 export function loaderPatterns(col: Pick<CollectionManifestEntry, "loaderPattern">): string[] {
   return [col.loaderPattern ?? []].flat();
 }
 
-/** The patterns of {@link loaderPatterns} that include files, not the `!` ones that exclude them. */
-function positivePatterns(col: Pick<CollectionManifestEntry, "loaderPattern">): string[] {
-  return loaderPatterns(col).filter((p) => !p.startsWith("!"));
-}
+// Same distinction as Astro's glob watcher. A leading !(...) is an extglob.
+const isExclusion = (pattern: string) => pattern.startsWith("!") && !pattern.startsWith("!(");
 
-/** The `!` patterns of {@link loaderPatterns}, without the `!`. */
-function negativePatterns(col: Pick<CollectionManifestEntry, "loaderPattern">): string[] {
-  return loaderPatterns(col)
-    .filter((p) => p.startsWith("!"))
-    .map((p) => p.slice(1));
-}
+const globPatterns = weakMemo((col: Pick<CollectionManifestEntry, "loaderPattern">) => {
+  const patterns = loaderPatterns(col);
+
+  return {
+    include: patterns.filter((pattern) => !isExclusion(pattern)),
+    exclude: patterns.filter(isExclusion).map((pattern) => pattern.slice(1)),
+  };
+});
 
 /**
  * Whether astro's `glob()` loader of `col` loads a project-relative `path`,
  * decided as astro decides it: `!` patterns ignore what the others match, and
  * dotfiles and paths outside the base never match.
  */
-export const globMatcher = weakMemo(
-  (
-    col: Pick<CollectionManifestEntry, "loaderPattern" | "loaderBase">,
-  ): ((path: string) => boolean) => {
-    // Astro's walk skips an ignored directory whole, so a pattern ignores what lies below it too.
-    const ignore = negativePatterns(col).flatMap((pattern) => [pattern, `${pattern}/**`]);
-    const isMatch = picomatch(positivePatterns(col), ignore.length > 0 ? { ignore } : undefined);
-    const base = collectionBase(col);
+export const globMatcher = weakMemo((col: GlobCollection) => {
+  // Astro's walk skips an ignored directory whole, so a pattern ignores what lies below it too.
+  const { include, exclude } = globPatterns(col);
+  const ignore = exclude.flatMap((pattern) => [pattern, `${pattern}/**`]);
+  const isMatch = picomatch(include, { ignore });
+  const base = collectionBase(col);
 
-    return (path) => {
-      const entry = relative(base, path);
+  return (path: string) => {
+    const entry = relative(base, path);
 
-      return !entry.startsWith("../") && !ASTRO_CONFIG_FILES.has(path) && isMatch(entry);
-    };
-  },
-);
+    return !entry.startsWith("../") && !ASTRO_CONFIG_FILES.has(path) && isMatch(entry);
+  };
+});
 
 /**
  * Where a walk for a glob collection's files has to look: the static prefix of
  * each pattern, a directory to descend into or, for a literal pattern, the one
  * file it names. None lies inside another.
  */
-export function globRoots(
-  col: Pick<CollectionManifestEntry, "loaderPattern" | "loaderBase">,
-): GlobRoot[] {
-  const roots = positivePatterns(col).map((p) => {
+export const globRoots = weakMemo((col: GlobCollection): GlobRoot[] => {
+  const roots = globPatterns(col).include.map((p) => {
     const { base, isGlob } = picomatch.scan(p, { unescape: true });
 
     return { path: projectPath(collectionBase(col), base), file: !isGlob };
@@ -278,7 +275,7 @@ export function globRoots(
       roots.findIndex((other) => other.path === root.path) === index &&
       !roots.some((dir) => !dir.file && dir.path !== root.path && isWithinDir(root.path, dir.path)),
   );
-}
+});
 
 /**
  * The id astro's default `generateId` gives the file at the base-relative
@@ -307,10 +304,7 @@ export function globEntryId(
  * `path`, or null for a file it does not load or the CMS cannot read. The one
  * rule the storage listing, the changeset and the build map files with.
  */
-export function globEntry(
-  col: Pick<CollectionManifestEntry, "loaderPattern" | "loaderBase">,
-  path: string,
-): GlobEntry | null {
+export function globEntry(col: GlobCollection, path: string): GlobEntry | null {
   const format = asEntryFormat(getFileExtension(path));
 
   return format && globMatcher(col)(path) ? { id: globEntryId(col, path), format, path } : null;
@@ -482,33 +476,28 @@ export interface Deployment {
   url?: string;
 }
 
-/**
- * The formats a collection's entries can have: the extensions its file name or
- * include patterns match (`*.{md,mdx}` and `*.md?(x)` match two), else all of its type's, less
- * those a `!` pattern excludes from the base directory.
- */
-export const collectionFormats = weakMemo(
-  (
-    col: Pick<CollectionManifestEntry, "type" | "loaderPattern" | "loaderFileName">,
-  ): EntryFormat[] => {
-    const names = col.loaderFileName != null ? [col.loaderFileName] : positivePatterns(col);
-    const named = new Set(
-      names.flatMap((name) => {
-        const ext = getFileExtension(name.trim());
-        const isMatch = ext ? picomatch(ext) : () => false;
-        const formats = ALL_FORMATS.filter((format) => isMatch(format));
+/** Paths that the loader would read back under this id. */
+export function entryCandidates(col: CollectionManifestEntry, id: string): GlobEntry[] {
+  if (!id) return [];
+  if (col.fixedEntries) return col.fixedEntries.filter((entry) => entry.id === id);
 
-        // An extension any format matches, such as `*`, names none of them.
-        return formats.length < ALL_FORMATS.length ? formats : [];
-      }),
-    );
-    const candidates: readonly EntryFormat[] = ALL_FORMATS.some((format) => named.has(format))
-      ? ALL_FORMATS.filter((format) => named.has(format))
-      : col.type === "data"
-        ? DATA_FORMATS
-        : CONTENT_FORMATS;
-    const excluded = picomatch(negativePatterns(col));
+  return ALL_FORMATS.map((format) => globEntry(col, entryFilePath(col, id, format))).filter(
+    (entry): entry is GlobEntry => entry?.id === id,
+  );
+}
 
-    return candidates.filter((format) => !excluded(`entry.${format}`));
-  },
-);
+/** Before an id is known, only fixed entries and file loaders constrain the format. */
+export function entryFormats(col: CollectionManifestEntry, id?: string): EntryFormat[] {
+  if (col.loaderType === "source") return [];
+
+  if (col.loaderFileName) {
+    const format = dataFormatOf(col.loaderFileName);
+
+    return format ? [format] : [];
+  }
+
+  if (id !== undefined) return entryCandidates(col, id).map((entry) => entry.format);
+  if (col.fixedEntries) return [...new Set(col.fixedEntries.map((entry) => entry.format))];
+
+  return [...ALL_FORMATS];
+}

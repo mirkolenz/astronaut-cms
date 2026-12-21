@@ -28,7 +28,6 @@ import { LocaleTabs, TranslationStatus } from "@/client/components/locale-tabs";
 import {
   compareIds,
   DEFAULT_SORT,
-  collectionFormats,
   singletonEntry,
   type EntryFormat,
   type EntryMeta,
@@ -130,7 +129,6 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
   const { dir = "" } = Route.useSearch();
   const collectionInfo = config.collections[collection];
   const [showNewDialog, setShowNewDialog] = useState(false);
-  const allowedFormats = collectionInfo ? collectionFormats(collectionInfo) : null;
   const i18n = useCollectionI18n(collection, entries);
   const locales = i18n?.locales ?? [];
   const { activeLocale, subDir, browseDir } = browseLocation(i18n, dir);
@@ -249,12 +247,9 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
         open={showNewDialog}
         collection={collection}
         existingIds={entries.map((entry) => entry.id)}
-        collectionType={collectionInfo?.type ?? "content"}
         basePath={subDir}
         locales={i18n?.locales}
         locale={activeLocale}
-        nested
-        allowedFormats={allowedFormats}
         onSubmit={handleCreate}
         onCancel={() => setShowNewDialog(false)}
       />

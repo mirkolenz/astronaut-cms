@@ -222,6 +222,7 @@ const de: TranslationShape<typeof en> = {
     entryId: "Eintrags-ID",
     placeholder: "mein-eintrag",
     format: "Format",
+    noFormat: "Diese Sammlung kann keinen Eintrag mit dieser ID laden.",
   },
   validation: {
     empty: "Geben Sie einen Namen ein.",

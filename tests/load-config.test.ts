@@ -1,9 +1,23 @@
 import { join } from "pathe";
 import { expect, it } from "vitest";
+import { findConfig } from "@/integration/config-files";
 import { loadConfigs } from "@/integration/load-config";
 import { project } from "@tests/fixtures/project";
 
 const warn = () => {};
+
+it("follows Astro's site and collection config precedence", () => {
+  const root = project({
+    "astro.config.mts": "",
+    "astro.config.ts": "",
+    "content.config.tsx": "",
+    "content.config.ts": "",
+    "content.config.mts": "",
+  });
+
+  expect(findConfig(root, "astro.config")).toBe(join(root, "astro.config.ts"));
+  expect(findConfig(root, "content.config")).toBe(join(root, "content.config.mts"));
+});
 
 it("lowers a file collection with a parser or format of its own to a source collection", async () => {
   for (const path of ["src/publications.bib", "src/data.json"]) {

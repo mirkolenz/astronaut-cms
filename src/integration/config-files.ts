@@ -1,11 +1,16 @@
 import { existsSync } from "node:fs";
 import { join } from "pathe";
 
-const CONFIG_EXTENSIONS = ["ts", "tsx", "mts", "js", "jsx", "mjs"];
+// Astro looks up the site and content configs in different orders.
+const CONFIG_EXTENSIONS = {
+  "astro.config": ["mjs", "js", "ts", "mts"],
+  "content.config": ["mjs", "js", "mts", "ts"],
+  "cms.config": ["ts", "tsx", "mts", "js", "jsx", "mjs"],
+};
 
 /** The config file `base` names in `rootDir`, whichever extension it has, or null. */
-export function findConfig(rootDir: string, base: string): string | null {
-  for (const ext of CONFIG_EXTENSIONS) {
+export function findConfig(rootDir: string, base: keyof typeof CONFIG_EXTENSIONS): string | null {
+  for (const ext of CONFIG_EXTENSIONS[base]) {
     const candidate = join(rootDir, `${base}.${ext}`);
 
     if (existsSync(candidate)) return candidate;

@@ -7,7 +7,7 @@ import { parseContent } from "@/shared/content-parser";
 import { glob as globStub } from "@/internal/loader-stubs";
 import { ContentValidationError } from "@/shared/diagnostics";
 import {
-  collectionFormats,
+  entryFormats,
   globEntryId,
   globMatcher,
   globRoots,
@@ -47,7 +47,7 @@ const cases: [pattern: string | string[], base: string, loaded: string[], skippe
 ];
 
 /** The ids astro's own `glob()` loader gives the markdown files below `src/content/posts` of `root`. */
-async function astroIds(root: string): Promise<string[]> {
+async function astroIds(root: string, pattern = "**/*.md"): Promise<string[]> {
   const ids: string[] = [];
   const context: Partial<LoaderContext> & { entryTypes: Map<string, unknown> } = {
     collection: "posts",
@@ -74,7 +74,7 @@ async function astroIds(root: string): Promise<string[]> {
     ]),
   };
 
-  await glob({ pattern: "**/*.md", base: "src/content/posts" }).load(context as LoaderContext);
+  await glob({ pattern, base: "src/content/posts" }).load(context as LoaderContext);
 
   return ids.toSorted();
 }
@@ -104,12 +104,36 @@ describe("glob collections", () => {
     expect(globRoots(posts("**/*.md"))).toEqual([{ path: "src/content/posts", file: false }]);
   });
 
-  it("report the formats their patterns load, not those they exclude", () => {
-    expect(collectionFormats(posts(["**/*", "!**/*.mdx"]))).toEqual(["md", "mdoc"]);
-    expect(collectionFormats(posts("{a,b}/*.md"))).toEqual(["md"]);
-    expect(collectionFormats(posts("**/*.{md,mdx}"))).toEqual(["md", "mdx"]);
-    expect(collectionFormats(posts("**/*.md?(x)"))).toEqual(["md", "mdx"]);
-    expect(collectionFormats(posts("firma.yml", ""))).toEqual(["yml"]);
+  it("checks complete paths for braces, extglobs and exclusions", () => {
+    expect(entryFormats(posts(["**/*.md*", "!**/*.mdx"]), "post")).toEqual(["md", "mdoc"]);
+    expect(entryFormats(posts("{a,b}/*.md"), "a/post")).toEqual(["md"]);
+    expect(entryFormats(posts("**/*{.json,.yaml}"), "post")).toEqual(["json", "yaml"]);
+    expect(entryFormats(posts("**/*.md?(x)"), "post")).toEqual(["md", "mdx"]);
+    expect(entryFormats(posts("firma.yml", ""), "firma")).toEqual(["yml"]);
+  });
+
+  it("keeps a leading negative extglob in discovery as Astro does", async () => {
+    const root = project({ "src/content/posts/draft.md": "", "src/content/posts/live.md": "" });
+    const pattern = "!(draft).md";
+    const col = posts(pattern);
+    const ids = contentEntries(root, { posts: col }, {}).entries.map(({ file }) =>
+      globEntryId(col, file),
+    );
+
+    expect(ids).toEqual(["live"]);
+    expect(ids).toEqual(await astroIds(root, pattern));
+  });
+
+  it("offers only formats the actual destination can load", () => {
+    const col = posts(["**/*.mdx", "!entry.mdx"]);
+
+    expect(entryFormats(col, "entry")).toEqual([]);
+    expect(entryFormats(col, "new-post")).toEqual(["mdx"]);
+
+    const mixed = posts(["**/*.md", "drafts/**/*"]);
+
+    expect(entryFormats(mixed, "post")).toEqual(["md"]);
+    expect(entryFormats(mixed, "drafts/post")).toContain("mdx");
   });
 
   it("name their entries as astro does", async () => {

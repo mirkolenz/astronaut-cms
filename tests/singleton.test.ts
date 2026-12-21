@@ -109,7 +109,9 @@ describe("fixed collections", () => {
     const tool = createCmsTools({ call: unreachable, config });
     const schema = z.toJSONSchema(tool.writeEntry_firma!.inputSchema, { io: "input" });
 
-    expect(schema).toMatchObject({ properties: { id: { enum: ["firma"] } } });
+    expect(schema).toMatchObject({
+      properties: { id: { enum: ["firma"] }, format: { enum: ["yml"] } },
+    });
     expect(contentModel(config).collections.firma).toMatchObject({
       label: "Company",
       description: "Master data of the company.",

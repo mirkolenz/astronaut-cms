@@ -21,7 +21,7 @@ interface PathFormProps {
   title: string;
   description?: string;
   /** Shown above the input, e.g. what a rename would break. */
-  children?: ReactNode;
+  children?: ReactNode | ((value: string) => ReactNode);
   label?: string;
   placeholder?: string;
   hint?: string;
@@ -99,7 +99,7 @@ export function PathForm({
         <DialogTitle>{title}</DialogTitle>
         {description && <DialogDescription>{description}</DialogDescription>}
       </DialogHeader>
-      {children}
+      {typeof children === "function" ? children(trimmed) : children}
       <Field data-invalid={!!error}>
         {label && <FieldLabel htmlFor={inputId}>{label}</FieldLabel>}
         <InputGroup>

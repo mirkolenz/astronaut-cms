@@ -8,14 +8,18 @@ import { z } from "astro/zod";
 import {
   collectionDataSchema,
   collectionEnum,
-  collectionFormatEnum,
   collectionPatchSchema,
 } from "@/shared/collection-schema";
 import { componentEntries } from "@/shared/component-lookup";
 import { ContentValidationError } from "@/shared/diagnostics";
 import { mediaLibraries, mediaRef } from "@/shared/media";
 import { unexposable } from "@/shared/tools/exposable";
-import { fixedIds, type CollectionManifestEntry, type SaveEntryRequest } from "@/shared/types";
+import {
+  entryFormats,
+  fixedIds,
+  type CollectionManifestEntry,
+  type SaveEntryRequest,
+} from "@/shared/types";
 import { errorCode, errorMessage, type ErrorCode } from "@/shared/errors";
 import { componentDetails } from "@/shared/tools/components";
 import { contentModel } from "@/shared/tools/content-model";
@@ -288,9 +292,9 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
       description: `Create or fully overwrite an entry in the "${name}" ${col.type} collection. \`data\` is the entry's ${fields}, described by this tool's schema${content ? ", and `body` its markdown content" : ""}. Overwriting needs the entry's \`version\` and keeps its \`format\`. Omit \`version\` only to create a new entry. Use ${entryToolName("edit", name)} to change only part of an existing entry.`,
     };
     const data = collectionDataSchema(col).describe(`Complete ${fields} of the "${name}" entry.`);
-    const format = collectionFormatEnum(col).describe(
-      "File format to store the entry in, which decides its file extension.",
-    );
+    const format = z
+      .enum(entryFormats(col))
+      .describe("File extension. The path must match the collection's loader patterns.");
 
     // Without a version the entry has to be new. With one, the write lands only on the read it names.
     const write = async (id: string, entry: SaveEntryRequest, expected: string | undefined) => {
@@ -420,7 +424,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
     getContentModel: defineTool({
       title: "Describe the content model",
       description:
-        "Describe this site's content model: which collections exist, whether each stores data or content, the file formats it accepts, how image and file fields spell a media reference, the site's content languages, and the MDX components an entry body may use. Call this first when you do not already know the site.",
+        "Describe this site's collections, candidate formats and loader patterns, media references, content languages and MDX components. Call this first when you do not already know the site.",
       inputSchema: z.object({}),
       annotations: { readOnly: true },
       execute: async () => contentModel(config),

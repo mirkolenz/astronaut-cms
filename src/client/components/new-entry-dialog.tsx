@@ -4,9 +4,10 @@ import { useTranslation } from "react-i18next";
 import { join } from "pathe";
 import { components } from "virtual:astronaut-cms/user-config";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
-import { collectionKind, collectionLabel } from "@/client/lib/collections";
+import { collectionLabel } from "@/client/lib/collections";
+import config from "@/client/lib/config";
 import { localeLabel } from "@/shared/i18n";
-import { CONTENT_FORMATS, DATA_FORMATS, type EntryFormat } from "@/shared/types";
+import { entryFormats, type EntryFormat } from "@/shared/types";
 import { FormDialog } from "@/client/components/form-dialog";
 import { OptionSelect } from "@/client/components/option-select";
 import { PathForm } from "@/client/components/path-dialog";
@@ -15,7 +16,6 @@ import { Field, FieldLabel } from "@/client/components/ui/field";
 interface NewEntryDialogProps {
   open: boolean;
   collection: string;
-  collectionType: "content" | "data";
   /** Ids already in the collection, which a new entry may not take. */
   existingIds: readonly string[];
   /** Folder the entry is created in, below any locale; the typed id is appended to it. */
@@ -24,9 +24,6 @@ interface NewEntryDialogProps {
   locales?: string[];
   /** Language preselected in that case, i.e. the one being browsed. */
   locale?: string | null;
-  /** Allow slash-separated ids that create nested folders (glob collections). */
-  nested?: boolean;
-  allowedFormats?: readonly EntryFormat[] | null;
   onSubmit: (id: string, format: EntryFormat) => void;
   onCancel: () => void;
 }
@@ -41,35 +38,30 @@ export function NewEntryDialog({ open, ...props }: NewEntryDialogProps) {
 
 function NewEntryForm({
   collection,
-  collectionType,
   existingIds,
   basePath,
   locales,
   locale,
-  nested = false,
-  allowedFormats,
   onSubmit,
   onCancel,
 }: Omit<NewEntryDialogProps, "open">) {
   const { t } = useTranslation();
   const refusal = usePathRefusal();
   const taken = new Set(existingIds);
-  const allFormats = collectionType === "content" ? CONTENT_FORMATS : DATA_FORMATS;
-  const formats: readonly EntryFormat[] = allowedFormats
-    ? allFormats.filter((f) => allowedFormats.includes(f))
-    : allFormats;
+  const col = config.collections[collection]!;
+  const nested = col.loaderType === "glob";
   const [entryLocale, setEntryLocale] = useState(locale ?? "");
-  // Only MDX takes the components of the site.
-  const [format, setFormat] = useState<EntryFormat>(
-    formats.includes("mdx") && Object.keys(components).length > 0
-      ? "mdx"
-      : (formats[0] ?? allFormats[0]),
+  const [preferred, setPreferred] = useState<EntryFormat | undefined>(
+    Object.keys(components).length ? "mdx" : undefined,
   );
 
   // The stored id is `<locale>/<folder>/<name>`, so picking a language here is
   // what puts the file in the right content directory.
   const prefix = [entryLocale, basePath].filter(Boolean).join("/");
   const fullId = (id: string): string => join(prefix, id);
+  const formatsFor = (id: string) => entryFormats(col, id && fullId(id));
+  const selected = (formats: EntryFormat[]) =>
+    preferred && formats.includes(preferred) ? preferred : formats[0];
 
   return (
     <PathForm
@@ -80,27 +72,41 @@ function NewEntryForm({
       prefix={prefix}
       confirmLabel={t(($) => $.common.create)}
       validate={(id) =>
-        refusal.id(id, { nested, slugged: collectionKind(collection) !== "file" }, (value) =>
-          taken.has(fullId(value)),
-        )
+        refusal.id(id, { nested, slugged: nested }, (value) => taken.has(fullId(value))) ??
+        (formatsFor(id).length ? null : t(($) => $.newEntryDialog.noFormat))
       }
-      onSubmit={(id) => onSubmit(fullId(id), format)}
+      onSubmit={(id) => {
+        const format = selected(formatsFor(id));
+
+        if (format) onSubmit(fullId(id), format);
+      }}
       onCancel={onCancel}
     >
-      <SelectField
-        label={t(($) => $.i18n.language)}
-        value={entryLocale}
-        options={locales ?? []}
-        optionLabel={localeLabel}
-        onChange={setEntryLocale}
-      />
-      <SelectField
-        label={t(($) => $.newEntryDialog.format)}
-        value={format}
-        options={formats}
-        optionLabel={(f) => `.${f}`}
-        onChange={setFormat}
-      />
+      {(id) => {
+        const formats = formatsFor(id);
+        const format = selected(formats);
+
+        return (
+          <>
+            <SelectField
+              label={t(($) => $.i18n.language)}
+              value={entryLocale}
+              options={locales ?? []}
+              optionLabel={localeLabel}
+              onChange={setEntryLocale}
+            />
+            {format && (
+              <SelectField
+                label={t(($) => $.newEntryDialog.format)}
+                value={format}
+                options={formats}
+                optionLabel={(f) => `.${f}`}
+                onChange={setPreferred}
+              />
+            )}
+          </>
+        );
+      }}
     </PathForm>
   );
 }

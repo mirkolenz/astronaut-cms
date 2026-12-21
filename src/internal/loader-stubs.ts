@@ -9,6 +9,7 @@ import { imagePathMarker } from "@/shared/cms-markers";
 import type { AssertNever } from "@/shared/types";
 
 export { z };
+export { defineCollection } from "astro/content/config";
 export { referenceMarker as reference } from "@/shared/cms-markers";
 
 // The options astro's own `glob()` takes, so the two fields read back below are
@@ -48,10 +49,6 @@ export function resolveSchema({ schema, loader }: RawCollection): z.ZodType | un
   }
 
   return resolved;
-}
-
-export function defineCollection<T>(config: T): T {
-  return config;
 }
 
 export function glob(

@@ -214,6 +214,7 @@ const en = {
     entryId: "Entry ID",
     placeholder: "my-entry",
     format: "Format",
+    noFormat: "This collection cannot load an entry with this ID.",
   },
   validation: {
     empty: "Enter a name.",

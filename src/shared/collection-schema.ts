@@ -1,10 +1,5 @@
 import { z } from "astro/zod";
-import {
-  collectionFormats,
-  type CollectionManifest,
-  type CollectionManifestEntry,
-  type EntryFormat,
-} from "@/shared/types";
+import type { CollectionManifest, CollectionManifestEntry } from "@/shared/types";
 import type { FieldSchema } from "@/shared/field-schema";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
 import { zodDiagnostics, type Diagnostic } from "@/shared/diagnostics";
@@ -122,11 +117,6 @@ function normalizeDates(value: unknown): unknown {
 
 // CMS checks have their own wording, even when the site installs an error map.
 const cmsIssueWords = z.locales.en().localeError;
-
-/** Enum of the file extensions a collection accepts, see {@link collectionFormats}. */
-export function collectionFormatEnum(col: CollectionManifestEntry): z.ZodType<EntryFormat> {
-  return z.enum(collectionFormats(col) as [EntryFormat, ...EntryFormat[]]);
-}
 
 /**
  * The data must satisfy the collection's own schema. Writing an entry that does
