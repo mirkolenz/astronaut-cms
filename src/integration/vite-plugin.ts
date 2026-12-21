@@ -43,13 +43,9 @@ interface LoadContext {
 
 export function cmsVitePlugin(options: CmsVitePluginOptions): Plugin[] {
   const { clientConfig, serverConfig, userConfigPath, pages } = options;
-  const files = (pick: (page: PageFiles) => string | null) =>
+  const files = (kind: keyof PageFiles) =>
     Object.fromEntries(
-      Object.entries(pages).flatMap(([key, page]) => {
-        const path = pick(page);
-
-        return path ? [[key, path]] : [];
-      }),
+      Object.entries(pages).flatMap(([key, { [kind]: path }]) => (path ? [[key, path]] : [])),
     );
 
   const virtualModules: Record<string, string | ((ctx: LoadContext) => string)> = {
@@ -66,18 +62,20 @@ export const loadSiteMediaHook = ${
           ? `async () => (await import(${JSON.stringify(userConfigPath)})).hooks?.isSiteMedia`
           : "() => Promise.resolve(undefined)"
       };
-export const handlers = ${lazyImports(files((page) => page.handler))};`,
+export const handlers = ${lazyImports(files("handler"))};`,
     }),
     // The filesystem backend is Node-only, so it is linked in exactly where it runs:
     // the dev API, which runs in Node whatever the adapter.
     "virtual:astronaut-cms/local-storage": ({ devApi }) =>
-      generateLocalStorageModule(options, devApi),
+      serverConfig?.storage.type === "local" && devApi
+        ? `export { LocalStorage } from "astronaut-cms/server-local";`
+        : `export const LocalStorage = null;`,
     "virtual:astronaut-cms/content": ({ watch }) =>
       generateContentModule(clientConfig, options.rootDir, watch),
     "virtual:astronaut-cms/user-config": generateUserConfigModule(
       userConfigPath,
       clientConfig,
-      files((page) => page.component),
+      files("component"),
     ),
     // The media config comes along so the resolver reads no config module, which
     // would take the whole admin config into a site island that resolves an asset.
@@ -93,7 +91,7 @@ export const handlers = ${lazyImports(files((page) => page.handler))};`,
     resolveId(id) {
       if (id === COMPONENTS_MODULE) return options.componentsEntry;
 
-      return id in virtualModules ? "\0" + id : undefined;
+      return Object.hasOwn(virtualModules, id) ? "\0" + id : undefined;
     },
 
     load(id) {
@@ -154,18 +152,7 @@ function assetsMedia({ repo, s3 }: ClientMediaConfig): MediaRefConfig {
   };
 }
 
-// The filesystem backend is Node-only, so it is linked in exactly where it runs:
-// the dev API, which runs in Node whatever the adapter.
-function generateLocalStorageModule(options: CmsVitePluginOptions, devApi: boolean): string {
-  return options.serverConfig?.storage.type === "local" && devApi
-    ? `export { LocalStorage } from "astronaut-cms/server-local";`
-    : `export const LocalStorage = null;`;
-}
-
-/**
- * How a file is loaded rather than as an image: as its URL, never inlined as a
- * data URL, which would lose its name as a download and its caching as a video.
- */
+/** Loads a file as its URL, never inlined as a data URL, which would lose its name as a download. */
 const FILE_QUERY = "?url&no-inline";
 
 /** A path as a glob that matches it literally, as a directory may hold glob syntax. */
@@ -196,10 +183,21 @@ function generateAssetsModule(
   return `export default import.meta.glob(${JSON.stringify(paths)}, ${JSON.stringify({ caseSensitive: false, query })});`;
 }
 
-// What `astronaut-cms/content` reads: the order behind `sortEntries`, the
-// references `cacheKey` follows, and the content languages. File order is read
-// off the file on every load and the file is watched, so an edit reaches the
-// site without a restart.
+/** The ids of a `file()` collection's file in order, none for a file that is missing or half-edited. */
+function entryOrder(path: string): string[] {
+  const format = dataFormatOf(path);
+
+  if (!format || !existsSync(path)) return [];
+
+  try {
+    return [...parseMultiEntryFile(readFileSync(path, "utf-8"), format).entries.keys()];
+  } catch {
+    return [];
+  }
+}
+
+// What `astronaut-cms/content` reads: the order behind `sortEntries`, the references
+// `cacheKey` follows, and the content languages. The file order is watched.
 function generateContentModule(
   { collections, contentI18n }: CmsClientConfig,
   rootDir: string,
@@ -223,12 +221,7 @@ function generateContentModule(
 
     watch(path);
 
-    const format = dataFormatOf(path);
-
-    fileOrder[name] =
-      format && existsSync(path)
-        ? [...parseMultiEntryFile(readFileSync(path, "utf-8"), format).entries.keys()]
-        : [];
+    fileOrder[name] = entryOrder(path);
   }
 
   return `\

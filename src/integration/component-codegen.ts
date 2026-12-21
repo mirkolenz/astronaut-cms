@@ -82,7 +82,8 @@ export function componentTypes(
   configPath: string | null,
   names: string[],
 ): string {
-  const config = configPath && relative(typesDir, configPath);
+  // A config that defines no components may not export any, which the type would then name.
+  const config = configPath && names.length > 0 && relative(typesDir, configPath);
   const components = config
     ? `typeof import(${quote(config.startsWith("../") ? config : `./${config}`)}).components`
     : "{}";

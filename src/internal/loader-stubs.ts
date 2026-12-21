@@ -67,7 +67,7 @@ export function file(
   options?: Parameters<typeof AstroLoaders.file>[1],
 ): LoaderMarker {
   return {
-    __cmsFileName: fileName ?? null,
+    __cmsFileName: fileName,
     __cmsCustomParser: options?.parser,
   };
 }

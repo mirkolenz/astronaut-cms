@@ -11,22 +11,17 @@ import { createCmsTools } from "@/shared/tools/catalog";
 import { contentModel } from "@/shared/tools/content-model";
 import { missingFixedEntries } from "@/integration/check-content";
 import { client } from "virtual:astronaut-cms/server";
+import { globCollection } from "@tests/fixtures/collections";
 import { TreeStorage, storageOptions } from "@tests/fixtures/storage";
 
-const firma: CollectionManifestEntry = {
+const firma = globCollection("firma.yml", "src/content", {
   name: "firma",
   type: "data",
-  loaderType: "glob",
-  loaderPattern: "firma.yml",
-  loaderBase: "src/content",
-  loaderFileName: null,
-  sort: { by: "id" },
-  i18n: null,
   fixedEntries: [{ id: "firma", format: "yml", path: "src/content/firma.yml", required: true }],
   schema: { type: "object", shape: { name: { type: "string" } } },
   label: "Company",
   description: "Master data of the company.",
-};
+});
 
 const collections: CollectionManifest = { firma };
 
@@ -134,7 +129,7 @@ describe("fixed collections", () => {
       ContentValidationError,
     );
     await expect(store.deleteEntry("texts", "de/site")).rejects.toThrow(ContentValidationError);
-    expect(missingFixedEntries({ texts }, [])).toEqual({
+    expect(missingFixedEntries({ texts }, [], [])).toEqual({
       required: ['src/content/texts/de/site.yaml: missing from collection "texts".'],
       translations: ['src/content/texts/en/site.yaml: missing from collection "texts".'],
     });
@@ -153,7 +148,7 @@ describe("fixed collections", () => {
     const entry = { data: { name: "Privacy" }, body: "", format: "md" as const };
 
     expect(singletonEntry(legal)).toBeUndefined();
-    expect(missingFixedEntries({ legal }, [])).toMatchObject({
+    expect(missingFixedEntries({ legal }, [], [])).toMatchObject({
       required: source.loaderPattern.map(
         (path) => `src/content/texts/${path}: missing from collection "legal".`,
       ),
@@ -188,7 +183,7 @@ describe("fixed collections", () => {
   });
 
   it("fail the build without their file", () => {
-    expect(missingFixedEntries(collections, [])).toEqual({
+    expect(missingFixedEntries(collections, [], [])).toEqual({
       required: ['src/content/firma.yml: missing from collection "firma".'],
       translations: [],
     });

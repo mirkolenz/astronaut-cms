@@ -53,12 +53,18 @@ export async function checkContent(
     referenced.map(({ location }) => location),
     media,
   );
+  const statted = new Map<string, boolean>();
   const exists = (location: MediaLocation): boolean => {
     const directory = mediaLibrary(media, location.library).directory;
 
-    return directory != null
-      ? isRegularFile(join(rootDir, directory, location.path))
-      : remote.has(location.path);
+    if (directory == null) return remote.has(location.path);
+
+    const path = join(rootDir, directory, location.path);
+    const found = statted.get(path) ?? isRegularFile(path);
+
+    statted.set(path, found);
+
+    return found;
   };
   const problems = checked.flatMap(({ entry: { file, scope, body }, diagnostics, assets }) => {
     // A file collection holds many entries in one file, so its findings name the entry.
@@ -115,8 +121,9 @@ function isRegularFile(path: string): boolean {
 export function missingFixedEntries(
   collections: CollectionManifest,
   entries: ContentEntry[],
+  unreadable: string[],
 ): { required: string[]; translations: string[] } {
-  const present = new Set(entries.map((entry) => entry.file));
+  const present = new Set([...entries.map((entry) => entry.file), ...unreadable]);
   const required: string[] = [];
   const translations: string[] = [];
 

@@ -11,8 +11,10 @@ const hashed = (path: string) => md5File(path).then((digest): [string, string] =
 /** Match by bytes even when Vite renamed a file. Only hash files with a possible match by size. */
 export async function checkImageOutput(library: string, output: string) {
   const sources = Map.groupBy(globFiles(library, "**/*").filter(isImagePath), size);
-  const outputs = globFiles(output, "**/*").filter((file) => sources.has(size(file)));
-  const sizes = new Set(outputs.map(size));
+  const sized = globFiles(output, "**/*").map((file): [string, number] => [file, size(file)]);
+  const matching = sized.filter(([, bytes]) => sources.has(bytes));
+  const outputs = matching.map(([file]) => file);
+  const sizes = new Set(matching.map(([, bytes]) => bytes));
   const images = [...sources].flatMap(([bytes, paths]) => (sizes.has(bytes) ? paths : []));
   const [imageDigests, outputDigests] = await Promise.all([
     inParallel(images, hashed),

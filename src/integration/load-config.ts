@@ -9,7 +9,7 @@ import {
   type CmsConfigModule,
   type ComponentManifest,
 } from "@/internal/user-config";
-import { componentEntries } from "@/shared/component-lookup";
+import { componentLookup } from "@/shared/component-lookup";
 import type { CollectionOptions, ComponentDefinition, SidebarEntry } from "@/config";
 import { resolveSchema, type RawCollection, type LoaderMarker } from "@/internal/loader-stubs";
 import {
@@ -20,6 +20,7 @@ import {
   type CollectionManifestEntry,
 } from "@/shared/types";
 import { errorMessage } from "@/shared/errors";
+import { slugId } from "@/shared/validation";
 import type { ContentI18n } from "@/shared/i18n";
 
 /**
@@ -198,7 +199,7 @@ async function loadCollections(
 
     manifest[name] = {
       name,
-      type: collection.type === "data" ? "data" : "content",
+      type: collection.type === "data" || loader.__cmsFileName != null ? "data" : "content",
       schema: rawSchema == null ? null : zodToFieldSchema(rawSchema, i18n),
       loaderType: loaderType(loader),
       loaderPattern: loader.__cmsPattern ?? null,
@@ -228,6 +229,10 @@ const SORTABLE_TYPES = new Set<FieldSchema["type"] | undefined>([
   "reference",
 ]);
 
+const fail = (why: string): never => {
+  throw new Error(`cms.config collections: ${why}`);
+};
+
 /**
  * The content config's collections with the options `cms.config` gives them.
  * An option naming no collection, a file order for entries that are separate
@@ -241,18 +246,14 @@ function withOptions(
 ): CollectionManifest {
   const unknown = Object.keys(options).find((name) => !Object.hasOwn(collections, name));
 
-  if (unknown !== undefined) {
-    throw new Error(
-      `cms.config collections: "${unknown}" is not a collection of the content config.`,
-    );
-  }
+  if (unknown !== undefined) fail(`"${unknown}" is not a collection of the content config.`);
 
   const manifest = Object.entries(collections).map(([name, collection]) => {
     const { sort, label, description, preview, titleField, localized } = options[name] ?? {};
 
     if (sort?.by === "file" && collection.loaderType !== "file") {
-      throw new Error(
-        `cms.config collections: "${name}" cannot sort by file, which needs a file() collection of JSON, YAML or TOML without a parser of its own. ${collection.loaderType === "glob" ? "The entries of a glob() collection are separate files." : "The CMS edits the file of a source collection as text, so it knows no order of its entries."}`,
+      fail(
+        `"${name}" cannot sort by file, which needs a file() collection of JSON, YAML or TOML without a parser of its own. ${collection.loaderType === "glob" ? "The entries of a glob() collection are separate files." : "The CMS edits the file of a source collection as text, so it knows no order of its entries."}`,
       );
     }
 
@@ -260,8 +261,8 @@ function withOptions(
       sort?.by === "field" &&
       !SORTABLE_TYPES.has(objectShape(collection.schema)?.[sort.field]?.type)
     ) {
-      throw new Error(
-        `cms.config collections: "${name}" cannot sort by "${sort.field}", which needs a top-level field of type ${[...SORTABLE_TYPES].join(", ")}.`,
+      fail(
+        `"${name}" cannot sort by "${sort.field}", which needs a top-level field of type ${[...SORTABLE_TYPES].join(", ")}.`,
       );
     }
 
@@ -269,20 +270,25 @@ function withOptions(
       titleField !== undefined &&
       objectShape(collection.schema)?.[titleField]?.type !== "string"
     ) {
-      throw new Error(
-        `cms.config collections: "${name}" cannot take its titles from "${titleField}", which needs a top-level string field.`,
+      fail(
+        `"${name}" cannot take its titles from "${titleField}", which needs a top-level string field.`,
       );
     }
 
     if (localized && collection.loaderType !== "glob") {
-      throw new Error(
-        `cms.config collections: "${name}" cannot be localized, which needs a glob() collection. The entries of a file() collection share one file.`,
+      fail(
+        `"${name}" cannot be localized, which needs a glob() collection. The entries of a file() collection share one file.`,
       );
     }
 
     if (localized && !i18n) {
-      throw new Error(
-        `cms.config collections: "${name}" is localized, which needs content languages. Set \`i18n\` in astro.config.`,
+      fail(`"${name}" is localized, which needs content languages. Set \`i18n\` in astro.config.`);
+    }
+
+    // Astro lowercases entry ids, so a directory like `en-US` never matches the ids of its entries.
+    if (localized && i18n?.locales.some((locale) => locale !== slugId(locale))) {
+      fail(
+        `"${name}" is localized, which needs lowercase locale paths in astro.config, such as { path: "en-us", codes: ["en-US"] }.`,
       );
     }
 
@@ -360,7 +366,7 @@ async function resolveComponents(
   resolve: ConfigResolve,
 ): Promise<Record<string, string>> {
   // processUserConfig has refused a name defined twice, so a repeated name is a reused definition.
-  const unique = new Map(componentEntries(components));
+  const unique = componentLookup(components);
   const files = await Promise.all(
     unique.entries().map(async ([name, { component, collections: targets = [] }]) => {
       const unknown = targets.find((collection) => !Object.hasOwn(collections, collection));

@@ -3,6 +3,11 @@ import { parseConfig } from "@/integration/parse-config";
 import { resolveServerConfig, resolveServerStorage } from "@/integration/resolve-config";
 
 const context = { rootDir: process.cwd(), site: undefined, dev: false, devStorage: false };
+const ASTRO: Parameters<typeof resolveServerConfig>[2] = {
+  base: "/",
+  trailingSlash: "ignore",
+  site: undefined,
+};
 
 // A key a release removed would otherwise do nothing, silently.
 it("refuses a config key it does not know, naming it", () => {
@@ -40,8 +45,7 @@ it("refuses production branch names reserved for drafts", () => {
 
 it("needs the access values only where a build serves the admin", () => {
   const config = parseConfig({ access: { type: "cloudflare" } }, context);
-  const serve = (dev: boolean) =>
-    resolveServerConfig(config, process.cwd(), null, "/", "ignore", dev);
+  const serve = (dev: boolean) => resolveServerConfig(config, process.cwd(), ASTRO, dev);
 
   expect(() => serve(false)).toThrow(/access\.audience/);
   expect(() => serve(true)).not.toThrow();

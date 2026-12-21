@@ -5,6 +5,12 @@ import { generateKeyPair } from "jose/key/generate/keypair";
 import { resolveServerConfig } from "@/integration/resolve-config";
 import { cmsConfigSchema } from "@/integration/config-schema";
 
+const ASTRO: Parameters<typeof resolveServerConfig>[2] = {
+  base: "/",
+  trailingSlash: "ignore",
+  site: undefined,
+};
+
 const ACCESS = vi.hoisted(() => ({
   header: "cf-access-jwt-assertion",
   jwksUrl: "https://acme.cloudflareaccess.com/cdn-cgi/access/certs",
@@ -66,7 +72,7 @@ describe("access proxy", () => {
       access: { type: "cloudflare", teamDomain: "acme.cloudflareaccess.com", audience: "aud-tag" },
     });
 
-    expect(resolveServerConfig(config, "/", null, "/", "ignore", false).access).toEqual(ACCESS);
-    expect(resolveServerConfig(config, "/", null, "/", "ignore", true).access).toBeNull();
+    expect(resolveServerConfig(config, "/", ASTRO, false).access).toEqual(ACCESS);
+    expect(resolveServerConfig(config, "/", ASTRO, true).access).toBeNull();
   });
 });

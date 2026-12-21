@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { joinLocale, splitLocale, translationsOf } from "@/shared/i18n";
-import { resolveContentI18n } from "@/integration/resolve-config";
+import { cmsConfigSchema } from "@/integration/config-schema";
+import {
+  resolveClientConfig,
+  resolveContentI18n,
+  resolvePlatform,
+} from "@/integration/resolve-config";
 
 const locales = ["en", "de"];
 
@@ -38,16 +43,37 @@ describe("resolveContentI18n", () => {
     ).toEqual({ locales: ["en", "pt"], defaultLocale: "en" });
   });
 
-  // Astro names the default by *code* while addressing locales by *path*, and
-  // entry ids are built from paths, so the CMS would otherwise browse and create
-  // entries under a directory the site has no content in.
-  it("maps a default locale code onto the path its entries live under", () => {
+  // Astro names the default by the *path* of a locale, which entry ids are built from.
+  it("takes the default locale as the path its entries live under", () => {
     expect(
       resolveContentI18n(
         {},
-        { defaultLocale: "en", locales: [{ path: "english", codes: ["en"] }] },
+        { defaultLocale: "english", locales: [{ path: "english", codes: ["en"] }] },
       ),
     ).toEqual({ locales: ["english"], defaultLocale: "english" });
+  });
+
+  // Only a localized collection needs lowercase paths, which loading the config checks.
+  it("keeps the locale paths as astro names them", () => {
+    expect(resolveContentI18n({}, { defaultLocale: "en-US", locales: ["en-US", "de"] })).toEqual({
+      locales: ["en-US", "de"],
+      defaultLocale: "en-US",
+    });
+  });
+
+  it("speaks the language of the default locale's first code in the admin", () => {
+    const astro = {
+      defaultLocale: "deutsch",
+      locales: [{ path: "deutsch", codes: ["de"] as [string] }],
+    };
+    const resolve = (i18n: typeof astro) =>
+      resolveClientConfig(cmsConfigSchema.parse({}), { i18n }, false, {}, resolvePlatform({}))
+        .locale;
+
+    expect(resolve(astro)).toBe("de");
+    expect(
+      resolve({ defaultLocale: "zh_cn", locales: [{ path: "zh_cn", codes: ["zh_CN"] }] }),
+    ).toBe("en");
   });
 
   it("stays off without an i18n config, and when explicitly disabled", () => {
@@ -85,7 +111,7 @@ describe("resolveContentI18n", () => {
     expect(
       resolveContentI18n(
         { i18n: { locales: ["en"], defaultLocale: "en" } },
-        { defaultLocale: "en", locales: [{ path: "english", codes: ["en"] }] },
+        { defaultLocale: "english", locales: [{ path: "english", codes: ["en"] }] },
       ),
     ).toEqual({ locales: ["en"], defaultLocale: "en" });
   });

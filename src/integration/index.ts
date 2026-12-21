@@ -1,4 +1,4 @@
-import type { AstroIntegration } from "astro";
+import type { AstroConfig, AstroIntegration, AstroIntegrationLogger, HookParameters } from "astro";
 import { fileURLToPath } from "node:url";
 import react from "@astrojs/react";
 import { join, resolve } from "pathe";
@@ -18,12 +18,14 @@ import { checkImageOutput } from "@/integration/check-image-output";
 import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
 import { contentEntries } from "@/integration/content-files";
 import { componentModules, componentTypes, writeModules } from "@/integration/component-codegen";
+import type { ComponentSchemaMap } from "@/shared/field-schema";
+import type { ClientMediaConfig } from "@/shared/media";
+import type { CollectionManifest } from "@/shared/types";
 import { unexposable } from "@/shared/tools/exposable";
 import {
   mediaRemotePattern,
   resolveClientConfig,
   resolveContentI18n,
-  resolveMediaServer,
   resolvePlatform,
   cmsRoot,
   resolveServerConfig,
@@ -32,10 +34,16 @@ import { fetchLfsObjects } from "@/integration/lfs-objects";
 import { LFS_TOKEN_ENV } from "@/server/lfs";
 
 export type {
+  AiConfig,
+  AiLimits,
   CmsConfig,
+  ImageOptimizationConfig,
+  LfsConfig,
   PlatformConfig,
   DeploymentsConfig,
+  SessionConfig,
   StorageConfig,
+  WebmcpConfig,
   MediaConfig,
   RepoMediaConfig,
   S3MediaConfig,
@@ -80,6 +88,89 @@ export {};
 /** The integration, carrying its config so the `astronaut-cms` CLI can read it from `astro.config`. */
 export interface CmsIntegration extends AstroIntegration {
   config: CmsConfig;
+}
+
+type SetupHook = HookParameters<"astro:config:setup">;
+
+const list = (lines: string[]) => lines.map((line) => `- ${line}`).join("\n");
+
+/**
+ * Fails a build on content the admin would refuse to save. Returns the library
+ * files a build bundles, null in dev, which globs every one.
+ */
+async function reportContent(
+  command: SetupHook["command"],
+  rootDir: string,
+  collections: CollectionManifest,
+  components: ComponentSchemaMap,
+  media: ClientMediaConfig,
+  logger: AstroIntegrationLogger,
+): Promise<ContentCheck["referenced"] | null> {
+  if (command !== "build" && command !== "dev") return null;
+
+  const {
+    entries,
+    problems: unreadable,
+    unreadable: files,
+  } = contentEntries(rootDir, collections, components);
+  const missing = missingFixedEntries(collections, entries, files);
+  const check = await checkContent(entries, rootDir, media);
+  const problems = [...unreadable, ...check.problems, ...missing.required];
+
+  if (missing.translations.length > 0) {
+    logger.warn(
+      `Untranslated singletons, shown in the default language:\n${list(missing.translations)}`,
+    );
+  }
+
+  if (problems.length > 0) {
+    const report = `Content the CMS cannot save:\n${list(problems)}`;
+
+    if (command === "build") throw new Error(`astronaut-cms: ${report}`);
+
+    logger.warn(report);
+  }
+
+  return command === "build" ? check.referenced : null;
+}
+
+/** A gateway rejects a whole request over one tool name outside its alphabet, so one bad collection would take the assistant down. */
+function warnUnexposable(collections: CollectionManifest, logger: AstroIntegrationLogger): void {
+  for (const [name, col] of Object.entries(collections)) {
+    // A source collection gets no entry tools, its file is read and written as text.
+    if (col.loaderType === "source") continue;
+
+    const reason = unexposable(name, col);
+
+    if (reason) {
+      logger.warn(
+        `Collection "${name}" cannot be edited by the assistant or a browser agent, and is left out of their tools (reading it still works): ${reason}`,
+      );
+    }
+  }
+}
+
+/** Where the admin is served, and what its OAuth app has to name. */
+function logAdminInfo(
+  logger: AstroIntegrationLogger,
+  {
+    root,
+    trailingSlash,
+    oauth,
+    ai,
+  }: { root: string; trailingSlash: AstroConfig["trailingSlash"]; oauth: boolean; ai: boolean },
+): void {
+  logger.info(`Admin panel will be available at ${conformPath(root, trailingSlash)}`);
+
+  // Spelled the way this site's routes answer, since a provider matches the
+  // redirect URI exactly. Only the path, since the origin is whichever host serves the admin.
+  if (oauth) {
+    const callback = conformPath(join(root, API_CALLBACK), trailingSlash);
+
+    logger.info(`OAuth callback path: ${callback} on the host that serves the admin`);
+  }
+
+  if (ai) logger.info("AI assistant enabled");
 }
 
 export default function cms(config: CmsConfig = {}): CmsIntegration {
@@ -137,9 +228,6 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           );
         }
 
-        // Nothing reaches the store in dev, so the route never holds its credential there.
-        const mediaServer = dev ? null : resolveMediaServer(options.media);
-
         // Before anything below reads content or media, which a pointer would stand in for.
         // Only a build, since a checkout someone works in is theirs to `git lfs pull`.
         if (command === "build") {
@@ -160,19 +248,16 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         // Dev holds uploads to the same limits, so what it accepts also deploys.
         const platform = resolvePlatform(options, astroConfig.adapter?.name);
 
-        // Resolve CMS config path
-        let userConfigPath: string | null = null;
-        if (options.config) {
-          userConfigPath = resolve(rootDir, options.config);
-          logger.info(`Using CMS config at ${userConfigPath}`);
-        } else {
-          userConfigPath = findConfig(srcDir, "cms.config");
-          if (userConfigPath) {
-            logger.info(`Found CMS config at ${userConfigPath}`);
-          } else {
-            logger.info("No cms.config found, using defaults");
-          }
-        }
+        // `parseConfig` has checked that a configured file exists.
+        const userConfigPath = options.config
+          ? resolve(rootDir, options.config)
+          : findConfig(srcDir, "cms.config");
+
+        logger.info(
+          userConfigPath
+            ? `Using CMS config at ${userConfigPath}`
+            : "No cms.config found, using defaults",
+        );
 
         // Auto-discover and load content.config.{ts,mts,js,mjs}
         const contentConfigPath = findConfig(srcDir, "content.config");
@@ -227,72 +312,22 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
             `Multilingual content enabled for locales ${locales.join(", ")} (default: ${defaultLocale})`,
           );
         }
-        // The library files a build bundles, those content references. Dev globs
-        // every one, so a fresh upload resolves without a restart.
-        let referenced: ContentCheck["referenced"] | null = null;
 
-        if (command === "build" || command === "dev") {
-          const { entries, problems: unreadable } = contentEntries(
-            rootDir,
-            collections,
-            components,
-          );
-          const missing = missingFixedEntries(collections, entries);
-          const list = (lines: string[]) => lines.map((line) => `- ${line}`).join("\n");
-          const check = await checkContent(entries, rootDir, clientConfig.media);
+        const referenced = await reportContent(
+          command,
+          rootDir,
+          collections,
+          components,
+          clientConfig.media,
+          logger,
+        );
 
-          if (command === "build") referenced = check.referenced;
-
-          // Content the admin would refuse to save fails a build, where whoever
-          // committed it sees it, rather than surfacing later at an editor's save.
-          const problems = [...unreadable, ...check.problems, ...missing.required];
-
-          if (missing.translations.length > 0) {
-            logger.warn(
-              `Untranslated singletons, shown in the default language:\n${list(missing.translations)}`,
-            );
-          }
-
-          if (problems.length > 0) {
-            const report = `Content the CMS cannot save:\n${list(problems)}`;
-
-            if (command === "build") throw new Error(`astronaut-cms: ${report}`);
-
-            logger.warn(report);
-          }
-        }
-
-        // Only worth saying where something would read it. The tools a
-        // collection gets are named after it, and both an AI gateway and
-        // `registerTool` refuse a name outside their alphabet, a gateway by
-        // rejecting the whole request, so one bad collection would otherwise
-        // take the assistant down with a message nobody can act on.
-        if (options.ai?.enabled || options.webmcp?.enabled) {
-          for (const [name, col] of Object.entries(collections)) {
-            // A source collection gets no entry tools, its file is read and written as text.
-            if (col.loaderType === "source") continue;
-
-            const reason = unexposable(name, col);
-
-            if (reason) {
-              logger.warn(
-                `Collection "${name}" cannot be edited by the assistant or a browser agent, and is left out of their tools (reading it still works): ${reason}`,
-              );
-            }
-          }
-        }
+        // Only worth saying where something would read it.
+        if (options.ai?.enabled || options.webmcp?.enabled) warnUnexposable(collections, logger);
 
         // Only a served admin signs in to the backend, so only it needs the client id.
         const serverConfig = served
-          ? resolveServerConfig(
-              options,
-              rootDir,
-              mediaServer,
-              astroConfig.base,
-              astroConfig.trailingSlash,
-              dev,
-              astroConfig.site,
-            )
+          ? resolveServerConfig(options, rootDir, astroConfig, dev)
           : null;
         // Route patterns are relative to `base`, the CMS's own URLs start at its root, which includes it.
         const { mountPoint } = options;
@@ -304,12 +339,10 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         // API itself there, whatever runtime the adapter renders in.
         const devApi = dev && serverConfig?.storage.type === "local";
 
-        const { s3: s3Library } = clientConfig.media;
-
         injectedTypes = [
           {
             filename: "types.d.ts",
-            content: registryTypes(s3Library != null, Object.keys(collections)),
+            content: registryTypes(s3 != null, Object.keys(collections)),
           },
           {
             filename: "components.d.ts",
@@ -319,7 +352,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
         // Dev renders the store's files from its dev directory, so only a build
         // reads `publicUrl`, and a markdown reference there is rewritten to them.
-        if (dev && s3Library) {
+        if (dev && s3) {
           const rewrite = devMediaRewrite(clientConfig.media, rootDir, astroConfig.base);
 
           if (!addDevMediaPlugin(astroConfig.markdown.processor, rewrite)) {
@@ -335,9 +368,9 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
         updateConfig({
           ...(!hasReact && { integrations: [react()] }),
-          ...(s3Library &&
+          ...(s3 &&
             !dev && {
-              image: { remotePatterns: [mediaRemotePattern(s3Library.publicUrl)] },
+              image: { remotePatterns: [mediaRemotePattern(s3.publicUrl)] },
             }),
           env: { schema: secretsSchema(options) },
           vite: {
@@ -400,20 +433,12 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           prerender: false,
         });
 
-        logger.info(
-          `Admin panel will be available at ${conformPath(root, astroConfig.trailingSlash)}`,
-        );
-
-        // What the OAuth app has to name, spelled the way this site's routes
-        // answer, since a provider matches the redirect URI exactly. Only the
-        // path, since the origin is whichever host serves the admin.
-        if (serverConfig && serverConfig.storage.type !== "local") {
-          const callback = conformPath(join(root, API_CALLBACK), astroConfig.trailingSlash);
-
-          logger.info(`OAuth callback path: ${callback} on the host that serves the admin`);
-        }
-
-        if (options.ai?.enabled) logger.info("AI assistant enabled");
+        logAdminInfo(logger, {
+          root,
+          trailingSlash: astroConfig.trailingSlash,
+          oauth: serverConfig != null && serverConfig.storage.type !== "local",
+          ai: options.ai?.enabled === true,
+        });
       },
 
       "astro:config:done": ({ injectTypes }) => {

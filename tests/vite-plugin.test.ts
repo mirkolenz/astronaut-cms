@@ -8,6 +8,7 @@ import {
 } from "@/integration/resolve-config";
 import { cmsVitePlugin, type CmsVitePluginOptions } from "@/integration/vite-plugin";
 import { cmsConfigSchema, type CmsConfig } from "@/integration/config-schema";
+import type { CollectionManifest } from "@/shared/types";
 import { project } from "@tests/fixtures/project";
 
 const plugin = (
@@ -16,8 +17,10 @@ const plugin = (
   {
     referenced = null,
     config = {},
+    collections = {},
   }: Partial<Pick<CmsVitePluginOptions, "referenced">> & {
     config?: CmsConfig;
+    collections?: CollectionManifest;
   } = {},
 ) =>
   cmsVitePlugin({
@@ -25,10 +28,15 @@ const plugin = (
       cmsConfigSchema.parse(config),
       {},
       false,
-      {},
+      collections,
       resolvePlatform({}),
     ),
-    serverConfig: resolveServerConfig(cmsConfigSchema.parse({}), root, null, "/", "ignore", false),
+    serverConfig: resolveServerConfig(
+      cmsConfigSchema.parse({}),
+      root,
+      { base: "/", trailingSlash: "ignore", site: undefined },
+      false,
+    ),
     userConfigPath,
     components: {},
     componentsEntry: join(root, "components.ts"),
@@ -73,6 +81,51 @@ it("pre-bundles the package only where a server environment discovers dependenci
 
   expect(environments.ssr?.optimizeDeps.include).not.toContain("astronaut-cms/endpoint");
   expect(environments.worker?.optimizeDeps.include).toContain("astronaut-cms/endpoint");
+});
+
+it("leaves an import named like an object property to other plugins", async () => {
+  const root = project({ "src/entry.ts": 'export { default } from "toString";' });
+
+  await expect(
+    build({
+      root,
+      logLevel: "silent",
+      plugins: [plugin(root)],
+      build: { lib: { entry: "src/entry.ts", formats: ["es"] }, write: false },
+    }),
+  ).rejects.toThrow(/resolve/i);
+});
+
+it("serves an empty file order while a file collection's file does not parse", async () => {
+  const root = project({
+    "src/team.toml": "a = [",
+    "src/entry.ts": 'export { fileOrder } from "virtual:astronaut-cms/content";',
+  });
+  const team: CollectionManifest[string] = {
+    name: "team",
+    type: "data",
+    schema: null,
+    loaderType: "file",
+    loaderPattern: null,
+    loaderBase: null,
+    loaderFileName: "src/team.toml",
+    sort: { by: "file" },
+    i18n: null,
+    fixedEntries: null,
+  };
+  const result = await build({
+    root,
+    logLevel: "silent",
+    plugins: [plugin(root, null, { collections: { team } })],
+    build: { lib: { entry: "src/entry.ts", formats: ["es"] }, write: false },
+  });
+  const [output] = [result].flat();
+  const code =
+    output && "output" in output
+      ? output.output.map((chunk) => ("code" in chunk ? chunk.code : "")).join()
+      : "";
+
+  expect(code).toMatch(/team:\s*\[\]/);
 });
 
 /** The files Vite emits when the site uses a single resolver. */

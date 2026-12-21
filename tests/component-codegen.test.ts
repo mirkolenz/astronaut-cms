@@ -24,6 +24,13 @@ it("wraps each component to apply its schema and maps them all by name", () => {
   ).toContain('typeof import("../../../src/cms.config.ts").components');
 });
 
+it("declares no components without reading them off a config that may export none", () => {
+  const types = componentTypes("/site/.astro", "/site/src/cms.config.ts", []);
+
+  expect(types).not.toContain("typeof import");
+  expect(types).toContain("InferComponentProps<{}, Side>");
+});
+
 it("rewrites only changed files and removes stale ones", () => {
   const dir = join(project({ "out/Stale.astro": "" }), "out");
 

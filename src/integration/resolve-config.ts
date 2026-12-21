@@ -87,20 +87,6 @@ function localeSegment(locale: AstroLocale): string {
   return typeof locale === "string" ? locale : locale.path;
 }
 
-/**
- * Astro's `defaultLocale` names a *code*, while `locales` are addressed by their
- * `path`. For `{ path: "english", codes: ["en"] }` the two differ.
- * Entry ids are built from paths, so the default is mapped into the same
- * namespace before it is used as one.
- */
-function localePath(code: string, astroI18n: AstroI18n | undefined): string {
-  for (const locale of astroI18n?.locales ?? []) {
-    if (typeof locale !== "string" && locale.codes.includes(code)) return locale.path;
-  }
-
-  return code;
-}
-
 export function resolveContentI18n(
   config: Pick<ParsedCmsConfig, "i18n">,
   astroI18n: AstroI18n | undefined,
@@ -111,9 +97,8 @@ export function resolveContentI18n(
 
   if (!locales?.length) return null;
 
-  const inherited = astroI18n?.defaultLocale && localePath(astroI18n.defaultLocale, astroI18n);
-  // Astro's own default is inherited too, so overridden locales have to include it or name another.
-  const defaultLocale = config.i18n?.defaultLocale ?? inherited ?? locales[0];
+  // Astro's own default is the path of one of its locales, inherited too, so overridden locales have to include it or name another.
+  const defaultLocale = config.i18n?.defaultLocale ?? astroI18n?.defaultLocale ?? locales[0];
 
   if (!defaultLocale) return null;
 
@@ -126,6 +111,18 @@ export function resolveContentI18n(
   return { locales, defaultLocale };
 }
 
+/** The language of the first code of the locale whose path Astro names the default. */
+function defaultLanguage({ locales, defaultLocale }: AstroI18n): string | undefined {
+  const entry = locales.find((locale) => localeSegment(locale) === defaultLocale);
+  const code = typeof entry === "string" ? entry : entry?.codes[0];
+
+  try {
+    return code && new Intl.Locale(code).language;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The admin's language, by default the site's own where the admin speaks it. */
 function resolveLocale(
   locale: SupportedLocale | undefined,
@@ -133,9 +130,7 @@ function resolveLocale(
 ): SupportedLocale {
   if (locale) return locale;
 
-  const language = astroI18n && new Intl.Locale(astroI18n.defaultLocale).language;
-
-  return localeSchema.safeParse(language).data ?? "en";
+  return localeSchema.safeParse(astroI18n && defaultLanguage(astroI18n)).data ?? "en";
 }
 
 export function resolveClientConfig(
@@ -263,18 +258,16 @@ export const cmsRoot = (base: string, mountPoint: string): string => join("/", b
 export function resolveServerConfig(
   config: ParsedCmsConfig,
   rootDir: string,
-  media: MediaServerConfig | null,
-  base: string,
-  trailingSlash: AstroConfig["trailingSlash"],
+  { base, trailingSlash, site }: Pick<AstroConfig, "base" | "trailingSlash" | "site">,
   dev: boolean,
-  site?: string,
 ): CmsServerConfig {
   return {
     ...(!dev && site && { siteOrigin: new URL(site).origin }),
     root: cmsRoot(base, config.mountPoint),
     trailingSlash,
     storage: resolveServerStorage(config, rootDir),
-    media,
+    // Nothing reaches the store in dev, so the route never holds its credential there.
+    media: dev ? null : resolveMediaServer(config.media),
     ai: resolveAiServer(config),
     // Nothing stands in front of `astro dev`, while a build checks every request.
     access: dev ? null : resolveAccess(config.access),
