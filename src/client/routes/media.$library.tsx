@@ -90,9 +90,11 @@ export const Route = createFileRoute("/media/$library")({
   component: MediaRoute,
 });
 
+const GRID = "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]";
+
 function MediaSkeleton() {
   return (
-    <div className="grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-4">
+    <div className={GRID}>
       {[1, 2, 3, 4, 5, 6].map((i) => (
         <MediaTileSkeleton key={i} />
       ))}
@@ -295,7 +297,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
           <>
             {complete && (
               <>
-                <span className="text-sm text-muted-foreground">
+                <span className="w-full text-sm text-muted-foreground sm:w-auto">
                   {t(($) => $.media.unusedCount, { count: unusedCount, total: files.length })}
                 </span>
                 <Toggle variant="outline" pressed={unusedOnly} onPressedChange={setUnusedOnly}>
@@ -360,7 +362,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
         </Empty>
       )}
 
-      <div className="grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-4">
+      <div className={GRID}>
         {folders.map(({ name, path }) => (
           <FolderTile key={path} name={name} onOpen={() => setDir(path)} />
         ))}

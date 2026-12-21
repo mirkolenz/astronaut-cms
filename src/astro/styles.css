@@ -16,6 +16,33 @@
 @source "../";
 @source "../../node_modules/streamdown/dist/*.js";
 
+/* A phone held sideways, or one whose keyboard is open. */
+@custom-variant short (@media (max-height: 30rem));
+
+/* A finger needs more room than a mouse. A button looks the same but reacts around itself too,
+   less so to the sides, where its neighbors are, while what is listed grows. */
+@layer base {
+  @media (pointer: coarse) {
+    :is(button:not([role]), a[class~="group/button"]) {
+      position: relative;
+
+      &::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: max(100%, 2rem);
+        height: max(100%, 2.5rem);
+        translate: -50% -50%;
+      }
+    }
+
+    :is([role^="menuitem"], [role="option"], [data-slot="sidebar-menu-button"]) {
+      min-height: 2.5rem;
+    }
+  }
+}
+
 /* Text has a contrast of at least 4.5:1 on every surface it is on. A field is filled with `input`,
    so it stands out from the surface, and `ring` shows the focus with at least 3:1. */
 :root {

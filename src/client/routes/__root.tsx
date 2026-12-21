@@ -46,7 +46,7 @@ function RootLayout() {
           <div
             id={PAGE_ID}
             tabIndex={-1}
-            className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col overflow-hidden px-4 pt-4 pb-6 outline-none md:px-8 print:overflow-visible print:p-0"
+            className="mx-auto flex min-h-0 w-full max-w-400 flex-1 flex-col overflow-hidden px-4 pt-4 pb-6 short:py-2 outline-none md:px-8 print:overflow-visible print:p-0"
           >
             <Outlet />
           </div>

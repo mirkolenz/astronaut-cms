@@ -40,13 +40,16 @@ export function PublishBar() {
   };
 
   return (
-    <div className="border-t px-4 py-3 md:px-8 print:hidden">
+    <div className="border-t px-4 py-3 short:py-1.5 md:px-8 print:hidden">
       <div className="flex items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3 text-sm">
           {count === 0 ? (
             <span className="truncate text-muted-foreground">{t(($) => $.changes.none)}</span>
           ) : (
-            <Link to="/changes" className="truncate font-medium underline underline-offset-4">
+            <Link
+              to="/changes"
+              className="truncate font-medium underline underline-offset-4 pointer-coarse:py-2.5"
+            >
               {t(($) => $.changes.pending, { count })}
             </Link>
           )}

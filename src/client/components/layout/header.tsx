@@ -97,7 +97,7 @@ export function Header() {
   }, [title]);
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4 print:hidden">
+    <header className="@container flex h-14 short:h-11 shrink-0 items-center gap-2 border-b px-4 print:hidden">
       <LabelTooltip label={t(($) => $.layout.toggleSidebar)} shortcut={["mod", "B"]}>
         <SidebarTrigger aria-label={t(($) => $.layout.toggleSidebar)} />
       </LabelTooltip>
@@ -105,10 +105,20 @@ export function Header() {
         <BreadcrumbList className="flex-nowrap">
           {segments.map((seg, i) => (
             <Fragment key={`${seg.to ?? ""}-${seg.search?.dir ?? ""}-${seg.label}`}>
-              {i > 0 && <BreadcrumbSeparator />}
-              <BreadcrumbItem className={cn(i === segments.length - 1 && "min-w-0")}>
+              {i > 0 && (
+                <BreadcrumbSeparator className={cn(i < segments.length - 1 && "@max-xl:hidden")} />
+              )}
+              <BreadcrumbItem
+                // Where room is short, the way up is one level. The page is named
+                // by its heading as well, so its name gives way first.
+                className={cn(
+                  i < segments.length - 1 ? "min-w-0" : "min-w-12 shrink-9999",
+                  i < segments.length - 2 && "@max-xl:hidden",
+                )}
+              >
                 {i < segments.length - 1 && seg.to ? (
                   <BreadcrumbLink
+                    className="truncate pointer-coarse:py-3"
                     render={
                       <Link to={seg.to} params={seg.params ?? {}} search={seg.search ?? {}} />
                     }

@@ -111,7 +111,11 @@ export function AppSidebar() {
               to="/changes"
               icon={GitCompareArrows}
               label={t(($) => $.changes.title)}
-              badge={pending > 0 && <SidebarMenuBadge>{pending}</SidebarMenuBadge>}
+              badge={
+                pending > 0 && (
+                  <SidebarMenuBadge className="pointer-coarse:top-2.5!">{pending}</SidebarMenuBadge>
+                )
+              }
             />
             {config.ai && <NavItem to="/assistant" icon={Bot} label={t(($) => $.ai.title)} />}
           </SidebarMenu>

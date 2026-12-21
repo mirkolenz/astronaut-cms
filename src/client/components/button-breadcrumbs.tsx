@@ -29,7 +29,7 @@ export function ButtonBreadcrumbs({
             <BreadcrumbItem className="min-w-0">
               <BreadcrumbLink
                 render={<button type="button" onClick={crumb.onSelect} />}
-                className="max-w-40 truncate"
+                className="max-w-40 truncate pointer-coarse:py-3"
               >
                 {crumb.label}
               </BreadcrumbLink>

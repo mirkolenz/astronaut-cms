@@ -9,7 +9,6 @@ import {
   $getNodeByKey,
   $getSelection,
   $isRangeSelection,
-  $isRootNode,
   $setSelection,
   registerEventListeners,
   type LexicalEditor,
@@ -56,7 +55,6 @@ function $blockInfo(node: LexicalNode | null | undefined) {
         ...description,
         key: node.getKey(),
         parent: node.getParent()?.getKey(),
-        isNested: !$isRootNode(node.getParent()),
       }
     : undefined;
 }
@@ -142,7 +140,7 @@ function Handle({
   editor: LexicalEditor;
   block: NonNullable<ReturnType<typeof $blockInfo>>;
 }) {
-  const { key, label, icon, parent, isNested } = block;
+  const { key, label, icon, parent } = block;
   const { t } = useTranslation();
   const anchor = useAnchor(editor, key);
   const [line, setLine] = useState(0);
@@ -167,10 +165,8 @@ function Handle({
     <div
       data-block-handle
       style={{ ...anchor, top: `calc(anchor(top) + ${line}px)` }}
-      className={cn(
-        "absolute right-[anchor(left)] flex -translate-y-1/2 flex-col-reverse pe-1 text-muted-foreground",
-        !isNested && "sm:flex-row",
-      )}
+      // Stacked, so the gutter beside a block stays narrow.
+      className="absolute right-[anchor(left)] flex -translate-y-1/2 flex-col-reverse pe-1 text-muted-foreground pointer-coarse:gap-2"
     >
       {siblings ? (
         // Among components alone there is no line to type in, so it adds one of them.

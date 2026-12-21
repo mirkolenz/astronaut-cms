@@ -66,7 +66,7 @@ export const Body = memo(function Body({
         format={format}
         label={t(($) => $.editors.body)}
         // No ligatures, so `-->` shows the characters it is rather than an arrow.
-        className="prose min-h-48 max-w-none rounded-md border border-input py-3 ps-8 pe-8 shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [font-variant-ligatures:none] has-[~[data-source-view]]:hidden sm:ps-14 dark:prose-invert"
+        className="prose min-h-48 max-w-none rounded-2xl border py-3 ps-8 pe-4 transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 [font-variant-ligatures:none] has-[~[data-source-view]]:hidden dark:prose-invert"
       >
         {/* Discarding edits detaches pending insertions while library uploads finish. */}
         <ImageDrop key={dropSession} />
