@@ -16,7 +16,6 @@ const media = repoMedia([".png"]);
 export const storageOptions = (collections: CollectionManifest): StorageOptions => ({
   collections,
   media,
-  library: media.repo,
   loadCollections: async () => ({
     collections: Object.fromEntries(Object.keys(collections).map((name) => [name, {}])),
   }),

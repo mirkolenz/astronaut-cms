@@ -209,11 +209,7 @@ function fakeStore() {
 const libraryOf = (store: MediaStore) =>
   new ObjectStoreLibrary(
     store,
-    {
-      publicUrl: "https://cdn.example.com",
-      prefix: "lib/",
-      s3: { origin: "https://s3.example.com", region: "auto", bucket: "b" },
-    },
+    { publicUrl: "https://cdn.example.com", prefix: "lib/" },
     repoMedia(["png"]).repo,
   );
 

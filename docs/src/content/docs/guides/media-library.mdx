@@ -292,6 +292,8 @@ The integration already registers `publicUrl` in astro's `image.remotePatterns`,
 It keeps the object store in `media.s3.devDirectory` (default `.astronaut-cms/s3`, worth adding to `.gitignore`), for the admin and the rendered pages alike, while `astro build` reads only the bucket.
 References are still written as the store's URLs, so an entry edited in dev builds unchanged: `Image.astro`, the asset resolver and markdown images all map them to the dev directory.
 Like the bucket, the dev directory is live: its files never join the pending changes, so discarding those leaves its uploads alone.
+Deleting moves a file into its `.trash/` folder, from which the media view restores it.
+Uploads pass through the dev server, since there is no signed URL to send them to.
 This needs local storage in dev, so `localStorageInDev: false` is refused alongside `media.s3`.
 
 Two commands move files between the two:

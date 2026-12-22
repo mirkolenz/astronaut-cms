@@ -93,7 +93,6 @@ export interface ServerSessionConfig {
 }
 
 export interface CmsClientConfig {
-  storageType: StorageType;
   /** The media libraries, minus everything only the server may know. */
   media: ClientMediaConfig;
   /** Who editors turn to for what the CMS cannot do, null when nobody is named. */

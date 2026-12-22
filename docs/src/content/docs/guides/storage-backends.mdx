@@ -14,10 +14,27 @@ That is what the [Security Model](/astronaut-cms/guides/security/) is built on, 
 
 ## Local Storage
 
-Local storage is the default.
+Local storage is the default, and `astro dev` also uses it in place of a Git backend (see [`localStorageInDev`](/astronaut-cms/reference/configuration/)).
 It reads and writes files directly in the working tree.
-Its pending changes are what the working tree holds beyond the git index, within the collections and media directories.
-Whatever you stage with `git add` is yours: the admin neither lists it nor discards it, so staging is how you keep a hand edit out of the admin's changeset.
+The admin looks and behaves as it does in production, so you can try there what editors will get:
+
+- **The draft** is the working tree, which `astro dev` renders, so previews are real.
+- **The published content** is a snapshot of the collections and media directories, taken when the dev server starts.
+  It is stored as git objects, and your index, branches and history are never touched.
+- **Changes** lists where the working tree differs from the snapshot, edits made by hand included.
+- **Publish** moves the snapshot forward, and **Discard** restores files from it.
+  Commit what you want to keep with git as usual.
+- **A restart** takes a new snapshot, so whatever was pending counts as published.
+  The dev server also restarts when its configuration changes.
+
+The draft branch is named after your git `user.name`, such as `cms/jane-doe`, and you can sign out and in without a provider.
+With [`deployments`](/astronaut-cms/reference/configuration/#deployments) configured, builds are simulated.
+Each succeeds after ten seconds, and the preview and website links lead to the dev server.
+
+Some things only a deployment shows:
+
+- The website links show unpublished changes, since the dev server renders the working tree.
+- Builds never fail, drafts never fall behind, and nobody else has a draft.
 
 ```ts title="astro.config.ts"
 cms({
@@ -26,13 +43,13 @@ cms({
 ```
 
 <Aside type="note">
-  Local storage only works during development (`astro dev`). There is no sign-in: the editor is
-  whoever can reach the dev server, which is the same trust boundary the dev server itself has. For
-  production deployments, use the GitHub or GitLab backend.
+  Local storage only works during development (`astro dev`). There is no provider sign-in or access
+  proxy: the editor is whoever can reach the dev server on a loopback address. For production
+  deployments, use the GitHub or GitLab backend.
 
 The dev server answers the CMS API itself, in Node, whatever runtime your adapter renders in, since
 only Node can see the working tree. It therefore reads variables from `.env` rather than from an
-adapter's own file such as Cloudflare's `.dev.vars`.
+adapter's own file such as Cloudflare's `.dev.vars`, and your host's runtime limits do not apply.
 
 </Aside>
 

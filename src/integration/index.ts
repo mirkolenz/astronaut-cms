@@ -379,7 +379,14 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
               }),
               // A deployed admin distributes the packages it bundles, so their notices travel with it.
               licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
-              ...(devApi ? [cmsDevPlugin(root)] : []),
+              ...(devApi
+                ? [
+                    cmsDevPlugin(root, rootDir, clientConfig, {
+                      builds: options.deployments.builds,
+                      cacheDir: fileURLToPath(astroConfig.cacheDir),
+                    }),
+                  ]
+                : []),
             ],
             // Pre-bundled, an entry would be a copy of what a site's pages share with it.
             // Astro's client scan skips the `.ts` CMS config, whose dependencies would be

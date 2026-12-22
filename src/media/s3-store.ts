@@ -45,7 +45,7 @@ export interface MediaStore {
   /** The object at `key` by a HEAD request, undefined for none. */
   head(key: string): Promise<Pick<StoredObject, "modified"> | undefined>;
   /** A URL the browser may PUT these exact terms to once, an occupied key being refused by the store. */
-  presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload>;
+  presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload | undefined>;
   /** The object's bytes from the store itself, which a CDN in front may serve stale, as they stream. */
   get(key: string): Promise<ReadableStream<Uint8Array>>;
   /** Refuses an existing destination where the store honours the condition on a copy, which AWS S3 does not. */

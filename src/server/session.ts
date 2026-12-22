@@ -7,6 +7,7 @@
 import { EncryptJWT } from "jose/jwt/encrypt";
 import { jwtDecrypt } from "jose/jwt/decrypt";
 import { z } from "astro/zod";
+import type { DevBranch } from "@/server/storage/dev-branch";
 
 export const SESSION_COOKIE = "astronaut_cms_session";
 
@@ -56,7 +57,10 @@ export const sessionSchema = editorIdentity.extend({
   signedInAt: z.number(),
 });
 
-export type Session = z.infer<typeof sessionSchema>;
+export type Session = z.infer<typeof sessionSchema> & {
+  /** What stands in for the repository in `astro dev`, which no cookie carries. */
+  local?: DevBranch;
+};
 
 /** What the sign-in cookie carries: the verifier, whose challenge is the `state`, and the admin page to return to. */
 export const loginSchema = z.object({ verifier: z.string(), returnTo: z.string().optional() });

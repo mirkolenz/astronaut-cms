@@ -13,6 +13,16 @@ const WORD_BOUNDARY = /[-_./]|(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/
 export const collectionSlug = (name: string): string =>
   name.split(WORD_BOUNDARY).join("-").toLowerCase();
 
+export function slugify(value: string): string {
+  return (
+    value
+      .normalize("NFKD")
+      .toLowerCase()
+      .match(/[a-z0-9]+/g)
+      ?.join("-") ?? ""
+  );
+}
+
 /** Drops one trailing slash, keeping a lone "/" as the root. */
 export const withoutTrailingSlash = (path: string): string => path.replace(/\/$/, "") || "/";
 

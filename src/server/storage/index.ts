@@ -4,12 +4,11 @@ import {
   loadCollections,
   server as serverConfig,
 } from "virtual:astronaut-cms/server";
-import { LocalObjectStore, LocalStorage } from "virtual:astronaut-cms/local-storage";
+import { LocalStorage } from "virtual:astronaut-cms/local-storage";
 import { GitHubStorage } from "@/server/storage/github";
 import { GitLabStorage } from "@/server/storage/gitlab";
 import type { StorageBase, StorageOptions } from "@/server/storage/base";
 import { unreachable } from "@/shared/unreachable";
-import { mediaLibrary, type MediaLibraryId, type WorkingTreeLibrary } from "@/shared/media";
 import type { Session } from "@/server/session";
 
 /**
@@ -19,12 +18,10 @@ import type { Session } from "@/server/session";
 export function createStorage(
   session: Session,
   {
-    library = "repo",
     published = false,
     login = session.login,
     byAssistant = false,
   }: {
-    library?: MediaLibraryId;
     published?: boolean;
     login?: string;
     byAssistant?: boolean;
@@ -35,7 +32,6 @@ export function createStorage(
     collections: client.collections,
     loadCollections,
     media: client.media,
-    library: workingTreeLibrary(library),
     components,
     login,
     published,
@@ -49,27 +45,16 @@ export function createStorage(
     case "gitlab":
       return new GitLabStorage(storage, options, session.token);
 
-    case "local": {
-      const Local = library === "repo" ? LocalStorage : LocalObjectStore;
+    case "local":
+      // Every build but a dev run resolves the module to a stub, so `node:fs` stays out,
+      // and only the dev API has the branch that stands in for the repository.
+      if (!LocalStorage || !session.local) {
+        throw new Error("Local storage is only available in `astro dev`.");
+      }
 
-      // Every build but a dev run resolves the module to a stub, so `node:fs` stays out.
-      if (!Local) throw new Error("Local storage is only available in `astro dev`.");
-
-      return new Local(storage, options);
-    }
+      return new LocalStorage(session.local, options);
 
     default:
       return unreachable(storage, "Unknown storage type");
   }
-}
-
-/** The library served from the working tree or repository: the repository library, or the object store's dev stand-in. */
-function workingTreeLibrary(id: MediaLibraryId): WorkingTreeLibrary {
-  const library = mediaLibrary(client.media, id);
-
-  if (library.directory == null) {
-    throw new Error(`The ${id} media library is not kept in the project.`);
-  }
-
-  return { ...library, directory: library.directory };
 }

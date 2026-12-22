@@ -3,6 +3,7 @@
  * adapter may render in a runtime such as workerd, which cannot see the working
  * tree, so the API answers from a Node environment before the adapter's handler.
  */
+import type { ServerResponse } from "node:http";
 import { createRequestFromNodeRequest, writeResponse } from "astro/app/node";
 import { join } from "pathe";
 import {
@@ -14,9 +15,13 @@ import {
   type ViteDevServer,
 } from "vite";
 import { API_BASE, API_PAGES, API_RPC, API_UPLOAD } from "@/shared/auth";
-import { WRITE_HEADER } from "@/shared/http";
+import { HARDENING_HEADERS, WRITE_HEADER, sandboxedHeaders } from "@/shared/http";
+import { mediaKind, servedContentType } from "@/shared/media";
+import { GIT_SHA } from "@/shared/repo";
 import { isWithinPath } from "@/shared/url";
 import { isLoopback } from "@/server/session";
+import { DevBranch, type ManagedContent } from "@/server/storage/dev-branch";
+import type { BranchOptions } from "@/server/storage/base";
 
 /** The Vite environment the dev API runs in. */
 export const DEV_API_ENVIRONMENT = "astronaut_cms";
@@ -33,18 +38,61 @@ const devApiEnvironment: EnvironmentOptions = {
   dev: { createEnvironment: (name, config) => createRunnableDevEnvironment(name, config) },
 };
 
-export function cmsDevPlugin(root: string): Plugin {
+export function cmsDevPlugin(
+  root: string,
+  rootDir: string,
+  content: ManagedContent,
+  { builds, cacheDir }: Pick<BranchOptions, "builds"> & { cacheDir: string },
+): Plugin {
+  const directory = join(cacheDir, "astronaut-cms/dev-index");
+
   return {
     name: "astronaut-cms:dev",
     enforce: "post",
+    // Astro's content sync runs a server of its own, which would take another snapshot.
+    apply: "serve",
     config: () => ({ environments: { [DEV_API_ENVIRONMENT]: devApiEnvironment } }),
-    configureServer: (server) => serveDevApi(server, root),
+    configureServer: (server) =>
+      serveDevApi(server, root, (blobRoute) =>
+        DevBranch.open(rootDir, content, { blobRoute, builds, directory }),
+      ),
   };
 }
 
+/** A version a review names, shown as a Git host shows a file, never run as a page. */
+async function serveBlob(branch: DevBranch, params: URLSearchParams, res: ServerResponse) {
+  const id = params.get("id") ?? "";
+  const path = params.get("path") ?? "";
+
+  // Only an object id, since git would read a revision such as `HEAD:.env` as well.
+  if (!GIT_SHA.test(id)) return void res.writeHead(404).end();
+
+  const bytes = await branch.blob(id, path);
+  const text = mediaKind(path) === "file" && !bytes.includes(0);
+
+  res
+    .writeHead(200, {
+      ...HARDENING_HEADERS,
+      ...sandboxedHeaders(text ? "text/plain; charset=utf-8" : servedContentType(path)),
+      // The URL names the object, whose bytes never change.
+      "cache-control": "private, max-age=31536000, immutable",
+    })
+    .end(bytes);
+}
+
 /** Route local CMS requests through Vite's Node environment before the site's adapter. */
-function serveDevApi(server: ViteDevServer, root: string): void {
+function serveDevApi(
+  server: ViteDevServer,
+  root: string,
+  open: (blobRoute: string) => Promise<DevBranch>,
+): void {
   const apiPath = join(root, API_BASE);
+  const blobs = join(apiPath, "blob");
+  // Taken as the server starts. A failure is every request's to report, not the server's.
+  const opening = open(blobs);
+
+  opening.catch(() => {});
+
   const pagesPath = join(root, API_PAGES);
   const rpc = join(root, API_RPC);
   const upload = join(root, API_UPLOAD);
@@ -67,7 +115,8 @@ function serveDevApi(server: ViteDevServer, root: string): void {
   }
 
   server.middlewares.use((req, res, next) => {
-    const path = URL.parse(req.url ?? "/", "http://localhost")?.pathname ?? "/";
+    const url = URL.parse(req.url ?? "/", "http://localhost");
+    const path = url?.pathname ?? "/";
 
     if (!isWithinPath(path, apiPath)) return next();
 
@@ -84,6 +133,10 @@ function serveDevApi(server: ViteDevServer, root: string): void {
 
     // Custom page handlers run in the site's own adapter.
     if (isWithinPath(path, pagesPath)) return next();
+
+    if (req.method === "GET" && url && path === blobs) {
+      return void opening.then((branch) => serveBlob(branch, url.searchParams, res)).catch(next);
+    }
 
     if (
       (req.method === "PUT" && isWithinPath(path, upload)) ||
@@ -103,9 +156,8 @@ function serveDevApi(server: ViteDevServer, root: string): void {
       allowedDomains: [{ hostname: host.hostname, ...(host.port && { port: host.port }) }],
     });
 
-    environment.runner
-      .import<Endpoint>("astronaut-cms/endpoint")
-      .then(({ handle }) => handle(request, req.socket.remoteAddress))
+    Promise.all([environment.runner.import<Endpoint>("astronaut-cms/endpoint"), opening])
+      .then(([{ handle }, branch]) => handle(request, req.socket.remoteAddress, branch))
       .then((response) => writeResponse(response, res))
       // An aborted request has nobody left to answer, so its error is no failure.
       .catch((error: unknown) => (request.signal.aborted ? res.destroy() : next(error)));

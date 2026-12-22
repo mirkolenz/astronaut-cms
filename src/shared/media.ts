@@ -44,10 +44,10 @@ export interface ClientLibrary extends SizeLimits {
 }
 
 /** A library whose bytes are files of the project, as the storage backends serve one. */
-export type WorkingTreeLibrary = ClientLibrary & { directory: string };
+type RepoLibrary = ClientLibrary & { directory: string };
 
 /** What the admin bundle may know of the object store: never an endpoint, a bucket or a credential. */
-interface ClientS3Library extends ClientLibrary {
+export interface ClientS3Library extends ClientLibrary {
   /** The base the library's keys are publicly served under. */
   publicUrl: string;
   /** Origin of the store's S3 API, where presigned uploads go, which the admin's CSP has to allow. */
@@ -58,14 +58,14 @@ interface ClientS3Library extends ClientLibrary {
 
 /** Both libraries as the admin, the site and the server read them. */
 export interface ClientMediaConfig {
-  repo: WorkingTreeLibrary;
+  repo: RepoLibrary;
   /** Null when no object store is configured. */
   s3: ClientS3Library | null;
 }
 
 /** What spelling and reading a reference needs, and all the site's asset resolver is handed. */
 export interface MediaRefConfig {
-  repo: Pick<WorkingTreeLibrary, "directory">;
+  repo: Pick<RepoLibrary, "directory">;
   s3: Pick<ClientS3Library, "publicUrl" | "directory"> | null;
 }
 

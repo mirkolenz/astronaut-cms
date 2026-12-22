@@ -66,11 +66,8 @@ export class MergeConflictError extends Error {
 export const getErrorStatus = (err: unknown): number | undefined =>
   err instanceof ApiError ? err.status : undefined;
 
-/** Whether a call failed with this code: an errno such as `ENOENT`, or a child process's exit code. */
-export const isErrnoCode = (
-  err: unknown,
-  code: string | number,
-): err is Error & { code: string | number } =>
+/** Whether a call failed with this errno, such as `ENOENT`. */
+export const isErrnoCode = (err: unknown, code: string): err is Error & { code: string } =>
   Error.isError(err) && "code" in err && err.code === code;
 
 /** Absence, in the dialect of every backend: a provider 404 or a filesystem `ENOENT`. */

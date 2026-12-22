@@ -584,7 +584,7 @@ export const operations = {
         media.headMedia?.(paths),
         loadSiteMediaHook(),
       ]);
-      // A file without a write time, such as one of the dev directory, is never old enough.
+      // A file without a write time is never old enough.
       const trashed = [...(held ?? [])].flatMap(([path, modified]) =>
         modified !== undefined && modified < cutoff && !isSiteMedia?.({ library, path })
           ? [path]

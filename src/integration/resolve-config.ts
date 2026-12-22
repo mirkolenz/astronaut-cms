@@ -152,23 +152,19 @@ export function resolveClientConfig(
   assertDistinctSlugs(collections);
 
   const ai = enabledAi(config, dev);
+  const home =
+    !dev && astro.site ? new URL(astro.base ?? "/", astro.site).href : (astro.base ?? "/");
+  const { preview, checks } = config.deployments;
+  // Local storage simulates the builds, whose deployments the dev server is.
+  const deployed = (url?: string) => (url ? (config.storage.type === "local" ? home : url) : null);
 
   return {
-    storageType: config.storage.type,
     media: withHostLimits(resolveClientMedia(config.media, dev), platform),
     contact: config.contact ?? null,
     locale: resolveLocale(config.locale, astro.i18n),
     contentI18n: resolveContentI18n(config, astro.i18n),
-    home: !dev && astro.site ? new URL(astro.base ?? "/", astro.site).href : (astro.base ?? "/"),
-    // The working tree is already the live content: there is no draft branch to
-    // merge in either direction or deploy, only changes to keep or throw away.
-    deployments:
-      config.storage.type !== "local"
-        ? {
-            preview: config.deployments.preview ?? null,
-            site: config.deployments.checks ? (astro.site ?? null) : null,
-          }
-        : { preview: null, site: null },
+    home,
+    deployments: { preview: deployed(preview), site: deployed(checks && astro.site) },
     ...(ai && { ai: ai.settings }),
     ...(config.webmcp?.enabled && {
       webmcp: { originTrialToken: config.webmcp.originTrialToken },
@@ -233,7 +229,9 @@ export function resolveServerStorage(
   { storage, deployments }: ParsedCmsConfig,
   rootDir: string,
 ): ServerStorageConfig {
-  if (storage.type === "local") return { type: "local", rootDir };
+  if (storage.type === "local") {
+    return { type: "local", rootDir };
+  }
 
   const clientId = adminSetting(storage.clientId, "storage.clientId");
   // How the branches build and where their deployments report.

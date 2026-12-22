@@ -1,6 +1,8 @@
 /** Everything one request is allowed to touch, so an operation cannot reach a credential or a store it did not earn. */
 import { getSecret } from "astro:env/server";
 import { client, server as serverConfig } from "virtual:astronaut-cms/server";
+import { LocalObjectStore } from "virtual:astronaut-cms/local-storage";
+import { join } from "pathe";
 import { ObjectStoreLibrary } from "@/server/media";
 import { HttpError } from "@/server/errors";
 import { createStorage } from "@/server/storage";
@@ -22,13 +24,21 @@ export interface RequestContext {
   drafts: () => Promise<{ login: string; reader: EntryReader }[]>;
 }
 
-/** The bucket in a build, and in a dev run a working-tree backend rooted at the store's dev directory. */
-function openObjectStore(session: Session): MediaBackend {
+/** The bucket in a build, and in a dev run the store's dev directory. */
+function openObjectStore(): MediaBackend {
   const s3 = client.media.s3;
 
   if (!s3) throw new HttpError("No object-store media library is configured.", "notFound");
 
-  if (s3.directory != null) return createStorage(session, { library: "s3" });
+  const { storage } = serverConfig;
+
+  if (s3.directory != null) {
+    if (!LocalObjectStore || storage.type !== "local") {
+      throw new Error("The dev directory is only available in `astro dev`.");
+    }
+
+    return new LocalObjectStore(join(storage.rootDir, s3.directory), s3);
+  }
 
   // Only a dev run leaves the server without the store, and it took the branch above.
   if (!serverConfig.media) throw new Error("The object store is not configured for this server.");
@@ -40,7 +50,7 @@ export function createContext(session: Session, byAssistant = false): RequestCon
   const storage: StorageBase = createStorage(session, { byAssistant });
   let objectStore: MediaBackend | null = null;
   const media = (library: MediaLibraryId): MediaBackend =>
-    library === "repo" ? storage : (objectStore ??= openObjectStore(session));
+    library === "repo" ? storage : (objectStore ??= openObjectStore());
 
   storage.useMediaLibraries(media);
 

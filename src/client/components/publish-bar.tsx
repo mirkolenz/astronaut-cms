@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import config from "@/client/lib/config";
 import { signOut } from "@/client/lib/api";
 import { currentEditor } from "@/client/lib/reauth";
 import { errorMessage } from "@/shared/errors";
@@ -10,12 +9,7 @@ import { useChanges } from "@/client/queries/use-entries";
 import { ChangeActions } from "@/client/components/changes/change-actions";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 
-/**
- * Standing summary of the pending changeset, with the actions that resolve it.
- * It is shown for every backend, including local storage: writes go straight to
- * the working tree there, but git still knows what changed, so the same review
- * and discard flow applies.
- */
+/** Standing summary of the pending changeset, with the actions that resolve it. */
 export function PublishBar() {
   const { t } = useTranslation();
   const changes = useChanges();
@@ -56,7 +50,7 @@ export function PublishBar() {
               {t(($) => $.changes.pending, { count })}
             </Link>
           )}
-          {editor && config.storageType !== "local" && (
+          {editor && (
             <span className="truncate text-muted-foreground" title={editor.login}>
               <span className="sm:hidden">{editor.login}</span>
               <span className="hidden sm:inline">
@@ -66,17 +60,11 @@ export function PublishBar() {
           )}
         </div>
         <ChangeActions
-          extra={
-            config.storageType === "local"
-              ? []
-              : [
-                  {
-                    label: t(($) => $.common.signOut),
-                    onSelect: () => setConfirming(true),
-                    disabled: signingOut,
-                  },
-                ]
-          }
+          signOut={{
+            label: t(($) => $.common.signOut),
+            onSelect: () => setConfirming(true),
+            disabled: signingOut,
+          }}
         />
       </div>
       <ConfirmDialog

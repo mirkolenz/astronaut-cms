@@ -7,7 +7,6 @@ import { repoMedia } from "@tests/fixtures/media";
 // storage, so no provider credential is involved in a test run, and one
 // collection with a required field, enough to exercise the write path.
 export const client: CmsClientConfig = {
-  storageType: "local",
   media: repoMedia([".png", ".jpg", ".svg", ".pdf"]),
   contact: null,
   locale: "en",

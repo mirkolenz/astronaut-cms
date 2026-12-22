@@ -1,11 +1,12 @@
 import { stat } from "node:fs/promises";
 import { join } from "pathe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { server } from "virtual:astronaut-cms/server";
 import { handle } from "@/server/handler";
 import { LocalStorage } from "@/server/storage/local";
 import { API_MEDIA } from "@/shared/auth";
 import { project } from "@tests/fixtures/project";
+import { devServer } from "@tests/fixtures/dev-branch";
+import type { DevBranch } from "@/server/storage/dev-branch";
 
 // What the admin may keep, decided by the file rather than by the caller. The
 // version makes a library file's URL change with its contents, so an address
@@ -17,6 +18,7 @@ const NAME = "astronaut-cms-cache-fixture.svg";
 const BYTES = '<svg xmlns="http://www.w3.org/2000/svg" />';
 
 let file: string;
+let branch: DevBranch;
 
 // Matches the local backend's own naming of its bytes, read off the file's metadata.
 async function versionOf(): Promise<string> {
@@ -26,13 +28,17 @@ async function versionOf(): Promise<string> {
 }
 
 const get = (query: string, headers: HeadersInit = {}) =>
-  handle(new Request(`http://localhost/cms${API_MEDIA}/repo/${NAME}${query}`, { headers }));
+  handle(
+    new Request(`http://localhost/cms${API_MEDIA}/repo/${NAME}${query}`, { headers }),
+    undefined,
+    branch,
+  );
 
-beforeEach(() => {
+beforeEach(async () => {
   const rootDir = project({ [`src/assets/${NAME}`]: BYTES });
 
-  server.storage = { type: "local", rootDir };
   file = join(rootDir, "src/assets", NAME);
+  branch = await devServer(rootDir);
 });
 
 describe("media caching", () => {
@@ -66,7 +72,11 @@ describe("media caching", () => {
 // A media element asks for ranges, and Safari plays nothing that refuses them.
 describe("media ranges", () => {
   it("rejects a malformed encoded path as a client error", async () => {
-    const response = await handle(new Request(`http://localhost/cms${API_MEDIA}/repo/%`));
+    const response = await handle(
+      new Request(`http://localhost/cms${API_MEDIA}/repo/%`),
+      undefined,
+      branch,
+    );
 
     expect(response.status).toBe(400);
   });

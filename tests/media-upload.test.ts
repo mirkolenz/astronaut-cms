@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join } from "pathe";
 import { beforeEach, expect, it } from "vitest";
-import { server } from "virtual:astronaut-cms/server";
 import { handle } from "@/server/handler";
 import { API_UPLOAD } from "@/shared/auth";
 import { project } from "@tests/fixtures/project";
+import { devServer } from "@tests/fixtures/dev-branch";
+import type { DevBranch } from "@/server/storage/dev-branch";
 import { lfsObject } from "@tests/fixtures/lfs";
 
 // The route relays an upload as it arrives, held to the size it declared,
@@ -13,12 +14,13 @@ import { lfsObject } from "@tests/fixtures/lfs";
 const NAME = "astronaut-cms-upload-fixture.png";
 
 let file: string;
+let branch: DevBranch;
 
-beforeEach(() => {
+beforeEach(async () => {
   const rootDir = project({});
 
-  server.storage = { type: "local", rootDir };
   file = join(rootDir, "src/assets", NAME);
+  branch = await devServer(rootDir);
 });
 
 const put = (query: string, body: BodyInit) =>
@@ -30,6 +32,8 @@ const put = (query: string, body: BodyInit) =>
       // @ts-expect-error undici requires this for a streaming body, the types do not list it.
       duplex: "half",
     }),
+    undefined,
+    branch,
   );
 
 it("streams an upload of its declared size to the library", async () => {

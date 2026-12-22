@@ -14,6 +14,12 @@ export const HARDENING_HEADERS: Record<string, string> = {
   "x-robots-tag": "noindex, nofollow",
 };
 
+/** Stored bytes under a type the server settles, opened as a page with an opaque origin and no scripts. */
+export const sandboxedHeaders = (contentType: string): Record<string, string> => ({
+  "content-type": contentType,
+  "content-security-policy": "sandbox",
+});
+
 /** Marks a request that changes content, for the dev server's reload suppression, since every operation is a POST. */
 export const WRITE_HEADER = "x-astronaut-cms-write";
 

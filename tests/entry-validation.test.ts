@@ -12,6 +12,8 @@ import { LINK_MESSAGE } from "@/shared/links";
 import type { CollectionManifestEntry } from "@/shared/types";
 import { blogCollection } from "@tests/fixtures/collections";
 import { repoMedia, s3Media } from "@tests/fixtures/media";
+import { project } from "@tests/fixtures/project";
+import { devBranch } from "@tests/fixtures/dev-branch";
 
 // An entry that does not match its collection schema is fatal to the site: Astro
 // throws while syncing content and the dev server exits. These pin the two ways
@@ -328,7 +330,9 @@ describe("assertEntryWritable", () => {
 describe("storage knows the content model", () => {
   it("validates a write rather than rejecting the collection", async () => {
     const { createStorage } = await import("@/server/storage");
-    const storage = createStorage({ id: 1, token: "", login: "test", signedInAt: 0 });
+    const { client } = await import("virtual:astronaut-cms/server");
+    const local = await devBranch(project({}), client);
+    const storage = createStorage({ id: 1, token: "", login: "test", signedInAt: 0, local });
 
     await expect(
       storage.saveEntry("posts", "hello", { data: {}, body: "", format: "md" }),

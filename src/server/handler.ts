@@ -33,6 +33,7 @@ import {
   parseByteRange,
   readCookie,
   readStream,
+  sandboxedHeaders,
 } from "@/shared/http";
 import { fetchRange } from "@/server/ranges";
 import { sha256Schema } from "@/server/lfs";
@@ -74,6 +75,7 @@ import {
   type Login,
   type Session,
 } from "@/server/session";
+import type { DevBranch } from "@/server/storage/dev-branch";
 import type { ErrorCode, Failure } from "@/shared/errors";
 
 /** An RPC body is entry data, which is text. A media upload takes its own route. */
@@ -196,9 +198,6 @@ function providerConfig(): ProviderConfig | null {
 /** The configured provider, fixed for the life of the instance. */
 const provider = providerConfig();
 
-/** `astro dev` has no provider and so no sign-in: the editor is whoever reaches it on a loopback name, since a DNS name can be rebound. */
-const LOCAL_SESSION: Session = { id: 0, token: "", login: "local", signedInAt: 0 };
-
 /** A request without a usable session, told apart for the same reason as in {@link Authenticated}. */
 type Unauthenticated = { kind: "anonymous" } | { kind: "misconfigured"; error: string };
 
@@ -243,14 +242,20 @@ async function authenticate(
   request: Request,
   url: URL,
   subject: string | null,
+  local?: DevBranch,
 ): Promise<Authenticated> {
-  if (!provider) {
-    return isLoopback(url)
-      ? { kind: "session", session: LOCAL_SESSION }
-      : { kind: "misconfigured", error: "The local CMS only answers on localhost." };
+  if (!provider && !isLoopback(url)) {
+    return { kind: "misconfigured", error: "The local CMS only answers on localhost." };
   }
 
   if (readCookie(request.headers.get("cookie"), SIGNED_OUT_COOKIE)) return { kind: "anonymous" };
+
+  // `astro dev` has no provider: the editor is whoever reaches it on a loopback name, since a DNS name can be rebound.
+  if (!provider) {
+    const login = local?.login ?? "local";
+
+    return { kind: "session", session: { id: 0, token: "", signedInAt: 0, login, local } };
+  }
 
   const sealed = await unseal(request, provider, subject);
 
@@ -367,9 +372,13 @@ function sessionState(request: Request, authenticated: Authenticated): SessionSt
 
 const hardening = Object.entries(HARDENING_HEADERS);
 
-/** The whole API for one request, `clientAddress` being the caller's as the adapter determined it. */
-export async function handle(request: Request, clientAddress?: string): Promise<Response> {
-  const response = await answer(request, clientAddress).catch(toResponse);
+/** The whole API for one request, `clientAddress` being the caller's as the adapter determined it, `local` set by `astro dev`. */
+export async function handle(
+  request: Request,
+  clientAddress?: string,
+  local?: DevBranch,
+): Promise<Response> {
+  const response = await answer(request, clientAddress, local).catch(toResponse);
 
   for (const [name, value] of hardening) response.headers.set(name, value);
 
@@ -382,7 +391,11 @@ export async function handle(request: Request, clientAddress?: string): Promise<
   return response;
 }
 
-async function answer(request: Request, clientAddress?: string): Promise<Response> {
+async function answer(
+  request: Request,
+  clientAddress?: string,
+  local?: DevBranch,
+): Promise<Response> {
   const url = adminUrl(new URL(request.url));
   // The build can only compare the library with `site`, the admin may run on another host.
   const originError =
@@ -422,7 +435,7 @@ async function answer(request: Request, clientAddress?: string): Promise<Respons
   // A POST, so no page can sign an editor out by navigation, and ahead of `authenticate` so it works for any session.
   if (path === "/logout" && request.method === "POST") return signOut(request, url, subject);
 
-  const authenticated = await authenticate(request, url, subject);
+  const authenticated = await authenticate(request, url, subject, local);
   const response = await route(path, request, url, authenticated).catch(toResponse);
 
   // A long stream is when a token lapses mid-request, so even a failed answer carries the renewal.
@@ -460,7 +473,7 @@ function endSignIn(url: URL, location: string, session?: string): Response {
 async function signOut(request: Request, url: URL, subject: string | null): Promise<Response> {
   const sealed = provider && (await unseal(request, provider, subject));
 
-  // The token as well as the cookie, so the grant ends here. `local` has no provider and no token.
+  // The token as well as the cookie, so the grant ends here. `astro dev` has no provider and no token.
   if (sealed && sealed.kind === "sealed") await revokeToken(provider, sealed.session.token);
 
   // Media the browser keeps under its versioned URL goes with the session.
@@ -661,11 +674,9 @@ async function serveMedia(
     status,
     headers: {
       // Typed from the name, never from the backend's answer.
-      "content-type": servedContentType(filePath),
+      ...sandboxedHeaders(servedContentType(filePath)),
       "accept-ranges": "bytes",
       ...(source.partial?.contentRange && { "content-range": source.partial.contentRange }),
-      // Same-origin bytes opened as a page of their own, an SVG say, get an opaque origin and no scripts.
-      "content-security-policy": "sandbox",
       ...caching(status),
     },
   });
@@ -718,11 +729,15 @@ async function upload(ctx: RequestContext, request: Request, url: URL): Promise<
 }
 
 async function startLogin(url: URL, subject: string | null): Promise<Response> {
-  if (!provider) return fail("This deployment does not sign in.", "invalid");
+  const returnTo = adminPage(url.searchParams.get(RETURN_PARAM), url);
+
+  // Without a provider there is nothing to ask, so signing in only ends having signed out.
+  if (!provider) {
+    return endSignIn(url, returnTo ?? cmsPath("/"), sessionCookie(url));
+  }
 
   const verifier = createVerifier();
   const redirectUri = callbackUrl(url);
-  const returnTo = adminPage(url.searchParams.get(RETURN_PARAM), url);
   const reauth = returnTo != null && new URL(returnTo, url).searchParams.has(SIGNED_IN_PARAM);
 
   return new Response(null, {

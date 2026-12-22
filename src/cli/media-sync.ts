@@ -110,8 +110,9 @@ async function pushFile(
   sha256: string,
 ): Promise<void> {
   const body = await openAsBlob(join(directory, path));
-  const ticket = await library.beginUpload(path, { size: body.size, sha256 });
-  const response = await fetch(ticket.url, { method: "PUT", headers: ticket.headers, body });
+  // Only the dev directory's stand-in presigns nothing, never the bucket.
+  const { url, headers } = (await library.presign(path, { size: body.size, sha256 }))!;
+  const response = await fetch(url, { method: "PUT", headers, body });
 
   await response.body?.cancel();
 

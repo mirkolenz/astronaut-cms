@@ -55,10 +55,14 @@ function parseTrashId(id: string): { path: string; deletedAt: number } | null {
 
 export class ObjectStoreLibrary implements MediaBackend, MediaTrash {
   private readonly store: MediaStore;
-  private readonly config: MediaServerConfig;
-  private readonly library: ClientLibrary;
+  private readonly config: Pick<MediaServerConfig, "publicUrl" | "prefix">;
+  protected readonly library: ClientLibrary;
 
-  constructor(store: MediaStore, config: MediaServerConfig, library: ClientLibrary) {
+  constructor(
+    store: MediaStore,
+    config: Pick<MediaServerConfig, "publicUrl" | "prefix">,
+    library: ClientLibrary,
+  ) {
     this.store = store;
     this.config = config;
     this.library = library;
@@ -74,7 +78,7 @@ export class ObjectStoreLibrary implements MediaBackend, MediaTrash {
   }
 
   /** A library path, checked and lowered to the store key it addresses. */
-  private toKey(path: string): string {
+  protected toKey(path: string): string {
     assertLibraryPath(path, this.library.extensions);
 
     return `${this.config.prefix}${path}`;
@@ -160,16 +164,17 @@ export class ObjectStoreLibrary implements MediaBackend, MediaTrash {
     return this.store.get(this.toKey(path));
   }
 
-  /** Never over an existing object, whatever the caller asks, and only with the bytes `sha256` names. */
-  async beginUpload(
-    path: string,
-    { size, sha256 }: UploadIntent,
-  ): Promise<Extract<UploadTicket, { direct: true }>> {
-    const key = this.toKey(path);
-    const presigned = await this.store.presignUpload(key, this.terms(path, size, sha256));
+  /** Signs an upload of only the bytes `sha256` names, none where the store takes no direct one. */
+  async presign(path: string, { size, sha256 }: UploadIntent) {
+    return this.store.presignUpload(this.toKey(path), this.terms(path, size, sha256));
+  }
+
+  /** Never over an existing object, whatever the caller asks. */
+  async beginUpload(path: string, intent: UploadIntent): Promise<UploadTicket> {
+    const presigned = await this.presign(path, intent);
 
     // No HEAD first, the signed precondition makes the store refuse an occupied key.
-    return { direct: true, ...presigned };
+    return presigned ? { direct: true, ...presigned } : { direct: false };
   }
 
   /**

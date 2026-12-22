@@ -1,16 +1,6 @@
 import { splitLocale } from "@/shared/i18n";
 import { encodeKeyPath } from "@/shared/media";
-import { joinUrl } from "@/shared/url";
-
-function slugify(value: string): string {
-  return (
-    value
-      .normalize("NFKD")
-      .toLowerCase()
-      .match(/[a-z0-9]+/g)
-      ?.join("-") ?? ""
-  );
-}
+import { joinUrl, slugify } from "@/shared/url";
 
 export function buildPreviewUrl(pattern: string, branch: string): string {
   // Replacer functions, so a `$` in a branch name is not read as a replacement pattern.

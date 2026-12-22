@@ -2,7 +2,6 @@ import { useEntries } from "@/client/queries/use-entries";
 import { basename } from "pathe";
 import { useTranslation } from "react-i18next";
 import type { ReferenceCheck } from "@/client/hooks/use-reference-check";
-import config from "@/client/lib/config";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { useRetained } from "@/client/hooks/use-retained";
 import { describeReference, isMedia, type Reference, type Target } from "@/shared/references";
@@ -82,13 +81,9 @@ export function ReferenceConfirmDialog<T extends Target>({
   const title = media ? t(($) => $.media.deleteFile) : t(($) => $.entry.deleteEntry);
   const message = media
     ? t(($) => $.media.deleteFileMessage, { name: basename(target.path) })
-    : t(
-        ($) =>
-          config.storageType !== "local"
-            ? $.entry.deleteEntryOnPublish
-            : $.entry.deleteEntryMessage,
-        { id: name && target ? `${name} (${target.id})` : (target?.id ?? "") },
-      );
+    : t(($) => $.entry.deleteEntryMessage, {
+        id: name && target ? `${name} (${target.id})` : (target?.id ?? ""),
+      });
 
   return (
     <ConfirmDialog

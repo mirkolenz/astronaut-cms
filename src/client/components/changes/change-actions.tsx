@@ -27,7 +27,7 @@ interface BarAction {
   disabled?: boolean;
 }
 
-export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
+export function ChangeActions({ signOut }: { signOut: BarAction }) {
   const { t } = useTranslation();
   const reviewing = useMatch({ from: "/changes", shouldThrow: false });
   // Only a review has to hear of changes made elsewhere while it is open.
@@ -40,7 +40,6 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
   const update = useOperation("update");
   const run = useRunMutation();
   const unsaved = useUnsavedChanges();
-  const remote = config.storageType !== "local";
   const { changes: files = [], digest = "", behind = false } = changes.data ?? {};
   const count = files.length;
   // Every change not already seen by the editor who made it has to have been opened,
@@ -69,8 +68,9 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
   const busy = submit.isPending || update.isPending || changes.isFetching;
   const blocked = busy || unsaved || !!changes.error;
   const canDiscard = !!reviewing && count > 0 && !blocked;
-  const canPublish = canDiscard && remote && ready;
-  const stale = dialog?.digest !== digest;
+  const canPublish = canDiscard && ready;
+  // A closing dialog has no decision left to be stale.
+  const stale = !!dialog && dialog.digest !== digest;
   const canConfirm = !stale && (publishing ? canPublish : canDiscard);
   const close = () => setDialog(undefined);
   const updateDraft = () =>
@@ -94,7 +94,7 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
           },
         ]
       : []),
-    ...extra,
+    signOut,
   ];
 
   // A dialog left open when the review was left would be there again on coming back.
@@ -118,9 +118,7 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
           {t(($) => $.common.retry)}
         </Button>
       ) : (
-        remote &&
-        !unsaved &&
-        changes.data && <DeploymentButton target={count ? "preview" : "production"} />
+        !unsaved && changes.data && <DeploymentButton target={count ? "preview" : "production"} />
       )}
       <ExternalLink
         href={config.deployments.site ?? config.home}
@@ -133,12 +131,12 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
           {t(($) => $.publish.review)}
         </Link>
       )}
-      {count > 0 && reviewing && remote && !ready && (
+      {count > 0 && reviewing && !ready && (
         <span className="text-muted-foreground text-sm">
           {t(($) => $.publish.reviewProgress, { reviewed, count })}
         </span>
       )}
-      {count > 0 && reviewing && remote && (
+      {count > 0 && reviewing && (
         <Button
           size="sm"
           disabled={!canPublish}
@@ -147,29 +145,22 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
           {t(($) => $.publish.publish)}
         </Button>
       )}
-      {menu.length > 0 && (
-        <ActionsMenu size="icon-sm">
-          {menu.map(({ label, onSelect, disabled }) => (
-            <DropdownMenuItem key={label} onClick={onSelect} disabled={disabled}>
-              {label}
-            </DropdownMenuItem>
-          ))}
-        </ActionsMenu>
-      )}
+      <ActionsMenu size="icon-sm">
+        {menu.map(({ label, onSelect, disabled }) => (
+          <DropdownMenuItem key={label} onClick={onSelect} disabled={disabled}>
+            {label}
+          </DropdownMenuItem>
+        ))}
+      </ActionsMenu>
       <ConfirmDialog
         open={!!dialog}
         title={publishing ? t(($) => $.publish.confirmTitle) : t(($) => $.changes.discardAll)}
         description={
-          stale ? (
-            t(($) => $.publish.stale)
-          ) : publishing ? (
-            t(($) => $.publish.confirmMessage, { count })
-          ) : (
-            <>
-              <p>{t(($) => $.changes.discardAllMessage, { count })}</p>
-              {!remote && <p>{t(($) => $.changes.discardAllLocal)}</p>}
-            </>
-          )
+          stale
+            ? t(($) => $.publish.stale)
+            : publishing
+              ? t(($) => $.publish.confirmMessage, { count })
+              : t(($) => $.changes.discardAllMessage, { count })
         }
         confirmLabel={publishing ? t(($) => $.publish.confirm) : t(($) => $.common.discard)}
         disabled={!canConfirm}

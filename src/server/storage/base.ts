@@ -1,4 +1,4 @@
-import { DRAFT_PREFIX } from "@/shared/repo";
+import { DRAFT_PREFIX, GIT_SHA, draftBranch } from "@/shared/repo";
 import { dirname, join } from "pathe";
 import { rebased, rewriteEntry } from "@/server/rewrite";
 import { contentDate, libraryPathError, repoMediaWriteError } from "@/shared/validation";
@@ -65,12 +65,7 @@ import {
   type ContentSource,
   type MediaSource,
 } from "@/server/validation";
-import {
-  isLibraryFile,
-  type ClientMediaConfig,
-  type MediaLibraryId,
-  type WorkingTreeLibrary,
-} from "@/shared/media";
+import { isLibraryFile, type ClientMediaConfig, type MediaLibraryId } from "@/shared/media";
 import { isRecord, type ComponentSchemaMap, type FieldSchema } from "@/shared/field-schema";
 import { activeVariant } from "@/shared/field-to-zod";
 import { isWithinDir, projectPath, stripMediaPrefix } from "@/shared/paths";
@@ -213,14 +208,6 @@ export function decodeText(bytes: Uint8Array, path: string): string {
 export const fromBase64 = (content: string, path: string): string =>
   decodeText(Uint8Array.fromBase64(content), path);
 
-/** Refuses to publish anything but the changeset the editor reviewed, which `digest` names. */
-export async function assertReviewed(
-  changes: readonly FileChange[],
-  digest: string,
-): Promise<void> {
-  if (digest !== (await changesetDigest(changes))) throw changedAfterReview();
-}
-
 /** The changeset moved on after the editor reviewed it. */
 export const changedAfterReview = (): HttpError =>
   new HttpError("The changes were updated after your review. Review them again.", "staleChangeset");
@@ -263,9 +250,6 @@ const MERGE_STATES: Partial<Record<string, Refusal | "mergeConflict">> = {
 
 /** Merge states that hold the change request back for its checks, which tell a slow check from a failed one. */
 const CHECKED_STATES = new Set(["blocked", "ci_must_pass", "status_checks_must_pass"]);
-
-/** A git object id, SHA-1 or SHA-256. */
-const GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 // What object ids name never changes, so these are shared across requests.
 const comparisons = new BoundedCache<ReviewedComparison>(32);
@@ -334,8 +318,6 @@ export interface StorageOptions {
   collections: CollectionManifest;
   /** Both libraries, which decide how an entry spells an asset. */
   media: ClientMediaConfig;
-  /** The library this instance serves: the repository library, or in a dev run the working-tree stand-in for the object store. */
-  library: WorkingTreeLibrary;
   components: ComponentSchemaMap;
   /** The signed-in editor, which is what the draft branch is named after. */
   login: string;
@@ -436,6 +418,25 @@ export function reviewFile(bytes: Uint8Array, url?: string): ReviewFile {
   };
 }
 
+/** One file of a changeset on both sides, `readBefore` given its name back then. */
+export async function changeDetail(
+  changes: readonly FileChange[],
+  path: string,
+  readBefore: (source: string) => Promise<ReviewFile>,
+  readAfter: (change: FileChange) => Promise<ReviewFile>,
+): Promise<ChangeDetail> {
+  const change = changes.find((file) => file.path === path);
+
+  if (!change) throw new HttpError("This file is outside the changes being reviewed.", "notFound");
+
+  const [before, after] = await Promise.all([
+    change.kind === "added" ? undefined : readBefore(change.previousPath ?? path),
+    change.kind === "deleted" ? undefined : readAfter(change),
+  ]);
+
+  return { before, after };
+}
+
 export interface ReviewObject {
   id: string;
   mode: string;
@@ -487,6 +488,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   protected readonly options: StorageOptions;
   protected readonly schemas: CollectionManifest;
   protected readonly mediaDirectory: string;
+  protected readonly library: ClientMediaConfig["repo"];
   private libraryOf: (library: MediaLibraryId) => MediaSource = () => this;
 
   /** The container file of each file collection, read at most once per request. */
@@ -499,7 +501,15 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   constructor(options: StorageOptions) {
     this.options = options;
     this.schemas = options.collections;
-    this.mediaDirectory = options.library.directory;
+    this.library = options.media.repo;
+    this.mediaDirectory = this.library.directory;
+  }
+
+  /** A commit message for the draft recording who wrote `touched`. */
+  protected draftMessage(message: string, touched: readonly Touched[]): string {
+    const assistant = this.options.byAssistant ?? false;
+
+    return commitMessage(message, { assistant, touched: [...touched] });
   }
 
   /** Only the listings are needed, so this never grants writes to a library it does not own. */
@@ -991,28 +1001,24 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
   /** The repository path of a library file. */
   protected mediaRepoPath(path: string): string {
-    assertLibraryPath(path, this.options.library.extensions);
+    assertLibraryPath(path, this.library.extensions);
 
     return join(this.mediaDirectory, path);
   }
 
-  /** Checks a write before any of its bytes are read, answering with its repository path. */
-  protected assertUploadable(path: string, size: number): string {
-    assertSize(size, this.options.library);
-    this.assertWritableMediaPath(path);
-
-    return this.mediaRepoPath(path);
-  }
-
-  protected assertWritableMediaPath(path: string): void {
-    const error = repoMediaWriteError(path, this.options.library.extensions);
+  private assertWritableMediaPath(path: string): void {
+    const error = repoMediaWriteError(path, this.library.extensions);
 
     if (error) throw new HttpError(error, "invalid");
   }
 
   /** Where a repository library's writes are checked before bytes reach a backend, every backend claiming a path atomically. */
   async uploadMedia(path: string, upload: MediaUpload, overwrite: boolean): Promise<void> {
-    const repoPath = this.assertUploadable(path, upload.size);
+    // Checked before any of the bytes are read.
+    assertSize(upload.size, this.library);
+    this.assertWritableMediaPath(path);
+
+    const repoPath = this.mediaRepoPath(path);
 
     await this.invalidating(() => this.writeMedia(repoPath, upload, overwrite));
   }
@@ -1051,7 +1057,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       .flatMap((file) => {
         const path = stripMediaPrefix(file.path, this.mediaDirectory);
 
-        return path != null && isLibraryFile(path, this.options.library.extensions)
+        return path != null && isLibraryFile(path, this.library.extensions)
           ? [{ path, size: file.size, ...(file.version && { version: file.version }) }]
           : [];
       })
@@ -1202,7 +1208,7 @@ export abstract class BranchedStorage extends StorageBase {
     super(options);
     this.builds = builds;
     this.deploymentChecks = deploymentChecks;
-    this.branch = `${DRAFT_PREFIX}${options.login}`;
+    this.branch = draftBranch(options.login);
   }
 
   override revision(): Promise<string> {
@@ -1217,12 +1223,11 @@ export abstract class BranchedStorage extends StorageBase {
       .map((branch) => branch.slice(DRAFT_PREFIX.length));
   }
 
-  /** A commit message for the draft branch recording who wrote `touched`. On-demand builds mark it for hosts and CI to skip. */
-  protected draftMessage(message: string, touched: readonly Touched[]): string {
-    return commitMessage(this.builds === "on-demand" ? `${SKIP_BUILD} ${message}` : message, {
-      assistant: this.options.byAssistant ?? false,
-      touched: [...touched],
-    });
+  /** On-demand builds mark the commit for hosts and CI to skip. */
+  protected override draftMessage(message: string, touched: readonly Touched[]): string {
+    const subject = this.builds === "on-demand" ? `${SKIP_BUILD} ${message}` : message;
+
+    return super.draftMessage(subject, touched);
   }
 
   protected abstract get defaultBranch(): string;
@@ -1305,7 +1310,7 @@ export abstract class BranchedStorage extends StorageBase {
   override async existingMedia(paths: readonly string[]): Promise<Set<string>> {
     const wanted = new Map(
       paths
-        .filter((path) => libraryPathError(path, this.options.library.extensions) == null)
+        .filter((path) => libraryPathError(path, this.library.extensions) == null)
         .map((path) => [join(this.mediaDirectory, path), path]),
     );
 
@@ -1656,17 +1661,13 @@ export abstract class BranchedStorage extends StorageBase {
 
   async getChangeDetail(path: string, digest: string): Promise<ChangeDetail> {
     const { head, base, changes } = await this.reviewedDraft(digest, false);
-    const change = changes.find((file) => file.path === path);
 
-    if (!change)
-      throw new HttpError("This file is outside the changes being reviewed.", "notFound");
-
-    const [before, after] = await Promise.all([
-      change.kind === "added" ? undefined : this.changeFile(change.previousPath ?? path, base),
-      change.kind === "deleted" ? undefined : this.changeFile(path, head.sha),
-    ]);
-
-    return { before, after };
+    return changeDetail(
+      changes,
+      path,
+      (source) => this.changeFile(source, base),
+      () => this.changeFile(path, head.sha),
+    );
   }
 
   private async deployment(branch: string, head: BranchHead): Promise<Deployment> {

@@ -1,74 +1,72 @@
 /**
- * The working tree as a storage backend, used by `astro dev`.
+ * The working tree as a storage backend and a directory as the object store, used by `astro dev`.
+ * A {@link DevBranch} stands in for the remote repository, so publishing, review and builds work as they do there.
  * Node-only, the integration substitutes a stub in any build that is not a dev run.
  */
-import { openAsBlob, type Stats } from "node:fs";
-import { mkdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
+import { constants, openAsBlob, type Stats } from "node:fs";
+import { copyFile, mkdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "pathe";
 import {
   globRoots,
   type CollectionManifestEntry,
   type ChangeDetail,
   type Deployment,
+  type DeploymentTarget,
   type MediaFile,
 } from "@/shared/types";
 import {
   StorageBase,
+  changeDetail,
+  changedAfterReview,
   decodeText,
+  reviewFile,
   type CommitOptions,
   type FileWrite,
   type StorageOptions,
   type TreeFile,
 } from "@/server/storage/base";
-import type {
-  Draft,
-  MediaContent,
-  MediaUpload,
-  UploadIntent,
-  UploadTicket,
-  VersionedContent,
-} from "@/server/storage/types";
+import type { Draft, MediaContent, MediaUpload, VersionedContent } from "@/server/storage/types";
 import { StaleWriteError, found, isErrnoCode, isNotFound } from "@/server/storage/types";
-import {
-  discardChanges,
-  managedPaths,
-  readChangeDetail,
-  readChanges,
-  type ManagedPaths,
-} from "@/server/storage/git-changes";
+import type { DevBranch } from "@/server/storage/dev-branch";
+import { markPreReviewed, touchedByWrites, type Touched } from "@/server/storage/authorship";
 import { assertWithinBase, isWithin } from "@/server/storage/paths";
-import { claim, claimContent, listFiles, writeAtomic } from "@/server/storage/files";
+import { claim, listFiles, writeAtomic } from "@/server/storage/files";
 import { partialContent, type ByteRange } from "@/shared/http";
 import { changesetDigest, sha256 } from "@/shared/digest";
-import { occupied } from "@/server/library-path";
+import { assertSize, occupied } from "@/server/library-path";
+import { ObjectStoreLibrary } from "@/server/media";
+import { HttpError } from "@/server/errors";
+import { draftBranch } from "@/shared/repo";
+import type { ClientS3Library } from "@/shared/media";
+import type { MediaStore } from "@/media/s3-store";
 
-interface LocalConfig {
-  /** Absolute project root. */
-  rootDir: string;
-}
+/** How long a simulated build takes. */
+const BUILD_MS = 10_000;
+
+const buildState = (since: number): Deployment["state"] =>
+  Date.now() - since < BUILD_MS ? "pending" : "success";
 
 export class LocalStorage extends StorageBase {
-  private readonly rootDir: string;
-  private readonly managed: ManagedPaths;
+  private readonly branch: DevBranch;
   /** The roots as the filesystem names them, resolved once. */
   private canonicalRoots?: Promise<{
     root: string;
     managed: Map<string, string>;
   }>;
 
-  constructor(config: LocalConfig, options: StorageOptions) {
+  constructor(branch: DevBranch, options: StorageOptions) {
     super(options);
-    this.rootDir = config.rootDir;
-    this.managed = managedPaths(options);
+    this.branch = branch;
   }
 
   private roots(): Promise<{ root: string; managed: Map<string, string> }> {
     this.canonicalRoots ??= (async () => {
+      const { rootDir } = this.branch;
       const [root, managed] = await Promise.all([
-        canonical(this.rootDir),
+        canonical(rootDir),
         Promise.all(
-          this.managed.paths.map(async (dir): Promise<[string, string]> => {
-            const absolute = join(this.rootDir, dir);
+          this.branch.managed.paths.map(async (dir): Promise<[string, string]> => {
+            const absolute = join(rootDir, dir);
 
             return [absolute, await canonical(absolute)];
           }),
@@ -83,9 +81,10 @@ export class LocalStorage extends StorageBase {
 
   /** A project-relative path as an absolute one the CMS may touch, bounded to the managed directories. */
   protected async resolve(path: string): Promise<string> {
-    const fullPath = join(this.rootDir, path);
+    const { rootDir } = this.branch;
+    const fullPath = join(rootDir, path);
 
-    assertWithinBase(fullPath, this.rootDir);
+    assertWithinBase(fullPath, rootDir);
 
     const { root, managed } = await this.roots();
     const actualManagedRoot = managed
@@ -116,11 +115,7 @@ export class LocalStorage extends StorageBase {
       return stats?.isFile() ? [mediaFile(path, stats)] : [];
     }
 
-    const names = (await found(listFiles(resolved))) ?? [];
-
-    return Promise.all(
-      names.map(async (name) => mediaFile(join(path, name), await stat(join(resolved, name)))),
-    );
+    return (await statFiles(resolved)).map(([name, stats]) => mediaFile(join(path, name), stats));
   }
 
   private async writeFileAt(
@@ -128,35 +123,50 @@ export class LocalStorage extends StorageBase {
     content: string | Uint8Array | ReadableStream<Uint8Array>,
     createOnly = false,
   ): Promise<void> {
-    try {
-      await writeAtomic(await this.resolve(path), content, { exclusive: createOnly });
-    } catch (error) {
-      if (createOnly && isErrnoCode(error, "EEXIST")) throw occupied(path);
+    await writeWhole(await this.resolve(path), path, content, createOnly);
+  }
 
-      throw error;
-    }
+  override revision(): Promise<string> {
+    return this.options.published ? Promise.resolve(this.branch.published) : this.branch.snapshot();
   }
 
   protected async globPaths(col: CollectionManifestEntry): Promise<TreeFile[]> {
     const files = await Promise.all(
-      globRoots(col).map(({ path, file }) => this.filesAt(path, file)),
+      globRoots(col).map(async ({ path, file }) =>
+        this.options.published ? this.branch.publishedFiles(path) : this.filesAt(path, file),
+      ),
     );
 
     return files.flat();
   }
 
   protected override async fetchFileContent(path: string): Promise<VersionedContent> {
-    const content = decodeText(await readFile(await this.resolve(path)), path);
+    const content = decodeText(await this.fileBytes(path), path);
 
     return { content, version: await sha256(content) };
+  }
+
+  private async fileBytes(path: string): Promise<Uint8Array> {
+    if (!this.options.published) return readFile(await this.resolve(path));
+
+    const version = this.branch.publishedVersion(path);
+
+    if (version === undefined) throw new HttpError(`Not published: ${path}`, "notFound");
+
+    return this.branch.blob(version, path);
+  }
+
+  /** Records a write as the commit a Git backend makes of it, which an on-demand build has yet to be asked for. */
+  private record(message: string, touched: Touched[]): void {
+    this.branch.record(this.draftMessage(message, touched));
   }
 
   /** The working tree has no file state to name, so a version is the contents' hash. */
   protected async commitFile(
     path: string,
     content: string,
-    _message?: string,
-    { precondition }: CommitOptions = {},
+    message: string,
+    { precondition, copyOf }: CommitOptions = {},
   ): Promise<string> {
     const absent = precondition !== undefined && "absent" in precondition;
 
@@ -164,18 +174,20 @@ export class LocalStorage extends StorageBase {
 
     // The claim is one syscall that refuses an occupied path, so nothing can take it in between.
     await this.writeFileAt(path, content, absent);
+    this.record(message, [{ path, from: copyOf }]);
 
     return sha256(content);
   }
 
   protected async removeFile(
     path: string,
-    _message?: string,
+    message: string,
     expectedVersion?: string,
   ): Promise<void> {
     if (expectedVersion !== undefined) await this.assertVersion(path, expectedVersion);
 
     await rm(await this.resolve(path), { force: true });
+    this.record(message, [{ path }]);
   }
 
   private async assertVersion(path: string, expectedVersion: string): Promise<void> {
@@ -194,10 +206,11 @@ export class LocalStorage extends StorageBase {
     overwrite: boolean,
   ): Promise<void> {
     await this.writeFileAt(repoPath, body, !overwrite);
+    this.record(`Upload ${repoPath}`, [{ path: repoPath }]);
   }
 
   /** One write after another, with every version and move destination checked first. */
-  protected async commitFiles(writes: readonly FileWrite[]): Promise<void> {
+  protected async commitFiles(writes: readonly FileWrite[], message: string): Promise<void> {
     await Promise.all(
       writes.map(async ({ path, from, version }) => {
         if (version !== undefined) await this.assertVersion(from ?? path, version);
@@ -216,6 +229,8 @@ export class LocalStorage extends StorageBase {
       if (content === undefined) await this.moveFile(from, path);
       else await rm(await this.resolve(from));
     }
+
+    this.record(message, touchedByWrites(writes));
   }
 
   /** Refuses a move onto a file, unless it is the source itself, which a case-only rename finds. */
@@ -247,77 +262,204 @@ export class LocalStorage extends StorageBase {
     await rm(source);
   }
 
-  /** Streamed from disk, and only the range asked for, so no read costs the whole file. */
   protected async readRepoMedia(repoPath: string, range?: ByteRange): Promise<MediaContent> {
-    const fullPath = await this.resolve(repoPath);
-    const stats = await stat(fullPath);
-    const partial = range && partialContent(range, stats.size);
-    const base = { version: statVersion(stats), partial };
+    return fileContent(await this.resolve(repoPath), range);
+  }
 
-    if (partial && !partial.span) return { ...base, body: null };
-
-    // A file-backed blob reads nothing until it is sent.
-    const blob = await openAsBlob(fullPath);
+  /** The working tree against what is published, as a Git backend compares its draft branch. */
+  private async draft() {
+    const tree = await this.branch.draftTree();
+    const changes = markPreReviewed(await this.branch.compare(tree), this.branch.messages);
 
     return {
-      ...base,
-      body: partial?.span ? blob.slice(partial.span.start, partial.span.end + 1) : blob,
+      tree,
+      changes,
+      digest: await changesetDigest(changes, this.branch.published),
+      revision: this.branch.revisionOf(tree),
     };
   }
 
-  // The working tree is the published state, so only discard does anything.
-  async publish(): Promise<void> {}
+  private async reviewedDraft(digest: string) {
+    const draft = await this.draft();
+
+    if (!draft.changes.length || digest !== draft.digest) throw changedAfterReview();
+
+    return draft;
+  }
+
+  async publish(digest: string): Promise<void> {
+    const { tree } = await this.reviewedDraft(digest);
+
+    await this.invalidating(() => this.branch.publish(tree));
+  }
+
+  // Only publishing moves what is published, so the draft is never behind it.
   async update(): Promise<void> {}
 
   async discard(digest: string): Promise<void> {
-    await discardChanges(this.rootDir, this.managed, digest);
-    this.invalidate();
+    const { changes } = await this.reviewedDraft(digest);
+
+    await this.invalidating(() => this.branch.discard(changes));
   }
 
-  async getDeployment(): Promise<Deployment | null> {
-    return null;
+  async getDeployment(target: DeploymentTarget): Promise<Deployment | null> {
+    if (target === "production") {
+      return { state: buildState(this.branch.publishedAt), revision: this.branch.published };
+    }
+
+    const tree = await this.branch.draftTree();
+    const { built, published } = this.branch;
+
+    if (tree === published) return null;
+
+    const state = built?.tree === tree ? buildState(built.since) : "idle";
+
+    return { state, revision: this.branch.revisionOf(tree) };
   }
 
-  async buildBranch(): Promise<void> {}
+  // A simulated build never fails, so there is nothing to retry.
+  async buildBranch(): Promise<void> {
+    this.branch.build(await this.branch.snapshot());
+  }
 
   async getChanges(): Promise<Draft> {
-    const changes = await readChanges(this.rootDir, this.managed);
+    const { changes, digest, revision } = await this.draft();
 
-    return { changes, digest: await changesetDigest(changes), behind: false };
+    if (!changes.length) return { changes, digest: "", behind: false };
+
+    return {
+      changes,
+      digest,
+      revision,
+      branch: draftBranch(this.options.login),
+      behind: false,
+    };
   }
 
-  getChangeDetail(path: string, digest: string): Promise<ChangeDetail> {
-    return readChangeDetail(this.rootDir, this.managed, path, digest);
+  async getChangeDetail(path: string, digest: string): Promise<ChangeDetail> {
+    const { changes } = await this.reviewedDraft(digest);
+    const version = async (id: string, at: string) =>
+      reviewFile(await this.branch.blob(id, at), this.branch.blobUrl(id, at));
+
+    return changeDetail(
+      changes,
+      path,
+      (source) => version(this.branch.publishedVersion(source)!, source),
+      (change) => version(change.version!, path),
+    );
   }
 }
 
-/** The object store's dev stand-in, a directory whose keys are written once like the store's. */
-export class LocalObjectStore extends LocalStorage {
-  protected override assertWritableMediaPath(_path: string): void {}
+/** The object store's stand-in, a directory whose files are its keys. */
+class DirectoryStore implements MediaStore {
+  private readonly directory: string;
 
-  /** The stand-in's ticket, which sends the bytes through this server, where the write claims the key. */
-  async beginUpload(path: string, { size }: UploadIntent): Promise<UploadTicket> {
-    this.assertUploadable(path, size);
-
-    return { direct: false };
+  constructor(directory: string) {
+    this.directory = directory;
   }
 
-  /** Copies as the store does, keeping the original for whatever still uses it. */
-  override async renameMedia(from: string, to: string): Promise<void> {
-    const [source, target] = await Promise.all([
-      this.resolve(this.mediaRepoPath(from)),
-      this.resolve(this.mediaRepoPath(to)),
-    ]);
-
-    await mkdir(dirname(target), { recursive: true });
-    await this.invalidating(() => claimContent(source, target));
+  private at(key: string): string {
+    return join(this.directory, key);
   }
+
+  async list(prefix: string) {
+    return (await statFiles(this.directory)).flatMap(([key, { size, mtimeMs: modified }]) =>
+      key.startsWith(prefix) ? [{ key, size, modified }] : [],
+    );
+  }
+
+  async head(key: string) {
+    const stats = await found(stat(this.at(key)));
+
+    return stats?.isFile() ? { modified: stats.mtimeMs } : undefined;
+  }
+
+  // A directory takes its uploads through the server.
+  presignUpload(): Promise<undefined> {
+    return Promise.resolve(undefined);
+  }
+
+  async get(key: string): Promise<ReadableStream<Uint8Array>> {
+    return (await openAsBlob(this.at(key))).stream();
+  }
+
+  // Never over an existing file, as the store's copy. The copy is written now, as a store dates it.
+  async copy(from: string, to: string): Promise<void> {
+    await mkdir(dirname(this.at(to)), { recursive: true });
+    await copyFile(this.at(from), this.at(to), constants.COPYFILE_EXCL);
+  }
+
+  async remove(key: string): Promise<void> {
+    await rm(this.at(key), { force: true });
+  }
+}
+
+/** The object store's library on a {@link DirectoryStore}, which only reads and uploads go around. */
+export class LocalObjectStore extends ObjectStoreLibrary {
+  private readonly directory: string;
+
+  constructor(directory: string, library: ClientS3Library) {
+    super(new DirectoryStore(directory), { publicUrl: library.publicUrl, prefix: "" }, library);
+    this.directory = directory;
+  }
+
+  override async readMedia(path: string, range?: ByteRange): Promise<MediaContent> {
+    return fileContent(join(this.directory, this.toKey(path)), range);
+  }
+
+  /** A key is written once, as the store's. */
+  async uploadMedia(path: string, { body, size }: MediaUpload): Promise<void> {
+    assertSize(size, this.library);
+    await writeWhole(join(this.directory, this.toKey(path)), path, body, true);
+  }
+}
+
+/** Writes a file whole, an `exclusive` write refusing an existing one as `name` being occupied. */
+async function writeWhole(
+  target: string,
+  name: string,
+  content: Parameters<typeof writeAtomic>[1],
+  exclusive: boolean,
+): Promise<void> {
+  try {
+    await writeAtomic(target, content, { exclusive });
+  } catch (error) {
+    if (exclusive && isErrnoCode(error, "EEXIST")) throw occupied(name);
+
+    throw error;
+  }
+}
+
+/** Every file below `directory` with its metadata, none where there is no such directory. */
+async function statFiles(directory: string): Promise<[string, Stats][]> {
+  const names = (await found(listFiles(directory))) ?? [];
+
+  return Promise.all(
+    names.map(async (name): Promise<[string, Stats]> => [name, await stat(join(directory, name))]),
+  );
 }
 
 async function sameFile(a: string, b: string): Promise<boolean> {
   const [first, second] = await Promise.all([stat(a), stat(b)]);
 
   return first.ino === second.ino && first.dev === second.dev;
+}
+
+/** Streamed from disk, and only the range asked for, so no read costs the whole file. */
+async function fileContent(path: string, range?: ByteRange): Promise<MediaContent> {
+  const stats = await stat(path);
+  const partial = range && partialContent(range, stats.size);
+  const base = { version: statVersion(stats), partial };
+
+  if (partial && !partial.span) return { ...base, body: null };
+
+  // A file-backed blob reads nothing until it is sent.
+  const blob = await openAsBlob(path);
+
+  return {
+    ...base,
+    body: partial?.span ? blob.slice(partial.span.start, partial.span.end + 1) : blob,
+  };
 }
 
 /** Resolves every existing segment and preserves the missing tail of a new path. */

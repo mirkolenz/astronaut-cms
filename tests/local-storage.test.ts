@@ -1,0 +1,125 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "pathe";
+import { expect, it, vi } from "vitest";
+import { client } from "virtual:astronaut-cms/server";
+import { LocalObjectStore, LocalStorage } from "@/server/storage/local";
+import { project } from "@tests/fixtures/project";
+import { devBranch } from "@tests/fixtures/dev-branch";
+import { storageOptions } from "@tests/fixtures/storage";
+import type { StorageOptions } from "@/server/storage/base";
+
+const collections = { posts: { ...client.collections.posts!, loaderBase: "src/content" } };
+const post = (title: string) =>
+  `---\ntitle: ${title}\n---\n\nA body long enough to be found again.\n`;
+
+/** A repository with staged and unstaged work of the developer's own, and a dev server on it. */
+async function dev() {
+  const rootDir = project({
+    "src/content/kept.md": post("Kept"),
+    "src/content/moved.md": post("Moved"),
+  });
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: rootDir }).toString();
+  const at = (path: string) => join(rootDir, path);
+
+  git("init", "-q");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  git("add", "-A");
+  git("commit", "-qm", "initial");
+  writeFileSync(at("src/other.md"), "staged\n");
+  git("add", "src/other.md");
+
+  const options = storageOptions(collections);
+  const branch = await devBranch(rootDir, options);
+  const open = (overrides: Partial<StorageOptions> = {}) =>
+    new LocalStorage(branch, { ...options, ...overrides });
+  const state = () => git("status", "--porcelain", "src/other.md") + git("log", "--oneline");
+
+  return { rootDir, at, open, state, before: state() };
+}
+
+it("compares the working tree with what was published, leaving git alone", async () => {
+  const { at, open, state, before } = await dev();
+
+  await open().saveEntry("posts", "added", { data: { title: "A" }, body: "a", format: "md" });
+  await open({ byAssistant: true }).saveEntry("posts", "helped", {
+    data: { title: "B" },
+    body: "b",
+    format: "md",
+  });
+  renameSync(at("src/content/moved.md"), at("src/content/renamed.md"));
+
+  const draft = await open().getChanges();
+
+  expect(draft).toMatchObject({ branch: "cms/alice", behind: false });
+  expect(draft.changes).toEqual([
+    expect.objectContaining({ path: "src/content/added.md", kind: "added", preReviewed: true }),
+    expect.not.objectContaining({ preReviewed: true }),
+    expect.objectContaining({ kind: "renamed", previousPath: "src/content/moved.md" }),
+  ]);
+  await expect(
+    open().getChangeDetail("src/content/renamed.md", draft.digest),
+  ).resolves.toMatchObject({ before: { text: post("Moved") }, after: { text: post("Moved") } });
+
+  writeFileSync(at("src/content/kept.md"), post("Edited"));
+  // What a reference scan reads of the published content.
+  await expect(open({ published: true }).getEntry("posts", "kept")).resolves.toMatchObject({
+    data: { title: "Kept" },
+  });
+  await expect(open().publish(draft.digest)).rejects.toMatchObject({ code: "staleChangeset" });
+
+  await open().publish((await open().getChanges()).digest);
+  await expect(open().getChanges()).resolves.toMatchObject({ changes: [] });
+  expect(state()).toBe(before);
+});
+
+it("discards back to what was published", async () => {
+  const { at, open, state, before } = await dev();
+
+  writeFileSync(at("src/content/kept.md"), post("Published by hand"));
+  await open().publish((await open().getChanges()).digest);
+  writeFileSync(at("src/content/kept.md"), post("Discarded"));
+  writeFileSync(at("src/content/added.md"), post("Added"));
+  rmSync(at("src/content/moved.md"));
+
+  await open().discard((await open().getChanges()).digest);
+
+  expect(readFileSync(at("src/content/kept.md"), "utf-8")).toBe(post("Published by hand"));
+  expect(readFileSync(at("src/content/moved.md"), "utf-8")).toBe(post("Moved"));
+  expect(existsSync(at("src/content/added.md"))).toBe(false);
+  expect(state()).toBe(before);
+});
+
+it("builds a preview when asked and the site when published", async () => {
+  const { at, open } = await dev();
+  const preview = () => open().getDeployment("preview");
+
+  vi.useFakeTimers({ toFake: ["Date"] });
+  writeFileSync(at("src/content/kept.md"), post("Edited"));
+  await expect(preview()).resolves.toMatchObject({ state: "idle" });
+  await open().buildBranch();
+  await expect(preview()).resolves.toMatchObject({ state: "pending" });
+  vi.advanceTimersByTime(10_000);
+  await expect(preview()).resolves.toMatchObject({ state: "success" });
+  await open().publish((await open().getChanges()).digest);
+  await expect(open().getDeployment("production")).resolves.toMatchObject({ state: "pending" });
+  vi.useRealTimers();
+});
+
+it("moves a deleted object-store file into the trash, from where it comes back", async () => {
+  const rootDir = project({ "s3/a.png": "a" });
+  const library = { ...client.media.repo, publicUrl: "https://cdn.example.com", storeOrigin: "" };
+  const store = new LocalObjectStore(join(rootDir, "s3"), library);
+
+  await store.deleteMedia("a.png");
+  await expect(store.listMedia()).resolves.toEqual([]);
+
+  const [trashed] = await store.listTrash();
+
+  await store.restoreMedia(trashed!.id);
+  await expect(store.listMedia()).resolves.toMatchObject([
+    { path: "a.png", modified: expect.any(Number) },
+  ]);
+});

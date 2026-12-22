@@ -217,7 +217,7 @@ This protects against stale edits.
 A confirmation cannot establish what someone actually read.
 
 In local development, edits go straight into the working tree.
-Discarding can also remove unstaged edits made outside the CMS to the same managed files.
+Discarding restores files from the [local snapshot](../storage-backends/#local-storage), which also removes edits made outside the CMS to those files.
 
 ## Safety
 
@@ -302,12 +302,12 @@ The CMS supports them as follows, but whether a deployment complies depends on t
   The assistant does not generate media, but editors can upload AI generated files.
   Label those that look authentic (deepfakes) on your site, since human review does not exempt them.
 - **Local storage.**
-  There is no publish step, writes land in the working tree directly.
+  Writes land in the working tree directly, and publishing only moves a local snapshot.
   Review them in git before you commit.
 
 ## Local development
 
-During `astro dev` the CMS uses local storage, which has no sign-in at all, so you can try the assistant without a provider login.
+During `astro dev` the CMS uses local storage, so you can try the assistant without a provider sign-in.
 For `netlify` and `vercel` gateways, run the dev server through the platform CLI (`netlify dev` or `vercel dev`) so credentials are injected.
 The `cloudflare` and `custom` gateways work directly from the config.
 Without an `accountId`, the `cloudflare` gateway leaves the assistant off in `astro dev`, while a build that serves the admin fails.

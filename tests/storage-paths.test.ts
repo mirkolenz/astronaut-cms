@@ -9,10 +9,11 @@ import type { CollectionManifest } from "@/shared/types";
 import { authorsCollection, blogCollection } from "@tests/fixtures/collections";
 import { project } from "@tests/fixtures/project";
 import { storageOptions } from "@tests/fixtures/storage";
+import { devBranch } from "@tests/fixtures/dev-branch";
 
 class TestLocalStorage extends LocalStorage {
   move(from: string, to: string, edits: FileWrite[] = []) {
-    return this.commitFiles([...edits, { path: to, from }]);
+    return this.commitFiles([...edits, { path: to, from }], "Move");
   }
 
   source(path: string) {
@@ -24,6 +25,11 @@ const MEDIA_DIRECTORY = "src/assets";
 
 // The fixture's library is rooted at MEDIA_DIRECTORY already.
 const localOptions = storageOptions({});
+
+/** The backend of a dev server on `rootDir`. */
+async function open(rootDir: string, options = localOptions): Promise<TestLocalStorage> {
+  return new TestLocalStorage(await devBranch(rootDir, options), options);
+}
 
 /** A text as the upload route hands it on, a stream with its declared size. */
 function upload(text: string): MediaUpload {
@@ -41,7 +47,7 @@ describe("LocalStorage paths", () => {
     await mkdir(join(parent, "outside"));
     await symlink(join(parent, "outside"), join(rootDir, MEDIA_DIRECTORY));
 
-    const storage = new LocalStorage({ rootDir }, localOptions);
+    const storage = await open(rootDir);
 
     await expect(storage.listMedia()).rejects.toThrow(/managed directory/);
   });
@@ -55,7 +61,7 @@ describe("LocalStorage paths", () => {
     await symlink(join(parent, "missing"), join(directory, "dangling.png"));
     await writeFile(join(directory, "binary.png"), new Uint8Array([0xff, 0xfe]));
 
-    const storage = new TestLocalStorage({ rootDir: parent }, localOptions);
+    const storage = await open(parent);
 
     await expect(storage.listMedia()).resolves.toMatchObject([
       { path: "a.png" },
@@ -71,7 +77,7 @@ describe("LocalStorage paths", () => {
     await mkdir(join(parent, MEDIA_DIRECTORY), { recursive: true });
     await writeFile(target, "existing");
 
-    const storage = new LocalStorage({ rootDir: parent }, localOptions);
+    const storage = await open(parent);
 
     await expect(storage.uploadMedia("target.png", upload("new"), false)).rejects.toThrow(
       /already exists/,
@@ -93,7 +99,7 @@ describe("LocalStorage paths", () => {
     await mkdir(directory, { recursive: true });
     await writeFile(join(directory, "target.png"), "existing");
 
-    const storage = new LocalStorage({ rootDir: parent }, localOptions);
+    const storage = await open(parent);
 
     const failing = { body, size: 7, sha256: "0".repeat(64) };
 
@@ -110,7 +116,7 @@ describe("LocalStorage paths", () => {
     await mkdir(directory, { recursive: true });
     await writeFile(join(directory, "photo.png"), "photo");
 
-    const storage = new TestLocalStorage({ rootDir: parent }, localOptions);
+    const storage = await open(parent);
 
     await storage.move(`${MEDIA_DIRECTORY}/photo.png`, `${MEDIA_DIRECTORY}/Photo.png`);
 
@@ -127,7 +133,7 @@ describe("LocalStorage paths", () => {
     await writeFile(source, "source");
     await writeFile(hidden, "hidden");
 
-    const storage = new LocalStorage({ rootDir: parent }, localOptions);
+    const storage = await open(parent);
 
     await expect(storage.readMedia(".hidden.png")).rejects.toThrow(/hidden/);
     await expect(storage.renameMedia("source.png", "target.jpg")).rejects.toThrow(
@@ -144,7 +150,7 @@ describe("LocalStorage paths", () => {
     await writeFile(join(parent, "secret"), "private");
     await symlink(join(parent, "secret"), join(rootDir, MEDIA_DIRECTORY, "secret.png"));
 
-    const storage = new LocalStorage({ rootDir }, localOptions);
+    const storage = await open(rootDir);
 
     await expect(storage.readMedia("secret.png")).rejects.toThrow(/managed directory/);
     await expect(storage.uploadMedia("secret.png", upload("overwrite"), true)).rejects.toThrow(
@@ -165,7 +171,7 @@ describe("LocalStorage paths", () => {
     await writeFile(target, "target");
     await writeFile(edited, "before");
 
-    const storage = new TestLocalStorage({ rootDir: parent }, localOptions);
+    const storage = await open(parent);
 
     await expect(
       storage.move(`${MEDIA_DIRECTORY}/source.png`, `${MEDIA_DIRECTORY}/target.png`, [
@@ -193,7 +199,7 @@ describe("LocalStorage paths", () => {
     await writeFile(join(blog, "other.md"), "---\nrelated: hello\n---\n");
     await writeFile(authors, JSON.stringify({ ann: { post: "hello" } }));
 
-    const storage = new LocalStorage({ rootDir: parent }, storageOptions(collections));
+    const storage = await open(parent, storageOptions(collections));
     const other = await storage.getEntry("posts", "other");
     const ann = await storage.getEntry("authors", "ann");
 

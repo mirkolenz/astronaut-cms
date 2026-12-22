@@ -47,7 +47,7 @@ Keep reads free of side effects.
 
 ### Local development
 
-`astro dev` against the working tree has no sign-in.
+`astro dev` against the working tree has no provider sign-in, so signing out there protects nothing.
 The local API checks both the loopback host and the socket peer.
 Docker port forwarding can present the bridge address as the peer and receive a 403.
 Run the dev server on the same host as the browser for local editing.
