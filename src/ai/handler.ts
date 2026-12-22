@@ -42,6 +42,8 @@ const TURNS_PER_MINUTE = 4;
 
 const OUTPUT_FIELDS = ["max_tokens", "max_completion_tokens"] as const;
 const MAX_ERROR_BYTES = 16 * 1024;
+/** Characters of the gateway's own words the editor is shown. */
+const MAX_REASON = 300;
 
 /** The request as forwarded, with an output ceiling imposed on every field that sets one, or on `max_tokens`. */
 export function bounded(
@@ -63,12 +65,14 @@ export function bounded(
   return { ...body, ...clamped };
 }
 
-/** The part of an OpenAI-style error body that names its kind, which is no secret. */
-const gatewayErrorSchema = z.object({ error: z.object({ code: z.string() }) });
+/** An OpenAI-style error body. Its code names its kind, which is no secret. */
+const gatewayErrorSchema = z.object({
+  error: z.object({ code: z.unknown().optional(), message: z.string().optional() }),
+});
 
-function gatewayErrorCode(detail: string): string | undefined {
+function gatewayError(detail: string) {
   try {
-    return gatewayErrorSchema.safeParse(JSON.parse(detail)).data?.error.code;
+    return gatewayErrorSchema.safeParse(JSON.parse(detail)).data?.error;
   } catch {
     // An HTML error page, say.
     return undefined;
@@ -76,8 +80,10 @@ function gatewayErrorCode(detail: string): string | undefined {
 }
 
 /** A gateway refusal as the browser sees it. The credential is the server's, so a refused one is no lapsed session. */
-function gatewayFailure(status: number, detail: string): HttpError {
-  if (status === 413 || gatewayErrorCode(detail) === "context_length_exceeded") {
+function gatewayFailure(status: number, detail: string, key?: string): HttpError {
+  const { code: kind, message = "" } = gatewayError(detail) ?? {};
+
+  if (status === 413 || kind === "context_length_exceeded") {
     return new HttpError(
       "The conversation is too long for the model. Start a new chat.",
       "tooLarge",
@@ -92,18 +98,17 @@ function gatewayFailure(status: number, detail: string): HttpError {
   }
 
   const code = codeOfStatus(status);
+  // The gateway's words on one bounded line, without the server's key should they repeat it.
+  const reason = (key ? message.replaceAll(key, "***") : message)
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_REASON);
+  const failed =
+    code === "rateLimited"
+      ? "The AI gateway is rate limiting requests. Wait a moment and try again."
+      : `The AI gateway ${code === "upstream" ? "failed with" : "rejected the request with"} HTTP ${status}.`;
 
-  if (code === "rateLimited") {
-    return new HttpError(
-      "The AI gateway is rate limiting requests. Wait a moment and try again.",
-      code,
-    );
-  }
-
-  return new HttpError(
-    `The AI gateway ${code === "upstream" ? "failed with" : "rejected the request with"} HTTP ${status}.`,
-    code,
-  );
+  return new HttpError(reason ? `${failed} It said: ${reason}` : failed, code);
 }
 
 const tooManyRequests = (retryAfter: number): HttpError =>
@@ -176,7 +181,8 @@ async function forward(request: Request, ai: AiServerConfig): Promise<Response> 
 
     console.error(`[astronaut-cms] AI gateway returned HTTP ${upstream.status}.`);
 
-    throw gatewayFailure(upstream.status, detail);
+    // The token of the `Bearer` header, absent for a gateway without a key.
+    throw gatewayFailure(upstream.status, detail, gateway.headers.authorization?.split(" ")[1]);
   }
 
   return new Response(upstream.body, {

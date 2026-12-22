@@ -11,6 +11,7 @@ export {
   type PageMutationOptions,
   type PageQueryOptions,
 } from "@/client/lib/site-pages";
+export { collectionLabel } from "@/client/lib/collections";
 export { PageHeader } from "@/client/components/page-header";
 export { ErrorBanner } from "@/client/components/error-banner";
 export { toast } from "@/client/components/ui/toast";

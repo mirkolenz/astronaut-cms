@@ -14,11 +14,15 @@ export interface FieldEdit {
   field?: string;
   label?: string;
   order?: boolean;
-  before?: string;
-  after?: string;
+  /** A boolean as it is, for the admin to word. */
+  before?: string | boolean;
+  after?: string | boolean;
 }
 
 type Values = Record<string, unknown>;
+
+const reviewValue = (value: unknown) =>
+  value === undefined ? undefined : typeof value === "boolean" ? value : formatJson(value);
 
 function compareFields(
   a: Values,
@@ -39,8 +43,8 @@ function compareFields(
       record,
       field,
       label: shape?.[field]?.label,
-      before: left === undefined ? undefined : formatJson(left),
-      after: right === undefined ? undefined : formatJson(right),
+      before: reviewValue(left),
+      after: reviewValue(right),
     });
   }
 

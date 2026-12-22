@@ -802,7 +802,9 @@ function adminPage(value: string | null, url: URL): string | undefined {
 }
 
 /** Operations of a batch, before anything has been checked about each one. */
-const batchSchema = z.array(z.object({ op: z.unknown(), input: z.unknown() })).min(1);
+const batchSchema = z
+  .array(z.object({ op: z.unknown().optional(), input: z.unknown().optional() }))
+  .min(1);
 
 type BatchCall = z.infer<typeof batchSchema>[number];
 

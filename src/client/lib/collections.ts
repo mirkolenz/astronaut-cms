@@ -3,7 +3,6 @@ import { basename } from "pathe";
 import { notFound, useParams } from "@tanstack/react-router";
 import { collectionIcons } from "virtual:astronaut-cms/user-config";
 import { joinLocale, localeOf, splitLocale } from "@/shared/i18n";
-import { describeReference, type Reference } from "@/shared/references";
 import { singletonEntry } from "@/shared/types";
 import { collectionSlug } from "@/shared/url";
 import config from "@/client/lib/config";
@@ -14,10 +13,6 @@ import { collectionLabel as labelOf, toLabel } from "@/shared/labels";
 export function collectionLabel(name: string): string {
   return labelOf(config.collections[name] ?? { name });
 }
-
-/** {@link describeReference} with the collection as the admin calls it. */
-export const referenceLabel = (reference: Reference): string =>
-  describeReference({ ...reference, collection: collectionLabel(reference.collection) });
 
 type CollectionKind = "file" | "source" | "content" | "data";
 

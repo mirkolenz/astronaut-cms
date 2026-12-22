@@ -74,20 +74,20 @@ describe("references", () => {
     const index = referenceIndex(own);
 
     expect(referencesTo(index, { library: "repo", path: "cover.png" })).toEqual([
-      expect.objectContaining({ where: "cover", declared: true }),
-      expect.objectContaining({ where: '<Figure> prop "src"', declared: true }),
+      expect.objectContaining({ where: ["cover"], declared: true }),
+      expect.objectContaining({ where: ['<Figure> prop "src"'], declared: true }),
     ]);
     expect(referencesTo(index, { library: "repo", path: "inline.png" })).toEqual([
-      expect.objectContaining({ where: "markdown image", declared: true }),
+      expect.objectContaining({ where: ["markdown image"], declared: true }),
     ]);
     expect(referencesTo(index, { library: "repo", path: "über.pdf" })).toEqual([
-      expect.objectContaining({ where: "body", declared: false }),
+      expect.objectContaining({ where: ["body"], declared: false }),
     ]);
     expect(referencesTo(index, { library: "repo", path: "my talk (1).pdf" })).toEqual([
-      expect.objectContaining({ where: "body", declared: false }),
+      expect.objectContaining({ where: ["body"], declared: false }),
     ]);
     expect(referencesTo(index, { collection: "team", id: "priya" })).toEqual([
-      expect.objectContaining({ entryId: "hello", where: "author", declared: true }),
+      expect.objectContaining({ entryId: "hello", where: ["author"], declared: true }),
     ]);
   });
 
@@ -98,7 +98,7 @@ describe("references", () => {
       const body = `{ See **http://localhost:9000/media/${path}**.`;
 
       expect(entryMentions(posts, { ...hello, body, data: {} }, site)).toEqual([
-        { target: { library: "s3", path }, where: "body", declared: false },
+        { target: { library: "s3", path }, where: ["body"], declared: false },
       ]);
     },
   );
@@ -126,7 +126,7 @@ describe("references", () => {
     const index = referenceIndex(own);
 
     expect(danglingReferences(index, "repo", ["cover.png", "über.pdf"])).toEqual([
-      expect.objectContaining({ path: "inline.png", where: "markdown image" }),
+      expect.objectContaining({ path: "inline.png", where: ["markdown image"] }),
     ]);
     expect(danglingReferences(index, "s3", [])).toEqual([]);
   });
@@ -159,7 +159,7 @@ describe("references", () => {
     expect(blockingReferences(cover, drafted)).toEqual(drafted);
 
     const self = { collection: "posts", id: "hello" };
-    const own = [{ collection: "posts", entryId: "hello", where: "related", declared: true }];
+    const own = [{ collection: "posts", entryId: "hello", where: ["related"], declared: true }];
 
     expect(blockingReferences(self, own)).toEqual([]);
   });

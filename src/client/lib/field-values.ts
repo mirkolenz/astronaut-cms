@@ -1,6 +1,6 @@
 import i18n from "i18next";
 import type { z } from "astro/zod";
-import { diagnosticPath } from "@/shared/diagnostics";
+import { diagnosticPath, formatPath } from "@/shared/diagnostics";
 import { isRecord, isRequired, type FieldSchema } from "@/shared/field-schema";
 import { contentDate } from "@/shared/validation";
 import { activeVariant, fieldSchemaToZod } from "@/shared/field-to-zod";
@@ -315,15 +315,9 @@ export function fromItems(field: CollectionField, items: readonly CollectionItem
   return field.type === "array" ? items.map(([, item]) => item) : Object.fromEntries(items);
 }
 
-/** What an item of a collection is called: its key in a record, else its summary, else its place. */
-export function itemLabel(field: CollectionField, [key, value]: CollectionItem): string {
-  if (typeof key === "string") return key;
-
-  return (
-    valueSummary(itemField(field), value) ??
-    i18n.t(($) => $.editors.item, { index: String(key + 1) })
-  );
-}
+/** What an item of a collection is called, see {@link stepLabel}. */
+export const itemLabel = (field: CollectionField, [key, value]: CollectionItem): string =>
+  stepLabel({ key, field: itemField(field), value, parent: field });
 
 /** The images a value holds, in the order of its fields, such as those of the items of a gallery. */
 export const imageValues = (field: FieldSchema, value: unknown): string[] =>
@@ -389,10 +383,12 @@ export function fieldLocale(steps: FieldStep[]): string | undefined {
   return typeof language === "string" ? language : undefined;
 }
 
+// `bare` of values, any record key or list index names a child, and a union is its first variant with one.
 function childField(
   parent: FieldSchema,
   value: unknown,
   key: string | number,
+  bare: boolean,
 ): FieldSchema | undefined {
   switch (parent.type) {
     case "object":
@@ -400,17 +396,23 @@ function childField(
         ? parent.shape[key]
         : undefined;
     case "record":
-      return typeof key === "string" && Object.hasOwn(asRecord(value), key)
+      return typeof key === "string" && (bare || Object.hasOwn(asRecord(value), key))
         ? parent.value
         : undefined;
     case "array":
-      return typeof key === "number" && key < asArray(value).length ? parent.element : undefined;
+      return typeof key === "number" && (bare || key < asArray(value).length)
+        ? parent.element
+        : undefined;
     case "tuple":
       return typeof key === "number" ? parent.items[key] : undefined;
     case "union": {
+      if (bare) {
+        return parent.variants.map((v) => childField(v, value, key, bare)).find(Boolean);
+      }
+
       const variant = activeVariant(parent, value);
 
-      return variant && childField(variant, value, key);
+      return variant && childField(variant, value, key, bare);
     }
     default:
       return undefined;
@@ -431,10 +433,13 @@ export function setAt(root: unknown, path: ValuePath, value: unknown): unknown {
   return { ...record, [key]: setAt(record[key], rest, value) };
 }
 
-/** The fields along a path through the values of a form, or `undefined` if it leads nowhere. */
+/**
+ * The fields along a path through the values of a form, or `undefined` if it leads nowhere.
+ * Without values, as far as the schema alone tells.
+ */
 export function fieldsAlong(
   shape: Record<string, FieldSchema>,
-  values: Record<string, unknown>,
+  values: Record<string, unknown> | undefined,
   path: ValuePath,
 ): FieldStep[] | undefined {
   const steps: FieldStep[] = [];
@@ -442,7 +447,7 @@ export function fieldsAlong(
   let value: unknown = values;
 
   for (const key of path) {
-    const field = childField(parent, value, key);
+    const field = childField(parent, value, key, values === undefined);
 
     if (!field) return undefined;
 
@@ -454,12 +459,38 @@ export function fieldsAlong(
   return steps;
 }
 
-/** What a value inside a form is called: as an item of its collection, else by its field. */
+/** What a value inside a form is called: a list item by its summary or place, a record item by its key, else by its field. */
 export function stepLabel({ key, field, value, parent }: FieldStep): string {
-  const collection = collectionOf(parent);
+  if (typeof key === "number") {
+    return valueSummary(field, value) ?? i18n.t(($) => $.editors.item, { index: String(key + 1) });
+  }
 
-  return collection ? itemLabel(collection, [key, value]) : fieldLabel(String(key), field);
+  return parent.type === "record" ? key : fieldLabel(key, field);
 }
+
+/** What each step along a path into `field` is called, see {@link fieldsAlong}. */
+export function pathLabels(
+  field: FieldSchema,
+  path: ValuePath,
+  value?: unknown,
+): string[] | undefined {
+  const root = value === undefined ? undefined : { "": value };
+  const steps = fieldsAlong({ "": field }, root, ["", ...path]);
+
+  return steps?.slice(1).map(stepLabel);
+}
+
+/** What a component's prop, or a value inside it, is called, such as "Figure, Alt". */
+export const propLabels = (
+  component: string,
+  prop: string,
+  field: FieldSchema,
+  path: ValuePath = [],
+): string[] => [
+  component,
+  fieldLabel(prop, field),
+  ...(pathLabels(field, path) ?? [formatPath(path)]),
+];
 
 export const isInvalid = (field: FieldSchema, value: unknown): boolean =>
   !fieldSchemaToZod(field).safeParse(value).success;

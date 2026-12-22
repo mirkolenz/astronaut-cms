@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, File, Folder } from "lucide-react";
-import { Link, createFileRoute, lazyRouteComponent, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   entriesQuery,
   fileLayoutQuery,
@@ -11,6 +11,7 @@ import {
 } from "@/client/queries/use-entries";
 import { preload } from "@/client/lib/query-client";
 import { NewEntryDialog } from "@/client/components/new-entry-dialog";
+import { FileCollectionEditor } from "@/client/components/file-collection-editor";
 import { EntriesError } from "@/client/components/entries-error";
 import { ListSkeleton } from "@/client/components/list-skeleton";
 import { PageHeader } from "@/client/components/page-header";
@@ -48,12 +49,6 @@ import {
 } from "@/client/components/ui/item";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/ui/empty";
 
-// Apart from the listing, which needs none of the editor.
-const FileCollectionEditor = lazyRouteComponent(
-  () => import("@/client/components/file-collection-editor"),
-  "FileCollectionEditor",
-);
-
 export const Route = createFileRoute("/collections/$collection/")({
   loader: ({ params: { collection } }) => {
     const kind = collectionKind(collection);
@@ -63,9 +58,7 @@ export const Route = createFileRoute("/collections/$collection/")({
 
     return Promise.all([
       preload(entriesQuery(collection)),
-      ...(kind === "file"
-        ? [preload(fileLayoutQuery(collection)), FileCollectionEditor.preload?.()]
-        : []),
+      kind === "file" && preload(fileLayoutQuery(collection)),
     ]);
   },
   pendingComponent: ListSkeleton,

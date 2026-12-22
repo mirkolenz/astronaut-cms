@@ -1,4 +1,5 @@
 /** What the reference scan produces and how it is read: a JSON record keyed by {@link targetKey}, merged from the batches of `shared/reference-scan.ts`. */
+import { formatPath, type DiagnosticPath } from "@/shared/diagnostics";
 import type { EntryReference } from "@/shared/entry-references";
 import { isTransactionalMedia, type MediaLibraryId, type MediaLocation } from "@/shared/media";
 import type { EntryFormat } from "@/shared/types";
@@ -11,7 +12,7 @@ export interface Reference {
   collection: string;
   entryId: string;
   /** The field or prop holding it, or the body it was found in. */
-  where: string;
+  where: DiagnosticPath;
   /** False when only a textual match backs it, which a rename cannot update. */
   declared: boolean;
   /** Held by the asking editor's draft, which a rename rewrites. */
@@ -53,7 +54,7 @@ export const draftSource = (login: string): string => `draft:${login}`;
 /** A reference as one entry holds it, before it is filed under its target. */
 export interface Mention {
   target: Target;
-  where: string;
+  where: DiagnosticPath;
   declared: boolean;
 }
 
@@ -188,9 +189,9 @@ export function danglingReferences(
   );
 }
 
-/** How a reference reads wherever one is shown. */
+/** How a reference reads to agents, the admin words it for editors in `client/lib/reference-label.ts`. */
 export function describeReference(reference: Reference): string {
-  const where = `${reference.collection} / ${reference.entryId} (${reference.where})`;
+  const where = `${reference.collection} / ${reference.entryId} (${formatPath(reference.where)})`;
 
   return reference.draft ? `${where} in the draft of ${reference.draft}` : where;
 }

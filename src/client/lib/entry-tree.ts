@@ -1,3 +1,4 @@
+import { entryPath } from "@/client/lib/collections";
 import { compareIds, DEFAULT_SORT } from "@/shared/types";
 
 interface DirectoryListing<T> {
@@ -22,9 +23,11 @@ export function validateDirSearch(search: Record<string, unknown>): { dir?: stri
   return typeof search.dir === "string" && search.dir ? { dir: search.dir } : {};
 }
 
-/** Where an entry is edited. */
+/** Where an entry is edited, which without a path below its collection is the collection itself. */
 export const entryLink = (collection: string, entry: string) =>
-  ({ to: "/collections/$collection/$", params: { collection, entry } }) as const;
+  entryPath(collection, entry)
+    ? ({ to: "/collections/$collection/$", params: { collection, entry } } as const)
+    : ({ to: "/collections/$collection", params: { collection } } as const);
 
 /** The search of the folder an entry is in, which leads back to it. */
 export const folderSearch = (id: string): { dir?: string } =>

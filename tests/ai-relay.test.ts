@@ -139,3 +139,19 @@ it("maps an exceeded context window to tooLarge", async () => {
 
   await expect(send("context-test")).rejects.toMatchObject({ code: "tooLarge" });
 });
+it("passes on why the gateway refused, bounded and without the key", async () => {
+  vi.stubEnv("ASTRONAUT_CMS_AI_API_KEY", "sk-secret");
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(
+      Response.json(
+        { error: { message: `Bad key sk-secret:\n${"x".repeat(400)}` } },
+        { status: 400 },
+      ),
+    ),
+  );
+  vi.spyOn(console, "error").mockImplementation(() => {});
+
+  const refusal = send("reason-test");
+
+  await expect(refusal).rejects.toThrow(/HTTP 400\. It said: Bad key \*\*\*: x{287}$/);
+});

@@ -5,6 +5,7 @@ import {
   isActiveContentType,
   isLibraryFile,
   mediaContentType,
+  splitExtension,
 } from "@/shared/media";
 import { mediaPathIssue, overlongSegment, type MediaPathIssue } from "@/shared/paths";
 
@@ -120,14 +121,23 @@ export const DEFAULT_UPLOADS = [
   ".woff2",
 ];
 
+/**
+ * Why the repository library refuses to write a file at `path`. A rename of `from` publishes
+ * no new bytes, so a file keeping its extension may have a type no new file may, such as SVG.
+ */
 export function repoMediaWriteIssue(
   path: string,
   extensions: readonly string[] | null = null,
+  from?: string,
 ): "assetName" | "length" | "type" | null {
   if (unsupportedAssetName(path)) return "assetName";
 
   // Only for new files, so that one already there stays readable.
   if (overlongSegment(path)) return "length";
+
+  const extension = (name: string) => splitExtension(name)[1].toLowerCase();
+
+  if (from !== undefined && extension(from) === extension(path)) return null;
 
   if (
     !hasAllowedExtension(path, extensions ?? DEFAULT_UPLOADS) ||
@@ -142,8 +152,9 @@ export function repoMediaWriteIssue(
 export function repoMediaWriteError(
   path: string,
   extensions: readonly string[] | null = null,
+  from?: string,
 ): string | null {
-  switch (repoMediaWriteIssue(path, extensions)) {
+  switch (repoMediaWriteIssue(path, extensions, from)) {
     case "assetName":
       return "Remove # and ? from the file or folder name.";
     case "length":

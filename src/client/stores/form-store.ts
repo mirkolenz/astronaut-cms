@@ -23,12 +23,12 @@ import {
   asRecord,
   editedText,
   fieldError,
-  fieldLabel,
   fieldLocale,
   fieldsAlong,
   isBlank,
   isInvalid,
-  stepLabel,
+  pathLabels,
+  propLabels,
 } from "@/client/lib/field-values";
 import { sameJson } from "@/shared/json";
 import { formatPath, propPath, type Diagnostic } from "@/shared/diagnostics";
@@ -229,9 +229,10 @@ export function showErrors(
       continue;
     }
 
-    const steps = fieldsAlong(form.shape, form.values, path) ?? [];
-    const locale = fieldLocale(steps);
-    const place = steps.length > 0 ? steps.slice(1).map(stepLabel) : [formatPath(path)];
+    const locale = fieldLocale(fieldsAlong(form.shape, form.values, path) ?? []);
+    const place = pathLabels(form.shape[key]!, path.slice(1), form.values[key]) ?? [
+      formatPath(path),
+    ];
 
     errors.push({
       key,
@@ -281,15 +282,18 @@ function invalidProps(diagnostics: readonly Diagnostic[]) {
 
         const component = $getComponent(node);
         const definition = definitionOf(component);
+
+        if (!definition) return [];
+
         const props = readProps(component);
 
-        return Object.entries(objectShape(definition?.props) ?? {}).flatMap(([key, field]) => {
+        return Object.entries(objectShape(definition.props) ?? {}).flatMap(([key, field]) => {
           const path = propPath(component.name, key);
           const error = paths.has(path) ? fieldError(field, props[key]) : undefined;
 
           if (!error) return [];
 
-          const label = `${definition?.label ?? component.name}, ${fieldLabel(key, field)}`;
+          const label = propLabels(definition.label, key, field).join(", ");
 
           return [{ key: node.getKey(), path, message: `${label}: ${error}` }];
         });

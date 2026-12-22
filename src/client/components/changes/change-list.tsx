@@ -147,6 +147,14 @@ function ComparisonDetails({ change: { path, previousPath }, digest }: Compariso
 
   if (!data) return <p role="status">{t(($) => $.editors.loading)}</p>;
 
+  const version = (value: string | boolean | undefined) => {
+    if (value === undefined) return undefined;
+
+    if (typeof value === "string") return { text: value };
+
+    return { text: t(($) => (value ? $.changes.yes : $.changes.no)) };
+  };
+
   const source = (
     <div className="space-y-2">
       <div className="text-xs wrap-anywhere">
@@ -168,10 +176,7 @@ function ComparisonDetails({ change: { path, previousPath }, digest }: Compariso
               ? t(($) => $.changes.order)
               : (label ?? (field ? toLabel(field) : t(($) => $.changes.content)))}
           </h3>
-          <Versions
-            before={before !== undefined ? { text: before } : undefined}
-            after={after !== undefined ? { text: after } : undefined}
-          />
+          <Versions before={version(before)} after={version(after)} />
         </section>
       ))}
       {data.fields.length > 0 ? (

@@ -38,13 +38,12 @@ import { useOperation } from "@/client/hooks/use-operation";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { danglingReferences, mediaUsage } from "@/shared/references";
-import { referenceLabel } from "@/client/lib/collections";
+import { referenceLabel } from "@/client/lib/reference-label";
 import type { ScanProgress } from "@/shared/reference-scan";
 import { UNUSED_GRACE_MS } from "@/shared/operations";
+import { repoMediaWriteIssue } from "@/shared/validation";
 import {
-  isActiveContentType,
   isTransactionalMedia,
-  mediaContentType,
   mediaKind,
   mediaLibrary,
   parseMediaLibrary,
@@ -164,8 +163,9 @@ const LibraryTile = memo(function LibraryTile({
 }) {
   const { t } = useTranslation();
   const { path } = file;
-  // The CMS writes no new SVG and the like into the repository, so nothing could move or replace one.
-  const writable = library !== "repo" || !isActiveContentType(mediaContentType(path));
+  // The CMS writes no new SVG and the like into the repository, so nothing could replace one.
+  const replaceable =
+    library !== "repo" || !repoMediaWriteIssue(path, config.media.repo.extensions);
   const labels = usage
     ? [
         usage.site && t(($) => $.media.siteMedia),
@@ -189,17 +189,15 @@ const LibraryTile = memo(function LibraryTile({
       actions={
         editable && (
           <>
-            {writable && (
-              <>
-                <DropdownMenuItem onClick={() => onRename({ library, path })}>
-                  {t(($) => $.common.rename)}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={busy} onClick={() => onReplace(path)}>
-                  {t(($) => $.common.replace)}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
+            <DropdownMenuItem onClick={() => onRename({ library, path })}>
+              {t(($) => $.common.rename)}
+            </DropdownMenuItem>
+            {replaceable && (
+              <DropdownMenuItem disabled={busy} onClick={() => onReplace(path)}>
+                {t(($) => $.common.replace)}
+              </DropdownMenuItem>
             )}
+            <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={() => onDelete({ library, path })}>
               {t(($) => $.common.delete)}
             </DropdownMenuItem>
@@ -358,7 +356,8 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   };
 
   const validateRename = (name: string): string | null =>
-    refusal.file(
+    refusal.rename(
+      renaming?.path ?? "",
       name,
       mediaLibrary(config.media, library).extensions,
       library === "repo",

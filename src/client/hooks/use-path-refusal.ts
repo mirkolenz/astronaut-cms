@@ -65,10 +65,16 @@ export function usePathRefusal() {
         value,
         taken,
       ),
-    /** A file a library with `extensions` admits, visible and of a type it takes. */
-    file: (value: string, extensions: readonly string[] | null, repo: boolean, taken?: Taken) =>
+    /** A new name for the file `from` of a library with `extensions`, visible and of a type it takes. */
+    rename: (
+      from: string,
+      value: string,
+      extensions: readonly string[] | null,
+      repo: boolean,
+      taken?: Taken,
+    ) =>
       message(
-        (repo ? repoMediaWriteIssue(value, extensions) : null) ??
+        (repo ? repoMediaWriteIssue(value, extensions, from) : null) ??
           libraryPathIssue(value, extensions),
         value,
         taken,

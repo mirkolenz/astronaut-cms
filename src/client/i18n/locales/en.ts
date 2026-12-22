@@ -149,6 +149,9 @@ const en = {
       "These mentions are plain text, which renaming cannot update, so they will break.",
     stale:
       "The content changed while you were deciding. References were checked again, please confirm once more.",
+    text: "Text",
+    image: "Image in the text",
+    inDraft: "{{label}} in the draft of {{draft}}",
   },
   publish: {
     publish: "Publish",
@@ -199,6 +202,8 @@ const en = {
     content: "Content",
     blank: "Empty",
     order: "Order",
+    yes: "Yes",
+    no: "No",
     previous: "Previously {{name}}",
     exact: "Exact source",
     openFile: "Open file ({{version}})",

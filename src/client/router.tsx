@@ -1,4 +1,5 @@
 import { createRouter } from "@tanstack/react-router";
+import { sidebar } from "virtual:astronaut-cms/user-config";
 import { routeTree } from "@/client/routeTree.gen";
 import { RouteError, RouteNotFound } from "@/client/components/route-fallbacks";
 import { adminRoot } from "@/client/lib/routes";
@@ -22,6 +23,19 @@ export const router = createRouter({
   defaultErrorComponent: RouteError,
   defaultNotFoundComponent: RouteNotFound,
 });
+
+/**
+ * Loads the code of every page up front, the site's own included. A route whose chunk fails to
+ * load later, such as offline, would reload the admin into the browser's error page.
+ */
+export function preloadPages(): void {
+  for (const route of Object.values(router.routesById)) void router.loadRouteChunk(route);
+
+  for (const item of sidebar) {
+    // A page that failed is loaded again when it is opened.
+    if (item.kind === "page") void item.load().catch(() => {});
+  }
+}
 
 declare module "@tanstack/react-router" {
   interface Register {

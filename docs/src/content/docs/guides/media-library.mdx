@@ -71,7 +71,7 @@ When the hosting platform refuses an upload, the uploader directs the editor to 
 By default, the repository accepts common raster images, audio, video, captions, fonts, PDF, Office documents, text, spreadsheets and ZIP archives.
 Use `allowedExtensions` to define a different set of file types.
 The CMS refuses new HTML, SVG, other XML, JavaScript, CSS, and WebAssembly files in the repository library because the published site serves its assets from its own origin.
-Such files that are already there can be picked and deleted, but not renamed or replaced.
+Such files that are already there can be picked, deleted, and renamed or moved under their extension, but not replaced.
 Hidden files (`.DS_Store`, `.gitkeep`) are never listed.
 A file's content type comes from its extension, and one no registry can name is stored as a generic download.
 The admin serves images, videos and audio with their own type and everything else as a generic download, all under a sandboxing content security policy, so an uploaded file can neither run as a page nor be loaded as a script.

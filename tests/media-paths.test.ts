@@ -175,6 +175,9 @@ describe("media types", () => {
 
   it("refuses new active repository media and filenames that fail at build time", () => {
     expect(repoMediaWriteError("logo.svg")).toMatch(/file type/);
+    // A rename publishes no new bytes, unless it changes what they are served as.
+    expect(repoMediaWriteError("brand/logo.svg", null, "logo.svg")).toBeNull();
+    expect(repoMediaWriteError("logo.svg", null, "logo.png")).toMatch(/file type/);
     expect(repoMediaWriteError("component.astro")).toMatch(/file type/);
     expect(repoMediaWriteError("brief #2.pdf")).toMatch(/file or folder name/);
     expect(repoMediaWriteError("brief (2).pdf")).toBeNull();

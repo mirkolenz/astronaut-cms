@@ -6,7 +6,7 @@ import type { Nodes, Root } from "mdast";
 import { parseBody, validateTree } from "@/shared/body-validation";
 import { BoundedCache, contentKey } from "@/shared/coalesce";
 import { parseContent, parseMultiEntryFile, type MultiEntryFile } from "@/shared/content-parser";
-import { ContentValidationError, formatPath } from "@/shared/diagnostics";
+import { ContentValidationError } from "@/shared/diagnostics";
 import { declaredAssets } from "@/shared/entry-assets";
 import { decodedUrl, descendants } from "@/shared/markdown-images";
 import { isAttribute, isJsxElement } from "@/shared/mdx-attributes";
@@ -90,7 +90,7 @@ export function entryMentions(
       ? [
           {
             target: { collection: leaf.collection, id: leaf.value },
-            where: formatPath(leaf.path),
+            where: leaf.path,
             declared: true,
           },
         ]
@@ -103,7 +103,7 @@ export function entryMentions(
     if (!location) continue;
 
     seen.add(targetKey(location));
-    mentions.push({ target: location, where: formatPath(leaf.path), declared: true });
+    mentions.push({ target: location, where: leaf.path, declared: true });
   }
 
   return [...mentions, ...proseMentions(entry.body, root, entry.path, media, seen)];
@@ -125,7 +125,7 @@ function proseMentions(
     if (!location || seen.has(targetKey(location)) || !libraryAdmits(media, location)) continue;
 
     seen.add(targetKey(location));
-    mentions.push({ target: location, where: "body", declared: false });
+    mentions.push({ target: location, where: ["body"], declared: false });
   }
 
   return mentions;

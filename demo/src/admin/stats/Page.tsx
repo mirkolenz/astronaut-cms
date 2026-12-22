@@ -1,4 +1,4 @@
-import { PageHeader, usePageQuery } from "astronaut-cms/admin";
+import { collectionLabel, PageHeader, usePageQuery } from "astronaut-cms/admin";
 import { Badge } from "astronaut-cms/ui/badge";
 import { Item, ItemActions, ItemContent, ItemGroup, ItemTitle } from "astronaut-cms/ui/item";
 import { counts } from "@/admin/stats/schemas";
@@ -15,7 +15,7 @@ export default function StatsPage() {
         {data.map(({ collection, entries }) => (
           <Item key={collection} variant="outline">
             <ItemContent>
-              <ItemTitle>{collection}</ItemTitle>
+              <ItemTitle>{collectionLabel(collection)}</ItemTitle>
             </ItemContent>
             <ItemActions>
               <Badge variant="secondary">{entries}</Badge>

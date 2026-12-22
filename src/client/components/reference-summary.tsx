@@ -3,7 +3,7 @@ import { basename } from "pathe";
 import { useTranslation } from "react-i18next";
 import type { ReferenceCheck } from "@/client/hooks/use-reference-check";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
-import { referenceLabel } from "@/client/lib/collections";
+import { referenceLabel } from "@/client/lib/reference-label";
 import { useRetained } from "@/client/hooks/use-retained";
 import { isMedia, type Reference, type Target } from "@/shared/references";
 import { isTransactionalMedia } from "@/shared/media";

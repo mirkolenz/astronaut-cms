@@ -914,7 +914,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     const move = from && to && from !== to ? { path: to, from } : undefined;
 
     if (media && move) {
-      this.assertWritableMediaPath(media.to);
+      this.assertWritableMediaPath(media.to, media.from);
       await this.assertMediaMove(move.from, move.path);
     }
 
@@ -1006,8 +1006,8 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return join(this.mediaDirectory, path);
   }
 
-  private assertWritableMediaPath(path: string): void {
-    const error = repoMediaWriteError(path, this.library.extensions);
+  private assertWritableMediaPath(path: string, from?: string): void {
+    const error = repoMediaWriteError(path, this.library.extensions, from);
 
     if (error) throw new HttpError(error, "invalid");
   }

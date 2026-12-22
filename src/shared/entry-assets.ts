@@ -12,6 +12,9 @@ import { libraryPathError, unsupportedAssetName } from "@/shared/validation";
 import { isImagePath } from "@/shared/image-formats";
 import { isAsset, type ResolvableLeaf } from "@/shared/resolvable-leaves";
 
+/** Where a markdown image is, which no field or prop holds. */
+export const MARKDOWN_IMAGE = "markdown image";
+
 /** An asset an entry declares, and the library file it names, null where it addresses none. */
 interface DeclaredAsset {
   leaf: ResolvableLeaf;
@@ -40,7 +43,7 @@ export function declaredAssets(
   return [
     ...leaves.filter(isAsset).map(locate),
     ...images
-      .map((value) => locate({ kind: "image", value, path: ["markdown image"], body: true }))
+      .map((value) => locate({ kind: "image", value, path: [MARKDOWN_IMAGE], body: true }))
       .filter(({ location }) => location),
   ];
 }

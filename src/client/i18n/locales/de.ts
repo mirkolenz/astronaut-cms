@@ -155,6 +155,9 @@ const de: TranslationShape<typeof en> = {
       "Diese Erwähnungen sind reiner Text, den das Umbenennen nicht anpassen kann. Sie werden ungültig.",
     stale:
       "Der Inhalt hat sich geändert, während Sie entschieden haben. Die Referenzen wurden erneut geprüft, bitte bestätigen Sie noch einmal.",
+    text: "Text",
+    image: "Bild im Text",
+    inDraft: "{{label}} im Entwurf von {{draft}}",
   },
   publish: {
     publish: "Veröffentlichen",
@@ -205,6 +208,8 @@ const de: TranslationShape<typeof en> = {
     content: "Inhalt",
     blank: "Leer",
     order: "Reihenfolge",
+    yes: "Ja",
+    no: "Nein",
     previous: "Zuvor {{name}}",
     exact: "Dateiinhalt im Original",
     openFile: "Datei öffnen ({{version}})",

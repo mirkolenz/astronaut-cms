@@ -93,6 +93,8 @@ for (const [name, value] of Object.entries({
     <title>Astronaut CMS</title>
     <!-- Where Vite and the admin read the nonce from, see `client/lib/csp.ts`. -->
     <meta property="csp-nonce" nonce={nonce} />
+    {/* Astro's toolbar covers the admin's own controls, the site keeps it. */}
+    {dev && <style is:inline>astro-dev-toolbar { display: none !important; }</style>}
   </head>
   <body>
     <div

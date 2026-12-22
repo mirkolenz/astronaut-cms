@@ -3,6 +3,7 @@ import "@/client/jitless";
 import { createRoot } from "react-dom/client";
 import { AdminApp } from "@/client/app";
 import { queryClient } from "@/client/lib/query-client";
+import { preloadPages } from "@/client/router";
 import { unmountResets } from "@/client/lib/unmount";
 import { resetForms } from "@/client/stores/form-store";
 import { usePageStore } from "@/client/stores/page-store";
@@ -17,6 +18,7 @@ darkModeQuery.addEventListener("change", (e) => applyTheme(e.matches));
 export function mount(element: HTMLElement): () => void {
   const root = createRoot(element);
   root.render(<AdminApp />);
+  preloadPages();
 
   return () => {
     root.unmount();
