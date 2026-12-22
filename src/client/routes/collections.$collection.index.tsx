@@ -11,7 +11,7 @@ import {
 } from "@/client/queries/use-entries";
 import { preload } from "@/client/lib/query-client";
 import { NewEntryDialog } from "@/client/components/new-entry-dialog";
-import { ErrorBanner } from "@/client/components/error-banner";
+import { EntriesError } from "@/client/components/entries-error";
 import { ListSkeleton } from "@/client/components/list-skeleton";
 import { PageHeader } from "@/client/components/page-header";
 import {
@@ -86,23 +86,13 @@ function CollectionRoute() {
 
 /** Loads the entries once for every kind of collection with entries, which each start fresh per collection. */
 function CollectionPage() {
-  const { t } = useTranslation();
   const { collection } = Route.useParams();
   const { data: entries, error, refetch } = useEntries(collection);
   // A localized singleton opens the default language.
   const singleton = singletonEntry(config.collections[collection]);
 
   const failure = error && (
-    <ErrorBanner
-      className="mb-4 shrink-0"
-      action={
-        <Button variant="outline" size="sm" onClick={() => void refetch()}>
-          {t(($) => $.common.retry)}
-        </Button>
-      }
-    >
-      {t(($) => $.collection.failedLoad, { message: error.message })}
-    </ErrorBanner>
+    <EntriesError className="mb-4 shrink-0" error={error} onRetry={() => void refetch()} />
   );
 
   // Only entries that never loaded are replaced by the failure, a failed refetch keeps them.

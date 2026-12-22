@@ -42,7 +42,6 @@ const en = {
     newEntry: "New Entry",
     noEntries: "No entries yet",
     search: "Search entries",
-    unavailable: "Could not load {{collection}}.",
     entries: "Entries: {{count}}",
     failedLoad: "Failed to load entries: {{message}}",
     entryCreated: "Entry created",
@@ -149,6 +148,8 @@ const en = {
     renameUpdates: "Renaming updates these references along with it.",
     renameBreaks:
       "These mentions are plain text, which renaming cannot update, so they will break.",
+    stale:
+      "The content changed while you were deciding. References were checked again, please confirm once more.",
   },
   publish: {
     publish: "Publish",

@@ -82,7 +82,7 @@ it("refuses a rename whose referrers the draft has moved past", async () => {
 
   await expect(
     call("renameMedia", { library: "repo", from: from.path, to: "new.png", ...scan }),
-  ).rejects.toMatchObject({ code: "staleVersion" });
+  ).rejects.toMatchObject({ code: "staleReferences" });
   expect(state.writes).toBe(0);
 });
 
@@ -93,7 +93,7 @@ it("refuses a deletion once a source moved since its scan", async () => {
   const file = { library: "s3" as const, path: "unused.png" };
   const entryRevisions = await assertUnreferenced(context, entry);
   const fileRevisions = await assertUnreferenced(context, file);
-  const stale = { code: "staleVersion" };
+  const stale = { code: "staleReferences" };
 
   state.revision = "r2";
 
@@ -128,7 +128,7 @@ it("never trashes a mentioned file, nor anything once content moved", async () =
   await expect(
     trashUnused(scanContext(moving), "s3", ["used.png", "unused.png"]),
   ).rejects.toMatchObject({
-    code: "staleVersion",
+    code: "staleReferences",
   });
   expect(state.trashed).toEqual([]);
 

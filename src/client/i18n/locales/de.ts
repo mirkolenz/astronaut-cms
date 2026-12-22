@@ -45,7 +45,6 @@ const de: TranslationShape<typeof en> = {
     newEntry: "Neuer Eintrag",
     noEntries: "Noch keine Einträge",
     search: "Einträge suchen",
-    unavailable: "{{collection}} konnte nicht geladen werden.",
     entries: "Einträge: {{count}}",
     failedLoad: "Einträge konnten nicht geladen werden: {{message}}",
     entryCreated: "Eintrag erstellt",
@@ -155,6 +154,8 @@ const de: TranslationShape<typeof en> = {
     renameUpdates: "Das Umbenennen passt diese Verweise mit an.",
     renameBreaks:
       "Diese Erwähnungen sind reiner Text, den das Umbenennen nicht anpassen kann. Sie werden ungültig.",
+    stale:
+      "Der Inhalt hat sich geändert, während Sie entschieden haben. Die Referenzen wurden erneut geprüft, bitte bestätigen Sie noch einmal.",
   },
   publish: {
     publish: "Veröffentlichen",

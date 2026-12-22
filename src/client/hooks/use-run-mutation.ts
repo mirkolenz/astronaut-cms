@@ -86,9 +86,11 @@ export function useRunMutation(subject?: WriteSubject): RunMutation {
       (error: Error) => {
         running.current.delete(mutateAsync);
 
-        const stale = isMounted.current && errorCode(error) === "staleVersion";
+        const code = errorCode(error);
+        const stale = isMounted.current && code === "staleVersion";
 
-        if (stale || errorCode(error) === "staleChangeset") {
+        // Reading anew also scans the references of an open dialog again.
+        if (stale || code === "staleChangeset" || code === "staleReferences") {
           void queryClient.invalidateQueries({ queryKey: cmsKeys.all });
         }
 

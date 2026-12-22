@@ -145,7 +145,10 @@ const referable = new Set(
 );
 
 const changedSinceScan = (): HttpError =>
-  new HttpError("The content changed since its references were read. Try again.", "staleVersion");
+  new HttpError(
+    "The content changed since its references were read. Nothing was written, try again.",
+    "staleReferences",
+  );
 
 /** Every source a scan can read, by name. */
 async function scanReaders(ctx: RequestContext): Promise<Map<string, EntryReader>> {

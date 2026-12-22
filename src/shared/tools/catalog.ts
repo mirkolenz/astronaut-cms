@@ -152,8 +152,12 @@ function guarded(tools: CmsToolSet): CmsToolSet {
           try {
             return await tool.execute(input);
           } catch (error) {
-            if (error instanceof ContentValidationError || error instanceof RefusalError) {
-              return { error: error.message };
+            if (
+              error instanceof ContentValidationError ||
+              error instanceof RefusalError ||
+              errorCode(error) === "staleReferences"
+            ) {
+              return { error: errorMessage(error) };
             }
 
             throw error;

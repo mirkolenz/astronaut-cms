@@ -45,6 +45,8 @@ export function useWriteError(subject: WriteSubject = "media") {
         return subject === "source" ? t(($) => $.source.staleWrite) : t(($) => $.entry.staleWrite);
       case "staleChangeset":
         return t(($) => $.publish.stale);
+      case "staleReferences":
+        return t(($) => $.references.stale);
       default:
         return errorMessage(error);
     }

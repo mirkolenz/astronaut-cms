@@ -73,6 +73,7 @@ import {
 import { collectionKind, collectionLabel } from "@/client/lib/collections";
 import { activeVariant } from "@/shared/field-to-zod";
 import { useEntries } from "@/client/queries/use-entries";
+import { EntriesError } from "@/client/components/entries-error";
 import { MediaPickerDialog } from "@/client/components/media-picker-dialog";
 import { SortableList } from "@/client/components/sortable-list";
 import { IconButton } from "@/client/components/icon-button";
@@ -867,43 +868,40 @@ function PickedReferenceField({ value, onChange, collection, ...shell }: Referen
   const name = collectionLabel(collection);
   const select = t(($) => $.editors.selectFrom, { collection: name });
 
-  if (error && !entries) {
-    return (
-      <FieldShell {...shell} error={t(($) => $.collection.unavailable, { collection: name })}>
-        <Button type="button" variant="outline" onClick={() => void refetch()}>
-          {t(($) => $.common.retry)}
-        </Button>
-      </FieldShell>
-    );
-  }
+  const failure = error && <EntriesError error={error} onRetry={() => void refetch()} />;
+
+  if (failure && !entries) return <FieldShell {...shell}>{failure}</FieldShell>;
 
   return (
     <FieldShell {...shell} hint={{ icon: LinkIcon, text: name }}>
       {(control) => (
-        <Combobox
-          items={ids}
-          itemToStringLabel={label}
-          value={value || null}
-          onValueChange={(id) => onChange(id ?? "")}
-        >
-          <ComboboxInput {...control} placeholder={select} showTrigger={false}>
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton size="icon-xs" aria-label={select} render={<ComboboxTrigger />} />
-            </InputGroupAddon>
-          </ComboboxInput>
-          <ComboboxContent>
-            <ComboboxEmpty>
-              {isLoading ? t(($) => $.editors.loading) : t(($) => $.editors.nothingFound)}
-            </ComboboxEmpty>
-            <ComboboxList>
-              {(id: string) => (
-                <ComboboxItem key={id} value={id}>
-                  <span className="truncate">{label(id)}</span>
-                </ComboboxItem>
-              )}
-            </ComboboxList>
-          </ComboboxContent>
-        </Combobox>
+        <>
+          {failure}
+          <Combobox
+            items={ids}
+            itemToStringLabel={label}
+            value={value || null}
+            onValueChange={(id) => onChange(id ?? "")}
+          >
+            <ComboboxInput {...control} placeholder={select} showTrigger={false}>
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton size="icon-xs" aria-label={select} render={<ComboboxTrigger />} />
+              </InputGroupAddon>
+            </ComboboxInput>
+            <ComboboxContent>
+              <ComboboxEmpty>
+                {isLoading ? t(($) => $.editors.loading) : t(($) => $.editors.nothingFound)}
+              </ComboboxEmpty>
+              <ComboboxList>
+                {(id: string) => (
+                  <ComboboxItem key={id} value={id}>
+                    <span className="truncate">{label(id)}</span>
+                  </ComboboxItem>
+                )}
+              </ComboboxList>
+            </ComboboxContent>
+          </Combobox>
+        </>
       )}
     </FieldShell>
   );
