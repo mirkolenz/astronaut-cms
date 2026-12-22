@@ -7,8 +7,10 @@ import { queryClient } from "@/client/lib/query-client";
 import { cmsKeys } from "@/client/lib/query-keys";
 import { call } from "@/client/lib/api";
 import { toLabel } from "@/shared/labels";
-import type { ChangeDetail, FileChange } from "@/shared/types";
+import type { ChangeDetail, FileChange, ReviewFile } from "@/shared/types";
 import { describeChange } from "@/client/lib/changes";
+import { diffWords } from "@/client/lib/diff";
+import { Segments, TextDiff } from "@/client/components/changes/text-diff";
 import { ItemGroup, ItemTitle } from "@/client/components/ui/item";
 import { CollapsibleItem } from "@/client/components/collapsible-item";
 import { DisclosureChevron } from "@/client/components/disclosure-chevron";
@@ -30,77 +32,54 @@ interface Comparison {
   digest: string;
 }
 
-const words = new Intl.Segmenter(undefined, { granularity: "word" });
+const SIDES = ["before", "after"] as const;
 
-/** Find the common context once for both sides. */
-function changedSpan(before: string, after: string) {
-  const span = { start: 0, beforeEnd: before.length, afterEnd: after.length };
+type Side = (typeof SIDES)[number];
 
-  if (before && after && before.length < 20_000 && after.length < 20_000) {
-    const a = Array.from(words.segment(before), ({ segment }) => segment);
-    const b = Array.from(words.segment(after), ({ segment }) => segment);
-    const count = Math.min(a.length, b.length);
-    let prefix = 0;
-    let suffix = 0;
+/** Which version of a file this is, its size and where to open it. */
+function VersionHeader({ side, file }: { side: Side; file?: ReviewFile }) {
+  const { t } = useTranslation();
+  const label = t(($) => $.changes[side]);
 
-    while (prefix < count && a[prefix] === b[prefix]) prefix++;
-
-    while (suffix < count - prefix && a.at(-1 - suffix) === b.at(-1 - suffix)) suffix++;
-
-    span.start = a.slice(0, prefix).join("").length;
-    span.beforeEnd -= a.slice(a.length - suffix).join("").length;
-    span.afterEnd -= b.slice(b.length - suffix).join("").length;
-  }
-
-  return span;
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
+      <span className="font-medium">{label}</span>
+      {file?.size !== undefined && (
+        <span className="text-muted-foreground">{formatSize(file.size)}</span>
+      )}
+      {file?.url && (
+        <ExternalLink className="underline" href={file.url}>
+          {t(($) => $.changes.openFile, { version: label })}
+        </ExternalLink>
+      )}
+    </div>
+  );
 }
 
-/** Field summaries and original files use the same before-and-draft layout. */
-function Versions({ before, after, exact = false }: ChangeDetail & { exact?: boolean }) {
+/** Short values and files without text are shown side by side. */
+function Versions(detail: ChangeDetail) {
   const { t } = useTranslation();
-  const a = before?.text ?? "";
-  const b = after?.text ?? "";
-  const span = !exact && a !== b ? changedSpan(a, b) : null;
+  const words = diffWords(detail.before?.text ?? "", detail.after?.text ?? "");
 
   return (
     <div className="grid gap-2 md:grid-cols-2">
-      {(["before", "after"] as const).map((side) => {
-        const original = side === "before";
-        const file = original ? before : after;
-        const { image, text, url, size } = file ?? {};
-        const label = t(($) => $.changes[side]);
-        const end = original ? span?.beforeEnd : span?.afterEnd;
-        const Mark = original ? "del" : "ins";
+      {SIDES.map((side) => {
+        const file = detail[side];
+        const { image, text, url } = file ?? {};
 
         return (
           <div key={side} className="min-w-0 space-y-1 rounded-lg bg-muted/50 p-3">
-            <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
-              <span className="font-medium">{label}</span>
-              {size !== undefined && (
-                <span className="text-muted-foreground">{formatSize(size)}</span>
-              )}
-              {url && (
-                <ExternalLink className="underline" href={url}>
-                  {t(($) => $.changes.openFile, { version: label })}
-                </ExternalLink>
-              )}
-            </div>
-            {image && <img className="max-h-48 object-contain" src={image} alt={label} />}
+            <VersionHeader side={side} file={file} />
+            {image && (
+              <img
+                className="max-h-48 object-contain"
+                src={image}
+                alt={t(($) => $.changes[side])}
+              />
+            )}
             {text !== undefined ? (
-              <div
-                className={`max-h-96 overflow-auto whitespace-pre-wrap wrap-anywhere ${exact ? "font-mono text-xs" : "text-sm"}`}
-              >
-                {span && end !== undefined ? (
-                  <>
-                    {text.slice(0, span.start)}
-                    <Mark className={original ? "bg-red-500/15" : "bg-green-500/15"}>
-                      {text.slice(span.start, end)}
-                    </Mark>
-                    {text.slice(end)}
-                  </>
-                ) : (
-                  text
-                )}
+              <div className="max-h-96 overflow-auto text-sm whitespace-pre-wrap wrap-anywhere">
+                <Segments segments={words[side]} removed={side === "before"} />
               </div>
             ) : (
               !image &&
@@ -116,6 +95,9 @@ function Versions({ before, after, exact = false }: ChangeDetail & { exact?: boo
     </div>
   );
 }
+
+/** Long or multi-line texts read better as a diff than side by side. */
+const isLong = (text = "") => text.length > 200 || text.includes("\n");
 
 function ComparisonDetails({ change: { path, previousPath }, digest }: Comparison) {
   const { t } = useTranslation();
@@ -162,24 +144,48 @@ function ComparisonDetails({ change: { path, previousPath }, digest }: Compariso
         {previousPath && <p>{t(($) => $.changes.previous, { name: previousPath })}</p>}
         <code>{path}</code>
       </div>
-      <Versions before={data.before} after={data.after} exact={data.fields.length > 0} />
+      {SIDES.every((side) => !data[side] || data[side].text !== undefined) ? (
+        <>
+          <div className="flex flex-wrap gap-x-4">
+            {SIDES.map(
+              (side) => data[side] && <VersionHeader key={side} side={side} file={data[side]} />,
+            )}
+          </div>
+          <TextDiff
+            before={data.before?.text ?? ""}
+            after={data.after?.text ?? ""}
+            className="font-mono text-xs"
+          />
+        </>
+      ) : (
+        <Versions before={data.before} after={data.after} />
+      )}
     </div>
   );
 
   return (
     <div className="space-y-4">
       {data.title && <h2 className="text-lg font-semibold wrap-anywhere">{data.title}</h2>}
-      {data.fields.map(({ record, order, label, field, before, after }, index) => (
-        <section key={index} className="space-y-1">
-          <h3 className="font-medium wrap-anywhere">
-            {record && `${toLabel(record)} / `}
-            {order
-              ? t(($) => $.changes.order)
-              : (label ?? (field ? toLabel(field) : t(($) => $.changes.content)))}
-          </h3>
-          <Versions before={version(before)} after={version(after)} />
-        </section>
-      ))}
+      {data.fields.map(({ record, order, label, field, ...values }, index) => {
+        const before = version(values.before);
+        const after = version(values.after);
+
+        return (
+          <section key={index} className="space-y-1">
+            <h3 className="font-medium wrap-anywhere">
+              {record && `${toLabel(record)} / `}
+              {order
+                ? t(($) => $.changes.order)
+                : (label ?? (field ? toLabel(field) : t(($) => $.changes.content)))}
+            </h3>
+            {isLong(before?.text) || isLong(after?.text) ? (
+              <TextDiff before={before?.text ?? ""} after={after?.text ?? ""} />
+            ) : (
+              <Versions before={before} after={after} />
+            )}
+          </section>
+        );
+      })}
       {data.fields.length > 0 ? (
         <Collapsible>
           <CollapsibleTrigger className="group/disclosure flex items-center gap-1 font-medium">
