@@ -576,7 +576,15 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
   /** Reads ahead in batches, so the reads after it cost no request each. */
   protected async prefetch(paths: readonly string[], versioned = false): Promise<void> {
-    const unread = paths.filter((path) => !this.reads.has(path));
+    const pending = await Promise.all(
+      paths.map(async (path) => {
+        const cached = this.reads.get(path);
+
+        // A read without a version does not answer a versioned one.
+        return !cached || (versioned && (await found(cached))?.version === undefined) ? [path] : [];
+      }),
+    );
+    const unread = pending.flat();
     const batches = await inParallel(chunked(unread, BLOB_BATCH), (batch) =>
       this.readBatch(batch, versioned),
     );

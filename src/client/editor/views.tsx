@@ -7,6 +7,7 @@ import { $isImageNode } from "@/client/editor/nodes/image-node";
 import { $isRawNode } from "@/client/editor/nodes/raw-node";
 import { useNodeValue } from "@/client/editor/use-editor-value";
 import { useAssetUrl } from "@/client/queries/use-media";
+import { decodedUrl } from "@/shared/markdown-images";
 
 /**
  * An image of a media library. Any other shows as its text alone, since loading
@@ -17,7 +18,7 @@ export function ImageView({ nodeKey }: { nodeKey: NodeKey }) {
   const image = useNodeValue(editor, nodeKey, (node) =>
     $isImageNode(node) ? node.getImage() : undefined,
   );
-  const url = useAssetUrl(image?.src);
+  const url = useAssetUrl(image && decodedUrl(image.src));
 
   if (!image) return null;
 

@@ -23,6 +23,7 @@ import {
   type MediaLibraryId,
   type MediaLocation,
 } from "@/shared/media";
+import { encodedUrl } from "@/shared/markdown-images";
 import { insertBlock, removeBlock, updateImage } from "@/client/editor/actions";
 import { $isEmptyLine } from "@/client/editor/blocks";
 import { Floating } from "@/client/editor/floating";
@@ -46,7 +47,7 @@ import { Input } from "@/client/components/ui/input";
 function useImageSrc(): (location: MediaLocation) => string {
   const entryFile = useEntryContext();
 
-  return (location) => markdownImageUrl(location, config.media, entryFile);
+  return (location) => encodedUrl(markdownImageUrl(location, config.media, entryFile));
 }
 
 /** The insert menu with all that puts an image into the body. */

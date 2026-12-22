@@ -54,36 +54,55 @@ export function gitlabClient(instanceUrl: string, token: string, api = "api/v4")
   });
 }
 
-/** A page of the repository tree API. */
-const treeSchema = z.array(z.object({ type: z.string(), path: z.string(), id: z.string() }));
+/** An item of the repository tree API. */
+interface TreeItem extends ReviewObject {
+  type: string;
+  path: string;
+}
 
-/** Many blobs in one request, with the fields asked for beside their path and size. */
-const blobsQuery = (fields: string) => `query ($project: ID!, $ref: String!, $paths: [String!]!) {
+/** Paths per versioned query, keeping the blobs and a `lastCommit` each within even GitLab's anonymous complexity limit of 200. */
+const VERSIONED_BATCH = 30;
+
+/**
+ * Many blobs in one request, with the fields asked for beside their path and size.
+ * The last commit of each of `versions` paths is asked for as `c0`, `c1` and so on, named `p0`, `p1`.
+ */
+function blobsQuery(fields: string, versions: number): string {
+  const indices = Array.from({ length: versions }, (_, index) => index);
+
+  return `query ($project: ID!, $ref: String!, $paths: [String!]!${indices.map((i) => `, $p${i}: String!`).join("")}) {
   project(fullPath: $project) {
-    repository { blobs(ref: $ref, paths: $paths) { nodes { path size ${fields} } } }
+    repository {
+      blobs(ref: $ref, paths: $paths) { nodes { path size ${fields} } }
+      ${indices.map((i) => `c${i}: lastCommit(ref: $ref, path: $p${i}) { sha }`).join(" ")}
+    }
   }
 }`;
+}
 
 const blobsSchema = z.object({
   data: z
     .object({
       project: z
         .object({
-          repository: z.object({
-            // Null with errors where GitLab refuses the batch, such as one of more than 20 MB of text.
-            blobs: z
-              .object({
-                nodes: z.array(
-                  z.object({
-                    path: z.string(),
-                    size: z.coerce.number(),
-                    rawSize: z.coerce.number().nullish(),
-                    rawTextBlob: z.string().nullish(),
-                  }),
-                ),
-              })
-              .nullable(),
-          }),
+          repository: z
+            .object({
+              // Null with errors where GitLab refuses the batch, such as one of more than 20 MB of text.
+              blobs: z
+                .object({
+                  nodes: z.array(
+                    z.object({
+                      path: z.string(),
+                      size: z.coerce.number(),
+                      rawSize: z.coerce.number().nullish(),
+                      rawTextBlob: z.string().nullish(),
+                    }),
+                  ),
+                })
+                .nullable(),
+            })
+            // The last commits, see `blobsQuery`.
+            .catchall(z.object({ sha: z.string() }).nullish()),
         })
         .nullable(),
     })
@@ -186,14 +205,25 @@ export class GitLabStorage extends BranchedStorage {
     return this.config.branch;
   }
 
+  /**
+   * The items of a tree. `pagination=none`, of GitLab 17 but missing from its REST docs, answers a
+   * recursive one whole, in one request rather than one for every hundred items.
+   */
+  private treeItems(query: {
+    path?: string;
+    ref: string;
+    recursive: boolean;
+  }): Promise<TreeItem[]> {
+    const path = `${this.project}/repository/tree`;
+
+    return query.recursive
+      ? this.api.json<TreeItem[]>({ path, query: { ...query, pagination: "none" } })
+      : this.api.pages<TreeItem[], TreeItem>({ path, query }, (page) => page);
+  }
+
   /** A path that does not exist answers 404 rather than nothing. */
   protected async walkTree(path: string, ref: string, recursive: boolean): Promise<TreeFile[]> {
-    const items = await found(
-      this.api.pages(
-        { path: `${this.project}/repository/tree`, query: { path, ref, recursive } },
-        (page: unknown) => treeSchema.parse(page),
-      ),
-    );
+    const items = await found(this.treeItems({ path, ref, recursive }));
 
     return (items ?? [])
       .filter((item) => item.type === "blob")
@@ -245,16 +275,22 @@ export class GitLabStorage extends BranchedStorage {
     return (await this.blobSizes(repoPaths)).keys();
   }
 
-  /** One query of at most a batch of blobs. */
-  private async queryBlobs(fields: string, paths: readonly string[]) {
+  /** One query of at most a batch of blobs, with their last commits where `versioned`. */
+  private async queryBlobs(fields: string, paths: readonly string[], versioned = false) {
     const ref = await this.readRef();
+    const versions = versioned ? paths : [];
 
     const response = await this.graphql.send({
       path: "",
       method: "POST",
       body: {
-        query: blobsQuery(fields),
-        variables: { project: this.config.project, ref, paths },
+        query: blobsQuery(fields, versions.length),
+        variables: {
+          project: this.config.project,
+          ref,
+          paths,
+          ...Object.fromEntries(versions.map((path, index) => [`p${index}`, path])),
+        },
       },
     });
 
@@ -284,18 +320,43 @@ export class GitLabStorage extends BranchedStorage {
     return new Map(batches.flat().map((blob) => [blob.path, blob.rawSize ?? blob.size]));
   }
 
-  // GitLab caps the text of one query at 20 MB, so a refused batch is left to single reads, which report any real failure.
-  // A batch names no `last_commit_id`, so a versioned read is left to single reads too.
   protected override async readBatch(
     paths: readonly string[],
     versioned: boolean,
   ): Promise<BatchedBlob[]> {
-    if (versioned) return [];
+    const batches = await Promise.all(
+      chunked(paths, versioned ? VERSIONED_BATCH : BLOB_BATCH).map((batch) =>
+        this.readBlobs(batch, versioned),
+      ),
+    );
 
-    const { data } = await this.queryBlobs("rawTextBlob", paths);
-    const nodes = data?.project?.repository.blobs?.nodes ?? [];
+    return batches.flat();
+  }
 
-    return nodes.map(({ path, size, rawTextBlob }) => ({ path, text: rawTextBlob, size }));
+  // GitLab caps the text of one query at 20 MB, so a refused batch is asked for in halves. A file
+  // refused on its own is left to a single read, which reports any real failure.
+  // The last commit of a path is the `last_commit_id` a single read names as its version.
+  private async readBlobs(paths: readonly string[], versioned: boolean): Promise<BatchedBlob[]> {
+    const { data } = await this.queryBlobs("rawTextBlob", paths, versioned);
+    const repository = data?.project?.repository;
+
+    if (repository?.blobs === null && paths.length > 1) {
+      const half = Math.ceil(paths.length / 2);
+      const halves = await Promise.all(
+        [paths.slice(0, half), paths.slice(half)].map((batch) => this.readBlobs(batch, versioned)),
+      );
+
+      return halves.flat();
+    }
+
+    const commits = new Map(paths.map((path, index) => [path, repository?.[`c${index}`]?.sha]));
+
+    return (repository?.blobs?.nodes ?? []).map(({ path, size, rawTextBlob }) => ({
+      path,
+      text: rawTextBlob,
+      size,
+      version: commits.get(path),
+    }));
   }
 
   protected fetchBlob(sha: string): Promise<Response> {
@@ -583,11 +644,7 @@ export class GitLabStorage extends BranchedStorage {
 
     if (cached) return cached;
 
-    type Item = ReviewObject & { path: string; type: string };
-    const items = await this.api.pages<Item[], Item>(
-      { path: `${this.project}/repository/tree`, query: { ref, recursive: true } },
-      (page) => page,
-    );
+    const items = await this.treeItems({ ref, recursive: true });
 
     if (items.some((item) => !item.id || !item.mode)) throw incompleteComparison();
 

@@ -12,7 +12,7 @@ import {
   isAttribute,
   isJsxElement,
 } from "@/shared/mdx-attributes";
-import { descendants } from "@/shared/markdown-images";
+import { decodedUrl, descendants, encodedUrl } from "@/shared/markdown-images";
 import { markdownImageUrl, mediaPath, mediaRef } from "@/shared/media";
 import { isMedia, type Target } from "@/shared/references";
 import { isAsset, mapResolvableLeaves, type LeafVisitor } from "@/shared/resolvable-leaves";
@@ -103,9 +103,9 @@ function rewriteBody(entry: EntryContent, visit: LeafVisitor): string {
     const range = destinations.get(node);
 
     if (range && (node.type === "image" || node.type === "definition")) {
-      const url = visit({ kind: "image", value: node.url, path: ["markdown image"] });
+      const url = visit({ kind: "image", value: decodedUrl(node.url), path: ["markdown image"] });
 
-      if (url !== undefined) edits.push({ ...range, text: destination(url) });
+      if (url !== undefined) edits.push({ ...range, text: destination(encodedUrl(url)) });
     }
 
     if (!isJsxElement(node)) continue;

@@ -147,6 +147,23 @@ describe("rewriting references", () => {
     ]);
   });
 
+  // Markdown encodes a space or a letter beyond ASCII, which astro decodes to find the file.
+  it("follows a rename of a file a percent encoded destination names", () => {
+    const body = "![a](../../assets/my%20photo.png) ![b](../../assets/M%C3%BCller.png)";
+    const entry = { ...hello, body };
+    const rename = (from: string, to: string) =>
+      rewriteEntry(posts, entry, renamed({ library: "repo", path: from }, to, entry.path))?.body;
+
+    expect(rename("my photo.png", "new photo.png")).toContain("![a](<../../assets/new photo.png>)");
+    expect(rename("Müller.png", "100%20.png")).toContain("![b](../../assets/100%2520.png)");
+    expect(entryMentions(posts, entry)).toContainEqual(
+      expect.objectContaining({
+        target: { library: "repo", path: "my photo.png" },
+        declared: true,
+      }),
+    );
+  });
+
   // A rename into another directory would otherwise break the entry's own relative images.
   it("re-bases an entry's relative references onto the file it moves to", () => {
     const rebase = (path: string) => rewriteEntry(posts, hello, rebased(hello.path, path));

@@ -10,6 +10,8 @@ import type { StorageOptions } from "@/server/storage/base";
 import { client } from "virtual:astronaut-cms/server";
 import { storageOptions } from "@tests/fixtures/storage";
 import { formatPointer } from "@/server/lfs";
+import { dispatch } from "@/server/operations";
+import { context } from "@tests/fixtures/context";
 import { lfsObject } from "@tests/fixtures/lfs";
 
 // The provider SDKs were 1.1 MB of runtime JavaScript for twenty-nine endpoints,
@@ -883,24 +885,19 @@ describe("GitLab requests", () => {
     );
   });
 
-  // GitLab pages this endpoint, so a repository larger than one page would
-  // otherwise be listed down to its first hundred files.
-  it("follows the tree listing across pages", async () => {
+  // GitLab pages a tree by default, which would cost a request for every hundred files.
+  it("lists a recursive tree whole in one request", async () => {
     stubFetch([
       { status: 404, body: {} },
       gitlabHead("main"),
-      {
-        body: [{ type: "blob", path: "src/content/blog/a.md", id: "a" }],
-        headers: { "x-next-page": "2" },
-      },
-      { body: [{ type: "blob", path: "src/content/blog/b.md", id: "b" }] },
+      { body: [{ type: "blob", path: "src/content/blog/a.md", id: "a" }] },
     ]);
 
     const entries = await storage().listEntries("posts");
 
-    expect(calls[2]?.url).toContain("page=1");
-    expect(calls[3]?.url).toContain("page=2");
-    expect(entries.map((entry) => entry.id)).toEqual(["a", "b"]);
+    expect(calls[2]?.url).toContain("recursive=true&pagination=none");
+    expect(entries.map((entry) => entry.id)).toEqual(["a"]);
+    expect(calls).toHaveLength(3);
   });
 
   // GitLab answers 404 for a path that does not exist, as a new collection's directory.
@@ -1012,16 +1009,16 @@ describe("GitLab requests", () => {
     });
   });
 
-  // A batched read names no version, which must not stand in where an entry is written.
+  // A read without a version must not stand in where an entry is written.
   it("reads a batched entry again for its version", async () => {
     const text = "---\ntitle: A\n---\n";
-    const nodes = [{ path, size: String(text.length), rawTextBlob: text }];
+    const blobs = { nodes: [{ path, size: String(text.length), rawTextBlob: text }] };
 
     stubFetch([
       { status: 404, body: {} },
       gitlabHead("main"),
-      { body: { data: { project: { repository: { blobs: { nodes } } } } } },
-      { body: { content: btoa(text), last_commit_id: "c" } },
+      { body: { data: { project: { repository: { blobs } } } } },
+      { body: { data: { project: { repository: { blobs, c0: { sha: "c" } } } } } },
     ]);
 
     const gitlab = storage();
@@ -1031,6 +1028,57 @@ describe("GitLab requests", () => {
 
     expect([batched?.version, written?.version]).toEqual([undefined, "c"]);
     expect(calls).toHaveLength(4);
+  });
+
+  // Referrers are read with their versions in batches, which keeps a rename within a Worker's 50 subrequests.
+  it("renames an image referenced by 50 entries in 8 requests", async () => {
+    const paths = Array.from({ length: 50 }, (_, index) => `src/content/blog/r${index}.md`);
+    const text = "![a](../../assets/a.png)\n";
+    let commit: { actions: Array<{ last_commit_id?: string }> } | undefined;
+
+    vi.stubGlobal("fetch", async (input: URL | string, init?: RequestInit) => {
+      const { pathname } = new URL(input);
+
+      calls.push({ url: String(input), method: init?.method ?? "GET", headers: {} });
+
+      if (pathname.endsWith("/api/graphql")) {
+        const { variables } = await new Response(init?.body).json();
+        const asked: string[] = variables.paths;
+        const nodes = asked.map((file) => ({ path: file, size: text.length, rawTextBlob: text }));
+        // Only for the paths a commit is asked of, as GitLab answers no field a query leaves out.
+        const commits = asked.flatMap((_, index) =>
+          `p${index}` in variables ? [[`c${index}`, { sha: "c" }]] : [],
+        );
+        const repository = { ...Object.fromEntries(commits), blobs: { nodes } };
+
+        return Response.json({ data: { project: { repository } } });
+      }
+
+      if (pathname.includes("/repository/branches/")) return Response.json(gitlabHead("head").body);
+
+      if (pathname.endsWith("/repository/tree")) {
+        return Response.json(paths.map((file) => ({ type: "blob", path: file, id: file })));
+      }
+
+      if (pathname.endsWith("/repository/commits")) {
+        commit = await new Response(init?.body).json();
+
+        return Response.json({ id: "next" });
+      }
+
+      return Response.json({}, { status: 404 });
+    });
+
+    const gitlab = storage();
+
+    await dispatch(context({ storage: gitlab, media: () => gitlab }), "renameMedia", {
+      library: "repo",
+      from: "a.png",
+      to: "b.png",
+    });
+
+    expect(calls).toHaveLength(8);
+    expect(commit?.actions.filter((action) => action.last_commit_id === "c")).toHaveLength(50);
   });
 
   // GitLab answers a batch of more than 20 MB of text with no blobs and an error.

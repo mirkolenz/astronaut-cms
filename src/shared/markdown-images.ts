@@ -1,4 +1,23 @@
 import type { Definition, Nodes } from "mdast";
+import { isAbsoluteUrl } from "@/shared/url";
+
+/**
+ * The path a markdown destination names, percent decoded as astro resolves it.
+ * An absolute URL stays as it is, being decoded where it is read as a key.
+ */
+export function decodedUrl(url: string): string {
+  if (isAbsoluteUrl(url)) return url;
+
+  try {
+    return decodeURI(url);
+  } catch {
+    return url;
+  }
+}
+
+/** The destination naming `path`, the inverse of {@link decodedUrl}. */
+export const encodedUrl = (path: string): string =>
+  isAbsoluteUrl(path) ? path : path.replaceAll("%", "%25");
 
 /** Every node of a tree, the tree itself included, in document order. */
 export function* descendants(tree: Nodes): Generator<Nodes> {
@@ -25,7 +44,7 @@ export function effectiveDefinitions(tree: Nodes): Map<string, Definition> {
 }
 
 /**
- * The URLs a parsed body embeds as markdown images, inline (`![alt](url)`) or
+ * The {@link decodedUrl}s a parsed body embeds as markdown images, inline (`![alt](url)`) or
  * through a definition (`![alt][id]`). Read off the tree rather than matched, so
  * an image in a code block is not one.
  */
@@ -41,5 +60,7 @@ export function imageUrls(tree: Nodes): string[] {
 
   const definitions = effectiveDefinitions(tree);
 
-  return [...urls, ...[...referenced].flatMap((id) => definitions.get(id)?.url ?? [])];
+  return [...urls, ...[...referenced].flatMap((id) => definitions.get(id)?.url ?? [])].map(
+    decodedUrl,
+  );
 }
