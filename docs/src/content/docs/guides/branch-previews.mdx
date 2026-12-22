@@ -68,13 +68,13 @@ The entry ID stays intact.
 ## Static previews
 
 A preview can run entirely on a static host.
-Set `admin: false` in the preview build's `cms()` options to omit the admin and API while keeping content checks and Git LFS downloads.
+Set `admin: "disabled"` in the preview build's `cms()` options to omit the admin and API while keeping content checks and Git LFS downloads.
 Such a build needs neither `clientId`, which only the admin signs in with, nor the values of `access`.
-One config serves both builds when an environment variable switches the admin off:
+One config serves both builds when the preview build sets `BUILD_TARGET=preview` to switch the admin off:
 
 ```ts title="astro.config.ts"
 cms({
-  admin: process.env.CMS_ADMIN !== "false",
+  admin: process.env.BUILD_TARGET === "preview" ? "disabled" : "integrated",
   storage: { type: "gitlab", project: "acme/site", clientId: process.env.CMS_GITLAB_CLIENT_ID },
 });
 ```

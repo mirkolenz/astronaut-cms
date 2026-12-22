@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { cmsConfigSchema } from "@/integration/config-schema";
 import { parseConfig } from "@/integration/parse-config";
 import { resolveServerConfig, resolveServerStorage } from "@/integration/resolve-config";
 
@@ -21,9 +22,15 @@ it("refuses a config key it does not know, naming it", () => {
   ).not.toThrow();
 });
 
+it("rejects boolean admin modes", () => {
+  for (const admin of [true, false]) {
+    expect(cmsConfigSchema.safeParse({ admin }).success).toBe(false);
+  }
+});
+
 it("needs the client id only to serve the admin", () => {
   const config = parseConfig(
-    { admin: false, storage: { type: "gitlab", project: "acme/site" } },
+    { admin: "disabled", storage: { type: "gitlab", project: "acme/site" } },
     context,
   );
 

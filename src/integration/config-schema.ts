@@ -297,14 +297,14 @@ const storageSchema = z.discriminatedUnion("type", [
     type: z.literal("github"),
     repo: required('Expected the repository as "owner/repo"'),
     branch: productionBranch,
-    /** Required wherever the admin is served, a build with `admin: false` may omit it. */
+    /** Required wherever the admin is served. */
     clientId: z.string().optional(),
   }),
   z.strictObject({
     type: z.literal("gitlab"),
     project: required('Expected the project as "group/project"'),
     branch: productionBranch,
-    /** Required wherever the admin is served, a build with `admin: false` may omit it. */
+    /** Required wherever the admin is served. */
     clientId: z.string().optional(),
     instanceUrl: z.url({ protocol: /^https$/ }).default(GITLAB_CLOUD),
     /**
@@ -493,8 +493,12 @@ export const cmsConfigSchema = z.strictObject({
   config: z.string().optional(),
   /** Mount point for the admin panel (default: "/cms") */
   mountPoint: z.string().default(DEFAULT_MOUNT_POINT),
-  /** Ship the admin and its API in `astro build`, `astro dev` always serves them (default: true for a Git backend, false for local storage) */
-  admin: z.boolean().optional(),
+  /**
+   * Build the site with the admin ("integrated", default for Git), without it
+   * ("disabled", default for local storage), or just the admin and API
+   * ("standalone"). `astro dev` always serves both.
+   */
+  admin: z.enum(["disabled", "integrated", "standalone"]).optional(),
   /** Storage backend configuration. See {@link StorageConfig}. */
   storage: storageSchema.default({ type: "local" }),
   /** Substitute the local filesystem backend during `astro dev`, even when a remote storage is configured (default: true) */

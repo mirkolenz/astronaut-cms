@@ -20,7 +20,7 @@ Your content types, validation, TypeScript types, and editor UI share a single s
 Astronaut CMS runs inside your Astro project rather than next to it.
 It reads `content.config.ts` as is, including `glob()` and `file()` loaders, `reference()` and `image()` fields, and third-party schemas such as Starlight's.
 Multilingual content follows your `i18n` config, and `base` and `trailingSlash` are honored throughout.
-The admin and its API are injected as on-demand routes served by your SSR adapter, while the rest of the site stays prerendered.
+The admin and its API run on your SSR adapter, either alongside the prerendered site or in a [separate deployment](https://mirkolenz.github.io/astronaut-cms/guides/astro-config/#separate-deployments).
 In `astro dev`, it edits the working tree directly, so local editing needs no OAuth app.
 Collections and MDX components get generated types, and secrets are declared through `astro:env`.
 Media flows through `astro:assets` with ready-made `Image` and `Video` components.

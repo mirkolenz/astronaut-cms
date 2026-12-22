@@ -277,7 +277,7 @@ function adminSetting(value: string | undefined, path: string): string {
   if (value) return value;
 
   throw new Error(
-    `astronaut-cms: the admin needs '${path}'. Set it, or build without the admin with 'admin: false'.`,
+    `astronaut-cms: the admin needs '${path}'. Set it or build with admin: "disabled".`,
   );
 }
 

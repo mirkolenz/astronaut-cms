@@ -9,7 +9,7 @@ Astronaut CMS supports three storage backends.
 During development you use local storage, and in production you connect to GitHub or GitLab.
 
 Whichever you pick, the browser never talks to the Git provider.
-The admin panel calls your own site, and the server holds the repository session and makes every provider call.
+The admin panel calls its own API, and the server holds the repository session and makes every provider call.
 That is what the [Security Model](/astronaut-cms/guides/security/) is built on, and it is why a production deployment needs an SSR adapter.
 
 ## Local Storage
@@ -144,9 +144,7 @@ The session cookie's key is derived from it, so there is nothing else to generat
 See [Where the cookie key comes from](/astronaut-cms/guides/security/#where-the-cookie-key-comes-from).
 
 You also need an SSR adapter (`@astrojs/node`, `@astrojs/cloudflare`, `@astrojs/vercel`, `@astrojs/netlify`, ...).
-The CMS holds the repository session on the server, so its API routes render on demand.
-The build fails with a message saying so if no adapter is registered.
-To build a purely static site without the admin, for example for a deployment nobody edits, set `admin: false` and drop the adapter.
+For a static host, set `admin: "disabled"` on the public site and [deploy the admin separately](../astro-config/#separate-deployments).
 
 ## How signing in works
 

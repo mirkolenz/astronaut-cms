@@ -40,12 +40,49 @@ cms({
 });
 ```
 
+### Separate deployments
+
+Build the same project twice to host a static site at `https://example.com` and the editor at `https://cms.example.com/`.
+Set `BUILD_TARGET=cms` on the admin host only.
+
+```ts title="astro.config.ts"
+import { defineConfig } from "astro/config";
+import node from "@astrojs/node";
+import cms from "astronaut-cms";
+
+const standalone = process.env.BUILD_TARGET === "cms";
+
+export default defineConfig({
+  site: "https://example.com",
+  adapter: standalone ? node({ mode: "standalone" }) : undefined,
+  integrations: [
+    cms({
+      admin: standalone ? "standalone" : "disabled",
+      mountPoint: standalone ? "/" : "/cms",
+      storage: { type: "github", repo: "acme/site", clientId: process.env.GITHUB_CLIENT_ID },
+    }),
+  ],
+});
+```
+
+Keep `site` pointed at the public website in both builds so editors can open the published site.
+Register `https://cms.example.com/api/callback` with the GitHub App.
+Set `GITHUB_CLIENT_ID` and `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` on the admin host.
+For other adapters and providers, see [Storage Backends](../storage-backends/).
+
+The standalone build reads the same collection schemas and CMS configuration.
+It skips the site's pages, endpoints, middleware, and public files.
+If the build reports an unexpected route, enable the redirect or integration that adds it only in the public build.
+If you change `base`, `mountPoint`, or `trailingSlash`, update the OAuth callback URL to match.
+
+To deploy everything together, use [`admin: "integrated"`](../../reference/configuration/#admin), the default with Git storage.
+
 ### `mountPoint`
 
 - **Type:** `string`
 - **Default:** `"/cms"`
 
-The URL path everything the CMS serves lives under: the admin and its views, such as `/cms/collections/posts/`, its API at `/cms/api/`, and the license notices at `/cms/THIRD_PARTY_LICENSES.txt`.
+This path contains the admin, API and license notices.
 Under a site `base`, the paths start with it.
 
 The admin's views follow the content, so a link to one can be shared or typed:
