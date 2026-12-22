@@ -365,6 +365,8 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
             }),
           env: { schema: secretsSchema(options, serverConfig?.ai ?? null) },
           vite: {
+            // The installed package imports virtual modules that only Vite can resolve.
+            ssr: { noExternal: ["astronaut-cms"] },
             plugins: [
               ...cmsVitePlugin({
                 clientConfig,
