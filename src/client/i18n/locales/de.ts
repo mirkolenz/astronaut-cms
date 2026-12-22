@@ -135,11 +135,13 @@ const de: TranslationShape<typeof en> = {
     trashedUnused_one: "{{count}} Datei in den Papierkorb verschoben",
     trashedUnused_other: "{{count}} Dateien in den Papierkorb verschoben",
     unused: "Unbenutzt",
+    showUsage: "Verwendung anzeigen",
     siteMedia: "Auf der Website verwendet",
     uses: "Verwendungen: {{count}}",
     unusedCount: "Unbenutzt: {{count}} / {{total}}",
     staleTitle: "Referenzen auf fehlende Dateien: {{count}}",
     scanningReferences: "Verweise aus Inhalten werden geprüft...",
+    scanProgress: "{{done}} von {{total}} Einträgen geprüft...",
     noUnused: "Alle Dateien werden verwendet.",
     siteUsageUnavailable:
       "Direkt auf der Website verwendete Dateien konnten nicht ermittelt werden. Der Filter für unbenutzte Dateien ist deaktiviert. {{message}}",
@@ -266,11 +268,10 @@ const de: TranslationShape<typeof en> = {
     blocked:
       "Eine Regel dieser Website verhindert das. Ihr Entwurf bleibt erhalten. Bitten Sie {{contact}} um Hilfe.",
     platform:
-      "Der Server konnte das nicht abschließen ({{status}}). Ihre Änderungen sind in diesem Tab noch vorhanden. Versuchen Sie es erneut, und wenn es weiterhin fehlschlägt, wenden Sie sich an {{contact}}.",
+      "Der Server konnte das nicht abschließen ({{status}}). Ihre Änderungen sind in diesem Tab noch vorhanden. Versuchen Sie es erneut.",
     unreachable:
-      "Der Server ist nicht erreichbar. Ihre Änderungen sind in diesem Tab noch vorhanden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut, und wenn es weiterhin fehlschlägt, wenden Sie sich an {{contact}}.",
-    maybeSaved:
-      "Möglicherweise ist es bereits gespeichert, laden Sie die Seite neu, um das zu prüfen.",
+      "Der Server ist nicht erreichbar. Ihre Änderungen sind in diesem Tab noch vorhanden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+    maybeSaved: "Möglicherweise ist es bereits gespeichert, prüfen Sie das in einem neuen Tab.",
     askContact: "Wenn es weiterhin fehlschlägt, wenden Sie sich an {{contact}}.",
     somethingWentWrong: "Etwas ist schiefgelaufen",
     tryAgain: "Erneut versuchen",

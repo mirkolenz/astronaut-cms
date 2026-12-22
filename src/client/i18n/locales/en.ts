@@ -131,11 +131,13 @@ const en = {
     trashedUnused_one: "{{count}} file moved to the trash",
     trashedUnused_other: "{{count}} files moved to the trash",
     unused: "Unused",
+    showUsage: "Show usage",
     siteMedia: "Used by site",
     uses: "Uses: {{count}}",
     unusedCount: "Unused: {{count}} / {{total}}",
     staleTitle: "References to missing files: {{count}}",
     scanningReferences: "Checking what content references...",
+    scanProgress: "Checked {{done}} of {{total}} entries...",
     noUnused: "All files are in use.",
     siteUsageUnavailable:
       "Could not check which files the site uses directly. The unused filter is unavailable. {{message}}",
@@ -259,10 +261,10 @@ const en = {
       "The website changed in the meantime. Choose Update draft, check the changes, then try again.",
     blocked: "A rule of this website prevents this. Your draft is safe. Ask {{contact}} for help.",
     platform:
-      "The server could not finish this ({{status}}). Your changes are still in this tab. Try again, and if it keeps failing, ask {{contact}}.",
+      "The server could not finish this ({{status}}). Your changes are still in this tab. Try again.",
     unreachable:
-      "The server could not be reached. Your changes are still in this tab. Check your connection and try again, and if it keeps failing, ask {{contact}}.",
-    maybeSaved: "It may already be saved, reload to check.",
+      "The server could not be reached. Your changes are still in this tab. Check your connection and try again.",
+    maybeSaved: "It may already be saved, check in a new tab.",
     askContact: "If it keeps failing, ask {{contact}}.",
     somethingWentWrong: "Something went wrong",
     tryAgain: "Try again",

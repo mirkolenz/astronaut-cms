@@ -1,6 +1,7 @@
-/** What the reference scan produces and how the admin reads it: a JSON record keyed by {@link targetKey}, built by `server/references.ts`. */
+/** What the reference scan produces and how it is read: a JSON record keyed by {@link targetKey}, merged from the batches of `shared/reference-scan.ts`. */
 import type { EntryReference } from "@/shared/entry-references";
-import type { MediaLibraryId, MediaLocation } from "@/shared/media";
+import { isTransactionalMedia, type MediaLibraryId, type MediaLocation } from "@/shared/media";
+import type { EntryFormat } from "@/shared/types";
 
 /** What a reference points at, a library file or an entry. */
 export type Target = MediaLocation | EntryReference;
@@ -39,6 +40,92 @@ export const targetKey = (target: Target): string =>
       ? ["media", target.library, target.path]
       : ["entry", target.collection, target.id],
   );
+
+/** Whether a change to `target` reaches the live site at once, outside the changeset. */
+export const isLive = (target: Target): boolean =>
+  isMedia(target) && !isTransactionalMedia(target.library);
+
+/** The asking editor's draft as a source of a scan, the others being the published content and other drafts. */
+export const OWN_DRAFT = "";
+export const PUBLISHED = "published";
+export const draftSource = (login: string): string => `draft:${login}`;
+
+/** A reference as one entry holds it, before it is filed under its target. */
+export interface Mention {
+  target: Target;
+  where: string;
+  declared: boolean;
+}
+
+/** One content file of a scan batch, as the server sends it. */
+export interface ScannedText {
+  path: string;
+  /** Names the contents, where the listing does. */
+  blob?: string;
+  text: string;
+  /** The entries the file holds, a source file standing for itself, without a format. */
+  entries: (EntryReference & { format?: EntryFormat })[];
+}
+
+/** An entry, or a source file, which has no format, and what it references. */
+export interface ScannedEntry {
+  entry: EntryReference & { path: string; format?: EntryFormat };
+  mentions: Mention[];
+}
+
+/**
+ * The scanned entries of each source filed under the targets they reach, the own draft given before the
+ * published content, so a reference both hold is filed once. The published content and the other drafts
+ * add only references to targets {@link isLive} admits, marked by where they were found.
+ */
+export function referenceIndex(
+  sources: ReadonlyMap<string, readonly ScannedEntry[]>,
+): ReferenceIndex {
+  const index: ReferenceIndex = {};
+  const filed = new Map<string, Reference>();
+  const file = (
+    { entry, mentions }: ScannedEntry,
+    origin: Pick<Reference, "own" | "live" | "draft">,
+  ): void => {
+    for (const { target, where, declared } of mentions) {
+      if (!origin.own && !isLive(target)) continue;
+
+      const key = targetKey(target);
+      const id = JSON.stringify([key, entry.collection, entry.id, where]);
+      const same = filed.get(id);
+
+      if (same) {
+        if (origin.live) same.live = true;
+
+        continue;
+      }
+
+      const reference: Reference = {
+        collection: entry.collection,
+        entryId: entry.id,
+        where,
+        declared,
+        ...origin,
+      };
+
+      filed.set(id, reference);
+      (index[key] ??= { ...target, references: [] }).references.push(reference);
+    }
+  };
+
+  for (const [source, entries] of sources) {
+    const origin =
+      source === OWN_DRAFT
+        ? { own: true as const }
+        : source === PUBLISHED
+          ? { live: true as const }
+          : { draft: source.slice(draftSource("").length) };
+
+    for (const scanned of entries) file(scanned, origin);
+  }
+
+  return index;
+}
 
 /** What reaches one target, from an index the caller already has. */
 export const referencesTo = (index: ReferenceIndex, target: Target): Reference[] =>
@@ -87,7 +174,7 @@ interface StaleReference extends Reference {
  * References into one library pointing at nothing, only schema-declared ones, since a textual match
  * can stop a deletion but not accuse an entry, as prose can hold a path-shaped string.
  */
-export function staleReferences(
+export function danglingReferences(
   index: ReferenceIndex,
   library: MediaLibraryId,
   paths: string[],

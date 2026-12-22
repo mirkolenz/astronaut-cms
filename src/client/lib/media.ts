@@ -9,7 +9,7 @@ import config from "@/client/lib/config";
 // The shared instance `@/client/i18n` initializes, without the browser storage that module reads on import.
 import i18n from "i18next";
 import { basename } from "pathe";
-import { ANSWER_HEADER, API_MEDIA, API_UPLOAD } from "@/shared/auth";
+import { API_MEDIA, API_UPLOAD } from "@/shared/auth";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
   encodeKeyPath,
@@ -32,10 +32,12 @@ import {
   repoMediaWriteIssue,
 } from "@/shared/validation";
 import { hooks } from "virtual:astronaut-cms/user-config";
-import { call, unwrap } from "@/client/lib/api";
+import { call, cmsFetch } from "@/client/lib/api";
 import { dirSegments } from "@/client/lib/entry-tree";
-import { CmsError, contactName, PlatformError, reached } from "@/client/lib/errors";
-import { apiFetch, apiUrl } from "@/client/lib/routes";
+import { contactName, isTransient, PlatformError } from "@/client/lib/errors";
+import { apiUrl } from "@/client/lib/routes";
+import { CmsError, errorCode } from "@/shared/errors";
+import { sleep } from "@/shared/parallel";
 
 /** What the admin calls a library: the configured label, or the translated default. */
 export function libraryLabel(library: MediaLibraryId): string {
@@ -127,8 +129,6 @@ export function formatSize(bytes: number): string {
   }).format(value);
 }
 
-/** Failures that may pass: too many requests at once, or an upstream that failed or did not answer. */
-const RETRYABLE = new Set([429, 502, 503, 504]);
 const UPLOAD_ATTEMPTS = 5;
 const RETRY_BACKOFF = 1000;
 /** A server asking to wait longer is answered to the editor instead. */
@@ -270,7 +270,7 @@ async function putDirect(
 }
 
 /**
- * Through `unwrap` like every other CMS call, so a refusal reads as everywhere else.
+ * Through `cmsFetch` like every other CMS call, so a refusal reads as everywhere else.
  * The SHA-256 names the Git LFS object of a tracked path before the server has seen a byte of it.
  *
  * A 413 is the host refusing the body before the CMS saw it, which only whoever
@@ -291,41 +291,28 @@ async function putThroughServer(
   });
   const url = apiUrl(`${API_UPLOAD}?${query}`);
 
-  let killed = false;
-
   // The server streams the file on and keeps none of it, so only the browser can send it again.
   for (let attempt = 1; ; attempt++) {
-    let last = attempt === UPLOAD_ATTEMPTS;
-    // A refusal sent before the whole file arrived can reach the browser as a network failure.
-    const response = await reached(
-      apiFetch(url, { method: "PUT", body: file }),
-      undefined,
-      true,
-    ).catch((error: unknown) => {
-      if (!(error instanceof PlatformError) || last) throw error;
-    });
-
-    // A 503 the CMS did not send is likely a worker the host killed, which the same file would get killed again.
-    if (response?.status === 503 && !response.headers.has(ANSWER_HEADER)) {
-      last ||= killed;
-      killed = true;
-    }
-
-    if (response?.status === 413) throw new Error(contactRefusal(file));
-
-    const wait = Math.max(
-      Number(response?.headers.get("retry-after") ?? 0) * 1000,
-      RETRY_BACKOFF * 2 ** (attempt - 1),
-    );
-
-    if (response && (last || !RETRYABLE.has(response.status) || wait > MAX_RETRY_WAIT)) {
-      await unwrap(response, true);
+    try {
+      // A refusal sent before the whole file arrived can reach the browser as a network failure.
+      await cmsFetch(url, { method: "PUT", body: file }, { write: true });
 
       return;
-    }
+    } catch (error) {
+      const code = errorCode(error);
 
-    await response?.body?.cancel();
-    await new Promise((resolve) => setTimeout(resolve, wait));
+      if (code === "tooLarge") throw new Error(contactRefusal(file), { cause: error });
+
+      const asked =
+        error instanceof CmsError || error instanceof PlatformError ? error.retryAfter : 0;
+      const wait = Math.max((asked ?? 0) * 1000, RETRY_BACKOFF * 2 ** (attempt - 1));
+      // Failures that may pass: too many requests at once, or one that failed or did not answer.
+      const passing = isTransient(error) || code === "rateLimited";
+
+      if (!passing || attempt === UPLOAD_ATTEMPTS || wait > MAX_RETRY_WAIT) throw error;
+
+      await sleep(wait);
+    }
   }
 }
 

@@ -99,7 +99,7 @@ export class ObjectStoreLibrary implements MediaBackend, MediaTrash {
    * honours the copy condition. Answers whether it copied.
    */
   private async copyInto(from: string, key: string): Promise<boolean> {
-    if (await this.store.exists(key)) return false;
+    if (await this.store.head(key)) return false;
 
     try {
       await this.store.copy(from, key);
@@ -118,15 +118,21 @@ export class ObjectStoreLibrary implements MediaBackend, MediaTrash {
   }
 
   /** One HEAD per path, so a check never lists a library that may hold thousands of files. */
-  async existingMedia(paths: readonly string[]): Promise<Set<string>> {
-    const found = new Set<string>();
+  async headMedia(paths: readonly string[]): Promise<Map<string, number | undefined>> {
+    const found = new Map<string, number | undefined>();
     const candidates = [...new Set(paths)].filter((path) => this.admits(path));
 
     await inParallel(candidates, async (path) => {
-      if (await this.store.exists(`${this.config.prefix}${path}`)) found.add(path);
+      const object = await this.store.head(`${this.config.prefix}${path}`);
+
+      if (object) found.set(path, object.modified);
     });
 
     return found;
+  }
+
+  async existingMedia(paths: readonly string[]): Promise<Set<string>> {
+    return new Set((await this.headMedia(paths)).keys());
   }
 
   async listMedia(): Promise<MediaFile[]> {

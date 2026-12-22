@@ -187,7 +187,7 @@ function fakeStore() {
   const store: MediaStore = {
     list: async (prefix) =>
       [...objects].filter(([key]) => key.startsWith(prefix)).map(([key, size]) => ({ key, size })),
-    exists: async (key) => objects.has(key),
+    head: async (key) => (objects.has(key) ? {} : undefined),
     presignUpload: async (key) => ({ url: `https://s3.example.com/${key}`, headers: {} }),
     get: async () => new Blob().stream(),
     copy: async (from, to) => {

@@ -14,6 +14,7 @@ import {
   type DraftComparison,
   type Revision,
   type BranchOptions,
+  type CommitOptions,
   type FileWrite,
   type ReviewObject,
   type StorageOptions,
@@ -32,18 +33,13 @@ import {
   versioned,
 } from "@/server/storage/types";
 import { ApiClient, Base64Content, graphqlError, graphqlErrors } from "@/server/storage/api";
-import {
-  lfsRemote,
-  MAX_POINTER_SIZE,
-  parsePointer,
-  pointerIn,
-  type LfsObject,
-  type LfsRemote,
-} from "@/server/lfs";
+import { lfsRemote, MAX_POINTER_SIZE, parsePointer, type LfsRemote } from "@/server/lfs";
 import { BoundedCache } from "@/shared/coalesce";
 import { memoized } from "@/shared/memo";
 import { HttpError } from "@/server/errors";
 import { projectPath } from "@/shared/paths";
+import { chunked, inParallel } from "@/shared/parallel";
+import { DETAIL_BATCH } from "@/shared/operations";
 import { encodeKeyPath } from "@/shared/media";
 import type { ByteRange } from "@/shared/http";
 
@@ -151,8 +147,17 @@ interface TreeObject {
   sha: string;
 }
 
-/** The size of each small file by its blob, a pointer's being its object's, so each is read once per instance. */
-const lfsSizes = new BoundedCache<number>(10_000);
+/** Tree listings by commit or tree. */
+const listings = new BoundedCache<TreeListing | undefined>(8);
+
+/** The id git gives a blob of `content`. */
+export async function blobSha(content: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const object = encoder.encode(`blob ${encoder.encode(content).length}\0${content}`);
+  const digest = await crypto.subtle.digest("SHA-1", object);
+
+  return new Uint8Array(digest).toHex();
+}
 
 /** A batch of aliased blob lookups, `text` being null for a binary file. */
 const blobTextsSchema = z.object({
@@ -210,7 +215,7 @@ export class GitHubStorage extends BranchedStorage {
   protected readonly lfsRemote: LfsRemote;
   /** The tree of each commit read as a branch head, which the next commit builds on. */
   private readonly treeShas = new Map<string, string>();
-  /** Tree listings by ref, path and depth, which never change, a ref being a sha. */
+  /** The listings this request reads by ref, path and depth. */
   private readonly treeListings = new Map<string, Promise<TreeListing | undefined>>();
   /** The symlinks the listings found, which only the contents API follows. */
   private readonly symlinks = new Set<string>();
@@ -238,13 +243,31 @@ export class GitHubStorage extends BranchedStorage {
     complete = false,
   ): Promise<TreeObject[]> {
     const listing = await memoized(this.treeListings, `${ref}:${path}:${recursive}`, () =>
-      found(
-        this.api.json<TreeListing>({
-          path: `${this.repo}/git/trees/${encodeKeyPath(ref)}${path ? `:${encodeKeyPath(path)}` : ""}`,
-          // Any value asks for the recursive tree, so the parameter is left out without it.
-          ...(recursive && { query: { recursive: 1 } }),
-        }),
-      ),
+      this.acrossRequests(listings, [ref], `${recursive}:${path}`, async () => {
+        const read = await found(
+          this.api.json<TreeListing>({
+            path: `${this.repo}/git/trees/${encodeKeyPath(ref)}${path ? `:${encodeKeyPath(path)}` : ""}`,
+            // Any value asks for the recursive tree, so the parameter is left out without it.
+            ...(recursive && { query: { recursive: 1 } }),
+          }),
+        );
+
+        // A truncated listing is read again in parts, so its objects are not held.
+        if (read?.truncated) return { truncated: true, tree: [] };
+
+        // Held without the URL the answer carries for every object.
+        return (
+          read && {
+            tree: read.tree.map(({ path, mode, type, size, sha }) => ({
+              path,
+              mode,
+              type,
+              size,
+              sha,
+            })),
+          }
+        );
+      }),
     );
 
     if (!listing && complete) throw incompleteComparison();
@@ -302,16 +325,16 @@ export class GitHubStorage extends BranchedStorage {
     });
   }
 
-  private async getRepoFile(path: string): Promise<RepoFile> {
-    const file = await this.getRepoObject(path);
+  private async getRepoFile(path: string, ref?: string): Promise<RepoFile> {
+    const file = await this.getRepoObject(path, ref);
 
     if (file.type !== "file") throw new Error(`Expected file at ${path}`);
 
     return file;
   }
 
-  protected override async fetchFileContent(path: string): Promise<VersionedContent> {
-    const file = await this.getRepoFile(path);
+  protected override async fetchFileContent(path: string, ref?: string): Promise<VersionedContent> {
+    const file = await this.getRepoFile(path, ref);
 
     if (file.encoding === "base64") {
       return { content: fromBase64(file.content ?? "", path), version: file.sha };
@@ -339,38 +362,31 @@ export class GitHubStorage extends BranchedStorage {
     return object?.mode === "120000" ? (await this.getRepoObject(path, ref)).sha : object?.sha;
   }
 
-  // An LFS file's size in the tree is its pointer's, so the pointers are read for the real one.
+  // An LFS file's size in the tree is its pointer's, so it comes without one.
   async listMedia(): Promise<MediaFile[]> {
     const files = await this.listTree(this.mediaDirectory);
-    const small = files.filter((file) => (file.size ?? 0) < MAX_POINTER_SIZE);
-    const tracked = await Promise.all(small.map((file) => this.isLfsTracked(file.path)));
-    const sizes = new Map<string, number>();
-    const unread: TreeFile[] = [];
+    const listed = await Promise.all(
+      files.map(async (file) => {
+        const pointer = (file.size ?? 0) < MAX_POINTER_SIZE && (await this.isLfsTracked(file.path));
 
-    for (const [index, file] of small.entries()) {
-      if (!tracked[index] || !file.version) continue;
+        return pointer ? { ...file, size: undefined } : file;
+      }),
+    );
 
-      const size = lfsSizes.get(file.version);
+    return this.mediaFiles(listed);
+  }
 
-      if (size === undefined) unread.push(file);
-      else sizes.set(file.path, size);
-    }
+  /** Read in one query, a pointer standing for the size of its object. */
+  async mediaSizes(paths: readonly string[]): Promise<Record<string, number | undefined>> {
+    const repoPaths = paths.map((path) => this.mediaRepoPath(path));
+    const blobs = new Map((await this.readBatch(repoPaths)).map((blob) => [blob.path, blob]));
 
-    await this.prefetch(unread.map((file) => file.path));
+    return Object.fromEntries(
+      paths.map((path, index) => {
+        const { text, size } = blobs.get(repoPaths[index]!) ?? {};
 
-    for (const { path, version, size = 0 } of unread) {
-      const pointer = await this.reads.get(path);
-
-      if (!pointer || !version) continue;
-
-      const real = parsePointer(pointer.content)?.size ?? size;
-
-      lfsSizes.set(version, real);
-      sizes.set(path, real);
-    }
-
-    return this.mediaFiles(
-      files.map((file) => ({ ...file, size: sizes.get(file.path) ?? file.size })),
+        return [path, (text ? parsePointer(text)?.size : undefined) ?? size];
+      }),
     );
   }
 
@@ -379,38 +395,43 @@ export class GitHubStorage extends BranchedStorage {
     return (await this.listTree(this.mediaDirectory)).map((file) => file.path);
   }
 
-  protected override async readBatch(paths: readonly string[]): Promise<BatchedBlob[]> {
-    const ref = await this.readRef();
+  /** What stands at each of `paths` on `ref`, read in one query selecting `fields` of each. */
+  private async queryObjects(ref: string, paths: readonly string[], fields: string) {
     const declarations = paths.map((_, index) => `$f${index}: String!`).join(", ");
-    const fields = paths
-      .map(
-        (_, index) =>
-          `f${index}: object(expression: $f${index}) { ... on Blob { oid text byteSize } }`,
-      )
+    const objects = paths
+      .map((_, index) => `f${index}: object(expression: $f${index}) { ${fields} }`)
       .join("\n");
-    const response = await this.api.send({
-      path: "graphql",
-      method: "POST",
-      body: {
-        query: `query ($owner: String!, $repo: String!, ${declarations}) {
-          repository(owner: $owner, name: $repo) { ${fields} }
+    const { data, errors } = blobTextsSchema.parse(
+      await this.api.json({
+        path: "graphql",
+        method: "POST",
+        body: {
+          query: `query ($owner: String!, $repo: String!, ${declarations}) {
+          repository(owner: $owner, name: $repo) { ${objects} }
         }`,
-        variables: {
-          owner: this.config.owner,
-          repo: this.config.repo,
-          ...Object.fromEntries(paths.map((path, index) => [`f${index}`, `${ref}:${path}`])),
+          variables: {
+            owner: this.config.owner,
+            repo: this.config.repo,
+            ...Object.fromEntries(paths.map((path, index) => [`f${index}`, `${ref}:${path}`])),
+          },
         },
-      },
-    });
-    const { data, errors } = blobTextsSchema.parse(await response.json());
+      }),
+    );
     const repository = data?.repository;
 
     if (errors?.length || !repository) {
-      throw graphqlError("GitHub", errors, response.headers);
+      throw graphqlError("GitHub", errors);
     }
 
+    return paths.map((_, index) => repository[`f${index}`]);
+  }
+
+  protected override async readBatch(paths: readonly string[]): Promise<BatchedBlob[]> {
+    const fields = "... on Blob { oid text byteSize }";
+    const blobs = await this.queryObjects(await this.readRef(), paths, fields);
+
     return paths.flatMap((path, index) => {
-      const blob = repository[`f${index}`];
+      const blob = blobs[index];
 
       // A symlink's blob holds its target's path, which only the contents API follows.
       return blob?.oid && !this.symlinks.has(path)
@@ -430,13 +451,19 @@ export class GitHubStorage extends BranchedStorage {
     path: string,
     content: string | Base64Content,
     message: string,
-    precondition?: Precondition,
-    copyOf?: string,
+    { precondition, copyOf }: CommitOptions = {},
   ): Promise<string> {
-    const [sha, parent] = await Promise.all([this.createBlob(content), this.parent()]);
+    // Text comes inline with the tree, only a file's bytes take a blob of their own.
+    const [blob, parent] = await Promise.all([
+      content instanceof Base64Content
+        ? this.createBlob(content).then((sha) => ({ sha }))
+        : { content },
+      this.parent(),
+    ]);
+    const sha = "sha" in blob ? blob.sha : await blobSha(blob.content);
 
     await this.commitTree(
-      [treeEntry(path, { sha })],
+      [treeEntry(path, blob)],
       [{ path, from: copyOf }],
       message,
       parent,
@@ -458,13 +485,6 @@ export class GitHubStorage extends BranchedStorage {
       undefined,
       preconditionsFor(path, versioned(expectedVersion)),
     );
-  }
-
-  // A pointer is small enough to come with the lookup.
-  protected async readPointer(path: string): Promise<LfsObject | null> {
-    const { content, encoding } = await this.getRepoFile(path);
-
-    return encoding === "base64" ? pointerIn(Uint8Array.fromBase64(content ?? "")) : null;
   }
 
   /**
@@ -563,11 +583,11 @@ export class GitHubStorage extends BranchedStorage {
     return this.reviewBytes(Uint8Array.fromBase64(file.content ?? ""), url);
   }
 
-  protected async compareDraft(ref: string): Promise<DraftComparison> {
+  protected async compareDraft(head: string, ref: string): Promise<DraftComparison> {
     // Only the commits are paged, the first page listing every file. Without paging they stop at 250.
     const pages: Comparison[] = [];
     const commits = await this.api.pages<Comparison, NonNullable<Comparison["commits"]>[number]>(
-      { path: `${this.repo}/compare/${encodeKeyPath(this.defaultBranch)}...${encodeKeyPath(ref)}` },
+      { path: `${this.repo}/compare/${encodeKeyPath(head)}...${encodeKeyPath(ref)}` },
       (page) => {
         pages.push(page);
 
@@ -586,11 +606,13 @@ export class GitHubStorage extends BranchedStorage {
     const messages =
       commits.length === total_commits ? commits.map(({ commit }) => commit.message) : undefined;
 
-    if (files.length < COMPARE_FILE_LIMIT) return { base, changes, behind, messages };
+    const comparison = { base, changes, behind, messages };
+
+    if (files.length < COMPARE_FILE_LIMIT) return comparison;
 
     const [before, after] = await Promise.all([this.objects(base), this.objects(ref)]);
 
-    return { base, behind, messages, changes: compareReviewTrees(before, after, changes) };
+    return { ...comparison, changes: compareReviewTrees(before, after, changes) };
   }
 
   private async objects(commit: string): Promise<Map<string, ReviewObject>> {
@@ -814,13 +836,12 @@ export class GitHubStorage extends BranchedStorage {
     });
   }
 
-  private async createBlob(content: string | Base64Content): Promise<string> {
-    const binary = content instanceof Base64Content;
+  private async createBlob(content: Base64Content): Promise<string> {
     const { sha } = await this.api.json<{ sha: string }>({
       path: `${this.repo}/git/blobs`,
       method: "POST",
-      body: { content, encoding: binary ? "base64" : "utf-8" },
-      upload: binary,
+      body: { content, encoding: "base64" },
+      upload: true,
     });
 
     return sha;
@@ -869,6 +890,32 @@ export class GitHubStorage extends BranchedStorage {
     }
   }
 
+  /** The first of `preconditions` that does not hold on `ref`, checked in one query. */
+  private async unmetPrecondition(
+    preconditions: readonly PathPrecondition[],
+    ref: string,
+  ): Promise<PathPrecondition | undefined> {
+    const batches = await inParallel(chunked(preconditions, DETAIL_BATCH), (batch) =>
+      this.queryObjects(
+        ref,
+        batch.map(({ path }) => path),
+        "oid",
+      ),
+    );
+    const objects = batches.flat();
+
+    for (const [index, required] of preconditions.entries()) {
+      const { path, precondition } = required;
+
+      if (satisfies(objects[index]?.oid, precondition)) continue;
+
+      // A symlink's own id is not the version a write names, which `blobShaAt` follows it to.
+      if (!satisfies(await this.blobShaAt(path, ref), precondition)) return required;
+    }
+
+    return undefined;
+  }
+
   /** A commit of `treeEntries` on top of `parentSha`, made only where the preconditions hold there. */
   private async createCommit(
     treeEntries: TreeEntry[],
@@ -876,16 +923,10 @@ export class GitHubStorage extends BranchedStorage {
     parentSha: string,
     preconditions: PathPrecondition[],
   ): Promise<string> {
-    const [checked, parentTree] = await Promise.all([
-      Promise.all(
-        preconditions.map(async (required) => ({
-          ...required,
-          actual: await this.blobShaAt(required.path, parentSha),
-        })),
-      ),
+    const [failed, parentTree] = await Promise.all([
+      this.unmetPrecondition(preconditions, parentSha),
       this.commitTreeSha(parentSha),
     ]);
-    const failed = checked.find(({ actual, precondition }) => !satisfies(actual, precondition));
 
     if (failed) throw failedPrecondition(failed.path, failed.precondition);
 

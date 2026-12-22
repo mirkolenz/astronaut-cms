@@ -48,6 +48,7 @@ import {
   type EntryFormat,
 } from "@/shared/types";
 import { memoized, weakMemo } from "@/shared/memo";
+import { BoundedCache } from "@/shared/coalesce";
 import {
   parseContent,
   parseMultiEntryFile,
@@ -75,9 +76,10 @@ import { activeVariant } from "@/shared/field-to-zod";
 import { isWithinDir, projectPath, stripMediaPrefix } from "@/shared/paths";
 import { changesetDigest } from "@/shared/digest";
 import { HttpError, parsable } from "@/server/errors";
-import { BLOB_BATCH, chunked, peek } from "@/server/parallel";
+import { peek } from "@/server/parallel";
+import { DETAIL_BATCH } from "@/shared/operations";
 import { commitMessage, markPreReviewed, type Touched } from "@/server/storage/authorship";
-import { inParallel } from "@/shared/parallel";
+import { chunked, inParallel } from "@/shared/parallel";
 import { errorMessage } from "@/shared/errors";
 import type { ByteRange } from "@/shared/http";
 import { ContentValidationError, diagnostic, type DiagnosticPath } from "@/shared/diagnostics";
@@ -88,7 +90,6 @@ import {
   lfsMatcher,
   MAX_POINTER_SIZE,
   pointerIn,
-  type LfsObject,
   type LfsRemote,
 } from "@/server/lfs";
 import { Base64Content } from "@/server/storage/api";
@@ -239,6 +240,11 @@ const REFUSALS = {
 
 type Refusal = keyof typeof REFUSALS;
 
+/** Whether a merge was refused for what a build of the head could satisfy. */
+const isHeldForChecks = (error: unknown): boolean =>
+  error instanceof HttpError &&
+  (error.code === "pending" || error.code === "blocked" || error.code === "awaitingApproval");
+
 /** What a declined change request's state means for the editor, by `mergeable_state` and `detailed_merge_status`. The rest is the site owner's rule. */
 const MERGE_STATES: Partial<Record<string, Refusal | "mergeConflict">> = {
   unknown: "pending",
@@ -260,6 +266,10 @@ const CHECKED_STATES = new Set(["blocked", "ci_must_pass", "status_checks_must_p
 
 /** A git object id, SHA-1 or SHA-256. */
 const GIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+// What object ids name never changes, so these are shared across requests.
+const comparisons = new BoundedCache<ReviewedComparison>(32);
+const lfsMatchers = new BoundedCache<((path: string) => boolean) | null>(16);
 
 /** One blob of a repository tree, reduced to what a listing needs. */
 export interface TreeFile {
@@ -310,6 +320,14 @@ function editFileCollection(
   return serializeMultiEntryFile({ ...file, entries: mutate(entries) ?? entries }, file.format);
 }
 
+/** What a content write requires and takes over. */
+export interface CommitOptions {
+  /** What the write requires of the path as it is claimed, which a backend that cannot enforce ignores. */
+  precondition?: Precondition;
+  /** The file the content was copied from. */
+  copyOf?: string;
+}
+
 /** Everything a backend needs that is not the provider credential itself. */
 export interface StorageOptions {
   loadCollections: ContentSource["loadCollections"];
@@ -323,6 +341,8 @@ export interface StorageOptions {
   login: string;
   /** Reads the default branch, which the live site is built from, rather than the draft. Never written. */
   published?: boolean;
+  /** Whether the request writes for the assistant, which a Git backend records in its commits. */
+  byAssistant?: boolean;
 }
 
 /** How a Git backend's draft branch is published and built. */
@@ -349,9 +369,9 @@ const foldedRoots = weakMemo((collections: CollectionManifest): string[] => {
 const isMarked = (head: Pick<BranchHead, "message">): boolean =>
   head.message.startsWith(SKIP_BUILD);
 
-/** The checks of a head as one state: failed when any failed, building while any runs. Without a report, an on-demand head waits and any other is queued for a window. */
+/** The checks of a head as one state: failed when any failed, building while any runs. Without a report, it is queued for a window. */
 export function deploymentOf(
-  head: { onRequest: boolean; date: number },
+  head: { date: number },
   checks: readonly CommitCheck[],
   names: readonly string[],
   now = Date.now(),
@@ -364,8 +384,6 @@ export function deploymentOf(
   if (relevant.some((check) => check.state === "pending")) return { state: "pending" };
 
   if (relevant.length) return { state: "success" };
-
-  if (head.onRequest) return { state: "idle" };
 
   return { state: now - head.date < UNREPORTED_WINDOW ? "queued" : "unknown" };
 }
@@ -463,14 +481,12 @@ export function compareReviewTrees(
 
 /**
  * A Git storage backend is also the repository media library, committed to the same draft branch as content.
- * One instance serves one request and caches nothing across requests.
+ * One instance serves one request, and only what object ids name is cached beyond it.
  */
 export abstract class StorageBase implements StorageBackend, MediaBackend {
   protected readonly options: StorageOptions;
   protected readonly schemas: CollectionManifest;
   protected readonly mediaDirectory: string;
-  /** Whether the current operation writes for the assistant, which a Git backend records in its commits. */
-  byAssistant = false;
   private libraryOf: (library: MediaLibraryId) => MediaSource = () => this;
 
   /** The container file of each file collection, read at most once per request. */
@@ -489,6 +505,10 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
   /** Only the listings are needed, so this never grants writes to a library it does not own. */
   useMediaLibraries(libraryOf: (library: MediaLibraryId) => MediaSource): void {
     this.libraryOf = libraryOf;
+  }
+
+  revision(): Promise<string> {
+    return Promise.resolve("");
   }
 
   listEntries(collection: string): Promise<StoredEntryMeta[]> {
@@ -549,10 +569,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     path: string,
     content: string,
     message: string,
-    precondition?: Precondition,
-    copyOf?: string,
+    options?: CommitOptions,
   ): Promise<string | undefined> {
-    return this.invalidating(() => this.commitFile(path, content, message, precondition, copyOf));
+    return this.invalidating(() => this.commitFile(path, content, message, options));
   }
 
   /** Drops the files and listings this request read, which a write has made stale. */
@@ -585,7 +604,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       }),
     );
     const unread = pending.flat();
-    const batches = await inParallel(chunked(unread, BLOB_BATCH), (batch) =>
+    const batches = await inParallel(chunked(unread, DETAIL_BATCH), (batch) =>
       this.readBatch(batch, versioned),
     );
 
@@ -605,17 +624,12 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return Promise.resolve([]);
   }
 
-  /**
-   * The two file primitives every content write comes down to.
-   * The `precondition` is what the write requires of the path as it is claimed, which a backend that cannot enforce ignores.
-   * `copyOf` names the file the content was copied from.
-   */
+  /** The two file primitives every content write comes down to. */
   protected abstract commitFile(
     path: string,
     content: string,
     message: string,
-    precondition?: Precondition,
-    copyOf?: string,
+    options?: CommitOptions,
   ): Promise<string | undefined>;
   protected abstract removeFile(
     path: string,
@@ -694,7 +708,10 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     const message = `Update ${collection}/${id}`;
 
-    return this.persist(path, content, message, precondition, container ? undefined : origin?.path);
+    return this.persist(path, content, message, {
+      precondition,
+      copyOf: container ? undefined : origin?.path,
+    });
   }
 
   async deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void> {
@@ -711,7 +728,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
         entries.delete(id);
       });
 
-      await this.persist(file.path, content, message, versioned(expectedVersion));
+      await this.persist(file.path, content, message, {
+        precondition: versioned(expectedVersion),
+      });
 
       return;
     }
@@ -751,7 +770,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
       (entries) => new Map(order.map((id) => [id, entries.get(id)!])),
     );
 
-    await this.persist(file.path, content, `Reorder ${collection}`, versioned(expectedVersion));
+    await this.persist(file.path, content, `Reorder ${collection}`, {
+      precondition: versioned(expectedVersion),
+    });
   }
 
   async getEntry(collection: string, id: string): Promise<EntryContent> {
@@ -762,8 +783,10 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return this.readEntry(stored);
   }
 
-  async readText(path: string): Promise<string> {
-    return (await this.readFile(path, false)).content;
+  async readTexts(paths: readonly string[]): Promise<(string | undefined)[]> {
+    await this.prefetch(paths);
+
+    return inParallel(paths, async (path) => (await found(this.readFile(path, false)))?.content);
   }
 
   async readEntries(
@@ -937,7 +960,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     if (writes.length > 0) await this.invalidating(() => this.commitFiles(writes, message));
   }
 
-  /** The entry as stored, or undefined. A glob entry's id-spelled path is probed first, so only a miss lists the collection. */
+  /** The entry as stored, or undefined. A glob entry's id-spelled paths are looked up first, so only a miss parses the listing. */
   private async storedEntry(collection: string, id: string): Promise<EntryMeta | undefined> {
     const col = this.schemas[collection];
     const listed = async () =>
@@ -945,9 +968,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     if (!col || this.isFileCollection(collection)) return listed();
 
-    const candidates = entryCandidates(col, id);
-    const probed = await Promise.all(candidates.map((entry) => found(this.readFile(entry.path))));
-    const hit = candidates.find((_, index) => probed[index]);
+    // Read off the listing of the roots, which is one request at most for every candidate.
+    const paths = new Set(Array.from(await this.globPaths(col), (file) => file.path));
+    const hit = entryCandidates(col, id).find((entry) => paths.has(entry.path));
 
     return hit ? { ...hit, collection } : listed();
   }
@@ -1029,7 +1052,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
         const path = stripMediaPrefix(file.path, this.mediaDirectory);
 
         return path != null && isLibraryFile(path, this.options.library.extensions)
-          ? [{ path, size: file.size ?? 0, ...(file.version && { version: file.version }) }]
+          ? [{ path, size: file.size, ...(file.version && { version: file.version }) }]
           : [];
       })
       .toArray();
@@ -1083,7 +1106,9 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
     await assertSourceWritable(this.contentSource, collection, content);
 
-    return this.persist(path, content, `Update ${collection}`, versioned(expectedVersion));
+    return this.persist(path, content, `Update ${collection}`, {
+      precondition: versioned(expectedVersion),
+    });
   }
 
   // --- File collection helpers ---
@@ -1145,25 +1170,32 @@ export interface DraftComparison {
   messages?: string[];
 }
 
+/** A comparison whose changes are flagged by what its messages record, which are dropped then. */
+type ReviewedComparison = Omit<DraftComparison, "messages">;
+
 /** `reviewed` is the commit a review names, see {@link BranchedStorage.reviewedSha}. */
-export type RemoteDraft = DraftComparison & { head: BranchHead; reviewed: string };
+export type RemoteDraft = ReviewedComparison & { head: BranchHead; reviewed: string };
 
 /** One draft per editor. All reads within a request share its immutable revision. */
 export abstract class BranchedStorage extends StorageBase {
-  private head?: Promise<BranchHead | undefined>;
-  private defaultSha?: Promise<string>;
+  private readonly heads = new Map<string, Promise<BranchHead | undefined>>();
   private draft?: Promise<RemoteDraft | null>;
   private readonly builds: BuildMode;
   private readonly deploymentChecks: readonly string[];
   protected readonly branch: string;
+
+  /** Reads `path` at `ref`, or at {@link readRef} without one. */
+  protected abstract override fetchFileContent(
+    path: string,
+    ref?: string,
+  ): Promise<VersionedContent>;
 
   /** A Git host also commits a file's bytes, see {@link writeMedia}. */
   protected abstract override commitFile(
     path: string,
     content: string | Base64Content,
     message: string,
-    precondition?: Precondition,
-    copyOf?: string,
+    options?: CommitOptions,
   ): Promise<string | undefined>;
 
   constructor(options: StorageOptions, { builds, deploymentChecks }: BranchOptions) {
@@ -1171,6 +1203,10 @@ export abstract class BranchedStorage extends StorageBase {
     this.builds = builds;
     this.deploymentChecks = deploymentChecks;
     this.branch = `${DRAFT_PREFIX}${options.login}`;
+  }
+
+  override revision(): Promise<string> {
+    return this.readRef();
   }
 
   override async otherDrafts(): Promise<string[]> {
@@ -1184,7 +1220,7 @@ export abstract class BranchedStorage extends StorageBase {
   /** A commit message for the draft branch recording who wrote `touched`. On-demand builds mark it for hosts and CI to skip. */
   protected draftMessage(message: string, touched: readonly Touched[]): string {
     return commitMessage(this.builds === "on-demand" ? `${SKIP_BUILD} ${message}` : message, {
-      assistant: this.byAssistant,
+      assistant: this.options.byAssistant ?? false,
       touched: [...touched],
     });
   }
@@ -1194,7 +1230,8 @@ export abstract class BranchedStorage extends StorageBase {
   protected abstract mergeIntoDefault(revision: Revision): Promise<void>;
   protected abstract deleteBranch(): Promise<void>;
   protected abstract doUpdate(message: string): Promise<void>;
-  protected abstract compareDraft(ref: string, verify: boolean): Promise<DraftComparison>;
+  /** The draft at `ref` against the default branch at `head`. */
+  protected abstract compareDraft(head: string, ref: string): Promise<DraftComparison>;
   protected abstract changeFile(path: string, ref: string): Promise<ReviewFile>;
   protected abstract readHead(branch: string): Promise<BranchHead>;
   /** The names of the branches starting with `prefix`. */
@@ -1202,6 +1239,28 @@ export abstract class BranchedStorage extends StorageBase {
   protected abstract readChecks(revision: string, branch: string): Promise<CommitCheck[]>;
   /** Whether a merged change request published the draft at exactly `sha`. */
   protected abstract isPublished(sha: string): Promise<boolean>;
+
+  /** `load`, answered across requests where every one of `shas` is an object id, `name` telling its answers apart. */
+  protected async acrossRequests<T>(
+    cache: BoundedCache<T>,
+    shas: readonly string[],
+    name: string,
+    load: () => Promise<T>,
+  ): Promise<T> {
+    if (!shas.every((sha) => GIT_SHA.test(sha))) return load();
+
+    // The LFS URL names the repository.
+    const key = [this.lfsRemote.url, ...shas, name].join("\0");
+    const cached = cache.get(key);
+
+    if (cached !== undefined) return cached;
+
+    const value = await load();
+
+    if (value !== undefined) cache.set(key, value);
+
+    return value;
+  }
 
   // --- Repository listings ---
 
@@ -1239,8 +1298,7 @@ export abstract class BranchedStorage extends StorageBase {
   protected override invalidate(): void {
     super.invalidate();
     this.trees.clear();
-    this.head = undefined;
-    this.defaultSha = undefined;
+    this.heads.clear();
     this.draft = undefined;
   }
 
@@ -1275,13 +1333,16 @@ export abstract class BranchedStorage extends StorageBase {
   /** The git host's LFS server, reached with the editor's own token. */
   protected abstract readonly lfsRemote: LfsRemote;
 
-  /** The draft branch's `.gitattributes`, read at most once per request. */
+  /** The `.gitattributes` of each commit this request reads. */
   private readonly attributes = new Map<string, Promise<((path: string) => boolean) | null>>();
   private lfsClient?: LfsClient;
 
   protected async isLfsTracked(path: string): Promise<boolean> {
-    const tracked = await memoized(this.attributes, ".gitattributes", async () =>
-      lfsMatcher((await found(this.fetchFileContent(".gitattributes")))?.content ?? ""),
+    const ref = await this.readRef();
+    const tracked = await memoized(this.attributes, ref, () =>
+      this.acrossRequests(lfsMatchers, [ref], "", async () =>
+        lfsMatcher((await found(this.fetchFileContent(".gitattributes", ref)))?.content ?? ""),
+      ),
     );
 
     return tracked?.(path) ?? false;
@@ -1298,9 +1359,6 @@ export abstract class BranchedStorage extends StorageBase {
       );
     }
   }
-
-  /** The pointer the draft holds at `path` in place of the file, null where it holds the file's own bytes. */
-  protected abstract readPointer(path: string): Promise<LfsObject | null>;
 
   /** The git host's own LFS server, whatever `.lfsconfig` names, since anybody who can push could point the CMS elsewhere. */
   private lfs(): LfsClient {
@@ -1370,12 +1428,9 @@ export abstract class BranchedStorage extends StorageBase {
   ): Promise<void> {
     // A stale listing must not turn a create into a replace.
     const commit = (content: string | Base64Content) =>
-      this.commitFile(
-        repoPath,
-        content,
-        `Upload ${repoPath}`,
-        overwrite ? undefined : { absent: true },
-      );
+      this.commitFile(repoPath, content, `Upload ${repoPath}`, {
+        precondition: overwrite ? undefined : { absent: true },
+      });
 
     // An empty file is the pointer of an empty file, so LFS passes it through as it is.
     const tracked = size > 0 && (await this.isLfsTracked(repoPath));
@@ -1395,26 +1450,50 @@ export abstract class BranchedStorage extends StorageBase {
       // A create that landed, its response lost, is sent again and finds its own bytes there.
       this.invalidate();
 
-      const stored = tracked
-        ? await this.readPointer(repoPath)
-        : await sha256Stream(await mediaStream(await this.readRepoMedia(repoPath)), size);
+      // The file itself, which a backend answers with for an LFS pointer too.
+      const file = await mediaStream(await this.readRepoMedia(repoPath));
+      const stored = await sha256Stream(file, size);
 
-      if (stored?.oid !== sha256 || stored.size !== size) throw error;
+      if (stored.oid !== sha256 || stored.size !== size) throw error;
     }
   }
 
-  /** The draft branch's head, read once per request. The branch exists exactly while there is a draft. */
+  /** A branch's head, read once between writes, so a publish mid-request cannot mix revisions. */
+  private headOf(branch: string): Promise<BranchHead | undefined> {
+    return memoized(this.heads, branch, () => found(this.readHead(branch)));
+  }
+
+  /** The draft branch exists exactly while there is a draft. */
   private draftHead(): Promise<BranchHead | undefined> {
-    return (this.head ??= found(this.readHead(this.branch)));
+    return this.headOf(this.branch);
   }
 
-  /** The default branch's head commit, read once per request, so a publish mid-request cannot mix revisions. */
-  protected defaultHead(): Promise<string> {
-    return (this.defaultSha ??= this.readHead(this.defaultBranch).then(({ sha }) => sha));
+  protected async defaultHead(): Promise<string> {
+    const head = await this.headOf(this.defaultBranch);
+
+    if (!head) {
+      throw new HttpError(`The branch "${this.defaultBranch}" does not exist.`, "notFound");
+    }
+
+    return head.sha;
   }
 
-  private async readDraft(verify = false): Promise<RemoteDraft | null> {
-    const head = verify ? await found(this.readHead(this.branch)) : await this.draftHead();
+  private async comparison(ref: string): Promise<ReviewedComparison> {
+    const head = await this.defaultHead();
+
+    return this.acrossRequests(comparisons, [head, ref], "", async () => {
+      const { messages, changes, ...comparison } = await this.compareDraft(head, ref);
+      const written = messages?.filter((message) => message !== BUILD_MESSAGE);
+
+      return { ...comparison, changes: markPreReviewed(changes, written) };
+    });
+  }
+
+  private async readDraft(fresh = false): Promise<RemoteDraft | null> {
+    // A write is checked against the branches as they stand, not as this request first read them.
+    if (fresh) this.invalidate();
+
+    const head = await this.draftHead();
 
     if (!head) return null;
 
@@ -1422,13 +1501,9 @@ export abstract class BranchedStorage extends StorageBase {
 
     const [reviewed, comparison] = await Promise.all([
       this.reviewedSha(head),
-      this.compareDraft(head.sha, verify),
+      this.comparison(head.sha),
     ]);
-    const changes = markPreReviewed(
-      comparison.changes,
-      comparison.messages?.filter((message) => message !== BUILD_MESSAGE),
-    );
-    const draft = { head, reviewed, ...comparison, changes };
+    const draft = { head, reviewed, ...comparison };
 
     // A branch whose deletion failed after its publication only holds what is live already.
     if ((await this.isBehind(draft)) && (await this.isPublished(head.sha))) {
@@ -1560,12 +1635,18 @@ export abstract class BranchedStorage extends StorageBase {
   async publish(digest: string): Promise<void> {
     const { head } = await this.reviewedDraft(digest, true);
 
-    // Required checks of a change request never run on a head marked to skip builds.
-    const revision = isMarked(head)
-      ? { sha: await head.commitEmpty(BUILD_MESSAGE), date: Date.now() }
-      : head;
+    await this.invalidating(async () => {
+      try {
+        await this.mergeIntoDefault(head);
+      } catch (error) {
+        // Required checks never run on a head marked to skip builds, so only their refusal starts one.
+        if (!isMarked(head) || !isHeldForChecks(error)) throw error;
 
-    await this.invalidating(() => this.mergeIntoDefault(revision));
+        const sha = await head.commitEmpty(BUILD_MESSAGE);
+
+        await this.mergeIntoDefault({ sha, date: Date.now() });
+      }
+    });
   }
 
   async discard(digest: string): Promise<void> {
@@ -1589,24 +1670,23 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   private async deployment(branch: string, head: BranchHead): Promise<Deployment> {
-    const checks = await this.readChecks(head.sha, branch);
-    const onRequest = branch === this.branch && isMarked(head);
+    // Hosts and CI skip a marked draft, so nothing reports on it.
+    if (branch === this.branch && isMarked(head)) return { state: "idle", revision: head.sha };
 
-    return {
-      ...deploymentOf({ onRequest, date: head.date }, checks, this.deploymentChecks),
-      revision: head.sha,
-    };
+    const checks = await this.readChecks(head.sha, branch);
+
+    return { ...deploymentOf(head, checks, this.deploymentChecks), revision: head.sha };
   }
 
   async getDeployment(target: DeploymentTarget): Promise<Deployment | null> {
     const branch = target === "preview" ? this.branch : this.defaultBranch;
-    const head = await found(this.readHead(branch));
+    const head = await this.headOf(branch);
 
     return head ? this.deployment(branch, head) : null;
   }
 
   async buildBranch(retry = false): Promise<void> {
-    const head = await found(this.readHead(this.branch));
+    const head = await this.draftHead();
 
     if (!head) return;
 
@@ -1616,6 +1696,6 @@ export abstract class BranchedStorage extends StorageBase {
       if (state !== "failure" && state !== "unknown") return;
     } else if (!isMarked(head)) return;
 
-    await head.commitEmpty(BUILD_MESSAGE);
+    await this.invalidating(() => head.commitEmpty(BUILD_MESSAGE));
   }
 }

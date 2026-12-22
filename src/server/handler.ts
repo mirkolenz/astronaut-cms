@@ -28,6 +28,7 @@ import {
   BodyTooLargeError,
   HARDENING_HEADERS,
   IncompleteBodyError,
+  ASSISTANT_HEADER,
   matchesEtag,
   parseByteRange,
   readCookie,
@@ -37,7 +38,7 @@ import { fetchRange } from "@/server/ranges";
 import { sha256Schema } from "@/server/lfs";
 import { mediaOriginError, parseMediaLibrary, servedContentType } from "@/shared/media";
 import { conformPath, isWithinPath, joinUrl, withoutTrailingSlash } from "@/shared/url";
-import { RateLimiter, limited } from "@/shared/rate-limit";
+import { RateLimiter } from "@/shared/rate-limit";
 import { Coalesced } from "@/shared/coalesce";
 import { createRelay } from "@/ai/handler";
 import { createContext, type RequestContext } from "@/server/context";
@@ -86,25 +87,13 @@ const LOGIN_MAX_AGE_MS = 10 * 60_000;
 const SIGNED_OUT_COOKIE = "astronaut_cms_signed_out";
 
 /** Sign-in, the only work an unauthenticated caller can cause, per client address. */
-const signIn = new RateLimiter({ requests: 20, windowMs: 60_000, concurrency: 4 });
+const signIn = new RateLimiter(20);
 
 /** Code exchanges, which call the provider, charged to everybody at once and behind {@link signIn}. */
-const exchanges = new RateLimiter({ requests: 120, windowMs: 60_000, concurrency: 16 });
-
-/** Operations per editor, well above what a person produces, to bound a runaway agent loop. */
-const rpc = new RateLimiter({ requests: 300, windowMs: 60_000, concurrency: 12 });
-
-/** Uploads per editor, apart from {@link rpc} so they do not take the slots operations need. */
-const uploads = new RateLimiter({ requests: 300, windowMs: 60_000, concurrency: 4 });
-
-/** Media reads per editor. No concurrency ceiling, since a grid asks for every thumbnail at once and an image does not retry. */
-const mediaReads = new RateLimiter({ requests: 1200, windowMs: 60_000 });
+const exchanges = new RateLimiter(120);
 
 /** The assistant's relay, which exists only where the assistant does. */
 const assistant = serverConfig.ai && createRelay(serverConfig.ai);
-
-const tooManyRequests = (_reason: string, retryAfter: number) =>
-  new HttpError("Too many requests. Wait a moment and try again.", "rateLimited", { retryAfter });
 
 /** Ends a sign-in, which the admin is told of only as one of a closed set of reasons. */
 class SignInFailure extends Error {
@@ -408,7 +397,11 @@ async function answer(request: Request, clientAddress?: string): Promise<Respons
 
   // Both sign-in steps share a budget and are navigations, so a failure lands on the admin, not on JSON.
   const signingIn = (step: () => Promise<Response>): Promise<Response> =>
-    limited(signIn, clientAddress ?? "anonymous", tooManySignIns, step).catch((err: unknown) =>
+    Promise.try(() => {
+      signIn.count(clientAddress ?? "anonymous", tooManySignIns);
+
+      return step();
+    }).catch((err: unknown) =>
       endSignIn(
         url,
         `${cmsPath("/")}?${new URLSearchParams({ [ERROR_PARAM]: signInFailure(err) })}`,
@@ -502,13 +495,10 @@ async function route(
   // Before the context, which the site's handlers have no use for.
   const page = PAGE_ROUTE.exec({ pathname: path })?.pathname.groups;
 
-  if (page) {
-    return limited(rpc, session.login, tooManyRequests, () =>
-      servePage(page.key ?? "", page[0] ?? "", request, session),
-    );
-  }
+  if (page) return servePage(page.key ?? "", page[0] ?? "", request, session);
 
-  const ctx = createContext(session);
+  // The assistant's calls travel apart from the editor's. Taken at its word, the review guarding editors rather than against them.
+  const ctx = createContext(session, request.headers.has(ASSISTANT_HEADER));
 
   if (path === "/rpc" && request.method === "POST") {
     const { data: calls } = batchSchema.safeParse(await readJson(request, MAX_RPC_BYTES));
@@ -521,35 +511,22 @@ async function route(
 
     // Reads run at once, a batch carrying a write in order, and each operation fails on its own.
     const reads = calls.every(({ op }) => typeof op === "string" && !isWriteOperation(op));
-    const results = await limited(
-      rpc,
-      session.login,
-      tooManyRequests,
-      () =>
-        reads
-          ? Promise.all(calls.map((call) => runOne(ctx, call)))
-          : Array.fromAsync(calls, (call) => runOne(ctx, call)),
-      calls.length,
-    );
+    const results = await (reads
+      ? Promise.all(calls.map((call) => runOne(ctx, call)))
+      : Array.fromAsync(calls, (call) => runOne(ctx, call)));
 
     return Response.json(results);
   }
 
   const media = request.method === "GET" && MEDIA_ROUTE.exec({ pathname: path })?.pathname.groups;
 
-  if (media) {
-    return limited(mediaReads, session.login, tooManyRequests, () =>
-      serveMedia(ctx, media.library ?? "", media[0] ?? "", request, url),
-    );
-  }
+  if (media) return serveMedia(ctx, media.library ?? "", media[0] ?? "", request, url);
 
   if (assistant && path === "/ai/chat/completions" && request.method === "POST") {
     return assistant(request, session.login);
   }
 
-  if (path === "/upload" && request.method === "PUT") {
-    return limited(uploads, session.login, tooManyRequests, () => upload(ctx, request, url));
-  }
+  if (path === "/upload" && request.method === "PUT") return upload(ctx, request, url);
 
   throw new HttpError("Not found.", "notFound");
 }
@@ -640,10 +617,11 @@ async function serveMedia(
     throw new HttpError("Invalid media path.", "invalid");
   }
 
+  const version = url.searchParams.get("v") ?? undefined;
+
   const library = ctx.media(libraryId);
   // Safari will not play audio or video without a range.
   const range = parseByteRange(request.headers.get("range"));
-  const version = url.searchParams.get("v") ?? undefined;
   const content = await library.readMedia(filePath, range ?? undefined, version);
   // Kept for good only when the URL names the bytes that came back, else a stale `v` would pin wrong bytes for a year.
   const addressed = content.version != null && version === content.version;
@@ -654,6 +632,7 @@ async function serveMedia(
     status === 416
       ? {}
       : {
+          // Kept a year by a URL that names the bytes it serves.
           "cache-control":
             addressed && status === 200
               ? "private, max-age=31536000, immutable"
@@ -788,9 +767,9 @@ async function completeLogin(
   // The provider answers a refusal with `error` in place of a code.
   if (!code) throw new SignInFailure("denied");
 
-  const session = await limited(exchanges, "all", tooManySignIns, () =>
-    exchangeCode(provider, code, callbackUrl(url), login.verifier),
-  );
+  exchanges.count("all", tooManySignIns);
+
+  const session = await exchangeCode(provider, code, callbackUrl(url), login.verifier);
 
   return endSignIn(url, login.returnTo ?? cmsPath("/"), await issueSession(url, session, secret));
 }
@@ -808,31 +787,16 @@ function adminPage(value: string | null, url: URL): string | undefined {
 }
 
 /** Operations of a batch, before anything has been checked about each one. */
-const batchSchema = z
-  .array(
-    z.object({
-      op: z.unknown(),
-      input: z.unknown(),
-      /** Whether the assistant's tools made the call. Taken at its word, the review guarding editors rather than against them. */
-      assistant: z.boolean(),
-    }),
-  )
-  .min(1);
+const batchSchema = z.array(z.object({ op: z.unknown(), input: z.unknown() })).min(1);
 
 type BatchCall = z.infer<typeof batchSchema>[number];
 
-async function runOne(
-  ctx: RequestContext,
-  { op, input, assistant }: BatchCall,
-): Promise<OperationResult> {
+async function runOne(ctx: RequestContext, { op, input }: BatchCall): Promise<OperationResult> {
   if (typeof op !== "string") {
     return { ok: false, error: { code: "invalid", message: "An operation name is required." } };
   }
 
   try {
-    // A batch carrying a write runs in order, so this holds for the whole operation.
-    ctx.storage.byAssistant = assistant;
-
     return { ok: true, data: await dispatch(ctx, op, input ?? {}) };
   } catch (err) {
     return { ok: false, error: failureOf(err) };

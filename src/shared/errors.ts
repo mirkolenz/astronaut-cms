@@ -22,6 +22,7 @@ const ERROR_CODES = [
   "mergeConflict",
   "staleVersion",
   "staleChangeset",
+  "staleReferences",
   "tooLarge",
   "rateLimited",
   "internal",
@@ -51,6 +52,20 @@ const failureSchema = z.object({
 
 /** A refusal as the CMS sends it, for a whole response or for one operation of a batch. */
 export type Failure = z.infer<typeof failureSchema>;
+
+/** A refusal as an error, keeping the code the UI reacts to. */
+export class CmsError extends Error {
+  readonly code: ErrorCode;
+  /** Seconds after which the CMS says asking again may succeed. */
+  readonly retryAfter?: number;
+
+  constructor({ code, message }: Failure, retryAfter?: number) {
+    super(message);
+    this.name = "CmsError";
+    this.code = code;
+    this.retryAfter = retryAfter;
+  }
+}
 
 const failureBodySchema = z.object({ error: failureSchema });
 

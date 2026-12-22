@@ -1,10 +1,10 @@
 import { contentModel } from "@/shared/tools/content-model";
 import config from "@/client/lib/config";
-import { toolConfig } from "@/client/lib/tools";
+import { toolContext } from "@/client/lib/tool-context";
 
 // A compact content model, without field and prop schemas, which `writeEntry_<collection>` and
 // `getComponents` expose. `getContentModel` answers with the same, for an agent without this prompt.
-const model = contentModel(toolConfig);
+const model = contentModel(toolContext.config);
 
 const componentSection = Object.keys(model.components).length
   ? [

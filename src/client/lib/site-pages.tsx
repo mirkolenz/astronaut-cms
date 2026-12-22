@@ -9,10 +9,9 @@ import type { z } from "astro/zod";
 import { sidebar } from "virtual:astronaut-cms/user-config";
 import { API_PAGES } from "@/shared/auth";
 import { joinUrl } from "@/shared/url";
-import { unwrap } from "@/client/lib/api";
-import { reached } from "@/client/lib/errors";
+import { cmsFetch } from "@/client/lib/api";
 import { queryClient } from "@/client/lib/query-client";
-import { apiFetch, apiUrl } from "@/client/lib/routes";
+import { apiUrl } from "@/client/lib/routes";
 
 /** The pages of `sidebar` by key, each loaded on first use. */
 export const sitePages = new Map(
@@ -59,7 +58,7 @@ export function usePageQuery<T>({ segments = [], output }: PageQueryOptions<T>):
   return useSuspenseQuery({
     queryKey: queryKey(key, segments),
     queryFn: async ({ signal }) =>
-      output.parse(await unwrap(await reached(apiFetch(handlerUrl(key, segments), { signal })))),
+      output.parse(await cmsFetch(handlerUrl(key, segments), { signal })),
   }).data;
 }
 
@@ -93,13 +92,13 @@ export function usePageMutation<I, O>({
   const key = usePageKey();
   const { mutateAsync, isPending } = useMutation({
     mutationFn: async (body: I) => {
-      const request = apiFetch(handlerUrl(key, segments), {
+      const init = {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input.parse(body)),
-      });
+      };
 
-      return output.parse(await unwrap(await reached(request, undefined, true), true));
+      return output.parse(await cmsFetch(handlerUrl(key, segments), init, { write: true }));
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKey(key) }),
   });

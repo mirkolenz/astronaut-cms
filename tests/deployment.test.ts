@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { deploymentOf } from "@/server/storage/base";
 
 describe("deploymentOf", () => {
-  const head = { onRequest: false, date: 0 };
+  const head = { date: 0 };
   const checks = [
     { name: "netlify/site/deploy-preview", state: "pending" as const },
     { name: "tests", state: "failure" as const, url: "https://log" },
@@ -20,11 +20,7 @@ describe("deploymentOf", () => {
     expect(deploymentOf(head, checks, ["netlify/site"], 60_000)).toEqual({ state: "queued" });
   });
 
-  // Without a report, a head built on request waits for an editor, and any other is queued for a while.
-  it("tells an unreported head apart by how it is built and its age", () => {
-    expect(deploymentOf({ ...head, onRequest: true }, [], [], 0)).toEqual({
-      state: "idle",
-    });
+  it("queues an unreported head for a while", () => {
     expect(deploymentOf(head, [], [], 60_000)).toEqual({ state: "queued" });
     expect(deploymentOf(head, [], [], 10 * 60_000)).toEqual({ state: "unknown" });
   });

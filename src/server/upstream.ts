@@ -5,8 +5,8 @@ const SLOW_TIMEOUT = 300_000;
 type Fetch = (input: Request | URL | string, init?: RequestInit) => Promise<Response>;
 
 /**
- * `fetch` that gives up when no answer arrives in time, so a hung upstream cannot hold a request,
- * or a rate limit slot, forever. Only the wait for the answer is bounded, a body streams as long as it takes.
+ * `fetch` that gives up when no answer arrives in time, so a hung upstream cannot hold a request
+ * forever. Only the wait for the answer is bounded, a body streams as long as it takes.
  */
 export async function upstreamFetch(
   input: Request | URL | string,

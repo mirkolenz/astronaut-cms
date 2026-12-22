@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BoundedCache, Coalesced } from "@/shared/coalesce";
 
 // Both providers rotate the refresh token, so a second concurrent exchange of
@@ -67,6 +67,21 @@ describe("coalesced calls", () => {
 
     await expect(shared.run("k", () => Promise.reject(new Error("down")))).rejects.toThrow("down");
     await expect(shared.run("k", () => Promise.resolve("up"))).rejects.toThrow("down");
+  });
+
+  // A cancelled request on Workers may never settle its call.
+  it("takes over a call that never settles", async () => {
+    vi.useFakeTimers();
+
+    const shared = new Coalesced<string>(60_000);
+    void shared.run("k", () => new Promise<never>(() => {}));
+    const waiting = shared.run("k", () => Promise.resolve("again"));
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await expect(waiting).resolves.toBe("again");
+
+    vi.useRealTimers();
   });
 });
 

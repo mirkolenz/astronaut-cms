@@ -13,6 +13,7 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   mergeConflict: 409,
   staleVersion: 412,
   staleChangeset: 412,
+  staleReferences: 412,
   tooLarge: 413,
   rateLimited: 429,
   internal: 500,
@@ -86,10 +87,7 @@ const reason = (value: unknown): string | undefined =>
   typeof value === "string" ? value : value == null ? undefined : JSON.stringify(value);
 
 /** How long a rate limited answer asks to wait in milliseconds, Infinity when it does not say, undefined for no rate limit. */
-export function rateLimitWait({
-  status,
-  headers,
-}: Pick<Response, "status" | "headers">): number | undefined {
+export function rateLimitWait({ status, headers }: Response): number | undefined {
   const header = headers.get("retry-after");
   const limited =
     status === 429 ||
@@ -119,13 +117,10 @@ export async function apiError(response: Response, label?: string): Promise<ApiE
   return new ApiError(
     wait === undefined ? response.status : 429,
     label ? `${label}: ${message}` : message,
-    retrySeconds(wait),
+    // The `Retry-After` to pass on, none where the upstream did not say.
+    wait !== undefined && Number.isFinite(wait) ? Math.ceil(wait / 1000) : undefined,
   );
 }
-
-/** A wait in milliseconds as the `Retry-After` to pass on, none where the upstream did not say. */
-export const retrySeconds = (wait: number | undefined): number | undefined =>
-  wait !== undefined && Number.isFinite(wait) ? Math.ceil(wait / 1000) : undefined;
 
 /** The response itself when it is OK, or the failure it stands for, under `label`. */
 export async function ensureOk(response: Response, label: string): Promise<Response> {

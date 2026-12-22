@@ -5,7 +5,7 @@
 import picomatch from "picomatch/posix.js";
 import { z } from "astro/zod";
 import { ApiError, ensureOk, HttpError } from "@/server/errors";
-import { chunked } from "@/server/parallel";
+import { chunked } from "@/shared/parallel";
 import { fetchRange, type RelayedBytes } from "@/server/ranges";
 import { upstreamFetch } from "@/server/upstream";
 import { basicAuthorization, withLength, type ByteRange } from "@/shared/http";

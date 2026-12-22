@@ -1,6 +1,14 @@
 import { expect, it, vi } from "vitest";
 import { dispatch } from "@/server/operations";
-import { backend, context, type Media, type Storage } from "@tests/fixtures/context";
+import { referrersOf, trashUnused } from "@/shared/reference-scan";
+import {
+  backend,
+  calling,
+  context,
+  scanContext,
+  type Media,
+  type Storage,
+} from "@tests/fixtures/context";
 import type { EntryReader } from "@/server/storage/types";
 import { ContentValidationError } from "@/shared/diagnostics";
 
@@ -41,6 +49,7 @@ function showing(path: string, writes: unknown[][] = []): Storage {
   };
 
   return backend<Storage>({
+    revision: async () => path,
     listEntries: async (collection: string) =>
       collection === "references"
         ? []
@@ -48,7 +57,10 @@ function showing(path: string, writes: unknown[][] = []): Storage {
     readEntries: async (metas: readonly unknown[]) => metas.map(() => entry),
     getEntry: async () => entry,
     updateReferences: async (...args: unknown[]) => void writes.push(args),
-    readText: async () => "url = {https://cdn.example.com/cited.png}",
+    readTexts: async (paths: readonly string[]) =>
+      paths.map((file) =>
+        file.endsWith(".bib") ? "url = {https://cdn.example.com/cited.png}" : entry.body,
+      ),
   });
 }
 
@@ -79,10 +91,16 @@ it("renames by copying under the file's own content hash and rewriting the draft
     renameMedia: async (...args: unknown[]) => void copies.push(args),
     readMedia: async () => ({ body: new Blob(["cover"]).stream() }),
   });
-  const ctx = context({ storage: showing(COVER, writes), media: () => media });
+  const ctx = context({
+    storage: showing(COVER, writes),
+    media: () => media,
+    published: () => showing(COVER),
+    drafts: async () => [],
+  });
+  const scan = await referrersOf(scanContext(calling(ctx)), { library: "s3", path: COVER });
 
   await expect(
-    dispatch(ctx, "renameMedia", { library: "s3", from: COVER, to: "hero.png" }),
+    dispatch(ctx, "renameMedia", { library: "s3", from: COVER, to: "hero.png", ...scan }),
   ).resolves.toMatchObject({ path: "hero.3fa405a8301ace34.png" });
   expect(copies).toEqual([[COVER, "hero.3fa405a8301ace34.png"]]);
   expect(writes).toEqual([
@@ -97,29 +115,47 @@ it("renames by copying under the file's own content hash and rewriting the draft
   ]);
 });
 
+it("parses content whose escapes hide a name, rather than keeping every file", async () => {
+  const trashed: string[] = [];
+  const media = backend<Media>({
+    headMedia: async (paths: readonly string[]) => new Map(paths.map((path) => [path, 0])),
+    deleteMedia: async (path: string) => void trashed.push(path),
+  });
+  const storage = showing("my&#95;cover.png");
+  const ctx = context({
+    storage,
+    media: () => media,
+    published: () => storage,
+    drafts: async () => [],
+  });
+
+  await trashUnused(scanContext(calling(ctx)), "s3", ["my_cover.png", "unused.png"]);
+
+  expect(trashed).toEqual(["unused.png"]);
+});
+
 it("trashes only old files that neither content, a source file, the site nor a draft uses", async () => {
   const trashed: string[] = [];
   const used = [COVER, "live.png", "drafted.png", "cited.png"];
   const files = ["unused.png", ...used, "fresh.png", "undated.png"];
   const media = backend<Media>({
-    listMedia: async () =>
-      files.map((path) => ({
-        path,
-        size: 1,
-        ...(path !== "undated.png" && { modified: path === "fresh.png" ? Date.now() : 0 }),
-      })),
+    headMedia: async (paths: readonly string[]) =>
+      new Map(
+        paths.map((path) => [
+          path,
+          path === "undated.png" ? undefined : path === "fresh.png" ? Date.now() : 0,
+        ]),
+      ),
     deleteMedia: async (path: string) => void trashed.push(path),
   });
   const ctx = context({
     storage: showing(COVER),
     media: () => media,
     published: (): EntryReader => showing("live.png"),
+    draft: () => showing("drafted.png"),
     drafts: async () => [{ login: "ada", reader: showing("drafted.png") }],
   });
 
-  await expect(dispatch(ctx, "trashUnusedMedia", { library: "s3" })).resolves.toEqual({
-    trashed: ["unused.png"],
-    remaining: 0,
-  });
+  await expect(trashUnused(scanContext(calling(ctx)), "s3", files)).resolves.toBe(1);
   expect(trashed).toEqual(["unused.png"]);
 });

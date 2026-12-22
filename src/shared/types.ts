@@ -62,7 +62,7 @@ export function compareIds(sort: CollectionSort): (a: string, b: string) => numb
 type SortKey = number | string | undefined;
 
 /** A value as a sort compares it: a date by its time, a reference by its id, a boolean as text, anything not scalar as missing. */
-function sortKey(value: unknown): SortKey {
+export function sortKey(value: unknown): SortKey {
   if (value instanceof Date) return value.getTime();
 
   // Astro loads a reference as `{ collection, id }`, while the admin reads the id.
@@ -395,7 +395,8 @@ export interface SourceContent {
 /** One file in the media library, addressed relative to the library root. */
 export interface MediaFile {
   path: string;
-  size: number;
+  /** Absent where a listing cannot name it for free, see the `getMediaSizes` operation. */
+  size?: number;
   /** The content version for cache revalidation and conditional deletion when supported. */
   version?: string;
   /** When an object-store file was written, in milliseconds since the epoch, which cleanup's grace period counts from. */

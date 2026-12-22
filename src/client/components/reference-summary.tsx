@@ -69,7 +69,7 @@ export function ReferenceConfirmDialog<T extends Target>({
 }: {
   check: ReferenceCheck<T>;
   isPending: boolean;
-  onConfirm: (target: T) => void;
+  onConfirm: (target: T, revisions: Record<string, string>) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
@@ -107,7 +107,7 @@ export function ReferenceConfirmDialog<T extends Target>({
       variant="destructive"
       disabled={!check.ready}
       onConfirm={() => {
-        if (target) onConfirm(target);
+        if (target && shown.scan) onConfirm(target, shown.scan.revisions);
       }}
       onCancel={onCancel}
     />

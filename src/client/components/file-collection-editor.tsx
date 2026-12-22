@@ -123,10 +123,13 @@ export function FileCollectionEditor({
     await run(reorderMutation, { ids, expectedVersion: file?.version });
   };
 
-  const handleDelete = ({ id, expectedVersion = file?.version }: DeleteTarget) => {
+  const handleDelete = (
+    { id, expectedVersion = file?.version }: DeleteTarget,
+    revisions: Record<string, string>,
+  ) => {
     void run(
       deleteMutation,
-      { collection, id, expectedVersion },
+      { collection, id, expectedVersion, revisions },
       {
         messages: {
           loading: t(($) => $.common.deleting),

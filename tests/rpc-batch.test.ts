@@ -45,9 +45,9 @@ describe("batched calls", () => {
 
     expect(requests).toHaveLength(1);
     expect(requests[0]?.body).toEqual([
-      { op: "getDeployment", input: { target: "preview" }, assistant: false },
-      { op: "getChanges", input: {}, assistant: false },
-      { op: "listMedia", input: { library: "repo" }, assistant: false },
+      { op: "getDeployment", input: { target: "preview" } },
+      { op: "getChanges", input: {} },
+      { op: "listMedia", input: { library: "repo" } },
     ]);
     expect(answers).toEqual([0, 1, 2]);
     // Nothing in this batch changes anything, so the dev server is not told to
@@ -93,11 +93,22 @@ it("sends source and data entries unchanged in the same batch", async () => {
   expect(requests).toMatchObject([{ body: entries.map((entry) => ({ input: { entry } })) }]);
 });
 
+it("sends each batched provider read as a request of its own", async () => {
+  stubFetch((ops) => ({ body: ops.map(() => ({ ok: true, data: [] })) }));
+
+  const { call } = await import("@/client/lib/api");
+
+  await Promise.all([
+    call("getEntryFields", { collection: "posts", ids: ["a"] }),
+    call("getEntryFields", { collection: "posts", ids: ["b"] }),
+    call("getMediaSizes", { library: "repo", paths: ["a.png"] }),
+  ]);
+  expect(requests).toHaveLength(3);
+});
+
 // An answer without the CMS's header is the host's, such as for a worker it killed.
-it("sends the reads of an unanswered batch again one by one, but no write", async () => {
-  stubFetch((ops) =>
-    ops.length > 1 ? { status: 503, body: {} } : { body: [{ ok: true, data: "read" }] },
-  );
+it("fails an unanswered batch whole, marking its write as possibly saved", async () => {
+  stubFetch(() => ({ status: 503, body: {} }));
 
   const { call } = await import("@/client/lib/api");
   const [read, write] = await Promise.allSettled([
@@ -105,9 +116,9 @@ it("sends the reads of an unanswered batch again one by one, but no write", asyn
     call("publish", { digest: "" }),
   ]);
 
-  expect(read).toMatchObject({ status: "fulfilled", value: "read" });
+  expect(read).toMatchObject({ reason: { name: "PlatformError", status: 503 } });
   expect(write).toMatchObject({ reason: { name: "PlatformError", status: 503 } });
-  expect(requests).toHaveLength(2);
+  expect(requests).toHaveLength(1);
 });
 
 it("reads a network failure as the platform's", async () => {

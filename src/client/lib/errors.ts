@@ -4,21 +4,10 @@
  */
 import i18n from "i18next";
 import config from "@/client/lib/config";
-import type { ErrorCode, Failure } from "@/shared/errors";
+import { CmsError } from "@/shared/errors";
 
 /** Who the editor turns to, as the site configures it. */
 export const contactName = (): string => config.contact ?? i18n.t(($) => $.media.siteAdmin);
-
-/** A refusal from the CMS server, keeping the code the UI reacts to. */
-export class CmsError extends Error {
-  readonly code: ErrorCode;
-
-  constructor({ code, message }: Failure) {
-    super(message);
-    this.name = "CmsError";
-    this.code = code;
-  }
-}
 
 /**
  * No answer from the CMS itself: the network failed, or the host answered in its place,
@@ -27,31 +16,26 @@ export class CmsError extends Error {
 export class PlatformError extends Error {
   /** The status the host answered, absent where nothing arrived. */
   readonly status?: number;
+  /** Seconds after which the host says asking again may succeed. */
+  readonly retryAfter?: number;
 
-  constructor(status?: number, write = false, options?: ErrorOptions) {
-    const contact = contactName();
-    const message =
+  constructor(
+    status?: number,
+    write = false,
+    { retryAfter, ...options }: ErrorOptions & { retryAfter?: number } = {},
+  ) {
+    const message = [
       status === undefined
-        ? i18n.t(($) => $.errors.unreachable, { contact })
-        : i18n.t(($) => $.errors.platform, { status, contact });
+        ? i18n.t(($) => $.errors.unreachable)
+        : i18n.t(($) => $.errors.platform, { status }),
+      i18n.t(($) => $.errors.askContact, { contact: contactName() }),
+      ...(write ? [i18n.t(($) => $.errors.maybeSaved)] : []),
+    ];
 
-    super(write ? `${message} ${i18n.t(($) => $.errors.maybeSaved)}` : message, options);
+    super(message.join(" "), options);
     this.name = "PlatformError";
     this.status = status;
-  }
-}
-
-/** A step of a request to the CMS, whose network and parse failures are the platform's. */
-export async function reached<T>(step: Promise<T>, status?: number, write = false): Promise<T> {
-  try {
-    return await step;
-  } catch (error) {
-    // `fetch` rejects with a TypeError, and `json` with a SyntaxError on an answer cut short or foreign.
-    if (error instanceof TypeError || error instanceof SyntaxError) {
-      throw new PlatformError(status, write, { cause: error });
-    }
-
-    throw error;
+    this.retryAfter = retryAfter;
   }
 }
 

@@ -22,37 +22,21 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("rejects a JSON null body and releases its slot without the body being read", async () => {
-  for (let i = 0; i < 5; i++) {
-    await expect(send("null-body-test", "null")).rejects.toMatchObject({ code: "invalid" });
-  }
+it("rejects a JSON null body", async () => {
+  await expect(send("null-body-test", "null")).rejects.toMatchObject({ code: "invalid" });
 });
 
-it("releases a streaming slot when the response body is cancelled", async () => {
-  vi.stubGlobal("fetch", () => Promise.resolve(new Response(new ReadableStream({ start() {} }))));
-  const responses = await Promise.all(
-    Array.from({ length: 4 }, () => send("cancelled-stream-test")),
-  );
-
-  await responses[0]?.body?.cancel();
-
-  const next = await send("cancelled-stream-test");
-
-  expect(next.status).toBe(200);
-  await Promise.all(responses.slice(1).map(async (response) => response.body?.cancel()));
-  await next.body?.cancel();
-});
-
-it("preserves streamed bytes and releases the slot after completion", async () => {
+it("passes streamed bytes through and caps each editor's requests per minute", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response("answer")));
 
-  for (let i = 0; i < 5; i++) {
-    const response = await send("completed-stream-test");
+  for (let i = 0; i < 16; i++) {
+    const response = await send("rate-test");
 
-    expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     await expect(response.text()).resolves.toBe("answer");
   }
+
+  await expect(send("rate-test")).rejects.toMatchObject({ code: "rateLimited" });
 });
 
 it("keeps a gateway refusal's body out of the response and logs", async () => {

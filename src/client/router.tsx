@@ -14,6 +14,8 @@ export const router = createRouter({
   // and one form where it matches both, so every view has a single URL.
   trailingSlash: trailingSlash === "ignore" ? "always" : trailingSlash,
   defaultPreload: "intent",
+  // A pointer only passing over a link preloads nothing.
+  defaultPreloadDelay: 200,
   // Freshness is React Query's to judge, so every preload asks the loader again.
   defaultPreloadStaleTime: 0,
   scrollRestoration: true,

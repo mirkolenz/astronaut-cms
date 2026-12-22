@@ -263,7 +263,6 @@ cms({
 
 How _often_ an editor may call is not configured, it follows from `maxSteps`.
 A turn is up to `maxSteps` relay requests, so the per-minute ceiling is four turns' worth and a raised `maxSteps` cannot make a single turn throttle itself halfway through.
-Concurrency is capped at four in flight per editor, each slot held until its stream ends, five minutes at the most.
 Gateways meter usage as well: Netlify limits a team's AI Gateway usage per minute in credits, 90 on the Free plan, which a few steps of a frontier model can use up.
 
 The browser keeps a conversation within `maxRequestBytes` itself.

@@ -6,10 +6,9 @@ import {
   failedPrecondition,
   satisfies,
   versioned,
-  type Precondition,
   type VersionedContent,
 } from "@/server/storage/types";
-import type { FileWrite } from "@/server/storage/base";
+import type { CommitOptions, FileWrite } from "@/server/storage/base";
 import { occupied } from "@/server/library-path";
 import { authorsCollection, blogCollection, globCollection } from "@tests/fixtures/collections";
 import { StubStorage, storageOptions } from "@tests/fixtures/storage";
@@ -45,7 +44,7 @@ class MemoryStorage extends StubStorage {
     path: string,
     content: string,
     _message: string,
-    precondition?: Precondition,
+    { precondition }: CommitOptions = {},
   ): Promise<string> {
     if (precondition && !satisfies(this.files.get(path)?.version, precondition)) {
       return Promise.reject(failedPrecondition(path, precondition));
@@ -130,7 +129,7 @@ class ContainerStorage extends StubStorage {
     path: string,
     content: string,
     _message: string,
-    precondition?: Precondition,
+    { precondition }: CommitOptions = {},
   ): Promise<string> {
     if (precondition && !satisfies(this.file.version, precondition)) {
       return Promise.reject(failedPrecondition(path, precondition));
@@ -143,7 +142,8 @@ class ContainerStorage extends StubStorage {
 
   protected override async commitFiles(writes: readonly FileWrite[]): Promise<void> {
     for (const { path, content, version } of writes) {
-      if (typeof content === "string") await this.commitFile(path, content, "", versioned(version));
+      if (typeof content === "string")
+        await this.commitFile(path, content, "", { precondition: versioned(version) });
     }
   }
 }

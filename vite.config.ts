@@ -28,6 +28,8 @@ export default defineConfig({
       // CommonJS `acorn-jsx` would otherwise pull in acorn's CommonJS build beside
       // the ES one micromark imports, the same parser twice.
       acorn: fileURLToPath(import.meta.resolve("acorn")),
+      // The frontmatter splitting the content parser uses, without astro's Node-side Vite helpers.
+      "astro/markdown": fileURLToPath(import.meta.resolve("@astrojs/internal-helpers/frontmatter")),
       // A slimmer stand-in for what Streamdown imports.
       "rehype-raw": src("client/bundle/disabled-plugin.ts"),
       // Every language and theme there is otherwise.

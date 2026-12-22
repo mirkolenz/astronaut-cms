@@ -42,7 +42,8 @@ interface StoredObject {
 /** The store as the library uses it, an interface so tests can stand in for it. */
 export interface MediaStore {
   list(prefix: string): Promise<StoredObject[]>;
-  exists(key: string): Promise<boolean>;
+  /** The object at `key` by a HEAD request, undefined for none. */
+  head(key: string): Promise<Pick<StoredObject, "modified"> | undefined>;
   /** A URL the browser may PUT these exact terms to once, an occupied key being refused by the store. */
   presignUpload(key: string, terms: UploadTerms): Promise<PresignedUpload>;
   /** The object's bytes from the store itself, which a CDN in front may serve stale, as they stream. */
@@ -161,14 +162,16 @@ export class S3Store implements MediaStore {
     return objects;
   }
 
-  async exists(key: string): Promise<boolean> {
+  async head(key: string): Promise<Pick<StoredObject, "modified"> | undefined> {
     const response = await this.send(this.url(key), { method: "HEAD" });
 
-    if (response.status === 404) return false;
+    if (response.status === 404) return undefined;
 
     await ensureOk(response, `S3 HEAD ${key}`);
 
-    return true;
+    const date = response.headers.get("last-modified");
+
+    return date === null ? {} : { modified: Date.parse(date) };
   }
 
   /**

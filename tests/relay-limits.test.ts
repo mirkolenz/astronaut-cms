@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readJson } from "@/server/errors";
 import { BodyTooLargeError, IncompleteBodyError, readBody, readStream } from "@/shared/http";
-import { LEASE_MS, RateLimiter, limited } from "@/shared/rate-limit";
-import { releasedAfter } from "@/server/parallel";
+import { RateLimiter } from "@/shared/rate-limit";
 
 // The injected routes spend something the caller does not own, a gateway
 // credential or a bucket, on a request the caller shapes. These are the three
@@ -63,129 +62,22 @@ describe("readJson", () => {
 });
 
 describe("RateLimiter", () => {
-  const config = { requests: 2, windowMs: 60_000, concurrency: 1 };
-
-  it("bounds requests per window and requests in flight, per caller", () => {
-    const limiter = new RateLimiter(config);
-    const first = limiter.acquire("alice");
-
-    expect(first.ok).toBe(true);
-    // Alice is busy; Bob is not.
-    expect(limiter.acquire("alice")).toMatchObject({ ok: false, reason: "concurrency" });
-    expect(limiter.acquire("bob").ok).toBe(true);
-
-    if (first.ok) first.release();
-
-    const second = limiter.acquire("alice");
-
-    expect(second.ok).toBe(true);
-
-    if (second.ok) second.release();
-
-    // Two started in this window is all alice gets, idle or not.
-    expect(limiter.acquire("alice")).toMatchObject({ ok: false, reason: "rate" });
-  });
-
-  it("keeps a request in flight past its rate window until it is released", () => {
-    let now = 0;
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
-    const limiter = new RateLimiter(config);
-
-    try {
-      const first = limiter.acquire("alice");
-
-      expect(first.ok).toBe(true);
-
-      now = config.windowMs + 1;
-      expect(limiter.acquire("alice")).toMatchObject({ ok: false, reason: "concurrency" });
-
-      if (first.ok) first.release();
-
-      now += config.windowMs + 1;
-      expect(limiter.acquire("alice").ok).toBe(true);
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
-  // A batch occupies one slot but must not count as one operation, or batching
-  // would be a way around the budget rather than a way to spend fewer invocations.
-  it("charges a batch by what it carries", () => {
-    const limiter = new RateLimiter({ requests: 10, windowMs: 60_000, concurrency: 4 });
-
-    expect(limiter.acquire("alice", 6).ok).toBe(true);
-    expect(limiter.acquire("alice", 6).ok).toBe(false);
-    expect(limiter.acquire("alice", 4).ok).toBe(true);
-  });
-});
-
-describe("releasedAfter", () => {
-  it("holds the slot until the body ends or is cancelled", async () => {
-    const release = vi.fn();
-    const ended = releasedAfter(new Response("body"), release);
-
-    expect(release).not.toHaveBeenCalled();
-    await ended.text();
-    expect(release).toHaveBeenCalledOnce();
-
-    const cancelled = releasedAfter(new Response("body"), release);
-
-    await cancelled.body?.cancel();
-    expect(release).toHaveBeenCalledTimes(2);
-    expect(releasedAfter(new Response(null), release).body).toBeNull();
-    expect(release).toHaveBeenCalledTimes(3);
-  });
-});
-
-describe("limited", () => {
-  const budget = () => new RateLimiter({ requests: 2, windowMs: 60_000, concurrency: 1 });
-  const denied = () => new Error("too many");
-
-  it("releases the slot however the work ends", async () => {
-    const limiter = budget();
-
-    await limited(limiter, "alice", denied, () => Promise.resolve("ok"));
-    await limited(limiter, "alice", denied, () => Promise.reject(new Error("boom"))).catch(
-      () => undefined,
-    );
-
-    // Two requests spent, but neither left a slot held.
-    await expect(limited(limiter, "alice", denied, () => Promise.resolve("x"))).rejects.toThrow(
-      "too many",
-    );
-    await expect(limited(limiter, "bob", denied, () => Promise.resolve("x"))).resolves.toBe("x");
-  });
-
-  // An expensive operation can be capped by concurrency rather than by rate:
-  // one at a time per editor, whatever the interface asks for.
-  it("serializes work when concurrency is one", async () => {
-    const limiter = budget();
-    let release = () => {};
-    const first = limited(limiter, "alice", denied, () => new Promise<void>((r) => (release = r)));
-
-    await expect(
-      limited(limiter, "alice", denied, () => Promise.resolve("second")),
-    ).rejects.toThrow("too many");
-
-    release();
-    await first;
-  });
-
-  // A cancelled request on Workers may never release its slot.
-  it("refuses at once while the slot is held, until its lease runs out", async () => {
+  it("bounds requests per minute and caller", () => {
     vi.useFakeTimers();
 
-    const limiter = new RateLimiter({ requests: 10, windowMs: 60_000, concurrency: 1 });
+    const limiter = new RateLimiter(2);
+    const count = (caller: string) => () =>
+      limiter.count(caller, (retryAfter) => new Error(`wait ${retryAfter}`));
 
-    void limited(limiter, "alice", denied, () => new Promise<never>(() => {}));
+    count("alice")();
+    count("alice")();
 
-    await expect(limited(limiter, "alice", denied, () => Promise.resolve("x"))).rejects.toThrow(
-      "too many",
-    );
+    expect(count("alice")).toThrow("wait 60");
+    expect(count("bob")).not.toThrow();
 
-    vi.advanceTimersByTime(LEASE_MS);
+    vi.advanceTimersByTime(60_000);
 
-    await expect(limited(limiter, "alice", denied, () => Promise.resolve("x"))).resolves.toBe("x");
+    expect(count("alice")).not.toThrow();
 
     vi.useRealTimers();
   });

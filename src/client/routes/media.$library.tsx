@@ -13,12 +13,13 @@ import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { basename } from "pathe";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ImageOff, Trash2 } from "lucide-react";
+import { ImageOff, ScanSearch, Trash2 } from "lucide-react";
 import {
   mediaQuery,
   referencesQuery,
   trashQuery,
   useMedia,
+  useMediaSizes,
   useTrash,
   useTrashUnused,
 } from "@/client/queries/use-media";
@@ -36,7 +37,9 @@ import {
 import { useOperation } from "@/client/hooks/use-operation";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
-import { describeReference, mediaUsage, staleReferences } from "@/shared/references";
+import { danglingReferences, describeReference, mediaUsage } from "@/shared/references";
+import type { ScanProgress } from "@/shared/reference-scan";
+import { UNUSED_GRACE_MS } from "@/shared/operations";
 import {
   isTransactionalMedia,
   mediaKind,
@@ -129,6 +132,7 @@ const MiddleDot = () => <span aria-hidden="true"> · </span>;
 const LibraryTile = memo(function LibraryTile({
   library,
   file,
+  size,
   usage,
   known,
   busy,
@@ -141,6 +145,8 @@ const LibraryTile = memo(function LibraryTile({
 }: {
   library: MediaLibraryId;
   file: MediaFile;
+  /** Undefined while it loads. */
+  size: number | undefined;
   usage: { count: number; site: boolean } | undefined;
   /** Whether a file without `usage` is known to be unused. */
   known: boolean;
@@ -193,7 +199,7 @@ const LibraryTile = memo(function LibraryTile({
       }
     >
       <span className="block text-muted-foreground">
-        {formatSize(file.size)}
+        {size === undefined ? "…" : formatSize(size)}
         {labels.map(
           (label, index) =>
             label && (
@@ -241,8 +247,13 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     void navigate({ search: next ? { dir: next } : {} });
   };
 
-  // Scans are memoized by content, so the usage of every file is loaded up front.
-  const { data: index, error: indexError } = useQuery(referencesQuery);
+  // A scan reads every entry, a batch per request, so it waits to be asked for.
+  const [showUsage, setShowUsage] = useState(false);
+  const [progress, setProgress] = useState<ScanProgress>();
+  const usageQuery = useQuery({ ...referencesQuery(setProgress), enabled: showUsage });
+  const index = showUsage ? usageQuery.data?.index : undefined;
+  const indexError = showUsage ? usageQuery.error : null;
+  const scanning = showUsage && usageQuery.isFetching;
   const deleteCheck = useReferenceCheck(deleteTarget, "delete");
   // The last target, so its dialog keeps its content while it closes.
   const renaming = useRetained(renameTarget);
@@ -250,7 +261,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
 
   const { used, stale, hookError } = useMemo(() => {
     const paths = files?.map((file) => file.path) ?? [];
-    const stale = index ? staleReferences(index, library, paths) : [];
+    const stale = index ? danglingReferences(index, library, paths) : [];
 
     try {
       return { used: mediaUsage(index, library, paths, hooks.isSiteMedia), stale, hookError: null };
@@ -280,6 +291,8 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     [dirFiles, hidesUsed, complete, used],
   );
 
+  const sizes = useMediaSizes(library, files ?? [], currentFiles);
+
   // Stays the same function, which the tiles are memoized by.
   const replace = useRef(upload.replace);
   const [onReplace] = useState(() => (path: string) => void replace.current(path));
@@ -288,32 +301,46 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     replace.current = upload.replace;
   });
 
-  const handleDelete = (target: MediaLocation) => {
-    void run(deleteMutation, target, {
-      messages: { loading: t(($) => $.common.deleting), success: t(($) => $.media.deleted) },
-      onSuccess: () => setDeleteTarget(null),
-    });
+  const handleDelete = (target: MediaLocation, revisions: Record<string, string>) => {
+    void run(
+      deleteMutation,
+      { ...target, revisions },
+      {
+        messages: { loading: t(($) => $.common.deleting), success: t(($) => $.media.deleted) },
+        onSuccess: () => setDeleteTarget(null),
+      },
+    );
   };
 
   const handleTrashUnused = () => {
     setConfirmingTrash(false);
-    void run(trashUnusedMutation, library, {
-      messages: {
-        loading: t(($) => $.common.deleting),
-        success: (count) => ({
-          type: "success",
-          title: t(($) => $.media.trashedUnused, { count }),
-        }),
+    const cutoff = Date.now() - UNUSED_GRACE_MS;
+    // Without the files known to be used, which spares scanning for them.
+    const paths = (files ?? []).flatMap(({ path, modified }) =>
+      modified !== undefined && modified < cutoff && !used.has(path) ? [path] : [],
+    );
+
+    void run(
+      trashUnusedMutation,
+      { library, paths },
+      {
+        messages: {
+          loading: t(($) => $.common.deleting),
+          success: (count) => ({
+            type: "success",
+            title: t(($) => $.media.trashedUnused, { count }),
+          }),
+        },
       },
-    });
+    );
   };
 
   const handleRename = (name: string) => {
-    if (!renameTarget || !renameCheck.ready) return;
+    if (!renameTarget || !renameCheck.ready || !renameCheck.scan) return;
 
     void run(
       renameMutation,
-      { library, from: renameTarget.path, to: name },
+      { library, from: renameTarget.path, to: name, ...renameCheck.scan },
       {
         messages: { loading: t(($) => $.common.renaming), success: t(($) => $.media.renamed) },
         onSuccess: () => setRenameTarget(null),
@@ -377,6 +404,20 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
         description={live && t(($) => $.media.immediate)}
         actions={
           <>
+            {!index && (
+              <Button
+                variant="outline"
+                disabled={scanning}
+                onClick={() => (showUsage ? void usageQuery.refetch() : setShowUsage(true))}
+              >
+                <ScanSearch />
+                {!scanning
+                  ? t(($) => $.media.showUsage)
+                  : progress
+                    ? t(($) => $.media.scanProgress, { ...progress })
+                    : t(($) => $.media.scanningReferences)}
+              </Button>
+            )}
             {complete && (
               <>
                 <span className="w-full text-sm text-muted-foreground sm:w-auto">
@@ -471,6 +512,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
             key={file.path}
             library={library}
             file={file}
+            size={file.size ?? sizes.get(file.path)}
             usage={used.get(file.path)}
             known={complete}
             busy={upload.status !== "idle"}

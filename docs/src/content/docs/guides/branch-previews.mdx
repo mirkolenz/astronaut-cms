@@ -101,7 +101,9 @@ It needs `site` to be set, and follows the same `status`.
 By default, saves start no build.
 Each draft commit starts with `[skip ci]`, which hosts and CI skip, so a burst of saves costs no build minutes.
 An editor builds the branch with **Create preview**, which commits nothing on top of it under a message without the marker.
-Publishing also starts a build if the draft has been skipped, and waits up to ten minutes for the checks the repository requires. The final merge has its own message without the skip marker.
+The CMS reads no checks of a marked commit and offers **Create preview** for it, so a host has to skip it.
+Publishing a skipped draft starts a build only where the repository holds the merge back for checks or an approval, and waits up to ten minutes for the required checks.
+The final merge has its own message without the skip marker.
 
 Set `deployments.builds` to `"every-save"` to build every commit instead.
 

@@ -13,7 +13,7 @@ import {
   DEPLOYMENT_TARGETS,
   entryTitle,
   orderEntries,
-  type EntryMeta,
+  sortKey,
 } from "@/shared/types";
 import {
   ContentValidationError,
@@ -22,27 +22,31 @@ import {
   type Diagnostic,
 } from "@/shared/diagnostics";
 import {
-  blockingReferences,
-  describeReference,
+  draftSource,
+  isLive,
   isMedia,
-  referencesTo,
+  OWN_DRAFT,
+  PUBLISHED,
   targetKey,
-  type ReferenceIndex,
   type Target,
 } from "@/shared/references";
-import { referenceIndex, scanEntries, type DraftScan } from "@/server/references";
+import { listAll, scanTexts, sourceFiles } from "@/server/references";
 import { renamed, rewriteEntry } from "@/server/rewrite";
 import { inParallel } from "@/shared/parallel";
+import { DETAIL_BATCH, FIELD_BATCH, TRASH_BATCH, UNUSED_GRACE_MS } from "@/shared/operations";
 import { reviewChange } from "@/server/change-review";
 import { validateReorder } from "@/server/validation";
 import type { RequestContext } from "@/server/context";
 import { HttpError } from "@/server/errors";
-import { entryMemo } from "@/server/entry-memo";
+import { BoundedCache, contentKey } from "@/shared/coalesce";
 import {
   keepsTrash,
   type EntryEdit,
+  type EntryReader,
   type MediaBackend,
   type MediaTrash,
+  type StorageBackend,
+  type StoredEntryMeta,
 } from "@/server/storage/types";
 import type { Failure } from "@/shared/errors";
 import {
@@ -98,6 +102,12 @@ const expectedVersion = z.string().optional();
 
 const rename = entryRef.extend({ newId: z.string() });
 
+/** The revision a scan read each source at, which what it allows requires to still hold. */
+const revisions = z.record(z.string(), z.string());
+
+/** What a rename rewrites, as the caller's scan found it at `revisions`, see `shared/reference-scan`. */
+const scanned = z.object({ referrers: z.array(entryRef), revisions });
+
 const saveRequest = z.object({
   data: z.record(z.string(), z.unknown()),
   body: z.string(),
@@ -113,9 +123,11 @@ const library = z.enum(mediaLibraries(client.media));
 
 const mediaFile = z.object({ library, path: mediaPathSchema });
 
-/** Whether a change to `target` reaches the live site at once, outside the changeset. */
-const isLive = (target: Target): boolean =>
-  isMedia(target) && !isTransactionalMedia(target.library);
+/** The own draft, the published content or another editor's draft, by a branch name without dot segments. */
+const scanSource = z.string().regex(/^(published|draft:[\w-][\w.-]*(\/[\w-][\w.-]*)*)?$/);
+
+/** One batch of one source of a scan. */
+const scanBatch = z.object({ source: scanSource, offset: z.number().int().nonnegative() });
 
 /** Whether any library writes outside the changeset, which is what the published scan is for. */
 const hasLiveLibrary = mediaLibraries(client.media).some((id) => !isTransactionalMedia(id));
@@ -132,63 +144,90 @@ const referable = new Set(
   }),
 );
 
-/** Every other editor's draft, scanned. */
-async function scanDrafts(ctx: RequestContext): Promise<DraftScan[]> {
-  return inParallel(await ctx.drafts(), async ({ login, reader }) => ({
-    login,
-    entries: await scanEntries(reader),
-  }));
+const changedSinceScan = (): HttpError =>
+  new HttpError("The content changed since its references were read. Try again.", "staleVersion");
+
+/** Every source a scan can read, by name. */
+async function scanReaders(ctx: RequestContext): Promise<Map<string, EntryReader>> {
+  const drafts = await ctx.drafts();
+
+  return new Map<string, EntryReader>([
+    [OWN_DRAFT, ctx.storage],
+    [PUBLISHED, ctx.published()],
+    ...drafts.map(({ login, reader }) => [draftSource(login), reader] as const),
+  ]);
+}
+
+/** A draft published or discarded since the scan began reads as another revision, which the scan refuses. */
+function scanReader(ctx: RequestContext, source: string): EntryReader {
+  if (source === OWN_DRAFT) return ctx.storage;
+
+  if (source === PUBLISHED) return ctx.published();
+
+  return ctx.draft(source.slice(draftSource("").length));
+}
+
+/** Refuses where a source moved since a scan read it, `live` covering the published content and every other draft. */
+async function assertUnmoved(
+  ctx: RequestContext,
+  seen: z.output<typeof revisions>,
+  live: boolean,
+): Promise<void> {
+  const readers: Iterable<[string, EntryReader]> = live
+    ? await scanReaders(ctx)
+    : [[OWN_DRAFT, ctx.storage]];
+
+  await inParallel([...readers], async ([source, reader]) => {
+    if ((await reader.revision()) !== seen[source]) throw changedSinceScan();
+  });
 }
 
 /**
- * The draft's references, and the published content's and every other draft's where they decide
- * an action on `target`, every target without one. An entry no schema can reference needs no scan.
+ * The entries of one batch of a source, the source files coming with the first. A change outside
+ * the changeset is scanned for in the published content and every other draft too.
  */
-async function findReferences(ctx: RequestContext, target?: Target): Promise<ReferenceIndex> {
-  if (target && !isMedia(target) && !referable.has(target.collection)) return {};
-
-  const live = target ? isLive(target) : hasLiveLibrary;
-  // The draft first, so the other scans read only the contents that differ from it.
-  const draft = await scanEntries(ctx.storage);
-  const [published, drafts] = await Promise.all([
-    live ? scanEntries(ctx.published()) : [],
-    live ? scanDrafts(ctx) : [],
+async function sourceBatch(
+  ctx: RequestContext,
+  { source, offset }: z.output<typeof scanBatch>,
+  live: boolean,
+) {
+  const reader = scanReader(ctx, source);
+  const [listed, revision, sources] = await Promise.all([
+    listAll(reader),
+    reader.revision(),
+    live && source === OWN_DRAFT && offset === 0
+      ? scanReaders(ctx).then((readers) => [...readers.keys()].filter((key) => key !== OWN_DRAFT))
+      : [],
   ]);
 
-  return referenceIndex(draft, published, isLive, drafts);
+  const entries = listed.slice(offset, offset + DETAIL_BATCH);
+
+  return {
+    reader,
+    entries: offset === 0 ? [...entries, ...sourceFiles()] : entries,
+    batch: { total: listed.length, revision, sources },
+  };
 }
 
-/** Refuses to delete `target` while references block it, see {@link blockingReferences}. */
-async function assertUnreferenced(ctx: RequestContext, target: Target): Promise<void> {
-  const index = await findReferences(ctx, target);
-  const blocking = blockingReferences(target, referencesTo(index, target));
+/** The referrers rewritten to name `to`, refused where the draft moved since they were found. A textual mention is left as it is. */
+async function renameEdits(
+  ctx: RequestContext,
+  from: Target,
+  to: string,
+  { referrers, revisions }: z.output<typeof scanned>,
+): Promise<EntryEdit[]> {
+  await assertUnmoved(ctx, revisions, false);
 
-  if (blocking.length === 0) return;
-
-  const name = isMedia(target) ? `"${target.path}"` : `${target.collection}/${target.id}`;
-
-  refuse(
-    `${name} is still referenced by ${blocking.map(describeReference).join(", ")}. Update them first.`,
+  const wanted = new Set(referrers.map(targetKey));
+  const listings = await inParallel(
+    [...new Set(referrers.map(({ collection }) => collection))],
+    (collection) => ctx.storage.listEntries(collection),
   );
-}
+  const metas = listings.flat().filter((entry) => wanted.has(targetKey(entry)));
+  // Read in bulk where that names versions, which the commit requires to still hold.
+  const entries = await ctx.storage.readEntries(metas, true);
 
-/** The draft's entries declaring a reference to `from`, rewritten to name `to`. A textual mention is left as it is. */
-async function renameEdits(ctx: RequestContext, from: Target, to: string): Promise<EntryEdit[]> {
-  // As in `findReferences`, so a broken collection elsewhere cannot block the rename.
-  if (!isMedia(from) && !referable.has(from.collection)) return [];
-
-  const target = targetKey(from);
-  // A source file is only ever mentioned in, so none is a referrer.
-  const referrers = (await scanEntries(ctx.storage)).flatMap(({ entry, mentions }) =>
-    "format" in entry &&
-    mentions.some((mention) => mention.declared && targetKey(mention.target) === target)
-      ? [entry]
-      : [],
-  );
-  // Read in bulk where that names versions, so however many reference it stay within the host's subrequest limit.
-  const entries = await ctx.storage.readEntries(referrers, true);
-
-  return referrers.flatMap(({ collection }, index) => {
+  return metas.flatMap(({ collection }, index) => {
     const col = client.collections[collection];
     const entry = entries[index];
     const edit = col && entry && rewriteEntry(col, entry, renamed(from, to, entry.path));
@@ -236,78 +275,82 @@ async function storedSha256(media: MediaBackend, path: string): Promise<string> 
   return (await sha256Stream(await mediaStream(content))).oid;
 }
 
-/** Points the draft's references to `from` at `to`, another file of the same library. */
-async function repoint(
-  ctx: RequestContext,
-  from: MediaLocation,
-  to: string,
-  message: string,
-): Promise<void> {
-  const edits = await renameEdits(ctx, from, to);
-
-  if (edits.length > 0) await ctx.storage.updateReferences(edits, message);
-}
-
-/**
- * How long cleanup spares an object-store file since its upload, covering one whose entry is not saved yet.
- * It is no measure of when content stopped using the file, so a rollback may need it restored from the trash.
- */
-const UNUSED_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** Files one cleanup trashes, each a copy and a delete, leaving most of the 50 subrequests of the smallest host to the scan. */
-const TRASH_BATCH = 8;
-
 export async function assertSiteMediaEditable(file: MediaLocation): Promise<void> {
   const isSiteMedia = await loadSiteMediaHook();
 
   if (isSiteMedia?.(file)) refuse(`"${file.path}" is used directly by the site.`);
 }
 
-/** What a listing reads off an entry's contents. One that does not parse keeps its listed title and sorts last, rather than hiding the collection. */
-const listedFields = entryMemo((entry, content) => {
-  const col = client.collections[entry.collection];
+/** What a listing reads off entries, by the contents it was read from, so only unseen contents are read. */
+const knownFields = new BoundedCache<{ title: string | undefined; value: unknown }>(20_000);
 
-  return content
-    ? {
-        title: entryTitle(content.data, col),
-        value: col?.sort.by === "field" ? content.data[col.sort.field] : undefined,
-      }
-    : { title: entry.title, value: undefined };
-});
+/**
+ * What a listing reads off each entry's data, which is its frontmatter alone, no body being parsed.
+ * One that does not parse keeps its listed title and sorts last, rather than hiding the collection.
+ */
+async function listedFields(storage: StorageBackend, entries: readonly StoredEntryMeta[]) {
+  const keys = entries.map(contentKey);
+  const fields = keys.map((key) => (key ? knownFields.get(key) : undefined));
+  const unread = entries.flatMap((entry, index) => (fields[index] ? [] : [{ entry, index }]));
+  const contents = await storage.readEntries(unread.map(({ entry }) => entry));
 
-/** A collection's entries in its order. A field order or a title field needs every entry read. */
-async function listInOrder(ctx: RequestContext, collection: string): Promise<EntryMeta[]> {
+  for (const [position, { entry, index }] of unread.entries()) {
+    const col = client.collections[entry.collection];
+    const content = contents[position];
+    const read = content
+      ? {
+          title: entryTitle(content.data, col),
+          value: col?.sort.by === "field" ? content.data[col.sort.field] : undefined,
+        }
+      : { title: entry.title, value: undefined };
+    fields[index] = knownFields.keep(keys[index], read);
+  }
+
+  return fields;
+}
+
+/** A collection's entries in its order, but for what only reading each file tells, see `titledEntries`. */
+async function listInOrder(ctx: RequestContext, collection: string): Promise<StoredEntryMeta[]> {
   const entries = await ctx.storage.listEntries(collection);
   const col = client.collections[collection];
   const sort = col?.sort ?? DEFAULT_SORT;
-  const values = new Map<string, unknown>();
-  const listed = entries.map(({ id, path, format, title }) => ({
-    id,
-    collection,
-    path,
-    format,
-    title,
-  }));
+  // A file collection's one container is read for its listing already, so its field order comes free.
+  const fields =
+    col?.loaderType === "file" && sort.by === "field"
+      ? await listedFields(ctx.storage, entries)
+      : [];
+  const values = new Map(entries.map(({ id }, index) => [id, fields[index]?.value]));
 
-  if (sort.by === "field" || (col?.titleField && col.loaderType === "glob")) {
-    const fields = await listedFields(ctx.storage, entries);
-
-    for (const [index, entry] of listed.entries()) {
-      entry.title = fields[index]?.title;
-      values.set(entry.id, fields[index]?.value);
-    }
-  }
-
+  // Each entry's blob tells the caller which changed since it last read its fields.
   return orderEntries(
-    listed,
+    entries,
     sort,
     (entry) => values.get(entry.id),
-    listed.map((entry) => entry.id),
+    entries.map((entry) => entry.id),
   );
 }
 
 export const operations = {
   listEntries: op(z.object({ collection }), (ctx, input) => listInOrder(ctx, input.collection)),
+
+  /** The titles and sort keys of a batch of entries. */
+  getEntryFields: op(
+    z.object({ collection, ids: z.array(z.string()).max(FIELD_BATCH) }),
+    async (ctx, { collection, ids }) => {
+      const wanted = new Set(ids);
+      const entries = (await ctx.storage.listEntries(collection)).filter(({ id }) =>
+        wanted.has(id),
+      );
+      const fields = await listedFields(ctx.storage, entries);
+
+      return entries.map(({ id, blob }, index) => ({
+        id,
+        blob,
+        title: fields[index]?.title,
+        key: sortKey(fields[index]?.value),
+      }));
+    },
+  ),
 
   getEntry: op(entryRef, (ctx, { collection, id }) => ctx.storage.getEntry(collection, id)),
 
@@ -318,9 +361,9 @@ export const operations = {
     return { ...ok, ...(version && { version }) };
   }),
 
-  /** Refused while another entry references it, which the deletion would break. */
-  deleteEntry: op(entryRef.extend({ expectedVersion }), async (ctx, input) => {
-    await assertUnreferenced(ctx, { collection: input.collection, id: input.id });
+  /** The caller checks that nothing references the entry, see `shared/reference-scan`. */
+  deleteEntry: op(entryRef.extend({ expectedVersion, revisions }), async (ctx, input) => {
+    await assertUnmoved(ctx, input.revisions, false);
     await ctx.storage.deleteEntry(input.collection, input.id, input.expectedVersion);
 
     return ok;
@@ -328,9 +371,9 @@ export const operations = {
 
   /** Updates every reference to the entry in the same commit. */
   renameEntry: op(
-    rename.extend({ expectedVersion }),
-    async (ctx, { collection, id, newId, expectedVersion }) => {
-      const edits = await renameEdits(ctx, { collection, id }, newId);
+    rename.extend({ expectedVersion, ...scanned.shape }),
+    async (ctx, { collection, id, newId, expectedVersion, ...scan }) => {
+      const edits = await renameEdits(ctx, { collection, id }, newId, scan);
 
       await ctx.storage.renameEntry(collection, id, newId, expectedVersion, edits);
 
@@ -423,6 +466,12 @@ export const operations = {
     (await ctx.media(input.library).listMedia()).toSorted((a, b) => a.path.localeCompare(b.path)),
   ),
 
+  /** The sizes a listing left out, by path, none from a library that lists them all. */
+  getMediaSizes: op(
+    z.object({ library, paths: z.array(mediaPathSchema).min(1).max(DETAIL_BATCH) }),
+    async (ctx, { library, paths }) => (await ctx.media(library).mediaSizes?.(paths)) ?? {},
+  ),
+
   /**
    * Begins an object-store upload, answering with the path the file lands on, which carries the content hash,
    * so a key never comes to hold other bytes and can be served as immutable.
@@ -448,15 +497,15 @@ export const operations = {
    * Answers with the path the file has now.
    */
   renameMedia: op(
-    z.object({ library, from: mediaPathSchema, to: mediaPathSchema }),
-    async (ctx, { library, from, to }) => {
+    z.object({ library, from: mediaPathSchema, to: mediaPathSchema, ...scanned.shape }),
+    async (ctx, { library, from, to, ...scan }) => {
       const file = { library, path: from };
 
       await assertSiteMediaEditable(file);
       await assertInLibrary(ctx, file);
 
       if (isTransactionalMedia(library)) {
-        const edits = await renameEdits(ctx, file, to);
+        const edits = await renameEdits(ctx, file, to, scan);
 
         await ctx.storage.updateReferences(edits, `Rename ${from} to ${to}`, { from, to });
 
@@ -466,9 +515,12 @@ export const operations = {
       const media = ctx.media(library);
       // Hashed anew, since a name can look like it carries a hash it does not.
       const target = hashedMediaPath(to, await storedSha256(media, from));
+      // Before the copy, so a refused rename leaves none behind.
+      const edits = await renameEdits(ctx, file, target, scan);
 
       await media.renameMedia(from, target);
-      await repoint(ctx, file, target, `Rename ${from} to ${target}`);
+
+      await ctx.storage.updateReferences(edits, `Rename ${from} to ${target}`);
 
       return { ...ok, path: target };
     },
@@ -479,8 +531,8 @@ export const operations = {
    * the original staying for whatever else still uses it until cleanup trashes it.
    */
   replaceMedia: op(
-    z.object({ library, from: mediaPathSchema, to: mediaPathSchema }),
-    async (ctx, { library, from, to }) => {
+    z.object({ library, from: mediaPathSchema, to: mediaPathSchema, ...scanned.shape }),
+    async (ctx, { library, from, to, ...scan }) => {
       if (isTransactionalMedia(library))
         refuse("A repository file is replaced by uploading over it.");
 
@@ -488,52 +540,59 @@ export const operations = {
 
       await assertSiteMediaEditable(file);
       await Promise.all([assertInLibrary(ctx, file), assertInLibrary(ctx, { library, path: to })]);
-      await repoint(ctx, file, to, `Replace ${from} with ${to}`);
+
+      const edits = await renameEdits(ctx, file, to, scan);
+
+      await ctx.storage.updateReferences(edits, `Replace ${from} with ${to}`);
 
       return ok;
     },
   ),
 
-  /** Refused while content references the file, in the published content and every other draft too for an object store. */
-  deleteMedia: op(mediaFile, async (ctx, file) => {
+  /** The caller checks that nothing references the file, see `shared/reference-scan`. */
+  deleteMedia: op(mediaFile.extend({ revisions }), async (ctx, { revisions, ...file }) => {
     await assertSiteMediaEditable(file);
     await assertInLibrary(ctx, file);
-    await assertUnreferenced(ctx, file);
+    await assertUnmoved(ctx, revisions, isLive(file));
     await ctx.media(file.library).deleteMedia(file.path);
 
     return ok;
   }),
 
   /**
-   * Moves every object-store file past the grace period that neither content, any draft nor the site's own code
-   * uses into the trash, a batch at a time, answering with their paths and how many remain.
+   * Moves object-store files past the grace period, which the caller found no content to mention,
+   * into the trash. Refused where any source moved since that scan, `revisions` naming what it read.
    * Offered to the media view alone, like the trash itself.
    */
-  trashUnusedMedia: op(z.object({ library }), async (ctx, { library }) => {
-    if (isTransactionalMedia(library)) refuse("A repository file is deleted in the changeset.");
+  trashUnusedMedia: op(
+    z.object({
+      library,
+      paths: z.array(mediaPathSchema).min(1).max(TRASH_BATCH),
+      revisions,
+    }),
+    async (ctx, { library, paths, revisions }) => {
+      if (isTransactionalMedia(library)) refuse("A repository file is deleted in the changeset.");
 
-    const media = ctx.media(library);
-    const cutoff = Date.now() - UNUSED_GRACE_MS;
-    // A file without a write time, such as one of the dev directory, is never old enough.
-    const old = (await media.listMedia()).filter(
-      ({ modified }) => modified !== undefined && modified < cutoff,
-    );
+      await assertUnmoved(ctx, revisions, true);
 
-    // The scan reads every draft, so it waits for a file it could decide.
-    if (old.length === 0) return { trashed: [], remaining: 0 };
+      const media = ctx.media(library);
+      const cutoff = Date.now() - UNUSED_GRACE_MS;
+      const [held, isSiteMedia] = await Promise.all([
+        media.headMedia?.(paths),
+        loadSiteMediaHook(),
+      ]);
+      // A file without a write time, such as one of the dev directory, is never old enough.
+      const trashed = [...(held ?? [])].flatMap(([path, modified]) =>
+        modified !== undefined && modified < cutoff && !isSiteMedia?.({ library, path })
+          ? [path]
+          : [],
+      );
 
-    const [index, isSiteMedia] = await Promise.all([findReferences(ctx), loadSiteMediaHook()]);
-    const unused = old.filter(
-      ({ path }) =>
-        referencesTo(index, { library, path }).length === 0 && !isSiteMedia?.({ library, path }),
-    );
+      await inParallel(trashed, (path) => media.deleteMedia(path));
 
-    const batch = unused.slice(0, TRASH_BATCH);
-
-    await inParallel(batch, ({ path }) => media.deleteMedia(path));
-
-    return { trashed: batch.map(({ path }) => path), remaining: unused.length - batch.length };
-  }),
+      return { trashed };
+    },
+  ),
 
   /** The deletions still undoable, none for a library without a trash. */
   listTrash: op(z.object({ library }), async (ctx, input) => {
@@ -555,8 +614,32 @@ export const operations = {
     return ok;
   }),
 
-  /** What reaches each library file and entry, so the admin can show it before an action. */
-  getReferences: op(none, (ctx) => findReferences(ctx)),
+  /**
+   * The texts of one batch of content, only those which may mention one of `targets` where given,
+   * which the caller parses, see `shared/reference-scan`.
+   */
+  scanReferences: op(
+    scanBatch.extend({
+      targets: z
+        .array(z.union([mediaFile, entryRef]))
+        .min(1)
+        .max(DETAIL_BATCH)
+        .optional(),
+    }),
+    async (ctx, { targets, ...at }) => {
+      // An entry no schema can reference needs no scan, so a broken collection elsewhere cannot block its rename.
+      if (targets?.every((target) => !isMedia(target) && !referable.has(target.collection))) {
+        const revision = await scanReader(ctx, at.source).revision();
+
+        return { total: 0, revision, sources: [], files: [] };
+      }
+
+      const live = targets ? targets.some(isLive) : hasLiveLibrary;
+      const { reader, entries, batch } = await sourceBatch(ctx, at, live);
+
+      return { ...batch, files: await scanTexts(reader, entries, targets) };
+    },
+  ),
 };
 
 /** What one operation of a batch answers with, a failure carrying the code the admin branches on. */

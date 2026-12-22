@@ -1,7 +1,7 @@
 /**
  * The tools, each a single call into the server's operation registry, bound by the same rules as the UI.
  * A refusal the content caused comes back as a result the agent can correct, a real failure as a failed call.
- * Nothing publishes and the server refuses to remove what is still referenced, which keeps the catalog safe.
+ * Nothing publishes and a deletion of what is still referenced is refused, which keeps the catalog safe.
  */
 import { z } from "astro/zod";
 import {
@@ -12,7 +12,7 @@ import {
 import { componentEntries } from "@/shared/component-lookup";
 import { ContentValidationError } from "@/shared/diagnostics";
 import { nonEmpty } from "@/shared/field-schema";
-import { mediaLibraries, mediaRef } from "@/shared/media";
+import { mediaLibraries, mediaRef, withSizes } from "@/shared/media";
 import { unexposable } from "@/shared/tools/exposable";
 import {
   entryFormats,
@@ -22,6 +22,8 @@ import {
   type SaveEntryRequest,
 } from "@/shared/types";
 import { errorCode, errorMessage, type ErrorCode } from "@/shared/errors";
+import { titledEntries } from "@/shared/entry-listing";
+import { assertUnreferenced, renameEntry, renameMedia } from "@/shared/reference-scan";
 import { componentDetails } from "@/shared/tools/components";
 import { contentModel } from "@/shared/tools/content-model";
 import {
@@ -241,7 +243,9 @@ const hasBody = (col: CollectionManifestEntry): boolean =>
  * The catalog, bound to one runtime. Everything a tool needs beyond its own
  * arguments arrives in {@link ToolContext}, so the same definitions serve any binding.
  */
-export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
+export function createCmsTools(context: ToolContext): CmsToolSet {
+  const { call, config } = context;
+
   // A source collection has no entries the CMS reads, so its file has tools of its own.
   const entryCollections = Object.fromEntries(
     Object.entries(config.collections).filter(([, col]) => col.loaderType !== "source"),
@@ -429,8 +433,19 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
         "List the entries of a collection, a page at a time, in the collection's order. Ids are what every other entry tool takes.",
       inputSchema: z.object({ collection, ...page }),
       annotations: { readOnly: true, untrustedOutput: true },
-      execute: async ({ collection: name, ...range }) =>
-        paginate(await call("listEntries", { collection: name }), range),
+      execute: async ({ collection: name, ...range }) => {
+        const col = config.collections[name];
+        const entries = await call("listEntries", { collection: name });
+
+        // Only an order by field takes every entry's fields, else a page titles its own.
+        if (col?.sort.by === "field") {
+          return paginate(await titledEntries(call, col, entries), range);
+        }
+
+        const { items, ...rest } = paginate(entries, range);
+
+        return { ...rest, items: await titledEntries(call, col, items) };
+      },
     }),
 
     getEntry: defineTool({
@@ -465,7 +480,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
         newId: z.string().describe("Id to move the entry to, which must be free."),
       }),
       execute: ({ collection: name, id, newId }) =>
-        call("renameEntry", { collection: name, id, newId }),
+        renameEntry(context, { collection: name, id, newId }),
     }),
 
     duplicateEntry: defineTool({
@@ -487,7 +502,11 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
         "Delete an entry. The deletion joins the pending changeset, so a human still reviews it before it is published. Refused while another entry still references it, which names those entries so they can be updated first. Required entries cannot be deleted.",
       inputSchema: z.object({ collection, id: entryId }),
       annotations: { destructive: true },
-      execute: ({ collection: name, id }) => call("deleteEntry", { collection: name, id }),
+      execute: async ({ collection: name, id }) => {
+        const revisions = await assertUnreferenced(context, { collection: name, id });
+
+        return call("deleteEntry", { collection: name, id, revisions });
+      },
     }),
 
     listMedia: defineTool({
@@ -518,7 +537,23 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
           error ? [{ library, error }] : [],
         );
 
-        return { ...paginate(files, range), ...(errors.length > 0 && { errors }) };
+        const { items, ...rest } = paginate(files, range);
+        // Listed library by library, so sizing each in turn keeps the order.
+        const sized = await Promise.all(
+          libraries.map((library) =>
+            withSizes(
+              call,
+              library,
+              items.filter((item) => item.library === library),
+            ),
+          ),
+        );
+
+        return {
+          ...rest,
+          items: sized.flat(),
+          ...(errors.length > 0 && { errors }),
+        };
       },
     }),
 
@@ -533,7 +568,7 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
       }),
       annotations: { destructive: true },
       execute: ({ library, oldPath, newPath }) =>
-        call("renameMedia", { library, from: oldPath, to: newPath }),
+        renameMedia(context, { library, from: oldPath, to: newPath }),
     }),
 
     deleteMedia: defineTool({
@@ -545,7 +580,11 @@ export function createCmsTools({ call, config }: ToolContext): CmsToolSet {
         path: z.string().describe("Path of the file, as listMedia reports it."),
       }),
       annotations: { destructive: true },
-      execute: (input) => call("deleteMedia", input),
+      execute: async (input) => {
+        const revisions = await assertUnreferenced(context, input);
+
+        return call("deleteMedia", { ...input, revisions });
+      },
     }),
 
     getChanges: defineTool({

@@ -398,15 +398,19 @@ Choose the cloud library before uploading if the file should be live immediately
 
 ## Usage and unused files
 
-The media page counts content references and also marks files used directly by the site through [`isSiteMedia`](/astronaut-cms/guides/cms-config/#issitemedia).
-**Unused only** narrows the library to those.
+The media page marks files used directly by the site through [`isSiteMedia`](/astronaut-cms/guides/cms-config/#issitemedia).
+**Show usage** also counts content references, after which **Unused only** narrows the library to the files without any.
 The file of a source collection is read as text, so a file it mentions counts as used.
 An object store keeps what a discarded draft uploaded and every file a rename or replacement left behind, so its media view offers **Move unused to trash**.
 It trashes every file older than a week that neither the draft, the published content, any other editor's draft nor `isSiteMedia` uses, and the lifecycle rule on `.trash/` deletes it for good.
-The admin moves them 8 at a time, to stay within the host's subrequest limit, until none are left.
+It keeps any file whose name appears anywhere in that content, so it may spare one the page labels unused.
+The admin scans for them a batch of content at a time and moves them 8 per request, to stay within the host's subrequest limit.
+It stops when content changes in the meantime, so run it again then.
 The week counts from the upload and covers a file whose entry is not saved yet. A rollback to a deployment that still shows a trashed file needs it restored from the trash first, which **Restore** does.
-The scan remembers what each entry references by its contents, so it reads only the entries that changed since the last one.
-The labels stay current as content is edited in the admin, and the page scans anew whenever it is opened again after a few minutes.
+The scan receives the content a hundred entries per request and parses it in your browser, showing how far it is.
+The browser remembers what each entry references by its contents, so it parses only the entries that changed.
+The labels stay current as content is edited in the admin.
+Checking a single deletion or rename receives only the files whose text may mention the file or entry, including every file with escapes that could hide its name.
 
 Deleting a referenced file is refused, and the dialog names the entries found still using it.
 Renaming a file updates `image()`, `imagePath()` and `file()` fields, component props and Markdown images in the same commit.

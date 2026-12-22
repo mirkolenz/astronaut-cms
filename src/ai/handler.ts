@@ -5,7 +5,6 @@
 import type { AiServerConfig } from "@/integration/types";
 import { gatewayEndpoint } from "@/ai/gateway";
 import { codeOfStatus, HttpError, readJson } from "@/server/errors";
-import { releasedAfter } from "@/server/parallel";
 import { upstreamFetch } from "@/server/upstream";
 import { RateLimiter } from "@/shared/rate-limit";
 import { getSecret } from "astro:env/server";
@@ -40,9 +39,6 @@ const requestBodySchema = z.object({
 
 /** Assistant turns one editor may start per minute. The request ceiling derives from `maxSteps`. */
 const TURNS_PER_MINUTE = 4;
-
-/** Requests one editor may have in flight at once. Streaming, so each is held for a while. */
-const CONCURRENCY = 4;
 
 const OUTPUT_FIELDS = ["max_tokens", "max_completion_tokens"] as const;
 const MAX_ERROR_BYTES = 16 * 1024;
@@ -110,45 +106,22 @@ function gatewayFailure(status: number, detail: string): HttpError {
   );
 }
 
-/** The relay of a deployment's assistant, with per-editor ceilings bound to `caller`. */
+const tooManyRequests = (retryAfter: number): HttpError =>
+  new HttpError("Too many assistant requests. Wait a moment and try again.", "rateLimited", {
+    retryAfter,
+  });
+
+/** The relay of a deployment's assistant, with a per-editor rate ceiling bound to `caller`. */
 export function createRelay(
   ai: AiServerConfig,
 ): (request: Request, caller: string) => Promise<Response> {
-  const limiter = new RateLimiter({
-    requests: ai.maxSteps * TURNS_PER_MINUTE,
-    windowMs: 60_000,
-    concurrency: CONCURRENCY,
-  });
+  const limiter = new RateLimiter(ai.maxSteps * TURNS_PER_MINUTE);
 
-  return (request, caller) => relay(request, ai, limiter.acquire(caller));
-}
+  return async (request, caller) => {
+    limiter.count(caller, tooManyRequests);
 
-async function relay(
-  request: Request,
-  ai: AiServerConfig,
-  slot: ReturnType<RateLimiter["acquire"]>,
-): Promise<Response> {
-  if (!slot.ok) {
-    throw new HttpError(
-      slot.reason === "concurrency"
-        ? "Too many assistant requests at once. Wait for the current one to finish."
-        : "Too many assistant requests. Wait a moment and try again.",
-      "rateLimited",
-      { retryAfter: slot.retryAfter },
-    );
-  }
-
-  // A cancelled request never reaches the stream's end, so the slot is freed from here too.
-  request.signal.addEventListener("abort", slot.release, { once: true });
-
-  try {
-    // A streaming answer occupies the gateway until its last token, which is what the limit bounds.
-    return releasedAfter(await forward(request, ai), slot.release);
-  } catch (err) {
-    slot.release();
-
-    throw err;
-  }
+    return forward(request, ai);
+  };
 }
 
 async function forward(request: Request, ai: AiServerConfig): Promise<Response> {

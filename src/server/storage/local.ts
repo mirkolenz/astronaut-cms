@@ -15,6 +15,7 @@ import {
 import {
   StorageBase,
   decodeText,
+  type CommitOptions,
   type FileWrite,
   type StorageOptions,
   type TreeFile,
@@ -27,13 +28,7 @@ import type {
   UploadTicket,
   VersionedContent,
 } from "@/server/storage/types";
-import {
-  StaleWriteError,
-  found,
-  isErrnoCode,
-  isNotFound,
-  type Precondition,
-} from "@/server/storage/types";
+import { StaleWriteError, found, isErrnoCode, isNotFound } from "@/server/storage/types";
 import {
   discardChanges,
   managedPaths,
@@ -161,7 +156,7 @@ export class LocalStorage extends StorageBase {
     path: string,
     content: string,
     _message?: string,
-    precondition?: Precondition,
+    { precondition }: CommitOptions = {},
   ): Promise<string> {
     const absent = precondition !== undefined && "absent" in precondition;
 

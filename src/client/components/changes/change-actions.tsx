@@ -17,8 +17,7 @@ import { Button, buttonVariants } from "@/client/components/ui/button";
 import { DropdownMenuItem } from "@/client/components/ui/dropdown-menu";
 import { useUnsavedChanges } from "@/client/stores/page-store";
 
-const cache = queryClient.getQueryCache();
-const subscribe = (notify: () => void) => cache.subscribe(notify);
+const subscribe = (notify: () => void) => queryClient.getQueryCache().subscribe(notify);
 
 type Decision = { action: "publish" | "discard"; digest: string };
 
@@ -51,8 +50,7 @@ export function ChangeActions({ extra = [] }: { extra?: BarAction[] }) {
       ? files.filter(
           ({ path, preReviewed }) =>
             preReviewed ||
-            cache.find({ queryKey: [...cmsKeys.comparisons(digest), path], exact: true })?.state
-              .status === "success",
+            queryClient.getQueryState([...cmsKeys.comparisons(digest), path])?.status === "success",
         ).length
       : 0,
   );

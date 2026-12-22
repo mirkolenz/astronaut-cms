@@ -1,10 +1,11 @@
 import {
   StorageBase,
+  type CommitOptions,
   type FileWrite,
   type StorageOptions,
   type TreeFile,
 } from "@/server/storage/base";
-import type { Draft, Precondition, VersionedContent } from "@/server/storage/types";
+import type { Draft, VersionedContent } from "@/server/storage/types";
 import { ApiError } from "@/server/errors";
 import type { CollectionManifest, Deployment, MediaFile } from "@/shared/types";
 import { repoMedia } from "@tests/fixtures/media";
@@ -54,7 +55,7 @@ export class StubStorage extends StorageBase {
     _path: string,
     _content: string,
     _message: string,
-    _precondition?: Precondition,
+    _options?: CommitOptions,
   ): Promise<string | undefined> {
     return Promise.resolve(undefined);
   }

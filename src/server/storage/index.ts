@@ -13,7 +13,7 @@ import { mediaLibrary, type MediaLibraryId, type WorkingTreeLibrary } from "@/sh
 import type { Session } from "@/server/session";
 
 /**
- * The backend for one request, constructed per request so no editor's token or cached listing outlives it.
+ * The backend for one request, constructed per request so no editor's token outlives it.
  * `published` reads the default branch, `login` another editor's draft, both only ever read.
  */
 export function createStorage(
@@ -22,7 +22,13 @@ export function createStorage(
     library = "repo",
     published = false,
     login = session.login,
-  }: { library?: MediaLibraryId; published?: boolean; login?: string } = {},
+    byAssistant = false,
+  }: {
+    library?: MediaLibraryId;
+    published?: boolean;
+    login?: string;
+    byAssistant?: boolean;
+  } = {},
 ): StorageBase {
   const { storage } = serverConfig;
   const options: StorageOptions = {
@@ -33,6 +39,7 @@ export function createStorage(
     components,
     login,
     published,
+    byAssistant,
   };
 
   switch (storage.type) {

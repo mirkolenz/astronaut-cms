@@ -122,15 +122,15 @@ export type MediaContent = {
 export type StoredEntryMeta = EntryMeta & { blob?: string };
 
 /** What a reference scan reads, from the draft branch or the published one alike. */
-export type EntryReader = Pick<StorageBackend, "listEntries" | "readEntries" | "readText">;
+export type EntryReader = Pick<StorageBackend, "listEntries" | "readTexts" | "revision">;
 
 /** An entry rewritten by a rename of something it references. */
 export type EntryEdit = EntryContent & { collection: string };
 
 /** Content storage, as the operation registry addresses it. An object store's media library is declared apart, see `server/media.ts`. */
 export interface StorageBackend {
-  /** Set per operation, for the commits it makes. */
-  byAssistant: boolean;
+  /** Names the content the reads see, which changes with every write, empty where nothing does. */
+  revision(): Promise<string>;
   listEntries(collection: string): Promise<StoredEntryMeta[]>;
   getEntry(collection: string, id: string): Promise<EntryContent>;
   /**
@@ -141,8 +141,8 @@ export interface StorageBackend {
     metas: readonly EntryMeta[],
     versioned?: boolean,
   ): Promise<(EntryContent | undefined)[]>;
-  /** The text of a file a listing reported, for an entry that does not parse. */
-  readText(path: string): Promise<string>;
+  /** The texts of files listings reported, read in bulk where the backend can, undefined for a missing one. */
+  readTexts(paths: readonly string[]): Promise<(string | undefined)[]>;
   /** Answers with the entry's new version, absent for a backend that names none. */
   saveEntry(collection: string, id: string, data: SaveEntryRequest): Promise<string | undefined>;
   /** Takes the {@link VersionedContent} version its caller read, so a write cannot discard one that landed in between. Absent means whatever is there. */
@@ -211,8 +211,12 @@ export interface UploadIntent {
 /** The media library, the repository itself or an object store, under one contract. */
 export interface MediaBackend {
   listMedia(): Promise<MediaFile[]>;
+  /** The size of each of at most a batch of `paths`, where a listing leaves sizes out. */
+  mediaSizes?(paths: readonly string[]): Promise<Record<string, number | undefined>>;
   /** Which of `paths` the library holds, answered however is cheapest for it. */
   existingMedia(paths: readonly string[]): Promise<Set<string>>;
+  /** Those of `paths` the library holds, with when each was written, without listing it, for an object store. */
+  headMedia?(paths: readonly string[]): Promise<Map<string, number | undefined>>;
   /** Where to put the bytes of an object-store file, present for the store and its dev stand-in. Nothing is reserved, the destination is claimed on arrival. */
   beginUpload?(path: string, intent: UploadIntent): Promise<UploadTicket>;
   /** Takes the bytes through this server, present for the repository library and the dev stand-in. */

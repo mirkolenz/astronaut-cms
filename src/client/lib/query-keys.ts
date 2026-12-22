@@ -6,7 +6,8 @@ import type { QueryKey } from "@tanstack/react-query";
 import type { OperationInput, OperationName } from "@/server/operations";
 import { queryClient } from "@/client/lib/query-client";
 import { isTransactionalMedia, type MediaLibraryId } from "@/shared/media";
-import type { DeploymentTarget } from "@/shared/types";
+import { targetKey, type ReferenceAction, type Target } from "@/shared/references";
+import type { DeploymentTarget, MediaFile } from "@/shared/types";
 
 const root = ["cms"] as const;
 
@@ -14,6 +15,17 @@ export const cmsKeys = {
   /** Everything the CMS caches, for the writes that age all of it. */
   all: root,
   entries: (collection: string) => [...root, "entries", collection],
+  /**
+   * The fields of one batch of a listing by the contents they are read from, without a batch those of
+   * every one. Under `entries`, so a write reads anew what names no contents.
+   */
+  entryFields: (collection: string, batch?: readonly { id: string; blob?: string }[]) => [
+    ...root,
+    "entries",
+    collection,
+    "fields",
+    ...(batch ? [batch.map(({ id, blob }) => [id, blob])] : []),
+  ],
   /** Without an id: every entry of the collection. */
   entry: (collection: string, id?: string) =>
     id === undefined ? [...root, "entry", collection] : [...root, "entry", collection, id],
@@ -27,7 +39,21 @@ export const cmsKeys = {
     digest === undefined ? [...root, "comparison"] : [...root, "comparison", digest],
   media: (library: MediaLibraryId) => [...root, "media", library],
   trash: (library: MediaLibraryId) => [...root, "trash", library],
+  /** Apart from `media`, as a size holds for the version it was read at. */
+  mediaSizes: (library: MediaLibraryId, files: readonly Pick<MediaFile, "path" | "version">[]) => [
+    ...root,
+    "media-sizes",
+    library,
+    files.map(({ path, version }) => [path, version]),
+  ],
   references: [...root, "references"],
+  /** A dialog's check, apart from `references`, so what it writes does not scan again while it closes. */
+  referenceCheck: (action: ReferenceAction, target: Target | null) => [
+    ...root,
+    "reference-check",
+    action,
+    target && targetKey(target),
+  ],
 } as const;
 
 /**

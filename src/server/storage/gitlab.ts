@@ -1,4 +1,3 @@
-import { join } from "pathe";
 import { z } from "astro/zod";
 import type { CommitCheck, FileChange, MediaFile, ReviewFile } from "@/shared/types";
 import {
@@ -16,25 +15,21 @@ import {
   type Revision,
   type DraftComparison,
   type BranchOptions,
+  type CommitOptions,
   type FileWrite,
   type StorageOptions,
   type TreeFile,
 } from "@/server/storage/base";
 import { touchedByWrites, type Touched } from "@/server/storage/authorship";
-import type { MediaContent, Precondition, VersionedContent } from "@/server/storage/types";
+import type { MediaContent, VersionedContent } from "@/server/storage/types";
 import { MergeConflictError, StaleWriteError, found, getErrorStatus } from "@/server/storage/types";
 import { ApiClient, Base64Content, graphqlError, graphqlErrors } from "@/server/storage/api";
 import { ApiError, HttpError } from "@/server/errors";
 import { errorMessage } from "@/shared/errors";
-import { BLOB_BATCH, chunked, peek } from "@/server/parallel";
+import { chunked, inParallel, sleep } from "@/shared/parallel";
+import { DETAIL_BATCH } from "@/shared/operations";
 import { BoundedCache } from "@/shared/coalesce";
-import {
-  lfsRemote,
-  MAX_POINTER_SIZE,
-  pointerIn,
-  type LfsObject,
-  type LfsRemote,
-} from "@/server/lfs";
+import { lfsRemote, type LfsRemote } from "@/server/lfs";
 import { fetchRange } from "@/server/ranges";
 import type { ByteRange } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
@@ -137,8 +132,8 @@ interface GitLabCommit {
 /** The compare API lists this many files at most before it may be truncating. */
 const COMPARE_FILE_LIMIT = 100;
 
-/** Recursive trees of whole commits by project and sha, which never change, so a large review is walked once. */
-const snapshots = new BoundedCache<Map<string, ReviewObject>>(2);
+/** Listings of directories by commit. */
+const listings = new BoundedCache<TreeFile[] | undefined>(32);
 
 interface MergeRequest {
   iid: number;
@@ -155,7 +150,10 @@ interface MergeRequest {
   diverged_commits_count?: number;
 }
 
-/** How long a request waits for GitLab's background work on a change request, and how often it asks. */
+/**
+ * How long a request waits for GitLab's background work on a change request, and the first pause between asking.
+ * Each pause doubles, so a slow GitLab is asked five times rather than twenty.
+ */
 const SETTLE_WAIT_MS = 10_000;
 const SETTLE_POLL_MS = 500;
 
@@ -221,13 +219,17 @@ export class GitLabStorage extends BranchedStorage {
       : this.api.pages<TreeItem[], TreeItem>({ path, query }, (page) => page);
   }
 
-  /** A path that does not exist answers 404 rather than nothing. */
+  /** A path that does not exist answers 404 rather than nothing, which is not held. */
   protected async walkTree(path: string, ref: string, recursive: boolean): Promise<TreeFile[]> {
-    const items = await found(this.treeItems({ path, ref, recursive }));
+    const files = await this.acrossRequests(listings, [ref], `${recursive}:${path}`, async () => {
+      const items = await found(this.treeItems({ path, ref, recursive }));
 
-    return (items ?? [])
-      .filter((item) => item.type === "blob")
-      .map((item) => ({ path: item.path, version: item.id }));
+      return items
+        ?.filter((item) => item.type === "blob")
+        .map((item) => ({ path: item.path, version: item.id }));
+    });
+
+    return files ?? [];
   }
 
   /** A repository file's own bytes. GitLab encodes the whole path as one segment. */
@@ -236,13 +238,13 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   /** The JSON form carries `last_commit_id` beside the bytes, so one request reads the state too. */
-  protected override async fetchFileContent(path: string): Promise<VersionedContent> {
+  protected override async fetchFileContent(path: string, ref?: string): Promise<VersionedContent> {
     const file = await this.api.json<{
       content: string;
       last_commit_id: string;
     }>({
       path: this.filePath(path),
-      query: { ref: await this.readRef() },
+      query: { ref: ref ?? (await this.readRef()) },
     });
 
     return { content: fromBase64(file.content, path), version: file.last_commit_id };
@@ -263,11 +265,14 @@ export class GitLabStorage extends BranchedStorage {
 
   // The tree names every file but none of their sizes.
   async listMedia(): Promise<MediaFile[]> {
-    const files = this.mediaFiles(await this.listTree(this.mediaDirectory));
-    const repoPath = (file: MediaFile): string => join(this.mediaDirectory, file.path);
-    const sizes = await this.blobSizes(files.map(repoPath));
+    return this.mediaFiles(await this.listTree(this.mediaDirectory));
+  }
 
-    return files.map((file) => ({ ...file, size: sizes.get(repoPath(file)) ?? 0 }));
+  async mediaSizes(paths: readonly string[]): Promise<Record<string, number | undefined>> {
+    const repoPaths = paths.map((path) => this.mediaRepoPath(path));
+    const sizes = await this.blobSizes(repoPaths);
+
+    return Object.fromEntries(paths.map((path, index) => [path, sizes.get(repoPaths[index]!)]));
   }
 
   /** One batched blob lookup of the paths asked about, rather than a tree walk of the whole library. */
@@ -280,44 +285,49 @@ export class GitLabStorage extends BranchedStorage {
     const ref = await this.readRef();
     const versions = versioned ? paths : [];
 
-    const response = await this.graphql.send({
-      path: "",
-      method: "POST",
-      body: {
-        query: blobsQuery(fields, versions.length),
-        variables: {
-          project: this.config.project,
-          ref,
-          paths,
-          ...Object.fromEntries(versions.map((path, index) => [`p${index}`, path])),
+    return blobsSchema.parse(
+      await this.graphql.json({
+        path: "",
+        method: "POST",
+        body: {
+          query: blobsQuery(fields, versions.length),
+          variables: {
+            project: this.config.project,
+            ref,
+            paths,
+            ...Object.fromEntries(versions.map((path, index) => [`p${index}`, path])),
+          },
         },
-      },
-    });
+      }),
+    );
+  }
 
-    return { ...blobsSchema.parse(await response.json()), headers: response.headers };
+  /** The repository as {@link queryBlobs} answers for it, refused where it does not. */
+  private async queryRepository(fields: string, paths: readonly string[], versioned = false) {
+    const { data, errors } = await this.queryBlobs(fields, paths, versioned);
+
+    if (errors?.length) throw graphqlError("GitLab", errors);
+
+    // Null for a project the token cannot read, which is not one without files.
+    if (!data?.project) {
+      throw new Error(`GitLab: project "${this.config.project}" is not readable with this token.`);
+    }
+
+    return data.project.repository;
   }
 
   /** The size of each blob at `paths`, batched, since a size is what an upload limit is checked against. */
   private async blobSizes(paths: readonly string[]): Promise<Map<string, number>> {
     const batches = await Promise.all(
-      chunked(paths, BLOB_BATCH).map(async (batch) => {
+      chunked(paths, DETAIL_BATCH).map(async (batch) => {
         // `rawSize` is the file itself for an LFS pointer.
-        const { data, errors, headers } = await this.queryBlobs("rawSize", batch);
+        const repository = await this.queryRepository("rawSize", batch);
 
-        if (errors?.length) throw graphqlError("GitLab", errors, headers);
-
-        // Null for a project the token cannot read, which is not one without files.
-        if (!data?.project) {
-          throw new Error(
-            `GitLab: project "${this.config.project}" is not readable with this token.`,
-          );
-        }
-
-        return data.project.repository.blobs?.nodes ?? [];
+        return repository.blobs?.nodes ?? [];
       }),
     );
 
-    return new Map(batches.flat().map((blob) => [blob.path, blob.rawSize ?? blob.size]));
+    return new Map(batches.flat().map(({ path, size, rawSize }) => [path, rawSize ?? size]));
   }
 
   protected override async readBatch(
@@ -325,7 +335,7 @@ export class GitLabStorage extends BranchedStorage {
     versioned: boolean,
   ): Promise<BatchedBlob[]> {
     const batches = await Promise.all(
-      chunked(paths, versioned ? VERSIONED_BATCH : BLOB_BATCH).map((batch) =>
+      chunked(paths, versioned ? VERSIONED_BATCH : DETAIL_BATCH).map((batch) =>
         this.readBlobs(batch, versioned),
       ),
     );
@@ -367,8 +377,7 @@ export class GitLabStorage extends BranchedStorage {
     path: string,
     content: string | Base64Content,
     message: string,
-    precondition?: Precondition,
-    copyOf?: string,
+    { precondition, copyOf }: CommitOptions = {},
   ): Promise<string | undefined> {
     // GitLab tells create from update, which a precondition answers on its own. Only a write without one probes.
     const version = precondition && "version" in precondition ? precondition.version : undefined;
@@ -408,21 +417,6 @@ export class GitLabStorage extends BranchedStorage {
       [{ path }],
       message,
     );
-  }
-
-  protected async readPointer(path: string): Promise<LfsObject | null> {
-    const response = await this.api.send({
-      path: `${this.filePath(path)}/raw`,
-      query: { ref: await this.readRef() },
-    });
-
-    if (!response.body) return null;
-
-    const { head, body } = await peek(response.body, MAX_POINTER_SIZE);
-
-    await body.cancel();
-
-    return pointerIn(head);
   }
 
   /** GitLab has no pre-signed download URL, so the bytes are streamed through this server. `lfs` answers an LFS object rather than its pointer. */
@@ -486,12 +480,12 @@ export class GitLabStorage extends BranchedStorage {
     ready: (request: MergeRequest) => boolean,
     query?: Record<string, boolean>,
   ): Promise<MergeRequest> {
-    for (const deadline = Date.now() + SETTLE_WAIT_MS; ;) {
+    for (let delay = SETTLE_POLL_MS, waited = 0; ; waited += delay, delay *= 2) {
       const request = await this.api.json<MergeRequest>({ path: url, query });
 
-      if (ready(request) || Date.now() >= deadline) return request;
+      if (ready(request) || waited + delay > SETTLE_WAIT_MS) return request;
 
-      await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
+      await sleep(delay);
     }
   }
 
@@ -582,10 +576,10 @@ export class GitLabStorage extends BranchedStorage {
     return this.reviewBytes(await file.bytes(), url);
   }
 
-  protected async compareDraft(ref: string, verify: boolean): Promise<DraftComparison> {
+  protected async compareDraft(head: string, ref: string): Promise<DraftComparison> {
     const { id: base } = await this.api.json<{ id: string }>({
       path: `${this.project}/repository/merge_base`,
-      query: { "refs[]": [this.defaultBranch, ref] },
+      query: { "refs[]": [head, ref] },
     });
 
     if (!base) throw incompleteComparison();
@@ -624,37 +618,25 @@ export class GitLabStorage extends BranchedStorage {
 
     const messages = commits?.map(({ message }) => message);
 
-    // A long list may be capped silently, so the tree comparison replaces it for review and writes alike.
-    const capped = compare_timeout || reported.length >= COMPARE_FILE_LIMIT;
-
-    if (!verify && !capped) return { base, messages, changes: reported };
+    // GitLab flags a diff list it cut or gave up on in `compare_timeout`, and a long one is not trusted either.
+    // Only then are both trees walked.
+    if (!compare_timeout && reported.length < COMPARE_FILE_LIMIT) {
+      return { base, messages, changes: reported };
+    }
 
     const [before, after] = await Promise.all([this.reviewObjects(base), this.reviewObjects(ref)]);
-    const changes = compareReviewTrees(before, after, reported);
 
-    if (!capped && changes.length !== reported.length) throw incompleteComparison();
-
-    return { base, messages, changes };
+    return { base, messages, changes: compareReviewTrees(before, after, reported) };
   }
 
-  // Only a finished walk is cached, so no request waits on or fails with another's.
   private async reviewObjects(ref: string): Promise<Map<string, ReviewObject>> {
-    const key = [this.config.instanceUrl, this.config.project, ref].join("\0");
-    const cached = snapshots.get(key);
-
-    if (cached) return cached;
-
     const items = await this.treeItems({ ref, recursive: true });
 
     if (items.some((item) => !item.id || !item.mode)) throw incompleteComparison();
 
-    const objects = new Map(
+    return new Map(
       items.filter(({ type }) => type !== "tree").map(({ path, id, mode }) => [path, { id, mode }]),
     );
-
-    snapshots.set(key, objects);
-
-    return objects;
   }
 
   // The open change request goes too, so a later draft never inherits it or its approvals.
@@ -804,32 +786,44 @@ export class GitLabStorage extends BranchedStorage {
     return created.id;
   }
 
-  /** Why the first action whose precondition no longer holds is refused, if one is. */
-  private async refusal(actions: CommitAction[]): Promise<Error | undefined> {
-    const refusals = await Promise.all(actions.map((action) => this.actionRefusal(action)));
+  /** The last commit of each of `paths` that holds a file, read a batch at a time. */
+  private async lastCommitsOf(paths: readonly string[]): Promise<Map<string, string>> {
+    const batches = await inParallel(chunked(paths, VERSIONED_BATCH), async (batch) => {
+      const repository = await this.queryRepository("", batch, true);
 
-    return refusals.find(Boolean);
+      return (repository.blobs?.nodes ?? []).map(
+        ({ path }) => [path, repository[`c${batch.indexOf(path)}`]?.sha ?? ""] as const,
+      );
+    });
+
+    return new Map(batches.flat());
   }
 
-  /** GitLab answers a stale `last_commit_id` and an occupied path alike with a 400, so the files are looked at again. */
-  private async actionRefusal({
-    action,
-    file_path,
-    previous_path,
-    last_commit_id,
-  }: CommitAction): Promise<Error | undefined> {
-    const [target, source] = await Promise.all([
-      this.lastCommitOf(file_path),
-      previous_path === undefined ? undefined : this.lastCommitOf(previous_path),
+  /**
+   * Why the first action whose precondition no longer holds is refused, if one is. GitLab answers a stale
+   * `last_commit_id` and an occupied path alike with a 400, so the files are looked at again.
+   */
+  private async refusal(actions: CommitAction[]): Promise<Error | undefined> {
+    const paths = actions.flatMap(({ file_path, previous_path = file_path }) => [
+      file_path,
+      previous_path,
     ]);
+    const commits = await this.lastCommitsOf([...new Set(paths)]);
 
-    if ((action === "create" || action === "move") && target !== undefined) {
-      return occupied(file_path);
+    for (const { action, file_path, previous_path, last_commit_id } of actions) {
+      const target = commits.get(file_path);
+      const source = previous_path === undefined ? undefined : commits.get(previous_path);
+
+      if ((action === "create" || action === "move") && target !== undefined) {
+        return occupied(file_path);
+      }
+
+      const moved = last_commit_id !== undefined && (source ?? target) !== last_commit_id;
+      const vanished = action === "move" && source === undefined;
+
+      if (moved || vanished) return new StaleWriteError(previous_path ?? file_path);
     }
 
-    const moved = last_commit_id !== undefined && (source ?? target) !== last_commit_id;
-    const vanished = action === "move" && source === undefined;
-
-    return moved || vanished ? new StaleWriteError(previous_path ?? file_path) : undefined;
+    return undefined;
   }
 }

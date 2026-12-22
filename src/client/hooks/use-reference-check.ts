@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { referencesQuery } from "@/client/queries/use-media";
+import { cmsKeys } from "@/client/lib/query-keys";
+import { toolContext } from "@/client/lib/tool-context";
+import { readReferences, referrersIn, type Referrers } from "@/shared/reference-scan";
 import {
   blockingReferences,
   referencesTo,
@@ -8,13 +10,15 @@ import {
   type Target,
 } from "@/shared/references";
 
-/** What the cached reference index says about `action` on a target, which the server checks again. */
+/** What a scan for the target says about `action` on a target, which the server checks again. */
 export interface ReferenceCheck<T extends Target = Target> {
   target: T | null;
   action: ReferenceAction;
   references: Reference[];
   /** The references that refuse the action, which only a deletion has. */
   blocking: Reference[];
+  /** What a rename rewrites, and the revisions the scan read, which the write requires to still hold. */
+  scan: Referrers | undefined;
   pending: boolean;
   /** A scan that never produced an answer, which must not read as "nothing references it". */
   error: Error | null;
@@ -27,8 +31,17 @@ export function useReferenceCheck<T extends Target>(
   target: T | null,
   action: ReferenceAction,
 ): ReferenceCheck<T> {
-  const { data: index, error } = useQuery({ ...referencesQuery, enabled: target !== null });
-  const references = target && index ? referencesTo(index, target) : [];
+  // Scanned anew by every dialog, as nothing else refuses a deletion.
+  const { data, error, isFetching } = useQuery({
+    queryKey: cmsKeys.referenceCheck(action, target),
+    // A rename rewrites the draft alone.
+    queryFn: () =>
+      readReferences(toolContext, target ? [target] : [], { ownOnly: action === "rename" }),
+    enabled: target !== null,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const references = target && data ? referencesTo(data.index, target) : [];
   const blocking = target && action === "delete" ? blockingReferences(target, references) : [];
 
   return {
@@ -36,8 +49,10 @@ export function useReferenceCheck<T extends Target>(
     action,
     references,
     blocking,
-    pending: !index && !error,
-    error: index ? null : error,
-    ready: !!target && !!index && blocking.length === 0,
+    scan: target && data ? referrersIn(data, target) : undefined,
+    pending: !data && !error,
+    error: data ? null : error,
+    // Not while scanning anew, such as after the deletion was refused as stale.
+    ready: !!target && !!data && !isFetching && blocking.length === 0,
   };
 }

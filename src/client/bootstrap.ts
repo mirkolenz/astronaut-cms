@@ -21,27 +21,6 @@ import { errorMessage, readFailure } from "@/shared/errors";
 const root = document.getElementById(ADMIN_ROOT_ID);
 const panel = document.getElementById(ADMIN_SIGNIN_ID);
 
-/** The configured contact, kept from the last session for a failure that comes before any config. */
-const CONTACT_KEY = "astronaut-cms:contact";
-
-// Storage is blocked in some browser settings, where nobody is named.
-function rememberContact(contact: string | null): void {
-  try {
-    if (contact) localStorage.setItem(CONTACT_KEY, contact);
-    else localStorage.removeItem(CONTACT_KEY);
-  } catch {
-    // Not remembered.
-  }
-}
-
-function rememberedContact(): string | null {
-  try {
-    return localStorage.getItem(CONTACT_KEY);
-  } catch {
-    return null;
-  }
-}
-
 /** Reveals the shell's own sign-in panel, which is why nothing here builds markup. */
 function signIn(loginUrl: string, error?: string): void {
   const link = panel?.querySelector("a");
@@ -106,7 +85,6 @@ async function start(): Promise<void> {
 
   // Before the import, so a module that reads the config as it loads sees it.
   setConfig(state.config);
-  rememberContact(state.config.contact);
 
   const { mount } = await import("@/client/index");
 
@@ -114,7 +92,6 @@ async function start(): Promise<void> {
 }
 
 void start().catch((err: unknown) => {
-  const contact = rememberedContact() ?? "whoever runs this site";
   const link = panel?.querySelector("a");
 
   // Nothing says where to sign in, so the link loads the page again.
@@ -122,6 +99,6 @@ void start().catch((err: unknown) => {
 
   signIn(
     window.location.href,
-    `The CMS failed to load. If it keeps failing, ask ${contact}. (${errorMessage(err)})`,
+    `The CMS failed to load. If it keeps failing, ask whoever runs this site. (${errorMessage(err)})`,
   );
 });

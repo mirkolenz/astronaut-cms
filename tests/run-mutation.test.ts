@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClientProvider, useMutation } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
-import { CmsError } from "@/client/lib/errors";
+import { CmsError } from "@/shared/errors";
 import { queryClient } from "@/client/lib/query-client";
 import { settle } from "@tests/fixtures/settle";
 

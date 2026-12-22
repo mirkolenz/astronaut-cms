@@ -1,7 +1,14 @@
-import { hashKey, queryOptions, useMutation, useQuery } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+import {
+  queryOptions,
+  useMutation,
+  useQueries,
+  useQuery,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { call } from "@/client/lib/api";
-import { PlatformError } from "@/client/lib/errors";
-import { trimBody } from "@/shared/text-edits";
+import { arrangeEntries, fieldBatches, type EntryFields } from "@/shared/entry-listing";
+import type { StoredEntryMeta } from "@/server/storage/types";
 import { cmsKeys } from "@/client/lib/query-keys";
 import { queryClient } from "@/client/lib/query-client";
 import config from "@/client/lib/config";
@@ -27,6 +34,31 @@ export const entriesQuery = (collection: string) =>
     queryFn: () => call("listEntries", { collection }),
   });
 
+/** Every entry's fields read so far, a later read of an entry last. */
+const readFields = (collection: string): EntryFields[] =>
+  queryClient
+    .getQueriesData<EntryFields[]>({ queryKey: cmsKeys.entryFields(collection) })
+    .flatMap(([, data]) => data ?? []);
+
+/** The fields of one batch of a listing, asking only for entries whose contents none was read from yet. */
+export const fieldsQuery = (collection: string, batch: readonly StoredEntryMeta[]) =>
+  queryOptions({
+    queryKey: cmsKeys.entryFields(collection, batch),
+    queryFn: async () => {
+      const held = new Map(
+        readFields(collection).flatMap((field) =>
+          field.blob ? [[`${field.id}\0${field.blob}`, field]] : [],
+        ),
+      );
+      const kept = batch.flatMap(({ id, blob }) => held.get(`${id}\0${blob}`) ?? []);
+      const known = new Set(kept.map(({ id }) => id));
+      const ids = batch.flatMap(({ id }) => (known.has(id) ? [] : [id]));
+      const read = ids.length > 0 ? await call("getEntryFields", { collection, ids }) : [];
+
+      return [...kept, ...read];
+    },
+  });
+
 export const entryQuery = (collection: string, id: string) =>
   queryOptions({
     queryKey: cmsKeys.entry(collection, id),
@@ -45,8 +77,37 @@ export const sourceQuery = (collection: string) =>
     queryFn: () => call("getSource", { collection }),
   });
 
+/** The entries at once in the listing's order, their titles filling in a batch at a time. */
 export function useEntries(collection: string) {
-  return useQuery({ ...entriesQuery(collection), enabled: !!collection });
+  const listing = useQuery({ ...entriesQuery(collection), enabled: !!collection });
+  const col = config.collections[collection];
+  const batches = fieldBatches(col, listing.data ?? []);
+  const fields = useQueries({
+    queries: batches.map((batch) => fieldsQuery(collection, batch)),
+    combine: useCallback(
+      (results: UseQueryResult<EntryFields[]>[]) => ({
+        // Over what was read before, so a title stays while its entry is read again.
+        read: [...readFields(collection), ...results.flatMap(({ data }) => data ?? [])],
+        error: results.find(({ error }) => error)?.error ?? null,
+        retry: () =>
+          Promise.all(results.filter(({ isError }) => isError).map(({ refetch }) => refetch())),
+      }),
+      [collection],
+    ),
+  });
+  const titled = batches.length > 0;
+  const data = useMemo(
+    () =>
+      col && titled && listing.data ? arrangeEntries(col, listing.data, fields.read) : listing.data,
+    [col, titled, listing.data, fields.read],
+  );
+
+  return {
+    data,
+    error: listing.error ?? fields.error,
+    isLoading: listing.isLoading,
+    refetch: () => Promise.all([listing.refetch(), fields.retry()]),
+  };
 }
 
 /** A draft has no stored id yet and must not read an earlier entry from the cache. */
@@ -57,38 +118,9 @@ export function useEntry(collection: string, id: string | undefined, enabled = t
   });
 }
 
-/**
- * A save whose answer never came may have landed all the same. Rereading what it wrote tells,
- * and answers with its version where `landed` finds what was sent.
- */
-async function confirmed<T extends { version?: string }>(
-  save: Promise<{ version?: string }>,
-  reread: () => Promise<T>,
-  landed: (stored: T) => boolean,
-): Promise<{ version?: string }> {
-  try {
-    return await save;
-  } catch (error) {
-    if (!(error instanceof PlatformError)) throw error;
-
-    const stored = await reread().catch(() => undefined);
-
-    if (!stored || !landed(stored)) throw error;
-
-    return { version: stored.version };
-  }
-}
-
 export function useSaveEntry(collection: string, id: string) {
   return useMutation({
-    mutationFn: (entry: SaveEntryRequest) =>
-      confirmed(
-        call("saveEntry", { collection, id, entry }),
-        () => call("getEntry", { collection, id }),
-        // Keys are compared in any order, as a file keeps its own, and the server trims the body.
-        (stored) =>
-          hashKey([stored.data, stored.body]) === hashKey([entry.data, trimBody(entry.body)]),
-      ),
+    mutationFn: (entry: SaveEntryRequest) => call("saveEntry", { collection, id, entry }),
     // The refetch the save triggered is still in flight, so the editor is given
     // the version its next save has to carry directly. Without it a second save
     // inside that window would look stale and be refused.
@@ -130,11 +162,7 @@ export function useSource(collection: string) {
 export function useSaveSource(collection: string) {
   return useMutation({
     mutationFn: ({ content, expectedVersion }: { content: string; expectedVersion?: string }) =>
-      confirmed(
-        call("saveSource", { collection, content, expectedVersion }),
-        () => call("getSource", { collection }),
-        (stored) => stored.content === content,
-      ),
+      call("saveSource", { collection, content, expectedVersion }),
     // As with an entry, the refetch the save triggered is still in flight.
     onSuccess: ({ version }, { content }) => {
       queryClient.setQueryData(
@@ -164,7 +192,7 @@ export function useChanges(poll = false) {
   return useQuery({ ...changesQuery, refetchInterval: poll ? CHANGESET_STALE_TIME : false });
 }
 
-const POLL: Partial<Record<Deployment["state"], number>> = { pending: 5_000, queued: 15_000 };
+const POLL: Partial<Record<Deployment["state"], number>> = { pending: 10_000, queued: 15_000 };
 
 /** A preview link belongs only to a successful build of the current draft. */
 export function useDeployment(target: DeploymentTarget) {

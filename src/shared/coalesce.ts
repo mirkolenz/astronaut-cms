@@ -1,19 +1,29 @@
 /**
  * One outbound call shared by everyone who would otherwise make it, in memory and per warm instance.
  * The several requests of one admin navigation make a single provider call and cannot race for a single-use result.
- * A TTL of zero joins callers to a call on its way and keeps nothing after it settles, a larger one also answers from the result.
+ * Only settled outcomes cross requests, never a promise, which Workers may hang or reject in another request.
+ * A TTL of zero answers only those waiting for the call, a larger one also answers later callers.
  * A failure is forgotten at once, or kept for its own, usually shorter, TTL.
  */
 
+import { sleep } from "@/shared/parallel";
 import { Sweeper } from "@/shared/sweep";
 
-/** How long a call is joined while it has not settled, which one of a cancelled request on Workers may never do. */
-const PENDING_MS = 30_000;
+/** How long a call is waited for, past the upstream timeout, since a cancelled request on Workers may never settle one. */
+const PENDING_MS = 35_000;
+const POLL_MS = 50;
 
 interface Entry<T> {
-  /** When the result stops being worth reusing. */
+  /** When the entry stops being worth reading. */
   expiry: number;
-  value: Promise<T>;
+  /** How the call ended, unset while it runs. */
+  outcome?: PromiseSettledResult<T>;
+}
+
+function unwrap<T>(outcome: PromiseSettledResult<T>): T {
+  if (outcome.status === "rejected") throw outcome.reason;
+
+  return outcome.value;
 }
 
 export class Coalesced<T> {
@@ -27,38 +37,55 @@ export class Coalesced<T> {
     this.failureTtlMs = failureTtlMs;
   }
 
-  /** The result for `key`, computed only when nothing recent enough is on its way. The promise is kept, so a caller arriving mid-flight joins it. */
-  run(key: string, work: () => Promise<T>): Promise<T> {
-    const now = Date.now();
-    const cached = this.entries.get(key);
+  /** The result for `key`, computed only when nothing recent enough is there or on its way. */
+  async run(key: string, work: () => Promise<T>): Promise<T> {
+    for (;;) {
+      const entry = this.entries.get(key);
 
-    if (cached && cached.expiry > now) return cached.value;
+      if (!entry || entry.expiry <= Date.now()) return this.call(key, work);
+
+      // Polled on the caller's own timer, so nothing of the running request is awaited.
+      while (!entry.outcome && entry.expiry > Date.now()) {
+        await sleep(POLL_MS);
+      }
+
+      if (entry.outcome) return unwrap(entry.outcome);
+    }
+  }
+
+  private async call(key: string, work: () => Promise<T>): Promise<T> {
+    const now = Date.now();
 
     this.sweeper.run(this.entries, now, (entry) => entry.expiry <= now);
 
-    const entry: Entry<T> = { expiry: now + PENDING_MS, value: Promise.try(work) };
+    const entry: Entry<T> = { expiry: now + PENDING_MS };
 
     this.entries.set(key, entry);
 
-    const forget = () => {
-      if (this.entries.get(key) === entry) this.entries.delete(key);
-    };
+    const [outcome] = await Promise.allSettled([Promise.try(work)]);
+    const ttlMs = outcome.status === "fulfilled" ? this.ttlMs : this.failureTtlMs;
 
-    // Without a window, neither a success nor a failure becomes what later callers read.
-    entry.value.then(
-      () => {
-        if (this.ttlMs <= 0) forget();
-        else entry.expiry = now + this.ttlMs;
-      },
-      () => {
-        if (this.failureTtlMs <= 0) forget();
-        else entry.expiry = Date.now() + this.failureTtlMs;
-      },
-    );
+    entry.outcome = outcome;
+    entry.expiry = Date.now() + ttlMs;
 
-    return entry.value;
+    if (ttlMs <= 0 && this.entries.get(key) === entry) this.entries.delete(key);
+
+    return unwrap(outcome);
   }
 }
+
+/** One entry's contents as a cache key, none where its listing does not name them. */
+export const contentKey = ({
+  collection,
+  id,
+  path,
+  blob,
+}: {
+  collection: string;
+  id: string;
+  path: string;
+  blob?: string;
+}): string | undefined => (blob ? JSON.stringify([collection, id, path, blob]) : undefined);
 
 /** At most `limit` values, the least recently used dropped first. */
 export class BoundedCache<T> {
@@ -75,6 +102,17 @@ export class BoundedCache<T> {
     if (value !== undefined) this.set(key, value);
 
     return value;
+  }
+
+  /** Answers with `value`, held under `key` as a copy, which keeps no text it was sliced from alive. */
+  keep(key: string | undefined, value: T): T {
+    if (key === undefined) return value;
+
+    const copy = structuredClone(value);
+
+    this.set(key, copy);
+
+    return copy;
   }
 
   /** Stores `value` as the most recently used, a Map keeping insertion order. */

@@ -2,8 +2,8 @@
  * The CMS server, as the admin sees it: one typed call per operation, typed by the
  * operation registry itself so the two cannot drift.
  *
- * Calls made in the same tick travel together, as the server runs a batch against
- * a single context, which saves cold starts and repository reads.
+ * Calls made in the same tick travel together, as the server runs a batch against a single context,
+ * which saves cold starts and repository reads, but for {@link SENT_ALONE} and the assistant's.
  */
 import type { QueryKey } from "@tanstack/react-query";
 import i18n from "i18next";
@@ -15,46 +15,67 @@ import type {
 } from "@/server/operations";
 import { ANSWER_HEADER, ANSWERED, API_LOGOUT, API_RPC, MAX_BATCH_OPS } from "@/shared/auth";
 import { ContentValidationError } from "@/shared/diagnostics";
-import { readFailure, type Failure } from "@/shared/errors";
-import { WRITE_HEADER } from "@/shared/http";
+import { CmsError, readFailure, type Failure } from "@/shared/errors";
+import { ASSISTANT_HEADER, WRITE_HEADER } from "@/shared/http";
 import { isWriteOperation } from "@/shared/operations";
-import { CmsError, contactName, PlatformError, reached } from "@/client/lib/errors";
+import { limiter } from "@/shared/parallel";
+import { contactName, PlatformError } from "@/client/lib/errors";
 import { invalidate, keysFor } from "@/client/lib/query-keys";
 import { announceSignedOut, waitForSignIn } from "@/client/lib/reauth";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
 
 /** A refusal as the error the caller catches, the same for a whole request and for one operation of a batch. */
-function toError(failure: Failure): Error {
+function toError(failure: Failure, retryAfter?: number): Error {
   // A refusal the content caused keeps its findings, so the caller learns what to fix.
   if (failure.validation?.length) return new ContentValidationError(failure.validation);
 
-  if (failure.code !== "internal") return new CmsError(failure);
+  if (failure.code !== "internal") return new CmsError(failure, retryAfter);
 
   const contact = i18n.t(($) => $.errors.askContact, { contact: contactName() });
 
-  return new CmsError({ ...failure, message: `${failure.message} ${contact}` });
+  return new CmsError({ ...failure, message: `${failure.message} ${contact}` }, retryAfter);
 }
 
-/** The refusal a response that is not ok carries. */
-async function refusal(response: Response, write = false): Promise<Error> {
-  // Every CMS answer carries the header. A host refusing a body's size is told apart by its status.
-  if (!response.headers.has(ANSWER_HEADER) && response.status !== 413) {
-    return new PlatformError(response.status, write);
+/**
+ * A request to the CMS, answering with the JSON it sent. A refusal is thrown as it reads, and where no
+ * answer of the CMS arrived a {@link PlatformError}, which says that a `write` may have landed all the same.
+ * A `bare` one goes past `apiFetch` and takes nothing but the CMS's own answer.
+ */
+export async function cmsFetch<T>(
+  url: string,
+  init?: RequestInit,
+  { write = false, bare = false }: { write?: boolean; bare?: boolean } = {},
+): Promise<T> {
+  let response: Response | undefined;
+
+  try {
+    response = await (bare ? fetch : apiFetch)(url, init);
+
+    // `apiFetch` catches what a proxy answers in place of the CMS, a bare request has to itself.
+    if (response.ok && (!bare || response.headers.get(ANSWER_HEADER) === ANSWERED)) {
+      return (await response.json()) as T;
+    }
+  } catch (error) {
+    // `fetch` rejects with a TypeError, and `json` with a SyntaxError on an answer cut short or foreign.
+    if (!(error instanceof TypeError || error instanceof SyntaxError)) throw error;
+
+    throw new PlatformError(response?.status, write, { cause: error });
   }
 
-  return toError(
-    (await readFailure(response)) ?? {
-      code: "upstream",
-      message: `Request failed (${response.status})`,
-    },
-  );
-}
+  const { status, headers } = response;
+  const retryAfter = Number(headers.get("retry-after")) || undefined;
 
-/** The CMS's own response envelope, unwrapped, for a route that answers one thing such as the upload proxy. */
-export async function unwrap<T>(response: Response, write = false): Promise<T> {
-  if (response.ok) return reached(response.json() as Promise<T>, response.status, write);
+  // Every CMS answer carries the header. A host refusing a body's size is told apart by its status.
+  if (!headers.has(ANSWER_HEADER) && status !== 413) {
+    throw new PlatformError(status, write, { retryAfter });
+  }
 
-  throw await refusal(response, write);
+  const failure = (await readFailure(response)) ?? {
+    code: status === 413 ? "tooLarge" : "upstream",
+    message: `Request failed (${status})`,
+  };
+
+  throw toError(failure, retryAfter);
 }
 
 /** One call waiting for the batch it will travel in. */
@@ -71,6 +92,17 @@ interface Queued {
 
 const queue: Queued[] = [];
 
+/** Operations reading a batch of files from the provider, each a request of its own, or they would share its subrequest limit. */
+const SENT_ALONE: ReadonlySet<OperationName> = new Set([
+  "getEntryFields",
+  "getMediaSizes",
+  "scanReferences",
+  "trashUnusedMedia",
+]);
+
+/** How many of those are on their way at once at most, which keeps a provider's rate limit in reach. */
+const alone = limiter(4);
+
 /** A macrotask rather than a microtask, as a microtask would close the batch between a render and its effects. */
 function schedule(): void {
   if (queue.length === 1) setTimeout(flush);
@@ -86,24 +118,25 @@ function flush(): void {
 }
 
 async function send(batch: Queued[]): Promise<void> {
+  const write = batch.some(({ op }) => isWriteOperation(op));
+
   try {
-    const response = await reached(
-      apiFetch(apiUrl(API_RPC), {
+    // A failure of the request itself, such as the whole batch being refused,
+    // belongs to every call in it.
+    const results = await cmsFetch<OperationResult[]>(
+      apiUrl(API_RPC),
+      {
         method: "POST",
         headers: {
           "content-type": "application/json",
           // `astro dev` reads this to keep a save from reloading the page.
-          ...(batch.some(({ op }) => isWriteOperation(op)) && { [WRITE_HEADER]: "1" }),
+          ...(write && { [WRITE_HEADER]: "1" }),
+          ...(batch.some(({ assistant }) => assistant) && { [ASSISTANT_HEADER]: "1" }),
         },
-        body: JSON.stringify(batch.map(({ op, input, assistant }) => ({ op, input, assistant }))),
-      }),
+        body: JSON.stringify(batch.map(({ op, input }) => ({ op, input }))),
+      },
+      { write },
     );
-
-    // A failure of the request itself, such as the whole batch being refused,
-    // belongs to every call in it.
-    if (!response.ok) throw await refusal(response);
-
-    const results = await reached(response.json() as Promise<OperationResult[]>, response.status);
     // Collected across the batch, so twenty writes to one collection age its keys once.
     const aged: QueryKey[] = [];
     // Refused for want of a session, so not run and sent again once the editor signed in.
@@ -132,38 +165,12 @@ async function send(batch: Queued[]): Promise<void> {
     invalidate(aged);
 
     if (lapsed.length) await resend(lapsed);
-  } catch (err) {
-    await fail(batch, err);
-  }
-}
+  } catch (error) {
+    // Where the CMS did not answer, a write may have landed all the same.
+    if (error instanceof PlatformError) invalidate(batch.flatMap(({ keys }) => keys));
 
-/**
- * Fails a batch as a whole. Where the CMS did not answer, the batch may have asked too much of the host
- * at once, so its reads are sent again one by one. A write may have landed, so it is not.
- */
-async function fail(batch: Queued[], error: unknown): Promise<void> {
-  if (!(error instanceof PlatformError)) {
     for (const call of batch) call.reject(error);
-
-    return;
   }
-
-  invalidate(batch.flatMap(({ keys }) => keys));
-
-  const alone: Queued[] = [];
-
-  for (const call of batch) {
-    if (isWriteOperation(call.op)) {
-      call.reject(new PlatformError(error.status, true, { cause: error }));
-    } else if (batch.length > 1 && error.status !== 429) {
-      // A 429 is the host's quota, which more requests only meet again.
-      alone.push(call);
-    } else {
-      call.reject(error);
-    }
-  }
-
-  for (const call of alone) await send([call]);
 }
 
 /** Sends calls again once the editor signed in, or fails them where nobody can be asked. */
@@ -179,16 +186,24 @@ export function call<K extends OperationName>(
   assistant = false,
 ): Promise<OperationOutput<K>> {
   const { promise, resolve, reject } = Promise.withResolvers<OperationOutput<K>>();
-
-  queue.push({
+  const queued: Queued = {
     op,
     input,
     assistant,
     keys: keysFor(op, input),
     resolve: resolve as (data: unknown) => void,
     reject,
-  });
-  schedule();
+  };
+
+  if (SENT_ALONE.has(op)) {
+    void alone(() => send([queued]));
+  } else if (assistant) {
+    // Alone too, as their header marks the whole request.
+    void send([queued]);
+  } else {
+    queue.push(queued);
+    schedule();
+  }
 
   return promise;
 }
@@ -198,13 +213,8 @@ export function call<K extends OperationName>(
  * to sign in again only to sign out, and a refusal has to reach the caller.
  */
 export async function signOut(): Promise<void> {
-  const response = await reached(
-    fetch(apiUrl(API_LOGOUT), { method: "POST", credentials: "same-origin", redirect: "manual" }),
-  );
+  const init: RequestInit = { method: "POST", credentials: "same-origin", redirect: "manual" };
 
-  if (!response.ok || response.headers.get(ANSWER_HEADER) !== ANSWERED) {
-    throw await refusal(response);
-  }
-
+  await cmsFetch(apiUrl(API_LOGOUT), init, { bare: true });
   announceSignedOut();
 }

@@ -88,12 +88,19 @@ function CollectionRoute() {
 function CollectionPage() {
   const { t } = useTranslation();
   const { collection } = Route.useParams();
-  const { data: entries, error } = useEntries(collection);
+  const { data: entries, error, refetch } = useEntries(collection);
   // A localized singleton opens the default language.
   const singleton = singletonEntry(config.collections[collection]);
 
   const failure = error && (
-    <ErrorBanner className="mb-4 shrink-0">
+    <ErrorBanner
+      className="mb-4 shrink-0"
+      action={
+        <Button variant="outline" size="sm" onClick={() => void refetch()}>
+          {t(($) => $.common.retry)}
+        </Button>
+      }
+    >
       {t(($) => $.collection.failedLoad, { message: error.message })}
     </ErrorBanner>
   );

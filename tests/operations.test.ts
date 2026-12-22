@@ -1,7 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "astro/zod";
-import { dispatch, operations } from "@/server/operations";
-import { backend, context, type Media, type Storage } from "@tests/fixtures/context";
+import { dispatch, operations, type CmsCall, type OperationInput } from "@/server/operations";
+import { DETAIL_BATCH, FIELD_BATCH } from "@/shared/operations";
+import { titledEntries } from "@/shared/entry-listing";
+import { assertUnreferenced, referrersOf } from "@/shared/reference-scan";
+import { globCollection } from "@tests/fixtures/collections";
+import {
+  backend,
+  calling,
+  context,
+  scanContext,
+  type Media,
+  type Storage,
+} from "@tests/fixtures/context";
 import type { EntryMeta } from "@/shared/types";
 import { HttpError } from "@/server/errors";
 import { READ_ONLY_OPERATIONS, isWriteOperation } from "@/shared/operations";
@@ -53,7 +64,7 @@ describe("dispatch", () => {
     });
   });
 
-  it("keeps available titles without reading files or exposing blob ids", async () => {
+  it("keeps available titles without reading files", async () => {
     const listed: EntryMeta[] = [
       { id: "hello", collection: "posts", path: "posts/hello.md", format: "md", title: "Hello" },
       { id: "world", collection: "posts", path: "posts/world.md", format: "md" },
@@ -66,8 +77,47 @@ describe("dispatch", () => {
       }),
     });
 
-    await expect(dispatch(ctx, "listEntries", { collection: "posts" })).resolves.toEqual(listed);
+    await expect(dispatch(ctx, "listEntries", { collection: "posts" })).resolves.toEqual(
+      listed.map((entry) => ({ ...entry, blob: "private" })),
+    );
     expect(readEntries).not.toHaveBeenCalled();
+  });
+
+  it("bounds what one call reads from the provider", async () => {
+    const ids = (length: number) => Array.from({ length }, (_, index) => `${index}`);
+
+    await expect(
+      dispatch(context(), "getEntryFields", { collection: "posts", ids: ids(FIELD_BATCH + 1) }),
+    ).rejects.toBeInstanceOf(ContentValidationError);
+    await expect(
+      dispatch(context(), "getMediaSizes", { library: "repo", paths: ids(DETAIL_BATCH + 1) }),
+    ).rejects.toBeInstanceOf(ContentValidationError);
+  });
+
+  it("titles and orders a large collection a batch at a time", async () => {
+    const col = globCollection("**/*.md", "posts", {
+      sort: { by: "field", field: "rank" },
+      titleField: "title",
+    });
+    const entries: EntryMeta[] = Array.from({ length: 60 }, (_, index) => ({
+      id: `${index}`,
+      collection: "posts",
+      path: `posts/${index}.md`,
+      format: "md",
+    }));
+    const batches: number[] = [];
+    const call = (async (_, input) => {
+      const { ids } = input as OperationInput<"getEntryFields">;
+
+      batches.push(ids.length);
+
+      return ids.map((id) => ({ id, title: `T${id}`, key: -Number(id) }));
+    }) as CmsCall;
+
+    const titled = await titledEntries(call, col, entries);
+
+    expect(batches).toEqual([25, 25, 10]);
+    expect(titled[0]).toMatchObject({ id: "59", title: "T59" });
   });
 
   // `READ_ONLY_OPERATIONS` lives in shared/ because the browser cannot import the
@@ -115,10 +165,12 @@ describe("media references", () => {
       body: "![cover](../../assets/cover.png)",
     };
     const storage = backend<Storage>({
+      revision: async () => "head",
       listEntries: async (collection: string) => [
         { collection, id: entry.id, format: entry.format, path: entry.path },
       ],
       readEntries: async (metas: readonly unknown[]) => metas.map(() => entry),
+      readTexts: async (paths: readonly string[]) => paths.map(() => entry.body),
       getEntry: async () => entry,
       updateReferences: async (...args: unknown[]) => void writes.push(args),
     });
@@ -132,53 +184,51 @@ describe("media references", () => {
       media: () => media,
     });
 
-    return { ctx, writes };
+    return { ctx, writes, call: calling(ctx) };
   }
 
-  it("refuses to delete a file content references", async () => {
-    const { ctx, writes } = referencing("delete-test");
+  const cover = { library: "repo" as const, path: "cover.png" };
 
-    await expect(
-      dispatch(ctx, "deleteMedia", { library: "repo", path: "cover.png" }),
-    ).rejects.toBeInstanceOf(ContentValidationError);
-    expect(writes).toEqual([]);
+  it("refuses to delete a file content references", async () => {
+    const { call } = referencing("delete-test");
+
+    await expect(assertUnreferenced(scanContext(call), cover)).rejects.toBeInstanceOf(
+      ContentValidationError,
+    );
   });
 
   it.each([
-    ["is not blocked by an entry that does not parse", "---\ntitle: [\n---\n", ["cover.png"]],
+    ["is not blocked by an entry that does not parse", "---\ntitle: [\n---\n", "fulfilled"],
     [
       "is blocked by the prose of an entry that does not parse",
       "---\ntitle: [\n---\n\n![cover](../../assets/cover.png)\n",
-      [],
+      "rejected",
     ],
-  ])("%s", async (_, text, expected) => {
-    const deleted: string[] = [];
+  ])("%s", async (_, text, status) => {
     const storage = backend<Storage>({
+      revision: async () => "head",
       listEntries: async (collection: string) => [
         { collection, id: "broken", format: "md", path: "src/content/blog/broken.md" },
       ],
-      readEntries: async (metas: readonly unknown[]) => metas.map(() => undefined),
-      readText: async () => text,
-    });
-    const media = backend<Media>({
-      existingMedia: async () => new Set(["cover.png"]),
-      deleteMedia: async (path: string) => void deleted.push(path),
+      readTexts: async (paths: readonly string[]) => paths.map(() => text),
     });
     const ctx = context({
       session: { id: 1, token: "", login: "broken-test", signedInAt: 0 },
       storage,
-      media: () => media,
     });
 
-    await dispatch(ctx, "deleteMedia", { library: "repo", path: "cover.png" }).catch(() => {});
+    const [result] = await Promise.allSettled([
+      assertUnreferenced(scanContext(calling(ctx)), cover),
+    ]);
 
-    expect(deleted).toEqual(expected);
+    expect(result.status).toBe(status);
   });
 
   it("moves a file in one commit with the references it rewrites", async () => {
-    const { ctx, writes } = referencing("rename-test");
+    const { writes, call } = referencing("rename-test");
+    const scan = await referrersOf(scanContext(call), cover);
 
-    await dispatch(ctx, "renameMedia", { library: "repo", from: "cover.png", to: "moved.png" });
+    await call("renameMedia", { library: "repo", from: "cover.png", to: "moved.png", ...scan });
 
     expect(writes).toEqual([
       [

@@ -1,21 +1,45 @@
-import { describe, expect, it } from "vitest";
-import { entryMentions, referenceIndex, type ScannedEntry } from "@/server/references";
+import { describe, expect, it, vi } from "vitest";
+import { client, components } from "virtual:astronaut-cms/server";
+import { entryMentions } from "@/shared/mentions";
 import { validateBody } from "@/shared/body-validation";
 import { rebased, renamed, rewriteEntry } from "@/server/rewrite";
 import {
   blockingReferences,
-  isMedia,
+  draftSource,
   mediaUsage,
+  OWN_DRAFT,
+  PUBLISHED,
+  referenceIndex,
   referencesTo,
-  staleReferences,
+  danglingReferences,
+  type ScannedEntry,
   type Target,
 } from "@/shared/references";
 import type { EntryContent } from "@/shared/types";
 import { globCollection } from "@tests/fixtures/collections";
 
+vi.mock("virtual:astronaut-cms/server", async (importOriginal) => {
+  const original = await importOriginal<typeof import("virtual:astronaut-cms/server")>();
+  const { s3Media } = await import("@tests/fixtures/media");
+  const media = s3Media();
+
+  return {
+    ...original,
+    client: {
+      ...original.client,
+      media: {
+        ...media,
+        s3: media.s3 && { ...media.s3, publicUrl: "http://localhost:9000/media" },
+      },
+    },
+  };
+});
+
 // What may be deleted, and what a rename rewrites, is decided by two kinds of
 // evidence: a schema field, a component prop or a markdown image that declares
 // a value to be an asset or a reference, and a body that merely mentions a path.
+
+const site = { media: client.media, components };
 
 const posts = globCollection("**/*.mdx", "src/content/blog", {
   schema: {
@@ -40,12 +64,14 @@ const hello: EntryContent = {
 
 const scanned = (entry: EntryContent): ScannedEntry => ({
   entry: { id: entry.id, collection: "posts", format: entry.format, path: entry.path },
-  mentions: entryMentions(posts, entry),
+  mentions: entryMentions(posts, entry, site),
 });
+
+const own = new Map([[OWN_DRAFT, [scanned(hello)]]]);
 
 describe("references", () => {
   it("files fields, props, images, entry references and textual mentions under their targets", () => {
-    const index = referenceIndex([scanned(hello)], [], isMedia);
+    const index = referenceIndex(own);
 
     expect(referencesTo(index, { library: "repo", path: "cover.png" })).toEqual([
       expect.objectContaining({ where: "cover", declared: true }),
@@ -65,8 +91,20 @@ describe("references", () => {
     ]);
   });
 
+  it.each(["photo.png", `${"long-".repeat(50)}name.png`])(
+    "finds the store URL prose mentions, port and all, however long: %s",
+    (path) => {
+      // A body that does not parse is read as prose, emphasis markers and all.
+      const body = `{ See **http://localhost:9000/media/${path}**.`;
+
+      expect(entryMentions(posts, { ...hello, body, data: {} }, site)).toEqual([
+        { target: { library: "s3", path }, where: "body", declared: false },
+      ]);
+    },
+  );
+
   it("counts site media separately without blocking removal or hiding unused files", () => {
-    const index = referenceIndex([scanned(hello)], [], isMedia);
+    const index = referenceIndex(own);
     const paths = ["cover.png", "gallery/photo.jpg", "unused.jpg"];
     const used = mediaUsage(
       index,
@@ -85,28 +123,39 @@ describe("references", () => {
 
   // Prose is enough to keep a file, never enough to call an entry broken.
   it("reports a declared reference to a missing file, but not a textual one", () => {
-    const index = referenceIndex([scanned(hello)], [], isMedia);
+    const index = referenceIndex(own);
 
-    expect(staleReferences(index, "repo", ["cover.png", "über.pdf"])).toEqual([
+    expect(danglingReferences(index, "repo", ["cover.png", "über.pdf"])).toEqual([
       expect.objectContaining({ path: "inline.png", where: "markdown image" }),
     ]);
-    expect(staleReferences(index, "s3", [])).toEqual([]);
+    expect(danglingReferences(index, "s3", [])).toEqual([]);
   });
 
   it("blocks a deletion by anything but the entry itself, another draft too", () => {
-    const index = referenceIndex([scanned(hello)], [scanned(hello)], isMedia);
-    const cover = { library: "repo" as const, path: "cover.png" };
-    const references = referencesTo(index, cover);
+    const index = referenceIndex(
+      new Map([
+        [OWN_DRAFT, []],
+        [PUBLISHED, [scanned(hello)]],
+      ]),
+    );
+    // Only an object store is changed outside the changeset.
+    const cover = { library: "s3" as const, path: "cover.png" };
+    const shown: EntryContent = {
+      ...hello,
+      body: "![a](http://localhost:9000/media/cover.png)",
+      data: {},
+    };
+    const published = referenceIndex(new Map([[PUBLISHED, [scanned(shown)]]]));
 
-    expect(references.every((reference) => reference.live)).toBe(true);
-    expect(referencesTo(index, { collection: "team", id: "priya" })[0]?.live).toBeUndefined();
+    expect(referencesTo(published, cover).map((reference) => reference.live)).toEqual([true]);
+    expect(referencesTo(index, { collection: "team", id: "priya" })).toEqual([]);
 
     const drafted = referencesTo(
-      referenceIndex([], [], isMedia, [{ login: "ada", entries: [scanned(hello)] }]),
+      referenceIndex(new Map([[draftSource("ada"), [scanned(shown)]]])),
       cover,
     );
 
-    expect(drafted.map((reference) => reference.draft)).toEqual(["ada", "ada"]);
+    expect(drafted.map((reference) => reference.draft)).toEqual(["ada"]);
     expect(blockingReferences(cover, drafted)).toEqual(drafted);
 
     const self = { collection: "posts", id: "hello" };
@@ -156,7 +205,7 @@ describe("rewriting references", () => {
 
     expect(rename("my photo.png", "new photo.png")).toContain("![a](<../../assets/new photo.png>)");
     expect(rename("Müller.png", "100%20.png")).toContain("![b](../../assets/100%2520.png)");
-    expect(entryMentions(posts, entry)).toContainEqual(
+    expect(entryMentions(posts, entry, site)).toContainEqual(
       expect.objectContaining({
         target: { library: "repo", path: "my photo.png" },
         declared: true,

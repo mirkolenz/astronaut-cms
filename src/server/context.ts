@@ -16,6 +16,8 @@ export interface RequestContext {
   media: (library: MediaLibraryId) => MediaBackend;
   /** The default branch's entries, which the live site is built from, opened on first use. */
   published: () => EntryReader;
+  /** Another editor's draft, whether or not they still have one. */
+  draft: (login: string) => EntryReader;
   /** Every other editor's draft, which a change outside the changeset may break as well. */
   drafts: () => Promise<{ login: string; reader: EntryReader }[]>;
 }
@@ -34,8 +36,8 @@ function openObjectStore(session: Session): MediaBackend {
   return ObjectStoreLibrary.open(serverConfig.media, s3, getSecret);
 }
 
-export function createContext(session: Session): RequestContext {
-  const storage: StorageBase = createStorage(session);
+export function createContext(session: Session, byAssistant = false): RequestContext {
+  const storage: StorageBase = createStorage(session, { byAssistant });
   let objectStore: MediaBackend | null = null;
   const media = (library: MediaLibraryId): MediaBackend =>
     library === "repo" ? storage : (objectStore ??= openObjectStore(session));
@@ -43,16 +45,15 @@ export function createContext(session: Session): RequestContext {
   storage.useMediaLibraries(media);
 
   let published: EntryReader | null = null;
+  const draft = (login: string): EntryReader => createStorage(session, { login });
 
   return {
     session,
     storage,
     media,
     published: () => (published ??= createStorage(session, { published: true })),
+    draft,
     drafts: async () =>
-      (await storage.otherDrafts()).map((login) => ({
-        login,
-        reader: createStorage(session, { login }),
-      })),
+      (await storage.otherDrafts()).map((login) => ({ login, reader: draft(login) })),
   };
 }
