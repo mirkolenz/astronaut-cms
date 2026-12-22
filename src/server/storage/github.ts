@@ -388,26 +388,25 @@ export class GitHubStorage extends BranchedStorage {
           `f${index}: object(expression: $f${index}) { ... on Blob { oid text byteSize } }`,
       )
       .join("\n");
-    const { data, errors } = blobTextsSchema.parse(
-      await this.api.json({
-        path: "graphql",
-        method: "POST",
-        body: {
-          query: `query ($owner: String!, $repo: String!, ${declarations}) {
-            repository(owner: $owner, name: $repo) { ${fields} }
-          }`,
-          variables: {
-            owner: this.config.owner,
-            repo: this.config.repo,
-            ...Object.fromEntries(paths.map((path, index) => [`f${index}`, `${ref}:${path}`])),
-          },
+    const response = await this.api.send({
+      path: "graphql",
+      method: "POST",
+      body: {
+        query: `query ($owner: String!, $repo: String!, ${declarations}) {
+          repository(owner: $owner, name: $repo) { ${fields} }
+        }`,
+        variables: {
+          owner: this.config.owner,
+          repo: this.config.repo,
+          ...Object.fromEntries(paths.map((path, index) => [`f${index}`, `${ref}:${path}`])),
         },
-      }),
-    );
+      },
+    });
+    const { data, errors } = blobTextsSchema.parse(await response.json());
     const repository = data?.repository;
 
     if (errors?.length || !repository) {
-      throw graphqlError("GitHub", errors);
+      throw graphqlError("GitHub", errors, response.headers);
     }
 
     return paths.flatMap((path, index) => {

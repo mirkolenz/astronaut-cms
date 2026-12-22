@@ -6,6 +6,7 @@
  * a single context, which saves cold starts and repository reads.
  */
 import type { QueryKey } from "@tanstack/react-query";
+import i18n from "i18next";
 import type {
   OperationInput,
   OperationName,
@@ -17,7 +18,7 @@ import { ContentValidationError } from "@/shared/diagnostics";
 import { readFailure, type Failure } from "@/shared/errors";
 import { WRITE_HEADER } from "@/shared/http";
 import { isWriteOperation } from "@/shared/operations";
-import { CmsError } from "@/client/lib/errors";
+import { CmsError, contactName, PlatformError, reached } from "@/client/lib/errors";
 import { invalidate, keysFor } from "@/client/lib/query-keys";
 import { announceSignedOut, waitForSignIn } from "@/client/lib/reauth";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
@@ -27,11 +28,20 @@ function toError(failure: Failure): Error {
   // A refusal the content caused keeps its findings, so the caller learns what to fix.
   if (failure.validation?.length) return new ContentValidationError(failure.validation);
 
-  return new CmsError(failure);
+  if (failure.code !== "internal") return new CmsError(failure);
+
+  const contact = i18n.t(($) => $.errors.askContact, { contact: contactName() });
+
+  return new CmsError({ ...failure, message: `${failure.message} ${contact}` });
 }
 
-/** The refusal a response that is not ok carries, an answer the CMS did not send reading as an upstream failure. */
-async function refusal(response: Response): Promise<Error> {
+/** The refusal a response that is not ok carries. */
+async function refusal(response: Response, write = false): Promise<Error> {
+  // Every CMS answer carries the header. A host refusing a body's size is told apart by its status.
+  if (!response.headers.has(ANSWER_HEADER) && response.status !== 413) {
+    return new PlatformError(response.status, write);
+  }
+
   return toError(
     (await readFailure(response)) ?? {
       code: "upstream",
@@ -41,10 +51,10 @@ async function refusal(response: Response): Promise<Error> {
 }
 
 /** The CMS's own response envelope, unwrapped, for a route that answers one thing such as the upload proxy. */
-export async function unwrap<T>(response: Response): Promise<T> {
-  if (response.ok) return response.json() as Promise<T>;
+export async function unwrap<T>(response: Response, write = false): Promise<T> {
+  if (response.ok) return reached(response.json() as Promise<T>, response.status, write);
 
-  throw await refusal(response);
+  throw await refusal(response, write);
 }
 
 /** One call waiting for the batch it will travel in. */
@@ -77,21 +87,23 @@ function flush(): void {
 
 async function send(batch: Queued[]): Promise<void> {
   try {
-    const response = await apiFetch(apiUrl(API_RPC), {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        // `astro dev` reads this to keep a save from reloading the page.
-        ...(batch.some(({ op }) => isWriteOperation(op)) && { [WRITE_HEADER]: "1" }),
-      },
-      body: JSON.stringify(batch.map(({ op, input, assistant }) => ({ op, input, assistant }))),
-    });
+    const response = await reached(
+      apiFetch(apiUrl(API_RPC), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          // `astro dev` reads this to keep a save from reloading the page.
+          ...(batch.some(({ op }) => isWriteOperation(op)) && { [WRITE_HEADER]: "1" }),
+        },
+        body: JSON.stringify(batch.map(({ op, input, assistant }) => ({ op, input, assistant }))),
+      }),
+    );
 
     // A failure of the request itself, such as the whole batch being refused,
     // belongs to every call in it.
     if (!response.ok) throw await refusal(response);
 
-    const results = (await response.json()) as OperationResult[];
+    const results = await reached(response.json() as Promise<OperationResult[]>, response.status);
     // Collected across the batch, so twenty writes to one collection age its keys once.
     const aged: QueryKey[] = [];
     // Refused for want of a session, so not run and sent again once the editor signed in.
@@ -102,7 +114,7 @@ async function send(batch: Queued[]): Promise<void> {
 
       if (!result) {
         call.reject(
-          new CmsError({
+          toError({
             code: "internal",
             message: "The server answered with fewer results than operations.",
           }),
@@ -121,8 +133,37 @@ async function send(batch: Queued[]): Promise<void> {
 
     if (lapsed.length) await resend(lapsed);
   } catch (err) {
-    for (const call of batch) call.reject(err);
+    await fail(batch, err);
   }
+}
+
+/**
+ * Fails a batch as a whole. Where the CMS did not answer, the batch may have asked too much of the host
+ * at once, so its reads are sent again one by one. A write may have landed, so it is not.
+ */
+async function fail(batch: Queued[], error: unknown): Promise<void> {
+  if (!(error instanceof PlatformError)) {
+    for (const call of batch) call.reject(error);
+
+    return;
+  }
+
+  invalidate(batch.flatMap(({ keys }) => keys));
+
+  const alone: Queued[] = [];
+
+  for (const call of batch) {
+    if (isWriteOperation(call.op)) {
+      call.reject(new PlatformError(error.status, true, { cause: error }));
+    } else if (batch.length > 1 && error.status !== 429) {
+      // A 429 is the host's quota, which more requests only meet again.
+      alone.push(call);
+    } else {
+      call.reject(error);
+    }
+  }
+
+  for (const call of alone) await send([call]);
 }
 
 /** Sends calls again once the editor signed in, or fails them where nobody can be asked. */
@@ -157,11 +198,9 @@ export function call<K extends OperationName>(
  * to sign in again only to sign out, and a refusal has to reach the caller.
  */
 export async function signOut(): Promise<void> {
-  const response = await fetch(apiUrl(API_LOGOUT), {
-    method: "POST",
-    credentials: "same-origin",
-    redirect: "manual",
-  });
+  const response = await reached(
+    fetch(apiUrl(API_LOGOUT), { method: "POST", credentials: "same-origin", redirect: "manual" }),
+  );
 
   if (!response.ok || response.headers.get(ANSWER_HEADER) !== ANSWERED) {
     throw await refusal(response);

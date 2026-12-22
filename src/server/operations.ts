@@ -254,8 +254,8 @@ async function repoint(
  */
 const UNUSED_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Files one cleanup trashes, each a copy and a delete, so a run stays within the host's subrequest limit. */
-const TRASH_BATCH = 20;
+/** Files one cleanup trashes, each a copy and a delete, leaving most of the 50 subrequests of the smallest host to the scan. */
+const TRASH_BATCH = 8;
 
 export async function assertSiteMediaEditable(file: MediaLocation): Promise<void> {
   const isSiteMedia = await loadSiteMediaHook();

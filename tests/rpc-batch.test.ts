@@ -92,3 +92,28 @@ it("sends source and data entries unchanged in the same batch", async () => {
   );
   expect(requests).toMatchObject([{ body: entries.map((entry) => ({ input: { entry } })) }]);
 });
+
+// An answer without the CMS's header is the host's, such as for a worker it killed.
+it("sends the reads of an unanswered batch again one by one, but no write", async () => {
+  stubFetch((ops) =>
+    ops.length > 1 ? { status: 503, body: {} } : { body: [{ ok: true, data: "read" }] },
+  );
+
+  const { call } = await import("@/client/lib/api");
+  const [read, write] = await Promise.allSettled([
+    call("getChanges", {}),
+    call("publish", { digest: "" }),
+  ]);
+
+  expect(read).toMatchObject({ status: "fulfilled", value: "read" });
+  expect(write).toMatchObject({ reason: { name: "PlatformError", status: 503 } });
+  expect(requests).toHaveLength(2);
+});
+
+it("reads a network failure as the platform's", async () => {
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+
+  const { call } = await import("@/client/lib/api");
+
+  await expect(call("getChanges", {})).rejects.toMatchObject({ name: "PlatformError" });
+});

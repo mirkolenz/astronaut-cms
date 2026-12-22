@@ -9,7 +9,7 @@ import config from "@/client/lib/config";
 // The shared instance `@/client/i18n` initializes, without the browser storage that module reads on import.
 import i18n from "i18next";
 import { basename } from "pathe";
-import { API_MEDIA, API_UPLOAD } from "@/shared/auth";
+import { ANSWER_HEADER, API_MEDIA, API_UPLOAD } from "@/shared/auth";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
   encodeKeyPath,
@@ -34,7 +34,7 @@ import {
 import { hooks } from "virtual:astronaut-cms/user-config";
 import { call, unwrap } from "@/client/lib/api";
 import { dirSegments } from "@/client/lib/entry-tree";
-import { CmsError } from "@/client/lib/errors";
+import { CmsError, contactName, PlatformError, reached } from "@/client/lib/errors";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
 
 /** What the admin calls a library: the configured label, or the translated default. */
@@ -176,7 +176,7 @@ function contactRefusal(file: UploadInfo): string {
   return i18n.t(($) => $.media.tooLargeForSite, {
     name: basename(file.name),
     size: formatSize(config.media.repo.maxFileSize),
-    contact: config.contact ?? i18n.t(($) => $.media.siteAdmin),
+    contact: contactName(),
   });
 }
 
@@ -291,13 +291,25 @@ async function putThroughServer(
   });
   const url = apiUrl(`${API_UPLOAD}?${query}`);
 
+  let killed = false;
+
   // The server streams the file on and keeps none of it, so only the browser can send it again.
   for (let attempt = 1; ; attempt++) {
-    const last = attempt === UPLOAD_ATTEMPTS;
+    let last = attempt === UPLOAD_ATTEMPTS;
     // A refusal sent before the whole file arrived can reach the browser as a network failure.
-    const response = await apiFetch(url, { method: "PUT", body: file }).catch((error: unknown) => {
-      if (!(error instanceof TypeError) || last) throw error;
+    const response = await reached(
+      apiFetch(url, { method: "PUT", body: file }),
+      undefined,
+      true,
+    ).catch((error: unknown) => {
+      if (!(error instanceof PlatformError) || last) throw error;
     });
+
+    // A 503 the CMS did not send is likely a worker the host killed, which the same file would get killed again.
+    if (response?.status === 503 && !response.headers.has(ANSWER_HEADER)) {
+      last ||= killed;
+      killed = true;
+    }
 
     if (response?.status === 413) throw new Error(contactRefusal(file));
 
@@ -307,7 +319,7 @@ async function putThroughServer(
     );
 
     if (response && (last || !RETRYABLE.has(response.status) || wait > MAX_RETRY_WAIT)) {
-      await unwrap(response);
+      await unwrap(response, true);
 
       return;
     }

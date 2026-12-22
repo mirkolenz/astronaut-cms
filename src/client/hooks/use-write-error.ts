@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ContentValidationError, formatDiagnostic, type Diagnostic } from "@/shared/diagnostics";
 import { errorCode, errorMessage } from "@/shared/errors";
-import config from "@/client/lib/config";
+import { contactName } from "@/client/lib/errors";
 
 /** Places validation errors on the form and returns the ones left for the toast. */
 export type ShowValidation = (issues: readonly Diagnostic[]) => readonly Diagnostic[];
@@ -26,7 +26,7 @@ export function useWriteError(subject: WriteSubject = "media") {
         : t(($) => $.editors.invalid.summary);
     }
 
-    const contact = config.contact ?? t(($) => $.media.siteAdmin);
+    const contact = contactName();
 
     switch (errorCode(error)) {
       case "pending":

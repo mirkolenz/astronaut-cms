@@ -8,6 +8,7 @@ import { TODO_TOOL } from "@/client/lib/ai/todo";
 import { AskCall } from "@/client/components/ai/ask-call";
 import { TodoCall } from "@/client/components/ai/todo-call";
 import { errorReport } from "@/client/lib/ai/errors";
+import { contactName } from "@/client/lib/errors";
 import { clearChat } from "@/client/lib/ai/chat";
 import {
   Attachment,
@@ -234,6 +235,9 @@ export function ChatError({ chat, className }: { chat: CmsChat; className?: stri
       }
     >
       {report.message && <p className="break-words">{report.message}</p>}
+      {report.kind === "server" && (
+        <p>{t(($) => $.errors.askContact, { contact: contactName() })}</p>
+      )}
       <details className="text-xs">
         <summary className="cursor-pointer">{t(($) => $.ai.errorDetails)}</summary>
         <pre className="whitespace-pre-wrap break-words">{report.details}</pre>

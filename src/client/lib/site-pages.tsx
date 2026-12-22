@@ -10,6 +10,7 @@ import { sidebar } from "virtual:astronaut-cms/user-config";
 import { API_PAGES } from "@/shared/auth";
 import { joinUrl } from "@/shared/url";
 import { unwrap } from "@/client/lib/api";
+import { reached } from "@/client/lib/errors";
 import { queryClient } from "@/client/lib/query-client";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
 
@@ -58,7 +59,7 @@ export function usePageQuery<T>({ segments = [], output }: PageQueryOptions<T>):
   return useSuspenseQuery({
     queryKey: queryKey(key, segments),
     queryFn: async ({ signal }) =>
-      output.parse(await unwrap(await apiFetch(handlerUrl(key, segments), { signal }))),
+      output.parse(await unwrap(await reached(apiFetch(handlerUrl(key, segments), { signal })))),
   }).data;
 }
 
@@ -92,13 +93,13 @@ export function usePageMutation<I, O>({
   const key = usePageKey();
   const { mutateAsync, isPending } = useMutation({
     mutationFn: async (body: I) => {
-      const response = await apiFetch(handlerUrl(key, segments), {
+      const request = apiFetch(handlerUrl(key, segments), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(input.parse(body)),
       });
 
-      return output.parse(await unwrap(response));
+      return output.parse(await unwrap(await reached(request, undefined, true), true));
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKey(key) }),
   });

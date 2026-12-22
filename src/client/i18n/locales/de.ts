@@ -265,6 +265,13 @@ const de: TranslationShape<typeof en> = {
       "Die Website hat sich inzwischen geändert. Wählen Sie Entwurf aktualisieren, prüfen Sie die Änderungen und versuchen Sie es erneut.",
     blocked:
       "Eine Regel dieser Website verhindert das. Ihr Entwurf bleibt erhalten. Bitten Sie {{contact}} um Hilfe.",
+    platform:
+      "Der Server konnte das nicht abschließen ({{status}}). Ihre Änderungen sind in diesem Tab noch vorhanden. Versuchen Sie es erneut, und wenn es weiterhin fehlschlägt, wenden Sie sich an {{contact}}.",
+    unreachable:
+      "Der Server ist nicht erreichbar. Ihre Änderungen sind in diesem Tab noch vorhanden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut, und wenn es weiterhin fehlschlägt, wenden Sie sich an {{contact}}.",
+    maybeSaved:
+      "Möglicherweise ist es bereits gespeichert, laden Sie die Seite neu, um das zu prüfen.",
+    askContact: "Wenn es weiterhin fehlschlägt, wenden Sie sich an {{contact}}.",
     somethingWentWrong: "Etwas ist schiefgelaufen",
     tryAgain: "Erneut versuchen",
     pageFailed: "Die Seite ist fehlgeschlagen",

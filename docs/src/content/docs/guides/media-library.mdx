@@ -403,7 +403,7 @@ The media page counts content references and also marks files used directly by t
 The file of a source collection is read as text, so a file it mentions counts as used.
 An object store keeps what a discarded draft uploaded and every file a rename or replacement left behind, so its media view offers **Move unused to trash**.
 It trashes every file older than a week that neither the draft, the published content, any other editor's draft nor `isSiteMedia` uses, and the lifecycle rule on `.trash/` deletes it for good.
-The admin moves them 20 at a time, to stay within the host's subrequest limit, until none are left.
+The admin moves them 8 at a time, to stay within the host's subrequest limit, until none are left.
 The week counts from the upload and covers a file whose entry is not saved yet. A rollback to a deployment that still shows a trashed file needs it restored from the trash first, which **Restore** does.
 The scan remembers what each entry references by its contents, so it reads only the entries that changed since the last one.
 The labels stay current as content is edited in the admin, and the page scans anew whenever it is opened again after a few minutes.

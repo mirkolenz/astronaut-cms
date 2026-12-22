@@ -532,7 +532,7 @@ export const cmsConfigSchema = z.strictObject({
   webmcp: webmcpSchema.optional(),
   /**
    * Who editors turn to for what the CMS cannot do itself, such as adding a
-   * file larger than the host accepts: an email address or a URL.
+   * file larger than the host accepts, and whom a failure of the server names: an email address or a URL.
    */
   contact: z.string().optional(),
   /** The host's limits, detected from the adapter. See {@link PlatformConfig}. */

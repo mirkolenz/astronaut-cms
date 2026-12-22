@@ -258,6 +258,12 @@ const en = {
     outdated:
       "The website changed in the meantime. Choose Update draft, check the changes, then try again.",
     blocked: "A rule of this website prevents this. Your draft is safe. Ask {{contact}} for help.",
+    platform:
+      "The server could not finish this ({{status}}). Your changes are still in this tab. Try again, and if it keeps failing, ask {{contact}}.",
+    unreachable:
+      "The server could not be reached. Your changes are still in this tab. Check your connection and try again, and if it keeps failing, ask {{contact}}.",
+    maybeSaved: "It may already be saved, reload to check.",
+    askContact: "If it keeps failing, ask {{contact}}.",
     somethingWentWrong: "Something went wrong",
     tryAgain: "Try again",
     pageFailed: "The page failed",

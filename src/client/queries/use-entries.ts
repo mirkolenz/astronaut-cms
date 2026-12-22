@@ -1,5 +1,7 @@
-import { queryOptions, useMutation, useQuery } from "@tanstack/react-query";
+import { hashKey, queryOptions, useMutation, useQuery } from "@tanstack/react-query";
 import { call } from "@/client/lib/api";
+import { PlatformError } from "@/client/lib/errors";
+import { trimBody } from "@/shared/text-edits";
 import { cmsKeys } from "@/client/lib/query-keys";
 import { queryClient } from "@/client/lib/query-client";
 import config from "@/client/lib/config";
@@ -55,9 +57,38 @@ export function useEntry(collection: string, id: string | undefined, enabled = t
   });
 }
 
+/**
+ * A save whose answer never came may have landed all the same. Rereading what it wrote tells,
+ * and answers with its version where `landed` finds what was sent.
+ */
+async function confirmed<T extends { version?: string }>(
+  save: Promise<{ version?: string }>,
+  reread: () => Promise<T>,
+  landed: (stored: T) => boolean,
+): Promise<{ version?: string }> {
+  try {
+    return await save;
+  } catch (error) {
+    if (!(error instanceof PlatformError)) throw error;
+
+    const stored = await reread().catch(() => undefined);
+
+    if (!stored || !landed(stored)) throw error;
+
+    return { version: stored.version };
+  }
+}
+
 export function useSaveEntry(collection: string, id: string) {
   return useMutation({
-    mutationFn: (entry: SaveEntryRequest) => call("saveEntry", { collection, id, entry }),
+    mutationFn: (entry: SaveEntryRequest) =>
+      confirmed(
+        call("saveEntry", { collection, id, entry }),
+        () => call("getEntry", { collection, id }),
+        // Keys are compared in any order, as a file keeps its own, and the server trims the body.
+        (stored) =>
+          hashKey([stored.data, stored.body]) === hashKey([entry.data, trimBody(entry.body)]),
+      ),
     // The refetch the save triggered is still in flight, so the editor is given
     // the version its next save has to carry directly. Without it a second save
     // inside that window would look stale and be refused.
@@ -99,7 +130,11 @@ export function useSource(collection: string) {
 export function useSaveSource(collection: string) {
   return useMutation({
     mutationFn: ({ content, expectedVersion }: { content: string; expectedVersion?: string }) =>
-      call("saveSource", { collection, content, expectedVersion }),
+      confirmed(
+        call("saveSource", { collection, content, expectedVersion }),
+        () => call("getSource", { collection }),
+        (stored) => stored.content === content,
+      ),
     // As with an entry, the refetch the save triggered is still in flight.
     onSuccess: ({ version }, { content }) => {
       queryClient.setQueryData(

@@ -41,7 +41,7 @@ interface CmsConfig {
 | `deployments`       | `DeploymentsConfig`    | -                         | How your host deploys the site and each draft branch, see [`deployments`](#deployments)                               |
 | `ai`                | `AiConfig`             | disabled                  | Built-in assistant, see [AI Assistant](/astronaut-cms/guides/ai-agent/)                                               |
 | `webmcp`            | `WebmcpConfig`         | disabled                  | Expose the CMS tools to agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/)   |
-| `contact`           | `string`               | -                         | Who editors send what the CMS cannot take, such as a file larger than the host accepts: an email address or a URL     |
+| `contact`           | `string`               | -                         | Who editors turn to for what the CMS cannot take, such as oversized files, or when the server fails: email or URL     |
 | `platform`          | `PlatformConfig`       | from the adapter          | The host's limits, see [`platform`](#platform)                                                                        |
 | `access`            | `AccessConfig`         | -                         | The access proxy in front of the site, see [`access`](#access)                                                        |
 | `session`           | `SessionConfig`        | -                         | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                     |

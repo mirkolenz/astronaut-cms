@@ -86,7 +86,10 @@ const reason = (value: unknown): string | undefined =>
   typeof value === "string" ? value : value == null ? undefined : JSON.stringify(value);
 
 /** How long a rate limited answer asks to wait in milliseconds, Infinity when it does not say, undefined for no rate limit. */
-export function rateLimitWait({ status, headers }: Response): number | undefined {
+export function rateLimitWait({
+  status,
+  headers,
+}: Pick<Response, "status" | "headers">): number | undefined {
   const header = headers.get("retry-after");
   const limited =
     status === 429 ||
@@ -108,14 +111,21 @@ export async function apiError(response: Response, label?: string): Promise<ApiE
   const message =
     reason(body?.message) ?? reason(body?.error) ?? `${response.status} ${response.statusText}`;
 
-  const wait = rateLimitWait(response);
+  // GitHub may refuse for its secondary rate limit with a 403 that only the message tells apart.
+  const wait =
+    rateLimitWait(response) ??
+    (response.status === 403 && /secondary rate limit/i.test(message) ? Infinity : undefined);
 
   return new ApiError(
     wait === undefined ? response.status : 429,
     label ? `${label}: ${message}` : message,
-    wait !== undefined && Number.isFinite(wait) ? Math.ceil(wait / 1000) : undefined,
+    retrySeconds(wait),
   );
 }
+
+/** A wait in milliseconds as the `Retry-After` to pass on, none where the upstream did not say. */
+export const retrySeconds = (wait: number | undefined): number | undefined =>
+  wait !== undefined && Number.isFinite(wait) ? Math.ceil(wait / 1000) : undefined;
 
 /** The response itself when it is OK, or the failure it stands for, under `label`. */
 export async function ensureOk(response: Response, label: string): Promise<Response> {

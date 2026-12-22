@@ -249,16 +249,16 @@ export class GitLabStorage extends BranchedStorage {
   private async queryBlobs(fields: string, paths: readonly string[]) {
     const ref = await this.readRef();
 
-    return blobsSchema.parse(
-      await this.graphql.json({
-        path: "",
-        method: "POST",
-        body: {
-          query: blobsQuery(fields),
-          variables: { project: this.config.project, ref, paths },
-        },
-      }),
-    );
+    const response = await this.graphql.send({
+      path: "",
+      method: "POST",
+      body: {
+        query: blobsQuery(fields),
+        variables: { project: this.config.project, ref, paths },
+      },
+    });
+
+    return { ...blobsSchema.parse(await response.json()), headers: response.headers };
   }
 
   /** The size of each blob at `paths`, batched, since a size is what an upload limit is checked against. */
@@ -266,9 +266,9 @@ export class GitLabStorage extends BranchedStorage {
     const batches = await Promise.all(
       chunked(paths, BLOB_BATCH).map(async (batch) => {
         // `rawSize` is the file itself for an LFS pointer.
-        const { data, errors } = await this.queryBlobs("rawSize", batch);
+        const { data, errors, headers } = await this.queryBlobs("rawSize", batch);
 
-        if (errors?.length) throw graphqlError("GitLab", errors);
+        if (errors?.length) throw graphqlError("GitLab", errors, headers);
 
         // Null for a project the token cannot read, which is not one without files.
         if (!data?.project) {

@@ -876,7 +876,7 @@ function classify(err: unknown): Failure {
   }
 
   // The detail is logged by `failureOf`, and may hold keys or internals the browser has no use for.
-  return { code: "internal", message: "Request failed" };
+  return { code: "internal", message: "Request failed." };
 }
 
 function toResponse(err: unknown): Response {
