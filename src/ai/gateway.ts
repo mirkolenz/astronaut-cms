@@ -2,7 +2,7 @@
  * Where each gateway is and where the relay finds its credential. Server-only,
  * since the browser only ever talks to the relay.
  */
-import type { AiGateway } from "@/integration/config-schema";
+import type { ResolvedGateway } from "@/integration/types";
 import { joinUrl } from "@/shared/url";
 
 /** A server variable, or a header the platform adds to every request. */
@@ -17,7 +17,7 @@ interface GatewaySpec {
   keys: Source[];
 }
 
-function spec(gateway: AiGateway): GatewaySpec {
+function spec(gateway: ResolvedGateway): GatewaySpec {
   switch (gateway.type) {
     // Netlify injects both variables or, once a site sets either, neither, so
     // its key only ever goes to the endpoint it was issued with.
@@ -50,7 +50,7 @@ function spec(gateway: AiGateway): GatewaySpec {
 }
 
 /** Every environment variable the relay may read for a gateway, so the integration can declare them. */
-export function gatewayEnv(gateway: AiGateway): string[] {
+export function gatewayEnv(gateway: ResolvedGateway): string[] {
   const { base, keys } = spec(gateway);
 
   return [base, ...keys].flatMap((source) =>
@@ -60,7 +60,7 @@ export function gatewayEnv(gateway: AiGateway): string[] {
 
 /** The chat completions URL of a gateway and the headers a request to it carries. */
 export function gatewayEndpoint(
-  gateway: AiGateway,
+  gateway: ResolvedGateway,
   read: (source: Source) => string | undefined,
 ): { url: string; headers: Record<string, string> } {
   const { base, headers, keys } = spec(gateway);

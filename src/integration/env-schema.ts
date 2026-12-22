@@ -1,5 +1,6 @@
 import { envField } from "astro/config";
 import type { ParsedCmsConfig } from "@/integration/config-schema";
+import type { AiServerConfig } from "@/integration/types";
 import { GITHUB_CLIENT_SECRET_ENV, GITLAB_CLIENT_SECRET_ENV } from "@/shared/auth";
 import {
   S3_ACCESS_KEY_ID_ENV,
@@ -17,11 +18,10 @@ type SecretField = ReturnType<typeof envField.string>;
  * build time, so a build with `validateSecrets` must not demand them, and the
  * route names a missing one on the request that needs it.
  */
-export function secretsSchema({
-  storage,
-  media,
-  ai,
-}: ParsedCmsConfig): Record<string, SecretField> {
+export function secretsSchema(
+  { storage, media }: ParsedCmsConfig,
+  ai: AiServerConfig | null,
+): Record<string, SecretField> {
   const names: string[] = [];
 
   if (storage.type !== "local") {
@@ -30,7 +30,7 @@ export function secretsSchema({
 
   if (media.s3) names.push(S3_ACCESS_KEY_ID_ENV, S3_SECRET_ACCESS_KEY_ENV, S3_SESSION_TOKEN_ENV);
 
-  if (ai?.enabled) names.push(...gatewayEnv(ai.gateway));
+  if (ai) names.push(...gatewayEnv(ai.gateway));
 
   return Object.fromEntries(
     names.map((name) => [

@@ -314,7 +314,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         );
 
         // Only worth saying where something would read it.
-        if (options.ai?.enabled || options.webmcp?.enabled) warnUnexposable(collections, logger);
+        if (clientConfig.ai || clientConfig.webmcp) warnUnexposable(collections, logger);
 
         // Only a served admin signs in to the backend, so only it needs the client id.
         const serverConfig = served
@@ -363,7 +363,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
             !dev && {
               image: { remotePatterns: [mediaRemotePattern(s3.publicUrl)] },
             }),
-          env: { schema: secretsSchema(options) },
+          env: { schema: secretsSchema(options, serverConfig?.ai ?? null) },
           vite: {
             plugins: [
               ...cmsVitePlugin({
@@ -428,7 +428,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           root,
           trailingSlash: astroConfig.trailingSlash,
           oauth: serverConfig != null && serverConfig.storage.type !== "local",
-          ai: options.ai?.enabled === true,
+          ai: clientConfig.ai != null,
         });
       },
 

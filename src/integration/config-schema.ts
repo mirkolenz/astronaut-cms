@@ -180,7 +180,8 @@ const gatewaySchema = z.discriminatedUnion(
     z.strictObject({ type: z.literal("vercel") }),
     z.strictObject({
       type: z.literal("cloudflare"),
-      accountId: z.string().min(1),
+      /** Required wherever a build serves the admin, `astro dev` leaves the assistant off without it. */
+      accountId: z.string().optional(),
       gatewayId: z.string().optional(),
     }),
     z.strictObject({ type: z.literal("custom"), baseUrl: httpUrl() }),

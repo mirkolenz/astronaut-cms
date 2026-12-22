@@ -54,6 +54,15 @@ it("needs the access values only where a build serves the admin", () => {
   );
 });
 
+it("needs the gateway's account only where a build serves the admin", () => {
+  const ai = { enabled: true, gateway: { type: "cloudflare" as const }, models: [{ id: "model" }] };
+  const config = parseConfig({ ai }, context);
+  const serve = (dev: boolean) => resolveServerConfig(config, process.cwd(), ASTRO, dev);
+
+  expect(() => serve(false)).toThrow(/ai\.gateway\.accountId/);
+  expect(serve(true).ai).toBeNull();
+});
+
 it("requires a deployment check for preview links", () => {
   const preview = "https://{slug}--sample.netlify.app";
 

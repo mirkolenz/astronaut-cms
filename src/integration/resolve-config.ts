@@ -10,6 +10,7 @@ import {
   DEFAULT_MAX_FILE_SIZE,
   localeSchema,
   type AccessConfig,
+  type AiGateway,
   type ParsedCmsConfig,
   type SupportedLocale,
 } from "@/integration/config-schema";
@@ -20,6 +21,7 @@ import type {
   CmsClientConfig,
   CmsServerConfig,
   MediaServerConfig,
+  ResolvedGateway,
   ResolvedPlatform,
   ServerStorageConfig,
 } from "@/integration/types";
@@ -149,7 +151,7 @@ export function resolveClientConfig(
 ): CmsClientConfig {
   assertDistinctSlugs(collections);
 
-  const ai = resolveAiServer(config);
+  const ai = enabledAi(config, dev);
 
   return {
     storageType: config.storage.type,
@@ -167,7 +169,7 @@ export function resolveClientConfig(
             site: config.deployments.checks ? (astro.site ?? null) : null,
           }
         : { preview: null, site: null },
-    ...(ai && { ai: withoutGateway(ai) }),
+    ...(ai && { ai: ai.settings }),
     ...(config.webmcp?.enabled && {
       webmcp: { originTrialToken: config.webmcp.originTrialToken },
     }),
@@ -262,7 +264,7 @@ export function resolveServerConfig(
     storage: resolveServerStorage(config, rootDir),
     // Nothing reaches the store in dev, so the route never holds its credential there.
     media: dev ? null : resolveMediaServer(config.media),
-    ai: resolveAiServer(config),
+    ai: resolveAiServer(config, dev),
     // Nothing stands in front of `astro dev`, while a build checks every request.
     access: dev ? null : resolveAccess(config.access),
     session: {
@@ -302,17 +304,28 @@ function resolveAccess(access: AccessConfig | undefined): AccessVerifier | null 
   return { ...verifier, audience };
 }
 
-/** The assistant's config, null when it is disabled. */
-function resolveAiServer({ ai }: ParsedCmsConfig): AiServerConfig | null {
+/** The assistant's config apart from its gateway, null when it is disabled or `astro dev` lacks the gateway's account. */
+function enabledAi(
+  { ai }: ParsedCmsConfig,
+  dev: boolean,
+): { settings: AiSettings; gateway: AiGateway } | null {
   if (!ai?.enabled) return null;
 
-  const { enabled: _, ...server } = ai;
+  const { enabled: _, gateway, ...settings } = ai;
 
-  return server;
+  if (dev && gateway.type === "cloudflare" && !gateway.accountId) return null;
+
+  return { settings, gateway };
 }
 
-function withoutGateway(ai: AiServerConfig): AiSettings {
-  const { gateway: _, ...settings } = ai;
+function resolveAiServer(config: ParsedCmsConfig, dev: boolean): AiServerConfig | null {
+  const ai = enabledAi(config, dev);
 
-  return settings;
+  return ai && { ...ai.settings, gateway: resolveGateway(ai.gateway) };
+}
+
+function resolveGateway(gateway: AiGateway): ResolvedGateway {
+  if (gateway.type !== "cloudflare") return gateway;
+
+  return { ...gateway, accountId: adminSetting(gateway.accountId, "ai.gateway.accountId") };
 }

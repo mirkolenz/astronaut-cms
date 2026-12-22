@@ -3,6 +3,7 @@ import type { ClientMediaConfig, S3Target } from "@/shared/media";
 import type { CollectionManifest } from "@/shared/types";
 import type {
   AccessConfig,
+  AiGateway,
   BuildMode,
   ParsedCmsConfig,
   PlatformConfig,
@@ -15,11 +16,16 @@ export type AccessVerifier = Required<Omit<Extract<AccessConfig, { type: "jwt" }
 
 export type ResolvedPlatform = Required<PlatformConfig>;
 
-/** The enabled assistant's config, gateway included, which the relay route alone imports, like {@link MediaServerConfig}. */
-export type AiServerConfig = Omit<NonNullable<ParsedCmsConfig["ai"]>, "enabled">;
+/** A gateway with everything a request to it needs, except its credential. */
+export type ResolvedGateway =
+  | Exclude<AiGateway, { type: "cloudflare" }>
+  | (Extract<AiGateway, { type: "cloudflare" }> & { accountId: string });
 
-/** {@link AiServerConfig} without the gateway, as the admin reads it. */
-export type AiSettings = Omit<AiServerConfig, "gateway">;
+/** The enabled assistant's config as the admin reads it. */
+export type AiSettings = Omit<NonNullable<ParsedCmsConfig["ai"]>, "enabled" | "gateway">;
+
+/** {@link AiSettings} with the gateway, which the relay route alone imports, like {@link MediaServerConfig}. */
+export type AiServerConfig = AiSettings & { gateway: ResolvedGateway };
 
 /** Image optimization with every default filled in. */
 export type ResolvedImageOptimization = Exclude<
