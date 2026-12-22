@@ -349,6 +349,9 @@ File collections support:
 
 Saving does not run a formatter.
 Visual edits serialize the body as Markdown.
+There, a long MDX component tag gets one prop per line, and a long list or object one item per line.
+Components within a line of text stay on one line.
+Static prop values are reformatted this way, while values with variables, comments, or template literals stay as written.
 Source edits keep their spelling inside the body, including code examples.
 The CMS normalizes line endings and blank lines around the body.
 

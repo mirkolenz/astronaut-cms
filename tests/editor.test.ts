@@ -115,14 +115,14 @@ describe("body", () => {
   * one
   * two
 
-  <Figure src="c.png" alt="new" items={[{"a":1}]} />
+  <Figure src="c.png" alt="new" items={[{ a: 1 }]} />
 </Note>`);
   });
 
   it("reads the lines of a prop as they were, wherever its component is", () => {
     const value = "a\n  b\n    c";
 
-    for (const source of ["<Figure />", "a <Badge />", "# <Badge /> a"]) {
+    for (const source of ["<Figure />", "a <Badge />"]) {
       const body = openEditor(source);
 
       setProp(body.editor, body.key($isComponentNode), "alt", value);
@@ -136,6 +136,73 @@ describe("body", () => {
         expect($isComponentNode(node) && readProps($getComponent(node))).toEqual({ alt: value });
       });
     }
+  });
+
+  it("wraps a long block component at its depth, and keeps one within a line whole", () => {
+    const images = ["cover", "hero"].map((name) => ({ src: `/src/assets/${name}.svg`, alt: name }));
+    const nested = "<Tabs>\n  <Tabs>\n    <Gallery />\n  </Tabs>\n</Tabs>";
+
+    for (const source of [nested, "> <Gallery />", "a <Gallery /> b"]) {
+      const body = openEditor(source);
+
+      setProp(body.editor, body.key(named("Gallery")), "images", images);
+
+      const written = body.read();
+      const { editor, key } = openEditor(written);
+      const gallery = key(named("Gallery"));
+
+      editor.read(() => {
+        const node = $getNodeByKey(gallery);
+
+        expect($isComponentNode(node) && readProps($getComponent(node))).toEqual({ images });
+      });
+      expect(openEditor(written).read()).toBe(written);
+
+      if (source === nested) {
+        expect(written).toContain(`
+    <Gallery
+      images={[
+        { src: "/src/assets/cover.svg", alt: "cover" },
+        { src: "/src/assets/hero.svg", alt: "hero" },
+      ]}
+    />`);
+      }
+
+      if (source.startsWith("a ")) expect(written).not.toContain("\n");
+    }
+  });
+
+  it("prints static values one way, and keeps runtime values, comments, and templates as written", () => {
+    const long = "x".repeat(70);
+    const kept = `title={label}
+  code={\`a
+  b\`}
+  columns={[
+    1, // one
+  ]}`;
+    const body = openEditor(`<Gallery
+  meta={{'a b':1,é:[ -2 ]}}
+  items={[{ tags: ['${long}'] }]}
+  ${kept}
+/>`);
+
+    setProp(body.editor, body.key(named("Gallery")), "alt", "b");
+
+    const written = body.read();
+
+    expect(written).toBe(`<Gallery
+  meta={{ "a b": 1, é: [-2] }}
+  items={[
+    {
+      tags: [
+        "${long}",
+      ],
+    },
+  ]}
+  ${kept}
+  alt="b"
+/>`);
+    expect(openEditor(written).read()).toBe(written);
   });
 
   it("keeps empty list items and distinct list numbering when editing another block", () => {

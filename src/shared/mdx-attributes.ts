@@ -5,6 +5,7 @@
  */
 import { parseExpressionAt } from "acorn";
 import type { Expression, Property } from "estree";
+import { name as isIdentifierName } from "estree-util-is-identifier-name";
 import type { Nodes } from "mdast";
 import type {
   MdxJsxAttribute,
@@ -12,6 +13,8 @@ import type {
   MdxJsxFlowElement,
   MdxJsxTextElement,
 } from "mdast-util-mdx";
+import { isRecord } from "@/shared/field-schema";
+import type { TextEdit } from "@/shared/text-edits";
 
 /** A component element, written as a block or within a line. */
 export type JsxChild = MdxJsxFlowElement | MdxJsxTextElement;
@@ -46,6 +49,67 @@ export function attributeValue(attr: MdxJsxAttribute): StaticValue {
   }
 }
 
+/**
+ * A value as JavaScript source, on one line where that, `indent` and `lead` more characters
+ * fit within `width`, else with one item per line, the further ones starting with `indent`.
+ */
+export function printExpression(value: unknown, width = Infinity, lead = 0, indent = ""): string {
+  if (typeof value !== "object" || value === null || "toJSON" in value) {
+    return JSON.stringify(value) ?? "null";
+  }
+
+  const array = Array.isArray(value);
+  const entries: [string, unknown][] = array
+    ? value.map((item) => ["", item])
+    : Object.entries(value)
+        .filter(([, item]) => item !== undefined)
+        .map(([key, item]) => [`${isIdentifierName(key) ? key : JSON.stringify(key)}: `, item]);
+  const [open, close] = array ? ["[", "]"] : ["{", "}"];
+  const inline = entries.map(([key, item]) => key + printExpression(item)).join(", ");
+  const space = !array && inline ? " " : "";
+  const line = `${open}${space}${inline}${space}${close}`;
+
+  if (!inline || indent.length + lead + line.length <= width) return line;
+
+  const deeper = `${indent}  `;
+
+  const items = entries.map(([key, item]) => {
+    const printed = printExpression(item, width, key.length + 1, deeper);
+
+    return `${deeper}${key}${printed},`;
+  });
+
+  return [open, ...items, indent + close].join("\n");
+}
+
+/** The edits that respell the literals of `node` which differ in `next`, a value of the same shape. */
+export function literalEdits(node: Expression, next: unknown): TextEdit[] {
+  if (node.type === "ArrayExpression" && Array.isArray(next)) {
+    return node.elements.flatMap((element, i) =>
+      element && element.type !== "SpreadElement" ? literalEdits(element, next[i]) : [],
+    );
+  }
+
+  if (node.type === "ObjectExpression" && isRecord(next)) {
+    return node.properties.flatMap((property) => {
+      const key = property.type === "Property" ? propertyKey(property) : null;
+
+      return key === null
+        ? []
+        : literalEdits((property as Property).value as Expression, next[key]);
+    });
+  }
+
+  const current = evaluate(node);
+  const [start, end] = node.range ?? [];
+
+  if (!current.known || current.value === next || start === undefined || end === undefined) {
+    return [];
+  }
+
+  return [{ start, end, text: JSON.stringify(next) }];
+}
+
 /** The attribute spelling a value, the inverse of {@link attributeValue}. */
 export function valueToAttribute(name: string, value: unknown): MdxJsxAttribute {
   if (value === true) return { type: "mdxJsxAttribute", name, value: null };
@@ -57,7 +121,7 @@ export function valueToAttribute(name: string, value: unknown): MdxJsxAttribute 
   return {
     type: "mdxJsxAttribute",
     name,
-    value: { type: "mdxJsxAttributeValueExpression", value: JSON.stringify(value) },
+    value: { type: "mdxJsxAttributeValueExpression", value: printExpression(value) },
   };
 }
 
@@ -75,7 +139,12 @@ export function attributeSource(name: string, value: unknown): string {
 function evaluate(node: Expression): StaticValue {
   switch (node.type) {
     case "Literal":
-      return node.value instanceof RegExp ? UNKNOWN : { known: true, value: node.value };
+      // What JSON cannot spell is left to the runtime.
+      return node.value instanceof RegExp ||
+        typeof node.value === "bigint" ||
+        node.value === Infinity
+        ? UNKNOWN
+        : { known: true, value: node.value };
 
     // A negative number is a unary minus over a literal, not a literal.
     case "UnaryExpression": {

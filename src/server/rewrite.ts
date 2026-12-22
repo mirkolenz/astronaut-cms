@@ -11,6 +11,7 @@ import {
   attributeValue,
   isAttribute,
   isJsxElement,
+  literalEdits,
 } from "@/shared/mdx-attributes";
 import { decodedUrl, descendants, encodedUrl } from "@/shared/markdown-images";
 import { markdownImageUrl, mediaPath, mediaRef } from "@/shared/media";
@@ -128,7 +129,17 @@ function rewriteBody(entry: EntryContent, visit: LeafVisitor): string {
 
       if (next === value.value) continue;
 
-      edits.push({ start, end, text: attributeSource(attr.name, next) });
+      if (typeof attr.value === "string") {
+        edits.push({ start, end, text: attributeSource(attr.name, next) });
+        continue;
+      }
+
+      // Only the literals that changed, so the expression keeps its formatting.
+      const statement = attr.value?.data?.estree?.body[0];
+
+      if (statement?.type === "ExpressionStatement") {
+        edits.push(...literalEdits(statement.expression, next));
+      }
     }
   }
 

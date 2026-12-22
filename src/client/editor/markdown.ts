@@ -15,7 +15,7 @@ import type {
 } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFootnoteFromMarkdown, gfmFootnoteToMarkdown } from "mdast-util-gfm-footnote";
-import { mdxFromMarkdown, mdxToMarkdown, type MdxJsxFlowElement } from "mdast-util-mdx";
+import { mdxFromMarkdown, type MdxJsxFlowElement } from "mdast-util-mdx";
 import { toMarkdown, type Options } from "mdast-util-to-markdown";
 import { gfmFootnote } from "micromark-extension-gfm-footnote";
 import { mdxjs } from "micromark-extension-mdxjs";
@@ -66,6 +66,7 @@ import {
   type JsxChild,
 } from "@/shared/mdx-attributes";
 import { descendants } from "@/shared/markdown-images";
+import { mdxToMarkdownExtensions } from "@/client/editor/mdx-printer";
 import {
   $createComponentNode,
   $getComponent,
@@ -503,7 +504,7 @@ const MdxMarkdownExtension = defineExtension({
     configExtension(MdastExtension, {
       micromarkExtensions: [MDX_SYNTAX],
       mdastExtensions: [...mdxFromMarkdown(), structuredChildrenExtension(components)],
-      toMarkdownExtensions: [mdxToMarkdown({ quoteSmart: true }), ESM_ESCAPES],
+      toMarkdownExtensions: [...mdxToMarkdownExtensions, ESM_ESCAPES],
       importRules: [
         { type: "mdxJsxFlowElement", $import: $importComponent },
         { type: "mdxJsxTextElement", $import: $importComponent },

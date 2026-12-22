@@ -182,6 +182,20 @@ describe("rewriting references", () => {
     expect(image?.data).toBe(hello.data);
   });
 
+  it("respells only the renamed literal of a hand formatted prop", () => {
+    const body = `<Figure
+  src={
+    /* first */
+    '/src/assets/cover.png'
+  }
+/>`;
+    const visit = renamed({ library: "repo", path: "cover.png" }, "new.png", hello.path);
+
+    expect(rewriteEntry(posts, { ...hello, body }, visit)?.body).toBe(
+      body.replace("'/src/assets/cover.png'", '"/src/assets/new.png"'),
+    );
+  });
+
   it("keeps Markdown entity names literal in image destinations and definitions", () => {
     const body =
       "![one](../../assets/inline.png 'label') ![two][ref]\n\n[ref]: ../../assets/inline.png";
