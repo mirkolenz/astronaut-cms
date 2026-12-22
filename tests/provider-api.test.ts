@@ -400,6 +400,48 @@ describe("GitHub requests", () => {
     });
   });
 
+  it("discards one change by committing the published blobs back", async () => {
+    const [from, to, other] = ["a", "b", "c"].map((name) => `src/content/blog/${name}.md`);
+    const listing = (...files: [string, string][]) => ({
+      body: { tree: files.map(([path, sha]) => ({ type: "blob", mode: "100644", path, sha })) },
+    });
+    const digest = await changesetDigest(
+      [
+        { path: to!, kind: "renamed", previousPath: from },
+        { path: other!, kind: "added" },
+      ],
+      "head",
+      "base",
+    );
+
+    stubFetch([
+      githubHead("head"),
+      githubHead("main"),
+      {
+        body: {
+          ...draftComparison.body,
+          files: [
+            { filename: to, status: "renamed", previous_filename: from },
+            { filename: other, status: "added" },
+          ],
+        },
+      },
+      listing(["a.md", "old"]),
+      listing(["b.md", "new"]),
+      githubObjects({ oid: "new" }, null),
+      { body: { sha: "tree2" } },
+      { body: { sha: "commit" } },
+      { body: {} },
+    ]);
+
+    await storage().discard(digest, to);
+
+    expect(JSON.parse(calls.at(-3)?.body ?? "").tree).toEqual([
+      { path: to, mode: "100644", type: "blob", sha: null },
+      { path: from, mode: "100644", type: "blob", sha: "old" },
+    ]);
+  });
+
   it("retrieves a verified raster image from the reviewed commit", async () => {
     const path = "src/assets/photo.gif";
     const pixels = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
@@ -1131,6 +1173,34 @@ describe("GitLab requests", () => {
       squash: true,
       should_remove_source_branch: true,
     });
+  });
+
+  it("discards one change by committing the published bytes back", async () => {
+    const other = "src/content/blog/b.md";
+    const digest = await changesetDigest(
+      [
+        { path, kind: "modified" },
+        { path: other, kind: "added" },
+      ],
+      "head",
+      "base",
+    );
+
+    stubFetch([
+      gitlabHead("head"),
+      gitlabHead("base"),
+      { body: { id: "base" } },
+      { body: { diffs: [{ new_path: path }, { new_path: other, new_file: true }] } },
+      { body: "published" },
+      { headers: { "x-gitlab-last-commit-id": "c" } },
+      { body: {} },
+    ]);
+
+    await storage().discard(digest, path);
+
+    expect(JSON.parse(calls.at(-1)?.body ?? "").actions).toMatchObject([
+      { action: "update", file_path: path, last_commit_id: "c", content: btoa('"published"') },
+    ]);
   });
 
   // A read without a version must not stand in where an entry is written.

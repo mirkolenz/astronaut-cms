@@ -30,7 +30,7 @@ type IndexedTarget = Target & { references: Reference[] };
 export type ReferenceIndex = Record<string, IndexedTarget>;
 
 /** What a reference check is for. */
-export type ReferenceAction = "delete" | "rename";
+export type ReferenceAction = "delete" | "rename" | "discard";
 
 export const isMedia = (target: Target): target is MediaLocation => "library" in target;
 

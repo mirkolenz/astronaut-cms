@@ -92,6 +92,28 @@ it("discards back to what was published", async () => {
   expect(state()).toBe(before);
 });
 
+it("discards one change, keeping the others and what they were reviewed as", async () => {
+  const { at, open } = await dev();
+
+  await open().saveEntry("posts", "added", { data: { title: "A" }, body: "a", format: "md" });
+  renameSync(at("src/content/moved.md"), at("src/content/renamed.md"));
+  const { digest } = await open().getChanges();
+
+  await expect(open().discard(digest, "src/content/kept.md")).rejects.toMatchObject({
+    code: "notFound",
+  });
+  await open().discard(digest, "src/content/renamed.md");
+
+  expect(existsSync(at("src/content/renamed.md"))).toBe(false);
+  expect(readFileSync(at("src/content/moved.md"), "utf-8")).toBe(post("Moved"));
+  await expect(open().getChanges()).resolves.toMatchObject({
+    changes: [{ path: "src/content/added.md", preReviewed: true }],
+  });
+  await expect(open().discard(digest, "src/content/added.md")).rejects.toMatchObject({
+    code: "staleChangeset",
+  });
+});
+
 it("builds a preview when asked and the site when published", async () => {
   const { at, open } = await dev();
   const preview = () => open().getDeployment("preview");

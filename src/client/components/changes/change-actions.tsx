@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { matchQuery, useMutation } from "@tanstack/react-query";
+import { matchQuery, notifyManager, useMutation } from "@tanstack/react-query";
 import { Link, useMatch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { call } from "@/client/lib/api";
@@ -17,7 +17,9 @@ import { Button, buttonVariants } from "@/client/components/ui/button";
 import { DropdownMenuItem } from "@/client/components/ui/dropdown-menu";
 import { useUnsavedChanges } from "@/client/stores/page-store";
 
-const subscribe = (notify: () => void) => queryClient.getQueryCache().subscribe(notify);
+// Deferred, as a query is also added while another component renders.
+const subscribe = (notify: () => void) =>
+  queryClient.getQueryCache().subscribe(notifyManager.batchCalls(notify));
 
 type Decision = { action: "publish" | "discard"; digest: string };
 

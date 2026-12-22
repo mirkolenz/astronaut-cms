@@ -22,7 +22,7 @@ The admin looks and behaves as it does in production, so you can try there what 
 - **The published content** is a snapshot of the collections and media directories, taken when the dev server starts.
   It is stored as git objects, and your index, branches and history are never touched.
 - **Changes** lists where the working tree differs from the snapshot, edits made by hand included.
-- **Publish** moves the snapshot forward, and **Discard** restores files from it.
+- **Publish** moves the snapshot forward, and **Discard** restores files from it, all of them or one change at a time.
   Commit what you want to keep with git as usual.
 - **A restart** takes a new snapshot, so whatever was pending counts as published.
   The dev server also restarts when its configuration changes.
@@ -172,7 +172,8 @@ Reserve `cms/*` for these drafts and use the same pattern for [preview builds](/
 
 Publish opens a GitHub pull request or GitLab merge request, squash-merges exactly the reviewed revision and deletes the branch.
 A save that lands after the review makes the merge fail, so nothing unreviewed is published.
-Discard deletes the branch.
+**Discard all** deletes the branch.
+Discarding one change commits the published version of its file to the draft, and the last one deletes the branch too.
 **Bring up to date** rebases the draft onto the production branch through its merge request on GitLab.
 
 The editor needs permission to merge into the production branch.

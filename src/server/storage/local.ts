@@ -16,6 +16,7 @@ import {
 } from "@/shared/types";
 import {
   StorageBase,
+  changeAt,
   changeDetail,
   changedAfterReview,
   decodeText,
@@ -296,10 +297,11 @@ export class LocalStorage extends StorageBase {
   // Only publishing moves what is published, so the draft is never behind it.
   async update(): Promise<void> {}
 
-  async discard(digest: string): Promise<void> {
+  async discard(digest: string, path?: string): Promise<void> {
     const { changes } = await this.reviewedDraft(digest);
+    const only = path === undefined ? undefined : changeAt(changes, path);
 
-    await this.invalidating(() => this.branch.discard(changes));
+    await this.invalidating(() => this.branch.discard(changes, only));
   }
 
   async getDeployment(target: DeploymentTarget): Promise<Deployment | null> {

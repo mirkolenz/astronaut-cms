@@ -5,10 +5,10 @@ import type { ReferenceCheck } from "@/client/hooks/use-reference-check";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { referenceLabel } from "@/client/lib/reference-label";
 import { useRetained } from "@/client/hooks/use-retained";
-import { isMedia, type Reference, type Target } from "@/shared/references";
+import { blockingReferences, isMedia, type Reference, type Target } from "@/shared/references";
 import { isTransactionalMedia } from "@/shared/media";
 
-function ReferenceList({ title, references }: { title: string; references: Reference[] }) {
+export function ReferenceList({ title, references }: { title: string; references: Reference[] }) {
   return (
     <div>
       <p>{title}</p>
@@ -21,6 +21,15 @@ function ReferenceList({ title, references }: { title: string; references: Refer
   );
 }
 
+/** Says that a reference scan is running or has failed. */
+export function ScanStatus({ pending, error }: Pick<ReferenceCheck, "pending" | "error">) {
+  const { t } = useTranslation();
+
+  if (error) return <p>{t(($) => $.media.referencesUnavailable, { message: error.message })}</p>;
+
+  return pending && <p>{t(($) => $.media.scanningReferences)}</p>;
+}
+
 /** What an action does to the references reaching its target, a rename updating the declared ones and breaking the rest. */
 export function ReferenceSummary({
   check: { target, action, references, blocking, pending, error },
@@ -31,15 +40,24 @@ export function ReferenceSummary({
 
   if (!target) return null;
 
-  if (error) return <p>{t(($) => $.media.referencesUnavailable, { message: error.message })}</p>;
-
-  if (pending) return <p>{t(($) => $.media.scanningReferences)}</p>;
+  if (error || pending) return <ScanStatus pending={pending} error={error} />;
 
   if (blocking.length > 0) {
     return <ReferenceList title={t(($) => $.references.deleteBlocked)} references={blocking} />;
   }
 
   if (action === "delete") return null;
+
+  // A discard is not refused, so what it breaks is only listed.
+  if (action === "discard") {
+    const dangling = blockingReferences(target, references);
+
+    return (
+      dangling.length > 0 && (
+        <ReferenceList title={t(($) => $.references.discardBreaks)} references={dangling} />
+      )
+    );
+  }
 
   // A rename rewrites the draft's own references. An object store keeps the original for
   // the published site and the other drafts, and for a mention in plain text as well.

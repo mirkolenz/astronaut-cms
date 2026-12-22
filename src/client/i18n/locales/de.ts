@@ -150,6 +150,10 @@ const de: TranslationShape<typeof en> = {
   references: {
     deleteBlocked:
       "Solange die folgenden Einträge darauf verweisen, kann es nicht gelöscht werden. Passen Sie sie zuerst an.",
+    discardBreaks:
+      "Diese Einträge verweisen auf das Verworfene, sodass diese Verweise ungültig werden.",
+    discardRestores:
+      "Das Verwerfen stellt diese Verweise auf Dateien wieder her, die der Entwurf umbenannt oder gelöscht hat, sodass sie ungültig werden.",
     renameUpdates: "Das Umbenennen passt diese Verweise mit an.",
     renameBreaks:
       "Diese Erwähnungen sind reiner Text, den das Umbenennen nicht anpassen kann. Sie werden ungültig.",
@@ -217,6 +221,9 @@ const de: TranslationShape<typeof en> = {
     discardAll: "Alles verwerfen",
     discardAllMessage_one: "Die gespeicherte Änderung unwiderruflich verwerfen?",
     discardAllMessage_other: "Alle {{count}} gespeicherten Änderungen unwiderruflich verwerfen?",
+    discardChange: "Änderungen an {{name}} verwerfen",
+    discardChangeMessage:
+      "Der veröffentlichte Stand wird wiederhergestellt, eine neue Datei wird gelöscht. Dies kann nicht rückgängig gemacht werden.",
     discarded: "Änderungen verworfen",
     failedLoad: "Änderungen konnten nicht geladen werden.",
     unavailable: "Änderungen nicht verfügbar",

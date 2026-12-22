@@ -21,6 +21,7 @@ import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
 import { ExternalLink } from "@/client/components/external-link";
 import { EntryLink, EntryPreviewLink } from "@/client/components/changes/entry-link";
+import { DiscardChange } from "@/client/components/changes/discard-change";
 import { useDeployment } from "@/client/queries/use-entries";
 import { errorCode } from "@/shared/errors";
 
@@ -196,10 +197,11 @@ function ComparisonDetails({ change: { path, previousPath }, digest }: Compariso
 
 function ChangeRow({
   change,
+  changes,
   digest,
   preview,
   first,
-}: Comparison & { preview?: string; first: boolean }) {
+}: Comparison & { changes: FileChange[]; preview?: string; first: boolean }) {
   const { t } = useTranslation();
   const { label, collection, entryId, kind } = describeChange(change);
   const [open, setOpen] = useState(first);
@@ -209,6 +211,7 @@ function ChangeRow({
       open={open}
       onOpenChange={setOpen}
       role="listitem"
+      actions={<DiscardChange change={change} changes={changes} digest={digest} name={label} />}
       label={
         <ItemTitle className="flex-wrap wrap-anywhere">
           {label}
@@ -251,6 +254,7 @@ export function ChangeList({ changes, digest }: { changes: FileChange[]; digest:
           key={digest + change.path}
           first={change === first}
           change={change}
+          changes={changes}
           digest={digest}
           preview={phase === "success" ? url : undefined}
         />

@@ -65,7 +65,7 @@ export function githubClient(token: string): ApiClient {
 /** One entry of a commit's tree, a blob by its hash or its content. A null `sha` deletes the path. */
 interface TreeEntry {
   path: string;
-  mode: "100644";
+  mode: string;
   type: "blob";
   sha?: string | null;
   content?: string;
@@ -349,14 +349,19 @@ export class GitHubStorage extends BranchedStorage {
     return { content: fromBase64(blob.content, path), version: file.sha };
   }
 
+  /** What the directory of `path` lists at it on `ref`. */
+  private async objectAt(path: string, ref: string): Promise<TreeObject | undefined> {
+    const objects = await this.tree(projectPath(dirname(path)), ref, false);
+
+    return objects.find((item) => item.path === basename(path));
+  }
+
   /**
    * The hash of what stands at `path` on one commit, so what is checked is what the write is based on.
    * Read off the directory's listing, which downloads no content.
    */
   private async blobShaAt(path: string, ref: string): Promise<string | undefined> {
-    const objects = await this.tree(projectPath(dirname(path)), ref, false);
-
-    const object = objects.find((item) => item.path === basename(path));
+    const object = await this.objectAt(path, ref);
 
     // The contents API reads through a symlink, so the version a write names is the target's.
     return object?.mode === "120000" ? (await this.getRepoObject(path, ref)).sha : object?.sha;
@@ -504,6 +509,40 @@ export class GitHubStorage extends BranchedStorage {
     if (!download_url) throw new Error(`No download URL for ${repoPath}`);
 
     return { download: download_url, version: sha };
+  }
+
+  /** The blobs of `ref` go back as they are, an LFS pointer as well, so nothing is uploaded. */
+  protected async restoreFiles(
+    paths: readonly string[],
+    ref: string,
+    message: string,
+  ): Promise<void> {
+    const head = await this.readRef();
+    const planned = await Promise.all(
+      paths.map(async (path) => {
+        const [source, current] = await Promise.all([
+          this.objectAt(path, ref),
+          this.blobShaAt(path, head),
+        ]);
+        const entry = treeEntry(path, source ? { sha: source.sha } : { sha: null });
+
+        return {
+          entry: source ? { ...entry, mode: source.mode } : entry,
+          preconditions: preconditionsFor(
+            path,
+            current === undefined ? { absent: true } : { version: current },
+          ),
+        };
+      }),
+    );
+
+    await this.commitTree(
+      planned.map(({ entry }) => entry),
+      paths.map((path) => ({ path })),
+      message,
+      undefined,
+      planned.flatMap(({ preconditions }) => preconditions),
+    );
   }
 
   protected async commitFiles(writes: readonly FileWrite[], message: string): Promise<void> {

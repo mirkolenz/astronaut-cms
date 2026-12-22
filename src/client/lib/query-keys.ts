@@ -54,6 +54,13 @@ export const cmsKeys = {
     action,
     target && targetKey(target),
   ],
+  /** What discarding one change restores, apart from `comparison`, whose results count as reviewed. */
+  restoredReferences: (digest: string, path: string) => [
+    ...root,
+    "restored-references",
+    digest,
+    path,
+  ],
 } as const;
 
 /**

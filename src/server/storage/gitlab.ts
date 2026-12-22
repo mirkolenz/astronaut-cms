@@ -440,6 +440,38 @@ export class GitLabStorage extends BranchedStorage {
     };
   }
 
+  // The raw bytes, which of an LFS file are its pointer, so no object is uploaded again.
+  protected async restoreFiles(
+    paths: readonly string[],
+    ref: string,
+    message: string,
+  ): Promise<void> {
+    const actions = await Promise.all(
+      paths.map(async (path): Promise<CommitAction> => {
+        const [source, current] = await Promise.all([
+          found(this.api.send({ path: `${this.filePath(path)}/raw`, query: { ref } })),
+          this.lastCommitOf(path),
+        ]);
+        const target = { file_path: path, ...(current && { last_commit_id: current }) };
+
+        if (!source) return { action: "delete", ...target };
+
+        return {
+          action: current === undefined ? "create" : "update",
+          ...target,
+          content: (await source.bytes()).toBase64(),
+          encoding: "base64",
+        };
+      }),
+    );
+
+    await this.commit(
+      actions,
+      paths.map((path) => ({ path })),
+      message,
+    );
+  }
+
   // A move without content keeps the file's own.
   protected async commitFiles(writes: readonly FileWrite[], message: string): Promise<void> {
     const actions = writes.map(({ path, content, from, version }): CommitAction => ({

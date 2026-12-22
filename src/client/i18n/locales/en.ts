@@ -144,6 +144,9 @@ const en = {
   },
   references: {
     deleteBlocked: "It cannot be deleted while the entries below reference it. Update them first.",
+    discardBreaks: "These entries reference what is discarded, so those references will break.",
+    discardRestores:
+      "Discarding restores these references to files the draft renamed or deleted, so they will break.",
     renameUpdates: "Renaming updates these references along with it.",
     renameBreaks:
       "These mentions are plain text, which renaming cannot update, so they will break.",
@@ -211,6 +214,9 @@ const en = {
     discardAll: "Discard all",
     discardAllMessage_one: "Discard the saved change? This cannot be undone.",
     discardAllMessage_other: "Discard all {{count}} saved changes? This cannot be undone.",
+    discardChange: "Discard changes to {{name}}",
+    discardChangeMessage:
+      "This restores the published version and deletes a new file. This cannot be undone.",
     discarded: "Changes discarded",
     failedLoad: "Could not load the changes.",
     unavailable: "Changes unavailable",

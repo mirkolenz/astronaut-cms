@@ -176,7 +176,8 @@ export interface StorageBackend {
   /** Publishes the changeset `digest` names, and nothing written after the editor reviewed it. */
   publish(digest: string): Promise<void>;
   update(): Promise<void>;
-  discard(digest: string): Promise<void>;
+  /** Takes back the change at `path`, or without one the whole changeset `digest` names. */
+  discard(digest: string, path?: string): Promise<void>;
   /** Where the deployment of the target's branch stands, null without that branch. */
   getDeployment(target: DeploymentTarget): Promise<Deployment | null>;
   /** Starts a build of an unbuilt draft or retries a failed or unreported build. */

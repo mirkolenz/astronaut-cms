@@ -441,6 +441,10 @@ export interface FileChange {
   preReviewed?: boolean;
 }
 
+/** Every path a change touches, both of a rename. */
+export const changedPaths = ({ path, previousPath }: FileChange): string[] =>
+  previousPath === undefined ? [path] : [path, previousPath];
+
 /** One commit status or check run, reduced to what deciding whether a preview is ready needs. */
 export interface CommitCheck {
   name: string;

@@ -457,8 +457,8 @@ export const operations = {
     return ok;
   }),
 
-  discard: op(z.object({ digest: z.string() }), async (ctx, input) => {
-    await ctx.storage.discard(input.digest);
+  discard: op(z.object({ digest: z.string(), path: z.string().optional() }), async (ctx, input) => {
+    await ctx.storage.discard(input.digest, input.path);
 
     return ok;
   }),

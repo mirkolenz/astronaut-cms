@@ -34,9 +34,9 @@ export function useReferenceCheck<T extends Target>(
   // Scanned anew by every dialog, as nothing else refuses a deletion.
   const { data, error, isFetching } = useQuery({
     queryKey: cmsKeys.referenceCheck(action, target),
-    // A rename rewrites the draft alone.
+    // A rename rewrites the draft alone, and only the draft can name what a discard takes back.
     queryFn: () =>
-      readReferences(toolContext, target ? [target] : [], { ownOnly: action === "rename" }),
+      readReferences(toolContext, target ? [target] : [], { ownOnly: action !== "delete" }),
     enabled: target !== null,
     staleTime: Infinity,
     gcTime: 0,

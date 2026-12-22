@@ -3,6 +3,7 @@
  * which blocks a deletion but no rename updates. Loaded on demand, as it brings the content parsers.
  */
 import type { Nodes, Root } from "mdast";
+import { basename } from "pathe";
 import { parseBody, validateTree } from "@/shared/body-validation";
 import { BoundedCache, contentKey } from "@/shared/coalesce";
 import { parseContent, parseMultiEntryFile, type MultiEntryFile } from "@/shared/content-parser";
@@ -23,7 +24,12 @@ import {
 import { dataLeaves } from "@/shared/resolvable-leaves";
 import type { ToolConfig } from "@/shared/tools/types";
 import type { ComponentSchemaMap } from "@/shared/field-schema";
-import { dataFormatOf, type CollectionManifestEntry, type EntryContent } from "@/shared/types";
+import {
+  dataFormatOf,
+  globEntry,
+  type CollectionManifestEntry,
+  type EntryContent,
+} from "@/shared/types";
 import { isAbsoluteUrl } from "@/shared/url";
 
 /** What parsing needs to know about the site. */
@@ -194,6 +200,48 @@ export async function scanEntries(
 
   return scanned;
 }
+
+/** The entries a content file at `path` holds with `text`, a source file or one that does not parse standing for itself. */
+function entriesIn(
+  { collections }: MentionConfig,
+  path: string,
+  text: string,
+): ScannedText["entries"] {
+  return Object.entries(collections).flatMap(([collection, col]) => {
+    if (col.loaderType === "glob") {
+      const entry = globEntry(col, path);
+
+      return entry ? [{ collection, id: entry.id, format: entry.format }] : [];
+    }
+
+    if (col.loaderFileName !== path) return [];
+
+    const format = col.loaderType === "file" ? dataFormatOf(path) : null;
+
+    if (!format) return [{ collection, id: basename(path) }];
+
+    try {
+      return [...parseMultiEntryFile(text, format).entries.keys()].map((id) => ({
+        collection,
+        id,
+        format,
+      }));
+    } catch (error) {
+      if (!(error instanceof ContentValidationError)) throw error;
+
+      return [{ collection, id: collection }];
+    }
+  });
+}
+
+/** What the content file at `path` references of `targets` with `text` as its content. */
+export const scanFile = (
+  config: MentionConfig,
+  path: string,
+  text: string,
+  targets: readonly Target[],
+): Promise<ScannedEntry[]> =>
+  scanEntries(config, [{ path, text, entries: entriesIn(config, path, text) }], targets);
 
 /**
  * The `paths` of `library` that `files` may use, erring toward yes, as a file trashed for nothing

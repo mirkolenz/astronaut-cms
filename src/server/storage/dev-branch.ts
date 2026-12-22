@@ -8,6 +8,7 @@ import { copyFile, mkdir, rm, stat, utimes } from "node:fs/promises";
 import { promisify } from "node:util";
 import { join, resolve } from "pathe";
 import {
+  changedPaths,
   globEntry,
   globRoots,
   type ChangeKind,
@@ -208,16 +209,16 @@ export class DevBranch {
     this.publishedAt = Date.now();
   }
 
-  /** Puts the changed files back as they are published, removing those which are not. */
-  async discard(changes: readonly FileChange[]): Promise<void> {
-    const paths = changes.flatMap(({ path, previousPath }) =>
-      previousPath === undefined ? [path] : [path, previousPath],
-    );
+  /** Puts `only` or all changed files back as they are published, removing those which are not. */
+  async discard(changes: readonly FileChange[], only?: FileChange): Promise<void> {
+    const paths = (only ? [only] : changes).flatMap(changedPaths);
 
     await this.exclusively(() =>
       this.git(["restore", `--source=${this.published}`, "--staged", "--worktree", "--", ...paths]),
     );
-    this.reset();
+
+    // What remains of the draft keeps its history.
+    if (!only || changes.length === 1) this.reset();
   }
 
   /** Forgets the draft, as deleting its branch does. */

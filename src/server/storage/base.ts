@@ -38,6 +38,7 @@ import type {
   SourceContent,
 } from "@/shared/types";
 import {
+  changedPaths,
   dataFormatOf,
   duplicateIdProblems,
   entryCandidates,
@@ -418,6 +419,15 @@ export function reviewFile(bytes: Uint8Array, url?: string): ReviewFile {
   };
 }
 
+/** The change of a reviewed changeset at `path`, which names no file outside it. */
+export function changeAt(changes: readonly FileChange[], path: string): FileChange {
+  const change = changes.find((file) => file.path === path);
+
+  if (!change) throw new HttpError("This file is outside the changes being reviewed.", "notFound");
+
+  return change;
+}
+
 /** One file of a changeset on both sides, `readBefore` given its name back then. */
 export async function changeDetail(
   changes: readonly FileChange[],
@@ -425,10 +435,7 @@ export async function changeDetail(
   readBefore: (source: string) => Promise<ReviewFile>,
   readAfter: (change: FileChange) => Promise<ReviewFile>,
 ): Promise<ChangeDetail> {
-  const change = changes.find((file) => file.path === path);
-
-  if (!change) throw new HttpError("This file is outside the changes being reviewed.", "notFound");
-
+  const change = changeAt(changes, path);
   const [before, after] = await Promise.all([
     change.kind === "added" ? undefined : readBefore(change.previousPath ?? path),
     change.kind === "deleted" ? undefined : readAfter(change),
@@ -649,7 +656,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
 
   abstract publish(digest: string): Promise<void>;
   abstract update(): Promise<void>;
-  abstract discard(digest: string): Promise<void>;
+  abstract discard(digest: string, path?: string): Promise<void>;
   abstract getDeployment(target: DeploymentTarget): Promise<Deployment | null>;
   abstract buildBranch(retry?: boolean): Promise<void>;
   abstract getChanges(): Promise<Draft>;
@@ -1234,6 +1241,12 @@ export abstract class BranchedStorage extends StorageBase {
   /** Squash-merges the draft through a change request pinned to `revision`, then deletes the branch. */
   protected abstract mergeIntoDefault(revision: Revision): Promise<void>;
   protected abstract deleteBranch(): Promise<void>;
+  /** One commit on the draft putting `paths` back as they are at `ref`, removing those it lacks. */
+  protected abstract restoreFiles(
+    paths: readonly string[],
+    ref: string,
+    message: string,
+  ): Promise<void>;
   protected abstract doUpdate(message: string): Promise<void>;
   /** The draft at `ref` against the default branch at `head`. */
   protected abstract compareDraft(head: string, ref: string): Promise<DraftComparison>;
@@ -1654,9 +1667,16 @@ export abstract class BranchedStorage extends StorageBase {
     });
   }
 
-  async discard(digest: string): Promise<void> {
-    await this.reviewedDraft(digest, true);
-    await this.invalidating(() => this.deleteBranch());
+  async discard(digest: string, path?: string): Promise<void> {
+    const { base, changes } = await this.reviewedDraft(digest, true);
+    const change = path === undefined ? undefined : changeAt(changes, path);
+
+    // A draft branch exists only while it holds changes, so the last one takes it along.
+    await this.invalidating(() =>
+      change && changes.length > 1
+        ? this.restoreFiles(changedPaths(change), base, `Discard changes to ${change.path}`)
+        : this.deleteBranch(),
+    );
   }
 
   async getChangeDetail(path: string, digest: string): Promise<ChangeDetail> {
