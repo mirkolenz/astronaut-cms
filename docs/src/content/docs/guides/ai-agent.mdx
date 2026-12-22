@@ -78,8 +78,9 @@ Only such a model shows the effort selector, and its `Default` option sends none
             enabled: true,
             gateway: { type: "netlify" },
             models: [
-              { id: "anthropic/claude-opus-4.7", reasoning: ["low", "medium", "high"] },
-              { id: "openai/gpt-5.2" },
+              { id: "anthropic/claude-haiku-5.5", reasoning: ["low", "medium", "high"] },
+              { id: "anthropic/claude-sonnet-5.5", reasoning: ["low", "medium", "high"] },
+              { id: "anthropic/claude-opus-5.5", reasoning: ["low", "medium", "high"] },
             ],
           },
         }),
@@ -100,7 +101,11 @@ Only such a model shows the effort selector, and its `Default` option sends none
           ai: {
             enabled: true,
             gateway: { type: "vercel" },
-            models: [{ id: "anthropic/claude-opus-4.7" }],
+            models: [
+              { id: "anthropic/claude-haiku-5.5" },
+              { id: "anthropic/claude-sonnet-5.5" },
+              { id: "anthropic/claude-opus-5.5" },
+            ],
           },
         }),
       ],
@@ -122,7 +127,11 @@ Only such a model shows the effort selector, and its `Default` option sends none
             // A Cloudflare API token with AI Gateway permission comes from the
             // CLOUDFLARE_API_TOKEN environment variable.
             gateway: { type: "cloudflare", accountId: process.env.CLOUDFLARE_ACCOUNT_ID },
-            models: [{ id: "anthropic/claude-opus-4.7" }],
+            models: [
+              { id: "anthropic/claude-haiku-5.5" },
+              { id: "anthropic/claude-sonnet-5.5" },
+              { id: "anthropic/claude-opus-5.5" },
+            ],
           },
         }),
       ],
@@ -139,7 +148,11 @@ Only such a model shows the effort selector, and its `Default` option sends none
         // Any OpenAI-compatible gateway. The key comes from the
         // ASTRONAUT_CMS_AI_API_KEY environment variable.
         gateway: { type: "custom", baseUrl: "https://your-gateway.example.com/v1" },
-        models: [{ id: "anthropic/claude-opus-4.7" }],
+        models: [
+          { id: "anthropic/claude-haiku-5.5" },
+          { id: "anthropic/claude-sonnet-5.5" },
+          { id: "anthropic/claude-opus-5.5" },
+        ],
       },
     })
     ```
@@ -252,7 +265,7 @@ cms({
   ai: {
     enabled: true,
     gateway: { type: "netlify" },
-    models: [{ id: "anthropic/claude-opus-4.7" }],
+    models: [{ id: "anthropic/claude-haiku-5.5" }],
     limits: {
       maxRequestBytes: 4 * 1024 * 1024, // request body cap (default: 4 MiB)
       maxOutputTokens: 8192, // clamped onto max_tokens, set whether asked for or not

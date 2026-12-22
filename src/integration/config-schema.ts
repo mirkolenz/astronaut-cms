@@ -204,8 +204,8 @@ const gatewaySchema = z.discriminatedUnion(
 export type AiGateway = z.input<typeof gatewaySchema>;
 
 const modelSchema = z.strictObject({
-  /** Gateway-qualified model id, e.g. `"anthropic/claude-opus-4.7"`. */
-  id: required('Expected a model id such as "anthropic/claude-opus-4.7"'),
+  /** Gateway-qualified model id, e.g. `"anthropic/claude-haiku-5.5"`. */
+  id: required('Expected a model id such as "anthropic/claude-haiku-5.5"'),
   /**
    * The reasoning efforts it accepts, offered to the editor in this order.
    * Absent, the editor is offered none and the gateway's default applies.
