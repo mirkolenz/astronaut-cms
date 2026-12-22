@@ -6,6 +6,15 @@ import { extname, join, relative } from "pathe";
 
 export type MediaPathIssue = "empty" | "absolute" | "segments";
 
+// Most file systems take 255 bytes per name, and an entry's id still needs its extension.
+const MAX_SEGMENT_BYTES = 240;
+
+const encoder = new TextEncoder();
+
+/** Whether a segment of a path is too long to be a file or folder name. */
+export const overlongSegment = (value: string): boolean =>
+  value.split("/").some((segment) => encoder.encode(segment).length > MAX_SEGMENT_BYTES);
+
 /**
  * Why a value is not a media library path, or null when it is one. Unlike an
  * entry id, a file name carries an extension and often a dot or a space, so

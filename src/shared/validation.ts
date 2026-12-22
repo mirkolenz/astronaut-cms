@@ -6,14 +6,14 @@ import {
   isLibraryFile,
   mediaContentType,
 } from "@/shared/media";
-import { mediaPathIssue, type MediaPathIssue } from "@/shared/paths";
+import { mediaPathIssue, overlongSegment, type MediaPathIssue } from "@/shared/paths";
 
 // Any letter, as astro's slugged ids keep them, with its marks.
 const ALLOWED_SEGMENT_CHARS = /^[\p{L}\p{M}\p{N}_-]+$/u;
 
 // Why a value is refused as a path, as stable codes: the server words them in
 // English, the admin translates them.
-type IdIssue = "empty" | "characters" | "nestedCharacters";
+type IdIssue = "empty" | "characters" | "nestedCharacters" | "length";
 type LibraryPathIssue = MediaPathIssue | "type";
 export type PathIssue = IdIssue | LibraryPathIssue | "assetName";
 
@@ -27,7 +27,9 @@ export function idIssue(value: string, nested = true): IdIssue | null {
 
   const segments = nested ? value.split("/") : [value];
 
-  if (segments.every((segment) => ALLOWED_SEGMENT_CHARS.test(segment))) return null;
+  if (segments.every((segment) => ALLOWED_SEGMENT_CHARS.test(segment))) {
+    return overlongSegment(value) ? "length" : null;
+  }
 
   return nested ? "nestedCharacters" : "characters";
 }
@@ -50,6 +52,8 @@ export function idError(value: string, name: string): string | null {
       return `${name} must not be empty`;
     case null:
       return null;
+    case "length":
+      return `${name} is too long, shorten each name between slashes`;
     default:
       return `Invalid ${name} "${value}": each path segment must contain only letters, digits, hyphens, and underscores`;
   }
@@ -119,8 +123,11 @@ export const DEFAULT_UPLOADS = [
 export function repoMediaWriteIssue(
   path: string,
   extensions: readonly string[] | null = null,
-): "assetName" | "type" | null {
+): "assetName" | "length" | "type" | null {
   if (unsupportedAssetName(path)) return "assetName";
+
+  // Only for new files, so that one already there stays readable.
+  if (overlongSegment(path)) return "length";
 
   if (
     !hasAllowedExtension(path, extensions ?? DEFAULT_UPLOADS) ||
@@ -139,6 +146,8 @@ export function repoMediaWriteError(
   switch (repoMediaWriteIssue(path, extensions)) {
     case "assetName":
       return "Remove # and ? from the file or folder name.";
+    case "length":
+      return "The file or folder name is too long.";
     case "type":
       return "This file type cannot be uploaded to the site's own media library.";
     case null:

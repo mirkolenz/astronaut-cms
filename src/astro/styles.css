@@ -233,6 +233,7 @@
 [data-slot="toast-viewport"] {
   inset-inline: 1rem;
   bottom: 5rem;
+  max-width: 28rem;
   margin-inline: auto;
 }
 

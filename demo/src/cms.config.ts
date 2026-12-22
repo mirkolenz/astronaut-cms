@@ -66,8 +66,8 @@ export const components = {
       z.object({
         title: z.string(),
         text: z.string().optional(),
-        buttonText: z.string(),
-        buttonHref: link(),
+        buttonText: z.string().meta({ title: "Button text" }),
+        buttonHref: link().meta({ title: "Button link" }),
       }),
     component: "@/components/CallToAction.astro",
     label: "Call to Action",

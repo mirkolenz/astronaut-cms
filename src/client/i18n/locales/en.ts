@@ -58,7 +58,7 @@ const en = {
     changesSaved: "Changes saved",
     staleWrite:
       "Someone saved a new version. Your edits are still here. Compare both versions in separate tabs.",
-    compare: "View saved version",
+    compare: "Compare",
     duplicate: "Duplicate",
     renameEntry: "Rename entry",
     duplicateEntry: "Duplicate entry",
@@ -235,6 +235,7 @@ const en = {
       "Use only lowercase letters, numbers, hyphens, and underscores, with / between folders.",
     absolute: "Use a relative path without backslashes.",
     segments: "Remove empty, . and .. parts from the path.",
+    length: "This name is too long.",
     type: "Use a visible file name with an extension this library accepts.",
     slug: 'Use "{{id}}" as the address.',
     mediaFilename: "Remove # and ? from the file or folder name.",

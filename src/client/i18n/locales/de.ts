@@ -61,7 +61,7 @@ const de: TranslationShape<typeof en> = {
     changesSaved: "Änderungen gespeichert",
     staleWrite:
       "Ihre Änderungen bleiben erhalten. Öffnen Sie die neue Version zum Vergleich in einem zweiten Tab.",
-    compare: "Gespeicherte Version öffnen",
+    compare: "Vergleichen",
     duplicate: "Duplizieren",
     renameEntry: "Eintrag umbenennen",
     duplicateEntry: "Eintrag duplizieren",
@@ -241,6 +241,7 @@ const de: TranslationShape<typeof en> = {
       "Verwenden Sie nur Kleinbuchstaben, Zahlen, Bindestriche und Unterstriche, mit / zwischen Ordnern.",
     absolute: "Verwenden Sie einen relativen Pfad ohne Backslashes.",
     segments: "Entfernen Sie leere, . und .. Teile aus dem Pfad.",
+    length: "Dieser Name ist zu lang.",
     type: "Verwenden Sie einen sichtbaren Dateinamen mit einer Endung, die diese Bibliothek akzeptiert.",
     slug: "Verwenden Sie „{{id}}“ als Adresse.",
     mediaFilename: "Entfernen Sie # und ? aus dem Datei- oder Ordnernamen.",

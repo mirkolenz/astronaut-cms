@@ -92,7 +92,7 @@ describe("form history", () => {
 it("shows a refused save's findings at their fields until each is edited", () => {
   resetForms();
   openForm("posts/a", {
-    values: { title: "a" },
+    values: { title: "a", author: "x", items: "y" },
     shape: { author: { type: "string" }, items: { type: "string" } },
   });
   const issues = [
@@ -117,6 +117,7 @@ it("leaves what breaks the schema to the fields, which word it themselves", asyn
 
   const shape = {
     title: { type: "string" },
+    excerpt: { type: "string" },
     links: {
       type: "array",
       element: { type: "object", shape: { name: { type: "string", maxLength: 3 } } },
@@ -136,17 +137,21 @@ it("leaves what breaks the schema to the fields, which word it themselves", asyn
     "a",
     [
       { path: ["title"], message: "Invalid input", schema: true },
+      // The site's own schema reports a missing value in Zod's words.
+      { path: ["excerpt"], message: "Invalid input: expected string, received undefined" },
       { path: ["links", 0, "name"], message: "Taken." },
     ],
     { links },
   );
   expect(getForm("a")?.errors).toEqual([
     { key: "title", message: undefined },
+    { key: "excerpt", message: undefined },
     { key: "links", message: "long: Name: Taken." },
   ]);
 });
 
-it("reveals invalid props in a schema-less entry and keeps details in the toast", () => {
+it("reveals invalid props in a schema-less entry and keeps details in the toast", async () => {
+  await i18n.init({ lng: "en", resources: { en: { translation: en } } });
   resetForms();
 
   const unregister = registerBodyEditor(openEditor('<Figure src="/a.png" />').editor);
@@ -155,7 +160,9 @@ it("reveals invalid props in a schema-less entry and keeps details in the toast"
   openForm("a", { values: {}, shape: {} });
   const issues = [{ ...required, path: ['<Figure> prop "alt"'] }];
 
-  expect(showErrors("a", issues, {})).toEqual(issues);
+  expect(showErrors("a", issues, {})).toEqual([
+    { message: "Figure, Alt: This field is required." },
+  ]);
   expect(getSelection()).toEqual(expect.any(String));
   expect(getForm("a")?.refusals).toBe(1);
   unregister();

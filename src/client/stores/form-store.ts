@@ -15,7 +15,6 @@ import {
   createEditor,
   createState,
   type EditorState,
-  type NodeKey,
 } from "lexical";
 import { registerHistory, type HistoryStateEntry } from "@lexical/history";
 import { $dfs } from "@lexical/utils";
@@ -23,8 +22,11 @@ import { isRecord, objectShape } from "@/shared/field-schema";
 import {
   asRecord,
   editedText,
+  fieldError,
+  fieldLabel,
   fieldLocale,
   fieldsAlong,
+  isBlank,
   isInvalid,
   stepLabel,
 } from "@/client/lib/field-values";
@@ -234,15 +236,17 @@ export function showErrors(
     errors.push({
       key,
       locale,
+      // A missing value needs no words of the site's, whose schema reports it in Zod's.
       message:
-        schema && isInvalid(form.shape[key]!, form.values[key])
+        (schema || isBlank(form.values[key])) && isInvalid(form.shape[key]!, form.values[key])
           ? undefined
           : [...place, message].filter(Boolean).join(": "),
     });
   }
 
+  const invalid = invalidProps(remaining);
   // The fields of the form go first, else the props of a component in the body.
-  const block = errors.length > 0 ? undefined : invalidBlock(remaining);
+  const block = errors.length > 0 ? undefined : invalid[0]?.key;
   const revealing = errors.length > 0 ? id : block;
 
   patchForm(id, {
@@ -255,32 +259,43 @@ export function showErrors(
 
   if (block) select(block, { reveal: true });
 
-  return remaining;
+  // The admin words the props it refuses too, in its own language.
+  const paths = new Set<string | number | undefined>(invalid.map((prop) => prop.path));
+  const others = remaining.filter((issue) => !isSchemaProp(issue) || !paths.has(issue.path?.[0]));
+
+  const worded = new Set(invalid.map((prop) => prop.message));
+
+  return [...others, ...Array.from(worded, (message) => ({ message }))];
 }
 
-/** The first currently invalid component that a body diagnostic could refer to. */
-function invalidBlock(diagnostics: readonly Diagnostic[]): NodeKey | undefined {
-  const paths = new Set(
-    diagnostics.filter(({ body, schema }) => body && schema).map(({ path }) => path?.[0]),
+const isSchemaProp = ({ body, schema }: Diagnostic): boolean => !!body && !!schema;
+
+/** The props in the body that a diagnostic refers to and that are invalid here, in body order. */
+function invalidProps(diagnostics: readonly Diagnostic[]) {
+  const paths = new Set(diagnostics.filter(isSchemaProp).map(({ path }) => path?.[0]));
+
+  return (
+    getBodyEditor()?.read(() =>
+      $dfs().flatMap(({ node }) => {
+        if (!$isComponentNode(node)) return [];
+
+        const component = $getComponent(node);
+        const definition = definitionOf(component);
+        const props = readProps(component);
+
+        return Object.entries(objectShape(definition?.props) ?? {}).flatMap(([key, field]) => {
+          const path = propPath(component.name, key);
+          const error = paths.has(path) ? fieldError(field, props[key]) : undefined;
+
+          if (!error) return [];
+
+          const label = `${definition?.label ?? component.name}, ${fieldLabel(key, field)}`;
+
+          return [{ key: node.getKey(), path, message: `${label}: ${error}` }];
+        });
+      }),
+    ) ?? []
   );
-
-  if (paths.size === 0) return undefined;
-
-  return getBodyEditor()?.read(() => {
-    for (const { node } of $dfs()) {
-      if (!$isComponentNode(node)) continue;
-
-      const component = $getComponent(node);
-      const props = readProps(component);
-      const hasIssue = Object.entries(objectShape(definitionOf(component)?.props) ?? {}).some(
-        ([key, field]) => paths.has(propPath(component.name, key)) && isInvalid(field, props[key]),
-      );
-
-      if (hasIssue) return node.getKey();
-    }
-
-    return undefined;
-  });
 }
 
 /** The refused saves of a form, or of the page for the props in its body, as `refusals` of {@link Form}. */

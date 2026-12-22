@@ -7,7 +7,7 @@ import {
   unsupportedAssetName,
   type PathIssue,
 } from "@/shared/validation";
-import { mediaPathIssue } from "@/shared/paths";
+import { mediaPathIssue, overlongSegment } from "@/shared/paths";
 
 /** Whether a name is already in use. */
 type Taken = (value: string) => boolean;
@@ -28,6 +28,8 @@ export function usePathRefusal() {
         return t(($) => $.validation.absolute);
       case "segments":
         return t(($) => $.validation.segments);
+      case "length":
+        return t(($) => $.validation.length);
       case "type":
         return t(($) => $.validation.type);
       case "assetName":
@@ -56,7 +58,13 @@ export function usePathRefusal() {
     },
     /** A media library path, which may nest folders ("2026/summer"). */
     media: (value: string, taken?: Taken) =>
-      message(unsupportedAssetName(value) ? "assetName" : mediaPathIssue(value), value, taken),
+      message(
+        unsupportedAssetName(value)
+          ? "assetName"
+          : (mediaPathIssue(value) ?? (overlongSegment(value) ? "length" : null)),
+        value,
+        taken,
+      ),
     /** A file a library with `extensions` admits, visible and of a type it takes. */
     file: (value: string, extensions: readonly string[] | null, repo: boolean, taken?: Taken) =>
       message(

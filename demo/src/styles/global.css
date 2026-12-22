@@ -225,7 +225,7 @@ hr {
   gap: 0.35rem;
 }
 
-.nav a {
+.nav a:not(.btn) {
   padding: 0.4rem 0.8rem;
   border-radius: 999px;
   color: var(--ink-soft);
@@ -237,7 +237,7 @@ hr {
     color 0.15s ease;
 }
 
-.nav a:hover,
+.nav a:not(.btn):hover,
 .nav a[aria-current="page"] {
   background: var(--surface-sunk);
   color: var(--ink);

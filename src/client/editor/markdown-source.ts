@@ -7,6 +7,7 @@ import {
   $setState,
   createState,
   defineExtension,
+  mergeRegister,
   type NodeKey,
   type UpdateListenerPayload,
   type LexicalEditor,
@@ -31,6 +32,8 @@ import { errorMessage } from "@/shared/errors";
 import { trimBody } from "@/shared/text-edits";
 
 export interface MarkdownSource {
+  /** Whether there are edits since the value was loaded or saved. */
+  isDirty: () => boolean;
   /** Returns why a Markdown text has no reading, or nothing if it has one. */
   check: (text: string) => string | undefined;
   /**
@@ -132,9 +135,8 @@ export const MarkdownSourceExtension = defineExtension({
       }
     };
 
-    editor.registerUpdateListener(() => onDirty(isDirty()));
-
     return {
+      isDirty,
       check,
       load(source) {
         // Such as the value a save gives back.
@@ -194,5 +196,14 @@ export const MarkdownSourceExtension = defineExtension({
       },
     };
   },
-  register: (editor) => registerRevisions(editor, (update) => isSameContent(editor, update)),
+  register: (editor, { onDirty }, state) => {
+    const { isDirty } = state.getOutput();
+
+    return mergeRegister(
+      registerRevisions(editor, (update) => isSameContent(editor, update)),
+      editor.registerUpdateListener(() => onDirty(isDirty())),
+      // A closing editor takes its edits along, though detaching it reports them once more.
+      () => onDirty(false),
+    );
+  },
 });

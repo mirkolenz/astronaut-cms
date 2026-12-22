@@ -37,11 +37,14 @@ import {
 import { useOperation } from "@/client/hooks/use-operation";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
-import { danglingReferences, describeReference, mediaUsage } from "@/shared/references";
+import { danglingReferences, mediaUsage } from "@/shared/references";
+import { referenceLabel } from "@/client/lib/collections";
 import type { ScanProgress } from "@/shared/reference-scan";
 import { UNUSED_GRACE_MS } from "@/shared/operations";
 import {
+  isActiveContentType,
   isTransactionalMedia,
+  mediaContentType,
   mediaKind,
   mediaLibrary,
   parseMediaLibrary,
@@ -161,6 +164,8 @@ const LibraryTile = memo(function LibraryTile({
 }) {
   const { t } = useTranslation();
   const { path } = file;
+  // The CMS writes no new SVG and the like into the repository, so nothing could move or replace one.
+  const writable = library !== "repo" || !isActiveContentType(mediaContentType(path));
   const labels = usage
     ? [
         usage.site && t(($) => $.media.siteMedia),
@@ -184,13 +189,17 @@ const LibraryTile = memo(function LibraryTile({
       actions={
         editable && (
           <>
-            <DropdownMenuItem onClick={() => onRename({ library, path })}>
-              {t(($) => $.common.rename)}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={busy} onClick={() => onReplace(path)}>
-              {t(($) => $.common.replace)}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
+            {writable && (
+              <>
+                <DropdownMenuItem onClick={() => onRename({ library, path })}>
+                  {t(($) => $.common.rename)}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={busy} onClick={() => onReplace(path)}>
+                  {t(($) => $.common.replace)}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
             <DropdownMenuItem variant="destructive" onClick={() => onDelete({ library, path })}>
               {t(($) => $.common.delete)}
             </DropdownMenuItem>
@@ -469,7 +478,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
             <ul className="list-disc pl-5 text-xs">
               {stale.map((reference, i) => (
                 <li key={i}>
-                  {describeReference(reference)} → <code>{reference.path}</code>
+                  {referenceLabel(reference)} → <code>{reference.path}</code>
                 </li>
               ))}
             </ul>

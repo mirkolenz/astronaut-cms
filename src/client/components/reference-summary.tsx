@@ -3,8 +3,9 @@ import { basename } from "pathe";
 import { useTranslation } from "react-i18next";
 import type { ReferenceCheck } from "@/client/hooks/use-reference-check";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
+import { referenceLabel } from "@/client/lib/collections";
 import { useRetained } from "@/client/hooks/use-retained";
-import { describeReference, isMedia, type Reference, type Target } from "@/shared/references";
+import { isMedia, type Reference, type Target } from "@/shared/references";
 import { isTransactionalMedia } from "@/shared/media";
 
 function ReferenceList({ title, references }: { title: string; references: Reference[] }) {
@@ -13,7 +14,7 @@ function ReferenceList({ title, references }: { title: string; references: Refer
       <p>{title}</p>
       <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5 text-xs">
         {references.map((reference, i) => (
-          <li key={i}>{describeReference(reference)}</li>
+          <li key={i}>{referenceLabel(reference)}</li>
         ))}
       </ul>
     </div>
