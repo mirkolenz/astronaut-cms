@@ -59,6 +59,20 @@ it("rejects insecure or non-origin admin URLs", () => {
   }
 });
 
+it("accepts whole seconds or zero for browser recognition and defaults to one year", () => {
+  const lifetime = (knownBrowserMaxAgeSeconds?: number) => {
+    const config = parseConfig({ session: { knownBrowserMaxAgeSeconds } }, context);
+
+    return resolveServerConfig(config, "/", ASTRO, false).session.knownBrowserMaxAgeMs;
+  };
+
+  expect(lifetime()).toBe(31_536_000_000);
+  expect(lifetime(90)).toBe(90_000);
+  expect(lifetime(0)).toBe(0);
+  expect(() => lifetime(-1)).toThrow(/knownBrowserMaxAgeSeconds/);
+  expect(() => lifetime(1.5)).toThrow(/knownBrowserMaxAgeSeconds/);
+});
+
 it("needs the client id only to serve the admin", () => {
   const config = parseConfig(
     { admin: "disabled", storage: { type: "gitlab", project: "acme/site" } },

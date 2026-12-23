@@ -89,6 +89,7 @@ export interface CmsServerConfig {
 /** The session config with its defaults applied, in milliseconds. */
 export interface ServerSessionConfig {
   maxAgeMs: number;
+  knownBrowserMaxAgeMs: number;
   accessCheckMs: number;
 }
 

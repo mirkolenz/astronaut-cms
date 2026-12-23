@@ -1,12 +1,10 @@
 /**
- * The access proxy in front of the site, as the CMS checks it. A proxy only guards the hostnames it knows,
- * so every request has to carry the identity it signs, and a session is bound to the one it started under.
+ * Verify the public host and proxy identity for the admin HTML and API.
  */
 import { createRemoteJWKSet } from "jose/jwks/remote";
 import { jwtVerify } from "jose/jwt/verify";
 import { server as serverConfig } from "virtual:astronaut-cms/server";
 import { HttpError } from "@/server/errors";
-import { errorMessage } from "@/shared/errors";
 
 const { access, adminOrigin } = serverConfig;
 const origin = adminOrigin && new URL(adminOrigin);
@@ -58,9 +56,8 @@ async function proxySubject(request: Request): Promise<string | null> {
     });
 
     if (typeof payload.sub === "string" && payload.sub.trim()) return payload.sub;
-  } catch (err) {
-    // The operator's to see, a wrong audience say, never the caller's.
-    console.warn("[astronaut-cms] Refused an access proxy token:", errorMessage(err, "invalid"));
+  } catch {
+    // Keep verification failures indistinguishable from a missing identity.
   }
 
   throw new AdminAccessError("accessProxy");

@@ -4,22 +4,24 @@
  * Stateless, so a serverless deployment needs no store. What a cookie grants is re-checked, see `checkAccess` in `handler.ts`.
  * A JWE (`dir` + A256GCM) gives an `exp` the server enforces and an `aud` that makes each token kind unusable as another.
  */
+import { hkdfSync } from "node:crypto";
+import type { JWTPayload } from "jose";
 import { EncryptJWT } from "jose/jwt/encrypt";
 import { jwtDecrypt } from "jose/jwt/decrypt";
 import { z } from "astro/zod";
+import type { ServerSessionConfig } from "@/integration/types";
+import { readCookie } from "@/shared/http";
 import { isLoopback } from "@/shared/url";
 import type { DevBranch } from "@/server/storage/dev-branch";
 
-export const SESSION_COOKIE = "astronaut_cms_session";
+const MAX_COOKIE_BYTES = 4096;
 
 /** Renewed this long before the provider token lapses, so a request never races it. */
 const REFRESH_MARGIN_MS = 60_000;
 
 /** Who issued the token, so one verifier can refuse a well-formed foreign one. */
 const ISSUER = "astronaut-cms";
-
-/** What a token is for. Every kind shares one key, so the audience keeps a session from verifying as a sign-in cookie. */
-type TokenAudience = "session" | "oauth-login";
+const JWE_HEADER = { alg: "dir", enc: "A256GCM" };
 
 /** A provider username, which names the editor's draft branch, so one that would make an invalid ref is ruled out. */
 const editorLogin = z
@@ -38,7 +40,7 @@ export type EditorIdentity = z.infer<typeof editorIdentity>;
 
 export const editorActor = ({ id, login }: EditorIdentity): string => `${id}:${login}`;
 
-export const sessionSchema = editorIdentity.extend({
+const sessionSchema = editorIdentity.extend({
   /** The provider API credential. */
   token: z.string(),
   /** Present when the provider issues expiring tokens. */
@@ -56,95 +58,113 @@ export type Session = z.infer<typeof sessionSchema> & {
   local?: DevBranch;
 };
 
-/** What the sign-in cookie carries: the verifier, whose challenge is the `state`, and the admin page to return to. */
-export const loginSchema = z.object({ verifier: z.string(), returnTo: z.string().optional() });
-
-export type Login = z.infer<typeof loginSchema>;
-
-/** Separates this key from whatever else the same secret is used for. */
-const KEY_INFO = new TextEncoder().encode("astronaut-cms session v2");
-
-/** The key derived from `secret`, anew each time, since deriving costs microseconds. */
-async function sealingKey(secret: string): Promise<CryptoKey> {
-  const material = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    "HKDF",
-    false,
-    ["deriveKey"],
-  );
-
-  return crypto.subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: KEY_INFO },
-    material,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
+/** The context separates the cookie key from other uses of the same secret. */
+export function sealingKey(secret: string): Uint8Array {
+  return new Uint8Array(hkdfSync("sha256", secret, "", "astronaut-cms session v2", 32));
 }
 
-/** Encrypts a payload so the browser can carry it but never read it. */
-export async function issue(
-  audience: TokenAudience,
-  claims: Record<string, unknown>,
-  secret: string,
-  ttlMs: number,
-): Promise<string> {
-  return new EncryptJWT(claims)
-    .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
-    .setIssuer(ISSUER)
-    .setAudience(audience)
-    .setIssuedAt()
-    .setExpirationTime(Math.floor((Date.now() + ttlMs) / 1000))
-    .encrypt(await sealingKey(secret));
-}
+/** All cookies stay on the API path. Only the two needed on the OAuth callback use Lax. */
+export function createCookies(path: string, { maxAgeMs, knownBrowserMaxAgeMs }: ServerSessionConfig) {
+  function cookie(name: string, lifetime: number, sameSite: "Strict" | "Lax") {
+    function set(url: URL, value: string, ageMs = lifetime): string {
+      const attributes = [
+        `${name}=${value}`,
+        `Path=${path}`,
+        "HttpOnly",
+        `SameSite=${sameSite}`,
+        `Max-Age=${Math.max(0, Math.floor(ageMs / 1000))}`,
+      ];
 
-/** What a token carries, or null for every failure alike, since telling them apart is a way to probe the key. */
-export async function verify<T>(
-  audience: TokenAudience,
-  token: string,
-  secret: string,
-  schema: z.ZodType<T>,
-): Promise<T | null> {
-  try {
-    const { payload } = await jwtDecrypt(token, await sealingKey(secret), {
-      issuer: ISSUER,
-      audience,
-      requiredClaims: ["exp"],
-    });
+      // TLS can terminate upstream. Only loopback is exempt.
+      if (!isLoopback(url)) attributes.push("Secure");
 
-    return schema.parse(payload);
-  } catch {
-    return null;
+      return attributes.join("; ");
+    }
+
+    return {
+      lifetime,
+      set,
+      clear: (url: URL) => set(url, "", 0),
+      read: (request: Request) => readCookie(request.headers.get("cookie"), name),
+    };
   }
-}
 
-interface CookieOptions {
-  name: string;
-  url: URL;
-  path: string;
-  /** Omitted to expire the cookie, which is what signing out is. */
-  value?: string;
-  /** How long a cookie with a value lasts. */
-  maxAgeMs: number;
-  /** `Strict` unless the cookie has to arrive with the redirect back from the provider. */
-  sameSite: "Strict" | "Lax";
-}
+  function sealed<T extends JWTPayload>(
+    { read, set, clear, lifetime }: ReturnType<typeof cookie>,
+    audience: string,
+    schema: z.ZodType<T>,
+    since?: (claims: T) => number,
+  ) {
+    return {
+      clear,
+      enabled: lifetime > 0,
 
-/** A `Set-Cookie` for one of the CMS's own cookies, scoped to the CMS API so the site's pages never carry it. */
-export function cmsCookie({ name, url, path, value, maxAgeMs, sameSite }: CookieOptions): string {
-  const attributes = [
-    `${name}=${value ?? ""}`,
-    `Path=${path}`,
-    "HttpOnly",
-    `SameSite=${sameSite}`,
-    `Max-Age=${value ? Math.floor(maxAgeMs / 1000) : 0}`,
-  ];
+      /** Bound the token before looking up the secret or deriving a key. */
+      read(request: Request) {
+        const value = read(request);
 
-  // By host rather than scheme, which a TLS-terminating proxy may rewrite. Only loopback is exempt.
-  if (!isLoopback(url)) attributes.push("Secure");
+        return value && value.length <= MAX_COOKIE_BYTES ? value : undefined;
+      },
 
-  return attributes.join("; ");
+      async issue(url: URL, key: Uint8Array, claims: T): Promise<string> {
+        const now = Date.now();
+        const expiry = (since?.(claims) ?? now) + lifetime;
+        const token = await new EncryptJWT(claims)
+          .setProtectedHeader(JWE_HEADER)
+          .setIssuer(ISSUER)
+          .setAudience(audience)
+          .setIssuedAt()
+          .setExpirationTime(Math.floor(expiry / 1000))
+          .encrypt(key);
+
+        return set(url, token, expiry - now);
+      },
+
+      async verify(key: Uint8Array, token: string): Promise<T | null> {
+        if (!lifetime) return null;
+
+        try {
+          const { payload } = await jwtDecrypt(token, key, {
+            keyManagementAlgorithms: [JWE_HEADER.alg],
+            contentEncryptionAlgorithms: [JWE_HEADER.enc],
+            issuer: ISSUER,
+            audience,
+            maxTokenAge: lifetime / 1000,
+            requiredClaims: ["exp"],
+          });
+          const claims = schema.parse(payload);
+
+          // Renewals change iat. A shorter session still runs from the original sign-in.
+          if (since && since(claims) + lifetime <= Date.now()) return null;
+
+          return claims;
+        } catch {
+          return null;
+        }
+      },
+    };
+  }
+
+  return {
+    session: sealed(
+      cookie("astronaut_cms_session", maxAgeMs, "Strict"),
+      "session",
+      sessionSchema,
+      (session) => session.signedInAt,
+    ),
+    login: sealed(
+      cookie("astronaut_cms_login", 10 * 60_000, "Lax"),
+      "oauth-login",
+      z.object({ verifier: z.string(), returnTo: z.string().optional() }),
+    ),
+    knownBrowser: sealed(
+      cookie("astronaut_cms_known_browser", knownBrowserMaxAgeMs, "Lax"),
+      "known-browser",
+      z.object({ browser: z.uuid() }),
+    ),
+    // A late renewal must not undo an explicit sign-out.
+    signedOut: cookie("astronaut_cms_signed_out", maxAgeMs, "Strict"),
+  };
 }
 
 /** Whether the provider token is close enough to lapsing to be renewed now. */

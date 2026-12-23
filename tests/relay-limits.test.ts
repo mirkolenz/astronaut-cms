@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readJson } from "@/server/errors";
 import { BodyTooLargeError, IncompleteBodyError, readBody, readStream } from "@/shared/http";
-import { RateLimiter } from "@/shared/rate-limit";
+import { networkOf, RateLimiter } from "@/shared/rate-limit";
 
 // The injected routes spend something the caller does not own, a gateway
 // credential or a bucket, on a request the caller shapes. These are the three
@@ -61,24 +61,53 @@ describe("readJson", () => {
   });
 });
 
+it.each([
+  ["2001:db8:1:2:aaaa::1", "2001:db8:1:2"],
+  ["2001:db8::1", "2001:db8:0:0"],
+  ["2001:0DB8:0000::1", "2001:db8:0:0"],
+  ["unavailable", undefined],
+  ["192.0.2.1:8080", undefined],
+  ["fe80::1%en0", undefined],
+])("maps %s to the sign-in network %s", (address, network) => {
+  expect(networkOf(address)).toBe(network);
+});
+
+it("shares one budget across IPv4 representations while keeping distinct addresses separate", () => {
+  const network = networkOf("192.0.2.1");
+
+  expect(network).toBeDefined();
+  expect(networkOf("::ffff:192.0.2.1")).toBe(network);
+  expect(networkOf("::ffff:c000:201")).toBe(network);
+  expect(networkOf("192.0.2.2")).not.toBe(network);
+});
+
 describe("RateLimiter", () => {
-  it("bounds requests per minute and caller", () => {
+  it("keeps a fixed window per caller and reports the remaining seconds", () => {
     vi.useFakeTimers();
 
     const limiter = new RateLimiter(2);
-    const count = (caller: string) => () =>
-      limiter.count(caller, (retryAfter) => new Error(`wait ${retryAfter}`));
 
-    count("alice")();
-    count("alice")();
+    try {
+      expect(limiter.count("alice")).toBe(0);
+      vi.advanceTimersByTime(10_500);
+      expect(limiter.count("alice")).toBe(0);
+      expect(limiter.count("alice")).toBe(50);
+      expect(limiter.count("bob")).toBe(0);
+      vi.advanceTimersByTime(49_500);
+      expect(limiter.count("alice")).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
-    expect(count("alice")).toThrow("wait 60");
-    expect(count("bob")).not.toThrow();
+  it("evicts the oldest window only when a new caller exceeds capacity", () => {
+    const limiter = new RateLimiter(1);
 
-    vi.advanceTimersByTime(60_000);
+    for (let i = 0; i < 4096; i++) limiter.count(String(i));
 
-    expect(count("alice")).not.toThrow();
-
-    vi.useRealTimers();
+    expect(limiter.count("0")).toBeGreaterThan(0);
+    expect(limiter.count("next")).toBe(0);
+    expect(limiter.count("1")).toBeGreaterThan(0);
+    expect(limiter.count("0")).toBe(0);
   });
 });

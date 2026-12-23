@@ -20,27 +20,20 @@ Successful script injection in the admin can act as the editor while the tab is 
 
 ### Signing in
 
-The whole flow runs on the server.
-The browser is redirected out, redirected back, and handed a sealed cookie.
-It never sees an authorization code, a client secret, or the token the exchange produces.
+GitHub and GitLab use the authorization code flow with PKCE.
+The server stores the verifier in a short-lived encrypted `HttpOnly` cookie and sends the challenge as `state`.
+The callback checks both before exchanging a code, verifies repository write access and clears the login cookie.
+The client secret and provider token stay on the server.
 
-Authorization Code with PKCE, at both providers.
-PKCE is not standing in for a client secret here, because the CMS is a confidential client and both GitHub and GitLab still require the secret at the token exchange.
-It is there because it binds a code to the browser that asked for it, which is the one thing a confidential client gets no other way.
-The verifier is minted per sign-in, kept in a short-lived sealed `HttpOnly` cookie rather than in `sessionStorage` where script could read it or plant one, and torn up by the callback however it ends, so exactly one code can ever be redeemed against it.
-
-That binding is also the whole of the callback's CSRF defence, which is why there is no separate `state` secret to keep in step with it.
-`state` carries the challenge instead, so a callback that does not match the sign-in cookie is refused after one SHA-256 and before any authorization code is spent at the provider.
-
-A failed sign-in returns to the admin with a reason from a closed set, such as an expired link or missing write access, and the admin only ever shows the text it ships for that reason.
-So a crafted link cannot put words of its own on your CMS's origin, and anything unforeseen is logged on the server rather than shown.
+After sign-in, return paths over 2 KiB fall back to the admin root so the login cookie fits in the browser.
+The admin displays only predefined sign-in errors.
 
 ### Cross-site requests
 
 Cookie authentication is ambient: the browser attaches the cookie to any request to your origin, whoever caused it.
 The session cookie is `SameSite=Strict`, so a browser sends it with no request another site causes, not even a link to the admin, whose page then asks for the session on its own.
-The short-lived sign-in cookie has to be `SameSite=Lax` to survive the provider's redirect back, so it is still sent with a cross-site top-level `GET`.
-So every CMS request, reads included, is checked against `Sec-Fetch-Site` (falling back to `Origin`), and only the provider's redirect back to the callback is exempt, since the sign-in cookie vouches for it.
+The short-lived sign-in cookie and the [known browser cookie](#denial-of-service) have to be `SameSite=Lax` to survive the provider's redirect back, so they are still sent with a cross-site top-level `GET`.
+So every CMS API request, reads included, is checked against `Sec-Fetch-Site` (falling back to `Origin`), and only the provider's redirect back to the callback is exempt, since the sign-in cookie vouches for it.
 A typed URL or a bookmark still works for a read.
 Writes need a same-origin request as indicated by Fetch Metadata or a matching `Origin` header.
 Keep reads free of side effects.
@@ -120,33 +113,13 @@ Waiting requests resume only after a sign-in as the same editor, and a sign-in a
 
 ## The unauthenticated surface
 
-Everything an anonymous request can reach, and what it costs:
+The server renders the admin HTML on demand with a fresh CSP nonce.
+The bootstrap checks `/cms/api/session` and starts sign-in automatically for new visitors.
+Only authenticated editors receive the runtime configuration or can use content, media and AI operations.
 
-| Request                | Answer                                      | Work done                                                                                              |
-| ---------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `GET /cms`             | A shell, a stylesheet and a ~1 kB bootstrap | None: the page reads no cookie                                                                         |
-| `GET /cms/api/session` | Where to sign in, and no config             | Read one cookie header                                                                                 |
-| `GET /login`           | Redirect to the provider                    | One token encrypt                                                                                      |
-| `GET /callback`        | Redirect back                               | One SHA-256, then **an outbound call to the provider** only if the callback matches the sign-in cookie |
-| Anything else          | `401 Not signed in.`                        | Read one cookie header                                                                                 |
-
-The admin page is the part worth dwelling on.
-It is a static shell that reads no session at all, which is what keeps the cookie off your site's own traffic: a page that had to read the cookie would need it scoped wide enough to reach that page.
-
-What the shell loads is a bootstrap that asks the session endpoint who is asking.
-Your deployment's configuration, the inventory of bucket origin, preview URL and model list, is part of that endpoint's answer and only for a recognised editor.
-
-Be precise about what the rest of that split buys, because it is less than it looks.
-The admin bundle sits behind a dynamic import, so an anonymous visitor does not download it, but a dynamic import is not an access check.
-The chunk is a static asset your host serves to whoever asks for it by name, and the collection manifest inside it, which describes every collection's fields and file layout, is still compiled in.
-So treat the bundle as public and the config as private, and if the manifest is sensitive for your site, put an access proxy in front of `/cms`.
-
-One piece of configuration the shell cannot hold back either.
-A content security policy has to be in place before any script runs, so if your media library uploads straight to an object store, that store's origin is named in the page's `connect-src` to anyone who loads it.
-It says where the store lives and nothing about what is in it.
-
-A request with no session cookie does no cryptography and reads no environment variable before its 401, and a request with a forged one is answered identically to one with none.
-A deployment that cannot reach its own secret reports that through the session endpoint, so it reaches the sign-in screen where an operator looks, rather than whoever sends a cookie.
+The JavaScript bundle is public and includes the collection schema.
+The page's CSP also exposes configured object store origins.
+Protect the asset paths too if the schema is sensitive.
 
 Set [`adminOrigin`](../../reference/configuration/#adminorigin) to restrict admin pages and the API to a specific host and port.
 By default, integrated builds use Astro's `site` when available.
@@ -156,40 +129,51 @@ The server logs these refusals as `forbidden` with the reason `adminHost` or `ac
 
 ### Behind an access proxy
 
-The measures above are what the CMS does on its own, since most deployments have no proxy in front of them.
-With one that signs who is asking, Cloudflare Access or Google Cloud IAP say, set [`access`](../../reference/configuration/#access), and a build checks that signature on every CMS request.
-
-- **No way around the proxy.** A proxy only guards the hostnames it was told about, while a deployment usually answers on others too, a `*.workers.dev` or preview address, or the origin itself. A request without a valid token for your application reaches nothing, the sign-in included.
-- **A session is bound to the proxy's identity.** The session records who the proxy said was signing in, and a request from anyone else is treated as signed out. A copied cookie is no use without the same login at the proxy, and revoking someone's session at the proxy ends their CMS session with their next request.
-
-The admin page and its bundle are static assets, which the host serves on every hostname it answers on, so the bundle stays as public as above on the hostnames the proxy does not cover.
+With [`access`](../../reference/configuration/#access) configured, the CMS verifies the proxy token before rendering admin HTML and on every API request, including sign-in.
+It binds sessions to the proxy identity.
+Protect static assets and every hostname at the proxy, including previews.
+Terminate TLS at a trusted proxy, preserve the public host and port, and block direct access to the origin server.
 
 ## Denial of service
 
-The work runs on the server, so it costs your compute and your provider quota.
-In-process budgets bound what a sign-in and the assistant can spend, since both use a credential of the deployment.
+The CMS ignores encrypted cookies over 4 KiB and rejects malformed callbacks before decryption.
+Login and callback reject requests that browser headers identify as speculative loads, embedded content or background fetches.
+These checks prevent unintended sign-ins but cannot distinguish a human from a client that sends the same headers.
+Each warm instance enforces these limits locally and returns `429` with `Retry-After` when exceeded.
 
-| Surface                            | Budget                            | What it stops                                                                        |
-| ---------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------ |
-| Sign-in (`/login`, `/callback`)    | 20/min per caller address         | An unauthenticated flood of code exchanges, each an outbound request to the provider |
-| Code exchange                      | 120/min in total                  | The same flood spread over many addresses                                            |
-| Assistant (`/ai/chat/completions`) | 4 × `ai.maxSteps`/min, per editor | A runaway assistant loop or a compromised tab                                        |
+| Operation                   | Limit per minute                        |
+| --------------------------- | --------------------------------------- |
+| Login and callback combined | 20 per IPv4 address or IPv6 /64 network |
+| OAuth code exchange         | 5 per known browser, then 120 shared    |
+| AI requests                 | 4 times `ai.maxSteps` per editor        |
 
-A request beyond a budget is refused at once, the assistant's with a `429` and a `Retry-After`.
-Everything else needs a signed-in editor and spends that editor's own provider quota, so the provider's and the host's limits bound it.
+A completed sign-in marks the browser as known for a year by default, giving it a separate budget when the shared exchanges run out.
+Set [`session.knownBrowserMaxAgeSeconds`](../../reference/configuration/#session) to shorten or extend this period.
+Setting it to `0` immediately ignores existing marks and clears them on the next successful sign-in.
+The mark follows OWASP's [device cookies](https://owasp.org/www-community/Slow_Down_Online_Guessing_Attacks_with_Device_Cookies): an encrypted `HttpOnly` cookie of its own that holds a random id, names no editor and grants no access.
+It is separate from the session cookie, which signing out clears and which `SameSite=Strict` keeps out of the provider's redirect.
 
-Files stream through the server rather than being held in memory, so their size does not bound how many are handled at once.
-The server therefore keeps no copy to send again: when the provider fails an upload, the admin sends the file again, up to five times.
+The CMS uses the adapter's client IP and ignores raw forwarding headers.
+Check that your adapter reports the real client IP and trusts only your own proxy.
+If the address is missing or invalid, the CMS logs `invalidClientAddress` and groups those callers under one sign-in limit.
+Each local limiter tracks up to 4,096 callers and evicts the oldest window at capacity.
+Cold starts reset local counters.
+Each instance logs up to five warnings per minute per security event or sign-in reason, without request data.
+Use edge controls for distributed traffic.
 
-The sign-in cap matters more than its size suggests. Redeeming a code means calling the provider, so a flood costs invocations _and_ risks the provider rate-limiting your deployment's address, which would break sign-in for everyone. PKCE narrows what can reach that call at all: a callback is checked against the sign-in cookie first, so only a caller who started a real sign-in gets as far as spending one.
+### Cloudflare Workers
 
-<Aside type="caution" title="These bound accidents, not attacks">
-  The limits live in one warm instance's memory, because the CMS holds no shared state and adding a
-  database would put one on the request path. A scaled deployment therefore enforces them N times
-  over, and a cold start resets the counters. They stop a runaway loop, a stuck client, or a flood
-  from one source. A distributed flood is your CDN's problem, and putting the admin path behind an
-  access proxy is the single most effective thing you can do about it.
-</Aside>
+- A [standalone admin](../astro-config/#separate-deployments) lets the public site stay static.
+  [Worker-level Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) can protect all admin hostnames, including previews.
+- [Rate-limit](https://developers.cloudflare.com/waf/rate-limiting-rules/) `/api/login` and `/api/callback` together under the admin mount point, including trailing slashes.
+  Disable or protect alternate [Workers URLs](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/).
+- Set [spending alerts](https://developers.cloudflare.com/workers/platform/spend-management/) on paid plans.
+  A spending limit can interrupt every Worker in the account.
+
+### Authenticated requests
+
+Files stream through the server.
+The admin retries failed uploads up to five times.
 
 The admin sends whatever it needs in the same tick as one request, so a navigation is one invocation rather than five.
 The assistant's calls and the reads a provider answers in batches go one a request, the latter at most four at once.
@@ -280,7 +264,7 @@ Attached documents are the one place the admin parses bytes from outside the rep
 A PDF or Word file is read in a worker of its own that has no DOM and no admin state, runs under the admin's policy and is terminated after that one file.
 
 The licenses of the bundled packages, including those of the stylesheet and its fonts, ship in the package as `dist/admin/THIRD_PARTY_LICENSES.md`.
-A deployment that serves the admin also distributes that code, so wherever the admin runs, it is served at `/cms/THIRD_PARTY_LICENSES.txt`, which its header links to.
+The admin header links to `THIRD_PARTY_LICENSES.txt` under the admin mount point.
 Your site's build adds the packages it bundles into the admin, such as React and whatever your `cms.config` imports.
 The dependencies of your site's own pages remain yours to credit.
 
@@ -398,9 +382,8 @@ Request size and output tokens are capped per editor by [`ai.limits`](/astronaut
 The request rate is capped too, but follows from `ai.maxSteps` rather than being configured beside it.
 
 <Aside type="caution">
-  Those limits bind one warm instance, not the deployment: the route holds no shared state. They
-  stop a runaway agent loop or a single hijacked session from draining a budget unattended. Set a
-  spending cap at the gateway as well, since that is the only ceiling that counts across instances.
+  The rate limit applies per instance and resets on cold starts. Set a spending cap at the gateway
+  as well.
 </Aside>
 
 ## Checklist
@@ -412,16 +395,11 @@ The request rate is capped too, but follows from `ai.maxSteps` rather than being
    Install it only on the repository the CMS edits, grant Contents + Pull requests, and enable
    expiring user tokens.
 
-1. **Put the admin behind an access proxy**
+1. **Check the admin host and protect sign-in**
 
-   Set [`access`](../../reference/configuration/#access), so only your team reaches the CMS and
-   revoking someone there ends their session at once.
-
-1. **Rate-limit sign-in at the edge**
-
-   Without a proxy, add a CDN rate-limiting rule for the `login` and `callback` routes below the API
-   path, such as a Cloudflare WAF rule or the Vercel or Netlify firewall. It counts across instances,
-   which the CMS's own limits do not.
+   Compare the callback path in the build log with the one registered at the provider.
+   Verify that the adapter supplies a trusted client IP.
+   Use an [access proxy](#behind-an-access-proxy) or [rate-limit sign-in](#denial-of-service) at your CDN.
 
 1. **Serve media from a separate origin**
 

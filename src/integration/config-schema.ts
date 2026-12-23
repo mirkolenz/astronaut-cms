@@ -29,6 +29,11 @@ const fraction = z.number().min(0).max(1);
 const sessionSchema = z.strictObject({
   /** How long a session lasts after sign-in, however often it is renewed, in seconds (default: 30 days). */
   maxAgeSeconds: positiveInt.default(30 * 24 * 60 * 60),
+  /** How long to recognize a browser for sign-in limits. Zero disables recognition. */
+  knownBrowserMaxAgeSeconds: z
+    .int()
+    .nonnegative()
+    .default(365 * 24 * 60 * 60),
   /**
    * How long the provider's confirmation that the editor may still write to the
    * repository stands, in seconds (default: 5 minutes). This is how quickly a
@@ -79,11 +84,8 @@ const accessSchema = z.discriminatedUnion("type", [
 ]);
 
 /**
- * An access proxy in front of the site that signs who is asking into a header,
- * as a JWT. A build then refuses every CMS request without a valid one, so a
- * hostname the proxy does not cover, a `*.workers.dev` address or the origin
- * itself, reaches nothing. A session is bound to the identity it was started
- * under, so a copied cookie is no use without the same login at the proxy.
+ * The deployed CMS verifies the proxy's JWT on admin pages and API requests
+ * and binds each session to the proxy identity.
  * `astro dev` has no proxy in front of it and checks nothing. `teamDomain` and
  * `audience` may stay unset wherever no build ships the admin.
  */
@@ -552,7 +554,7 @@ export const cmsConfigSchema = z.strictObject({
   contact: z.string().optional(),
   /** The host's limits, detected from the adapter. See {@link PlatformConfig}. */
   platform: platformSchema.optional(),
-  /** The access proxy in front of the site, whose identity every CMS request has to carry. See {@link AccessConfig}. */
+  /** The access proxy protecting admin pages and the API. See {@link AccessConfig}. */
   access: accessSchema.optional(),
   /** How long a sign-in lasts and how often it is confirmed. See {@link SessionConfig}. */
   session: sessionSchema.prefault({}),

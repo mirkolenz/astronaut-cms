@@ -123,7 +123,9 @@ export function createRelay(
   const limiter = new RateLimiter(ai.maxSteps * TURNS_PER_MINUTE);
 
   return async (request, caller) => {
-    limiter.count(caller, tooManyRequests);
+    const retryAfter = limiter.count(caller);
+
+    if (retryAfter) throw tooManyRequests(retryAfter);
 
     return forward(request, ai);
   };

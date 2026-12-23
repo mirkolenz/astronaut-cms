@@ -84,7 +84,6 @@ const SIGN_IN_ERRORS = {
   expired: "The sign-in link expired. Try again.",
   denied: "Sign-in was cancelled at the provider.",
   access: "Ask the site owner for permission to edit this website.",
-  busy: "Too many sign-in attempts. Wait a moment and try again.",
   failed: "Sign-in failed. Try again or contact the site owner.",
 } as const;
 

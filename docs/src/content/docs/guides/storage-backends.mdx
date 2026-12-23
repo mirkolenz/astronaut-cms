@@ -183,9 +183,8 @@ Merge queues on GitHub and merge trains on GitLab are not supported, since they 
 
 ## Access proxies
 
-An access proxy sits in front of the whole site and demands a sign-in before any request reaches it: [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/), Vercel's [Deployment Protection](https://vercel.com/docs/deployment-protection), or Netlify's [password and SSO protection](https://docs.netlify.com/manage/security/secure-access-to-sites/password-protection/).
-Putting one in front of the admin panel is worth doing: it keeps unauthenticated traffic away from `/cms` entirely, and the admin bundle with it.
-Only a proxy that signs who is asking, such as Cloudflare Access, also lets the CMS check that every request came through it, see [Behind an access proxy](/astronaut-cms/guides/security/#behind-an-access-proxy).
+[Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/), [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection) and [Netlify site protection](https://docs.netlify.com/manage/security/secure-access-to-sites/password-protection/) can require sign-in before requests reach the CMS.
+For a [standalone Worker](../security/#cloudflare-workers), choose **Access > All traffic** to cover the admin, assets and previews.
 
 ### Setting up Cloudflare Access
 
@@ -204,7 +203,8 @@ cms({
 });
 ```
 
-A build then refuses every CMS request without a valid Access token for this application, including requests to a `*.workers.dev`, preview, or origin address that Access does not cover.
+The deployed CMS then requires a valid Access token on every admin page and API request.
+See [Behind an access proxy](../security/#behind-an-access-proxy) for asset and hostname coverage.
 `astro dev` checks nothing, since nothing stands in front of it.
 
 ### What editors see

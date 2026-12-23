@@ -286,10 +286,8 @@ When the model still refuses a conversation as too long, the error offers to sta
 
 <Aside type="caution">
   Any user with write access to the repository can use the assistant, and its usage counts against
-  your unified bill. The limits above bind one warm instance rather than the whole deployment, since
-  the route holds no shared state. They stop a runaway loop, not a determined one. Keep the `models`
-  list small and set a spending cap in your gateway dashboard, which is the only ceiling that counts
-  across instances.
+  your unified bill. The rate limit applies per instance and resets on cold starts. Keep the
+  `models` list small and set a spending cap in your gateway dashboard.
 </Aside>
 
 ## AI transparency

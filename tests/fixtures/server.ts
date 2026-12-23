@@ -23,7 +23,11 @@ export const server: CmsServerConfig = {
   media: null,
   ai: null,
   access: null,
-  session: { maxAgeMs: 30 * 24 * 3_600_000, accessCheckMs: 5 * 60_000 },
+  session: {
+    maxAgeMs: 30 * 24 * 3_600_000,
+    knownBrowserMaxAgeMs: 365 * 24 * 3_600_000,
+    accessCheckMs: 5 * 60_000,
+  },
 };
 
 export { components } from "@tests/fixtures/user-config";

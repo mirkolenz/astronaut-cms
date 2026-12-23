@@ -1,11 +1,10 @@
 /**
- * The sign-in dance, run entirely on the server: the browser never sees an authorization code,
- * a client secret or the token, only a sealed cookie.
+ * The server exchanges the authorization code and keeps the token in a sealed cookie.
  * Both providers run the authorization-code flow with PKCE, which binds a code to the browser that asked
  * for it and is the callback's whole CSRF defence. `state` carries the challenge so a callback is refused
  * before any code is spent.
  */
-import { encode as base64url } from "jose/base64url";
+import { hash, randomBytes } from "node:crypto";
 import { z } from "astro/zod";
 import { GITHUB_CLIENT_SECRET_ENV, GITLAB_CLIENT_SECRET_ENV } from "@/shared/auth";
 import { GITLAB_CLOUD, parseRepo } from "@/shared/repo";
@@ -82,14 +81,12 @@ export function clientSecret(config: ProviderConfig): string {
 
 /** A fresh PKCE verifier: 32 random bytes, which encode to the 43 characters both providers accept. */
 export function createVerifier(): string {
-  return base64url(crypto.getRandomValues(new Uint8Array(32)));
+  return randomBytes(32).toString("base64url");
 }
 
 /** What a verifier proves, by `S256`, the only method either provider implements. */
-export async function challengeFor(verifier: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-
-  return base64url(new Uint8Array(digest));
+export function challengeFor(verifier: string): string {
+  return hash("sha256", verifier, "base64url");
 }
 
 /** Where the provider sends the editor to approve, for a given challenge. */
@@ -146,13 +143,18 @@ async function postToken(
   });
   const response = await upstreamFetch(endpoints(config).token, {
     method: "POST",
-    redirect: "error",
+    // Keep credentials at this endpoint even on Workers without redirect mode "error".
+    redirect: "manual",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body,
   });
 
-  // An outage or a rate limit says nothing about the grant.
-  if (response.status === 429 || response.status >= 500) throw await apiError(response, "Sign-in");
+  // A redirect, outage or rate limit says nothing about the grant.
+  const { status } = response;
+
+  if ((status >= 300 && status < 400) || status === 429 || status >= 500) {
+    throw await apiError(response, "Sign-in");
+  }
 
   const answer: unknown = await response.json().catch(() => ({}));
   const token = tokenSchema.safeParse(answer);
@@ -268,7 +270,7 @@ export async function revokeToken(config: ProviderConfig, token: string): Promis
           ];
     const response = await upstreamFetch(url, {
       ...init,
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(3_000),
     });
 

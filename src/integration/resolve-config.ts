@@ -268,6 +268,7 @@ export function resolveServerConfig(
     access: dev ? null : resolveAccess(config.access),
     session: {
       maxAgeMs: config.session.maxAgeSeconds * 1000,
+      knownBrowserMaxAgeMs: config.session.knownBrowserMaxAgeSeconds * 1000,
       accessCheckMs: config.session.accessCheckSeconds * 1000,
     },
   };

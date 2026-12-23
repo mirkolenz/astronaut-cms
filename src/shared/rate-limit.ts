@@ -1,12 +1,9 @@
-/**
- * Per-caller request ceilings for what spends a shared credential, a sign-in or the assistant's gateway.
- * In memory and per warm instance, since a shared store would sit on the request path, which stops
- * a runaway agent loop or a flood, while the hard ceiling belongs at the gateway.
- */
-
-import { Sweeper } from "@/shared/sweep";
+import { z } from "astro/zod";
 
 const WINDOW_MS = 60_000;
+const MAX_CALLERS = 4096;
+const ipv4 = z.ipv4();
+const ipv6 = z.ipv6();
 
 interface Window {
   /** When counting starts over. */
@@ -14,30 +11,59 @@ interface Window {
   count: number;
 }
 
+/** The network an address belongs to, for IPv6 the /64 one subscriber gets, who could take a new address for every request. */
+export function networkOf(address?: string): string | undefined {
+  if (!address) return undefined;
+
+  // Give native and mapped IPv4 the same key, without grouping either by IPv6 prefix.
+  const native = !address.includes(":");
+
+  if (!(native ? ipv4 : ipv6).safeParse(address).success) return undefined;
+
+  const literal = native ? `::ffff:${address}` : address;
+  const canonical = new URL(`http://[${literal}]`).hostname.slice(1, -1);
+
+  if (canonical.startsWith("::ffff:")) return canonical;
+
+  const [head = [], tail = []] = canonical
+    .split("::")
+    .map((part) => part.split(":").filter(Boolean));
+
+  while (head.length + tail.length < 8) head.push("0");
+
+  return head.concat(tail).slice(0, 4).join(":");
+}
+
+/** Best effort per warm instance. Cold starts reset the counters. */
 export class RateLimiter {
   private readonly perMinute: number;
   private readonly callers = new Map<string, Window>();
-  private readonly sweeper = new Sweeper();
 
   constructor(perMinute: number) {
     this.perMinute = perMinute;
   }
 
-  /** Counts a request of `caller`, throwing what `denied` makes of the seconds left once the minute is spent. */
-  count(caller: string, denied: (retryAfter: number) => Error): void {
+  /** Counts an allowed request and returns zero, or the seconds to wait if refused. */
+  count(caller: string): number {
     const now = Date.now();
-
-    this.sweeper.run(this.callers, now, (window) => window.until <= now);
-
     let window = this.callers.get(caller);
 
     if (!window || window.until <= now) {
+      // Fixed windows expire in insertion order. At capacity, evict the oldest active one.
+      for (const [key, entry] of this.callers) {
+        if (entry.until > now && this.callers.size < MAX_CALLERS) break;
+
+        this.callers.delete(key);
+      }
+
       window = { until: now + WINDOW_MS, count: 0 };
       this.callers.set(caller, window);
     }
 
-    if (window.count >= this.perMinute) throw denied(Math.ceil((window.until - now) / 1000));
+    if (window.count >= this.perMinute) return Math.ceil((window.until - now) / 1000);
 
     window.count++;
+
+    return 0;
   }
 }

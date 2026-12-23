@@ -20,8 +20,8 @@ const github: ProviderConfig = {
 describe("PKCE", () => {
   // RFC 7636 appendix B. Both providers accept S256 and nothing else, so an
   // encoding mistake here is a sign-in that fails only in production.
-  it("derives the challenge the way the RFC does", async () => {
-    await expect(challengeFor("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")).resolves.toBe(
+  it("derives the challenge the way the RFC does", () => {
+    expect(challengeFor("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")).toBe(
       "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
     );
   });
@@ -33,9 +33,9 @@ describe("PKCE", () => {
     expect(verifier).not.toBe(createVerifier());
   });
 
-  it("sends the challenge as both the challenge and the state", async () => {
+  it("sends the challenge as both the challenge and the state", () => {
     const verifier = createVerifier();
-    const challenge = await challengeFor(verifier);
+    const challenge = challengeFor(verifier);
     const { searchParams } = new URL(
       authorizationUrl(github, "https://x.test/callback", challenge),
     );

@@ -31,7 +31,6 @@ import {
   ASSISTANT_HEADER,
   matchesEtag,
   parseByteRange,
-  readCookie,
   readStream,
   sandboxedHeaders,
 } from "@/shared/http";
@@ -39,7 +38,7 @@ import { fetchRange } from "@/server/ranges";
 import { sha256Schema } from "@/server/lfs";
 import { mediaOriginError, parseMediaLibrary, servedContentType } from "@/shared/media";
 import { cmsPath, isLoopback, isWithinPath, joinUrl, withoutTrailingSlash } from "@/shared/url";
-import { RateLimiter } from "@/shared/rate-limit";
+import { networkOf, RateLimiter } from "@/shared/rate-limit";
 import { Coalesced } from "@/shared/coalesce";
 import { createRelay } from "@/ai/handler";
 import { createContext, type RequestContext } from "@/server/context";
@@ -62,16 +61,11 @@ import {
   type ProviderConfig,
 } from "@/server/oauth";
 import {
-  SESSION_COOKIE,
-  cmsCookie,
+  createCookies,
   editorActor,
   isSameOrigin,
-  issue,
-  loginSchema,
   needsRefresh,
-  sessionSchema,
-  verify,
-  type Login,
+  sealingKey,
   type Session,
 } from "@/server/session";
 import type { DevBranch } from "@/server/storage/dev-branch";
@@ -80,18 +74,29 @@ import type { ErrorCode, Failure } from "@/shared/errors";
 /** An RPC body is entry data, which is text. A media upload takes its own route. */
 const MAX_RPC_BYTES = 4 * 1024 * 1024;
 
-/** Carries the PKCE verifier between the redirect out and the redirect back. */
-const LOGIN_COOKIE = "astronaut_cms_login";
-const LOGIN_MAX_AGE_MS = 10 * 60_000;
+const MAX_RETURN_BYTES = 2048;
+const stateSchema = z.base64url().length(43);
 
-/** Set by signing out and cleared by the next sign-in, so the admin does not sign the editor straight back in. */
-const SIGNED_OUT_COOKIE = "astronaut_cms_signed_out";
-
-/** Sign-in, the only work an unauthenticated caller can cause, per client address. */
+/** Sign-in, the only work an unauthenticated caller can cause, per client network. */
 const signIn = new RateLimiter(20);
 
 /** Code exchanges, which call the provider, charged to everybody at once and behind {@link signIn}. */
 const exchanges = new RateLimiter(120);
+
+/** Code exchanges of one known browser, spent ahead of {@link exchanges}, so a flood of others cannot lock it out. */
+const knownExchanges = new RateLimiter(5);
+
+// Bound log volume per reason and instance. Never include request data or provider errors.
+const securityLogs = new RateLimiter(5);
+
+function logSecurity(
+  event: "signInFailed" | "signedOut" | "forbidden" | "rateLimited" | "invalidClientAddress",
+  reason?: SignInError | "signIn" | AdminAccessError["reason"],
+): void {
+  if (securityLogs.count(reason ?? event)) return;
+
+  console.warn({ source: "astronaut-cms", event, reason });
+}
 
 /** The assistant's relay, which exists only where the assistant does. */
 const assistant = serverConfig.ai && createRelay(serverConfig.ai);
@@ -106,8 +111,6 @@ class SignInFailure extends Error {
   }
 }
 
-const tooManySignIns = () => new SignInFailure("busy");
-
 /** For the sign-in steps, which answer a failure as a response rather than throw it. */
 const fail = (message: string, code: ErrorCode): Response =>
   toResponse(new HttpError(message, code));
@@ -115,26 +118,15 @@ const fail = (message: string, code: ErrorCode): Response =>
 /** Path of the CMS API, which is also where its cookies apply, so they never reach the site's or the admin's pages. */
 const apiPath = joinUrl(serverConfig.root, API_BASE);
 
-/** One of the CMS's cookies, scoped to its API, or the expired form of it without a value. */
-const apiCookie =
-  (name: string, maxAgeMs: number, sameSite: "Strict" | "Lax" = "Strict") =>
-  (url: URL, value?: string, lifetimeMs = maxAgeMs): string =>
-    cmsCookie({ name, url, path: apiPath, value, maxAgeMs: lifetimeMs, sameSite });
+const cookies = createCookies(apiPath, serverConfig.session);
 
-/** The session cookie, or the expired form of it that signing out sets. */
-const sessionCookie = apiCookie(SESSION_COOKIE, serverConfig.session.maxAgeMs);
+/** Counts a code exchange and returns zero, or the seconds to wait if refused. */
+async function countExchange(token: string | undefined, key: Uint8Array): Promise<number> {
+  const known = token && (await cookies.knownBrowser.verify(key, token));
 
-/** The signed-out marker, or the expired form of it that signing in sets. */
-const signedOutCookie = apiCookie(SIGNED_OUT_COOKIE, serverConfig.session.maxAgeMs);
+  if (known && !knownExchanges.count(known.browser)) return 0;
 
-/** The sign-in cookie, or the expired form of it every callback sets, since a verifier is spent on one code. */
-const loginCookie = apiCookie(LOGIN_COOKIE, LOGIN_MAX_AGE_MS, "Lax");
-
-/** The session cookie carrying `session`, which lapses with the token inside it, however often it is renewed. */
-async function issueSession(url: URL, session: Session, secret: string): Promise<string> {
-  const lifetimeMs = session.signedInAt + serverConfig.session.maxAgeMs - Date.now();
-
-  return sessionCookie(url, await issue("session", session, secret, lifetimeMs), lifetimeMs);
+  return exchanges.count("all");
 }
 
 const homePath = cmsPath(serverConfig, "/");
@@ -142,17 +134,19 @@ const loginPath = cmsPath(serverConfig, API_LOGIN);
 const callbackPath = cmsPath(serverConfig, API_CALLBACK);
 const callbackUrl = (url: URL): string => new URL(callbackPath, url.origin).href;
 
-/** What the session cookie's key is derived from, so rotating the client secret ends every session. JSON, so no combination collides. */
-function sessionSecret(provider: ProviderConfig, url: URL, subject: string | null): string {
-  return JSON.stringify([
-    clientSecret(provider),
-    provider.provider,
-    provider.clientId,
-    provider.instanceUrl,
-    provider.target,
-    url.origin,
-    subject,
-  ]);
+/** Bind all cookies to this deployment and proxy identity with one key per request. */
+function sessionKey(provider: ProviderConfig, url: URL, subject: string | null): Uint8Array {
+  return sealingKey(
+    JSON.stringify([
+      clientSecret(provider),
+      provider.provider,
+      provider.clientId,
+      provider.instanceUrl,
+      provider.target,
+      url.origin,
+      subject,
+    ]),
+  );
 }
 
 /** The configured provider, or null when this deployment stores content locally. */
@@ -205,23 +199,24 @@ async function unseal(
   provider: ProviderConfig,
   url: URL,
   subject: string | null,
-): Promise<{ kind: "sealed"; session: Session; secret: string } | Unauthenticated> {
-  const raw = readCookie(request.headers.get("cookie"), SESSION_COOKIE);
+): Promise<{ kind: "sealed"; session: Session; key: Uint8Array } | Unauthenticated> {
+  const raw = cookies.session.read(request);
 
   // No cookie, no work, and no way to learn from the answer whether the deployment is configured.
   if (!raw) return { kind: "anonymous" };
 
-  let secret: string;
+  let key: Uint8Array;
+
   try {
-    secret = sessionSecret(provider, url, subject);
+    key = sessionKey(provider, url, subject);
   } catch (err) {
     // A deployment without its secret cannot have issued this cookie, so the sender learns nothing.
     return { kind: "misconfigured", error: describeFailure(err) };
   }
 
-  const session = await verify("session", raw, secret, sessionSchema);
+  const session = await cookies.session.verify(key, raw);
 
-  return session ? { kind: "sealed", session, secret } : { kind: "anonymous" };
+  return session ? { kind: "sealed", session, key } : { kind: "anonymous" };
 }
 
 /** Who a request is from and whether they may still act: the session renewed and re-checked where due, its cookie re-issued once. */
@@ -235,7 +230,7 @@ async function authenticate(
     return { kind: "misconfigured", error: "The local CMS only answers on localhost." };
   }
 
-  if (readCookie(request.headers.get("cookie"), SIGNED_OUT_COOKIE)) return { kind: "anonymous" };
+  if (cookies.signedOut.read(request)) return { kind: "anonymous" };
 
   // `astro dev` has no provider: the editor is whoever reaches it on a loopback name, since a DNS name can be rebound.
   if (!provider) {
@@ -248,7 +243,7 @@ async function authenticate(
 
   if (sealed.kind !== "sealed") return sealed;
 
-  const { session: stored, secret } = sealed;
+  const { session: stored, key } = sealed;
   let session = stored;
 
   if (needsRefresh(session)) {
@@ -289,7 +284,7 @@ async function authenticate(
     }
   }
 
-  const cookie = session === stored ? undefined : await issueSession(url, session, secret);
+  const cookie = session === stored ? undefined : await cookies.session.issue(url, key, session);
 
   return { kind: "session", session, cookie };
 }
@@ -342,13 +337,10 @@ async function checkAccess(provider: ProviderConfig, token: string): Promise<Acc
 
 /** Whether there is a session and, if so, what this deployment is. The only route that answers without one. */
 function sessionState(request: Request, authenticated: Authenticated): SessionState {
-  const cookies = request.headers.get("cookie");
-
   return {
     loginUrl: loginPath,
     // Suppressed while a sign-in is in flight and after a sign-out, so a browser dropping the cookie finds no redirect loop.
-    autoLogin:
-      readCookie(cookies, LOGIN_COOKIE) == null && readCookie(cookies, SIGNED_OUT_COOKIE) == null,
+    autoLogin: !cookies.login.read(request) && !cookies.signedOut.read(request),
     ...("error" in authenticated && { error: authenticated.error }),
     ...(authenticated.kind === "session" && {
       config: clientConfig,
@@ -408,29 +400,27 @@ async function answer(
 
   const path = withoutTrailingSlash(url.pathname.slice(apiPath.length));
 
-  // Both sign-in steps share a budget and are navigations, so a failure lands on the admin, not on JSON.
-  const signingIn = (step: () => Promise<Response>): Promise<Response> =>
-    Promise.try(() => {
-      signIn.count(clientAddress ?? "anonymous", tooManySignIns);
+  // Only the provider's callback can arrive cross-site. The sign-in cookie vouches for it.
+  const callback = path === "/callback" && request.method === "GET";
 
-      return step();
-    }).catch((err: unknown) =>
-      endSignIn(
-        url,
-        `${homePath}?${new URLSearchParams({ [ERROR_PARAM]: signInFailure(err) })}`,
-      ),
-    );
-
-  // The one cross-site request taken, since the sign-in cookie vouches for it.
-  if (path === "/callback" && request.method === "GET") {
-    return signingIn(() => completeLogin(request, url, subject));
+  if (!callback && !isSameOrigin(request, url)) {
+    throw new HttpError("Cross-origin request blocked.", "forbidden");
   }
 
-  if (!isSameOrigin(request, url))
-    throw new HttpError("Cross-origin request blocked.", "forbidden");
+  if (callback || (path === "/login" && request.method === "GET")) {
+    const retryAfter = signInWait(request.headers, clientAddress);
 
-  if (path === "/login" && request.method === "GET")
-    return signingIn(() => startLogin(url, subject));
+    if (retryAfter) return signInLimited(url, retryAfter);
+
+    try {
+      return callback ? await completeLogin(request, url, subject) : await startLogin(url, subject);
+    } catch (err) {
+      const reason = signInFailure(err);
+      logSecurity("signInFailed", reason);
+
+      return endSignIn(url, `${homePath}?${new URLSearchParams({ [ERROR_PARAM]: reason })}`);
+    }
+  }
 
   // A POST, so no page can sign an editor out by navigation, and ahead of `authenticate` so it works for any session.
   if (path === "/logout" && request.method === "POST") return signOut(request, url, subject);
@@ -446,26 +436,69 @@ async function answer(
   return response;
 }
 
-/** Why a sign-in failed, as the admin is told it. Anything unforeseen is logged, never shown. */
+/** Only charge the sign-in budget for a potential top-level navigation. */
+function signInWait(headers: Headers, clientAddress?: string): number {
+  const destination = headers.get("sec-fetch-dest");
+  const mode = headers.get("sec-fetch-mode");
+
+  if (
+    (destination && destination !== "document") ||
+    (mode && mode !== "navigate") ||
+    headers.get("sec-purpose")?.includes("prefetch") ||
+    headers.get("purpose") === "prefetch"
+  ) {
+    throw new HttpError("Sign-in requires a page navigation.", "forbidden");
+  }
+
+  const network = networkOf(clientAddress);
+
+  if (!network) logSecurity("invalidClientAddress");
+
+  return signIn.count(network ?? "anonymous");
+}
+
+/** Stop the navigation here so a refusal costs no further page load or session probe. */
+function signInLimited(url: URL, retryAfter: number): Response {
+  logSecurity("rateLimited", "signIn");
+
+  const home = new URL(homePath, url).pathname.replaceAll("&", "&amp;");
+  const wait = retryAfter === 1 ? "1 second" : `${retryAfter} seconds`;
+
+  return new Response(
+    `<!doctype html><html lang="en"><title>Astronaut CMS</title>
+<p>Too many sign-in attempts. Wait ${wait}, then <a href="${home}">return to the admin</a>.</p></html>`,
+    {
+      status: 429,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+        "retry-after": String(retryAfter),
+        "set-cookie": cookies.login.clear(url),
+      },
+    },
+  );
+}
+
+/** Why a sign-in failed, as the admin is told it. */
 function signInFailure(err: unknown): SignInError {
   if (err instanceof SignInFailure) return err.reason;
   if (err instanceof AccessDeniedError) return "access";
 
-  console.error("[astronaut-cms] Sign-in failed:", err);
-
   return "failed";
 }
 
-/** Either half of the sign-in dance, ended with a redirect that tears up the verifier cookie, so one code redeems once. */
-function endSignIn(url: URL, location: string, session?: string): Response {
+/** Finish sign-in with a redirect and clear the verifier cookie. */
+function endSignIn(url: URL, location: string, session?: string, knownBrowser?: string): Response {
   const headers = new Headers({ location });
 
-  headers.append("set-cookie", loginCookie(url));
+  headers.append("set-cookie", cookies.login.clear(url));
 
   if (session) {
     headers.append("set-cookie", session);
-    headers.append("set-cookie", signedOutCookie(url));
+    headers.append("set-cookie", cookies.signedOut.clear(url));
   }
+
+  if (knownBrowser) headers.append("set-cookie", knownBrowser);
 
   return new Response(null, { status: 302, headers });
 }
@@ -479,10 +512,10 @@ async function signOut(request: Request, url: URL, subject: string | null): Prom
   // Media the browser keeps under its versioned URL goes with the session.
   const response = Response.json(
     { ok: true },
-    { headers: { "set-cookie": sessionCookie(url), "clear-site-data": '"cache"' } },
+    { headers: { "set-cookie": cookies.session.clear(url), "clear-site-data": '"cache"' } },
   );
 
-  response.headers.append("set-cookie", signedOutCookie(url, "1"));
+  response.headers.append("set-cookie", cookies.signedOut.set(url, "1"));
 
   return response;
 }
@@ -733,31 +766,16 @@ async function startLogin(url: URL, subject: string | null): Promise<Response> {
 
   // Without a provider there is nothing to ask, so signing in only ends having signed out.
   if (!provider) {
-    return endSignIn(url, returnTo ?? homePath, sessionCookie(url));
+    return endSignIn(url, returnTo ?? homePath, cookies.session.clear(url));
   }
 
   const verifier = createVerifier();
-  const redirectUri = callbackUrl(url);
   const reauth = returnTo != null && new URL(returnTo, url).searchParams.has(SIGNED_IN_PARAM);
+  const location = authorizationUrl(provider, callbackUrl(url), challengeFor(verifier), reauth);
+  const key = sessionKey(provider, url, subject);
+  const cookie = await cookies.login.issue(url, key, { verifier, returnTo });
 
-  return new Response(null, {
-    status: 302,
-    headers: [
-      ["location", authorizationUrl(provider, redirectUri, await challengeFor(verifier), reauth)],
-      [
-        "set-cookie",
-        loginCookie(
-          url,
-          await issue(
-            "oauth-login",
-            { verifier, returnTo } satisfies Login,
-            sessionSecret(provider, url, subject),
-            LOGIN_MAX_AGE_MS,
-          ),
-        ),
-      ],
-    ],
-  });
+  return new Response(null, { status: 302, headers: { location, "set-cookie": cookie } });
 }
 
 async function completeLogin(
@@ -767,38 +785,68 @@ async function completeLogin(
 ): Promise<Response> {
   if (!provider) return fail("This deployment does not sign in.", "invalid");
 
-  const secret = sessionSecret(provider, url, subject);
-  const cookie = readCookie(request.headers.get("cookie"), LOGIN_COOKIE);
-  const login = cookie ? await verify("oauth-login", cookie, secret, loginSchema) : null;
-  const params = url.searchParams;
+  const cookie = cookies.login.read(request);
 
-  // The callback has to belong to the sign-in this browser started, checked first so a forged one costs a hash.
-  if (!login || params.get("state") !== (await challengeFor(login.verifier))) {
+  if (!cookie) throw new SignInFailure("expired");
+
+  const states = url.searchParams.getAll("state");
+  const codes = url.searchParams.getAll("code");
+  const errors = url.searchParams.getAll("error");
+
+  if (
+    states.length !== 1 ||
+    !stateSchema.safeParse(states[0]).success ||
+    codes.length + errors.length !== 1 ||
+    !(codes[0] || errors[0])
+  ) {
     throw new SignInFailure("expired");
   }
 
-  const code = params.get("code");
+  const key = sessionKey(provider, url, subject);
+  const login = await cookies.login.verify(key, cookie);
+
+  if (!login || states[0] !== challengeFor(login.verifier)) {
+    throw new SignInFailure("expired");
+  }
+
+  const code = codes[0];
 
   // The provider answers a refusal with `error` in place of a code.
   if (!code) throw new SignInFailure("denied");
 
-  exchanges.count("all", tooManySignIns);
+  const known = cookies.knownBrowser.read(request);
+  const retryAfter = await countExchange(known, key);
+
+  if (retryAfter) return signInLimited(url, retryAfter);
 
   const session = await exchangeCode(provider, code, callbackUrl(url), login.verifier);
+  const sessionCookie = await cookies.session.issue(url, key, session);
 
-  return endSignIn(url, login.returnTo ?? homePath, await issueSession(url, session, secret));
+  // A fresh id gives the browser a new sign-in budget. Clear old ids when disabled.
+  const browser = cookies.knownBrowser.enabled
+    ? await cookies.knownBrowser.issue(url, key, { browser: crypto.randomUUID() })
+    : known && cookies.knownBrowser.clear(url);
+
+  return endSignIn(url, login.returnTo ?? homePath, sessionCookie, browser);
 }
 
 /** A page of the admin as a path and query, or undefined, so a sign-in link cannot redirect off the admin. */
 function adminPage(value: string | null, url: URL): string | undefined {
-  if (!value?.startsWith("/")) return undefined;
+  if (!value?.startsWith("/") || value.length > MAX_RETURN_BYTES) return undefined;
 
   // A path like `//host` or `/\host` parses to another origin.
-  const target = new URL(value, url.origin);
-  const inAdmin =
-    isWithinPath(target.pathname, serverConfig.root) && !isWithinPath(target.pathname, apiPath);
+  const target = URL.parse(value, url.origin);
 
-  return target.origin === url.origin && inAdmin ? target.pathname + target.search : undefined;
+  if (!target || target.origin !== url.origin || target.pathname.startsWith("//")) return undefined;
+
+  if (!isWithinPath(target.pathname, serverConfig.root) || isWithinPath(target.pathname, apiPath)) {
+    return undefined;
+  }
+
+  // URL serialization percent-encodes non-ASCII text, which also takes space in the sealed cookie.
+  const path = target.pathname + target.search;
+
+  return path.length <= MAX_RETURN_BYTES ? path : undefined;
 }
 
 /** Operations of a batch, before anything has been checked about each one. */
@@ -823,8 +871,11 @@ async function runOne(ctx: RequestContext, { op, input }: BatchCall): Promise<Op
 /** How a thrown failure reads, ending the request or one operation of a batch, whose code is what the admin branches on. */
 function failureOf(err: unknown): Failure {
   const failure = classify(err);
+  const { code } = failure;
 
-  if (failure.code === "internal" || failure.code === "upstream") {
+  if (code === "signedOut" || code === "forbidden" || code === "rateLimited") {
+    logSecurity(code, err instanceof AdminAccessError ? err.reason : undefined);
+  } else if (code === "internal" || code === "upstream") {
     console.error("[astronaut-cms] Request failed:", err);
   }
 

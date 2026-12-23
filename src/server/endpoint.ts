@@ -7,8 +7,17 @@ export const prerender = false;
 /** The whole API for one request, also what the dev server calls without a route around it. */
 export { guardAdminPage, handle };
 
-// Read unguarded, since an adapter that cannot tell throws, which beats callers silently sharing a budget.
-const route: APIRoute = ({ request, clientAddress }) => handle(request, clientAddress);
+const route: APIRoute = (context) => {
+  let address: string | undefined;
+
+  try {
+    address = context.clientAddress;
+  } catch {
+    // Some adapters throw when no peer is available. Sign-in then uses one shared budget.
+  }
+
+  return handle(context.request, address);
+};
 
 export const GET = route;
 export const POST = route;

@@ -1,83 +1,89 @@
+import { jwtDecrypt } from "jose/jwt/decrypt";
 import { describe, expect, it } from "vitest";
 import {
-  cmsCookie,
+  createCookies,
   isSameOrigin,
   needsRefresh,
-  issue,
-  verify,
-  loginSchema,
-  sessionSchema,
+  sealingKey,
   type Session,
 } from "@/server/session";
-import { readCookie } from "@/shared/http";
 import { isLoopback } from "@/shared/url";
 
-// The session cookie is now the only thing standing between a visitor and the
-// repository, so these pin the three properties it has to have: it cannot be
-// read, it cannot be forged, and it cannot be used by another site.
-
+const HOUR_MS = 3_600_000;
 const session: Session = {
   id: 21,
   token: "ghu_secret",
   login: "alice",
-  expiresAt: Date.now() + 3_600_000,
+  expiresAt: Date.now() + HOUR_MS,
   signedInAt: Date.now(),
 };
 
-const SECRET = "a-long-deployment-secret";
-const HOUR_MS = 3_600_000;
+const url = new URL("https://x.test/cms/api/rpc");
+const key = sealingKey("a-long-deployment-secret");
+const settings = { maxAgeMs: HOUR_MS, knownBrowserMaxAgeMs: HOUR_MS, accessCheckMs: 0 };
+const cookies = createCookies("/cms/api", settings);
+
+function requestWith(header: string): Request {
+  return new Request(url, { headers: { cookie: header.slice(0, header.indexOf(";")) } });
+}
+
+async function tokenFor(claims = session): Promise<string> {
+  const request = requestWith(await cookies.session.issue(url, key, claims));
+  const token = cookies.session.read(request);
+
+  expect.assert(token);
+
+  return token;
+}
 
 describe("sealed session", () => {
   it("round-trips through the cookie value", async () => {
-    const token = await issue("session", session, SECRET, HOUR_MS);
+    const token = await tokenFor();
 
     expect(token).not.toContain("ghu_secret");
-    await expect(verify("session", token, SECRET, sessionSchema)).resolves.toMatchObject(session);
+    await expect(cookies.session.verify(key, token)).resolves.toMatchObject(session);
   });
 
-  // Tampered, truncated, and issued-under-a-rotated-secret all have to read the
-  // same way: nothing there. Anything else is a way to probe the key.
-  it("refuses a token it did not issue", async () => {
-    const first = "first-secret";
-    const token = await issue("session", session, first, HOUR_MS);
+  it("keeps the session key derived by Web Crypto for existing cookies", async () => {
+    const original = Uint8Array.fromHex(
+      "00f0afcc7390fc6bc99faf4db6bc4db4984c2dabdc37c3bd80f1f8e34b319630",
+    );
 
-    await expect(verify("session", token, "second-secret", sessionSchema)).resolves.toBeNull();
-    await expect(verify("session", `${token}x`, first, sessionSchema)).resolves.toBeNull();
-    await expect(verify("session", "not-a-cookie", first, sessionSchema)).resolves.toBeNull();
+    await expect(jwtDecrypt(await tokenFor(), original)).resolves.toMatchObject({ payload: session });
   });
 
-  // Every kind of token the CMS issues shares one key, so without the audience a
-  // session would verify as a sign-in cookie, and, once MCP lands, an
-  // authorization code as an access token.
+  it("refuses tampered cookies and cookies from another deployment", async () => {
+    const token = await tokenFor();
+    const other = sealingKey("second-secret");
+
+    await expect(cookies.session.verify(other, token)).resolves.toBeNull();
+    await expect(cookies.session.verify(key, `${token}x`)).resolves.toBeNull();
+    await expect(cookies.session.verify(key, "not-a-cookie")).resolves.toBeNull();
+  });
+
   it("refuses a token issued for another purpose", async () => {
-    const login = await issue("oauth-login", { verifier: "abc" }, SECRET, HOUR_MS);
+    // Both schemas accept these claims, so the audience alone distinguishes them.
+    const login = await cookies.login.issue(url, key, { ...session, verifier: "abc" });
+    const token = cookies.login.read(requestWith(login));
 
-    await expect(verify("session", login, SECRET, loginSchema)).resolves.toBeNull();
-    await expect(verify("oauth-login", login, SECRET, loginSchema)).resolves.toEqual({
-      verifier: "abc",
-    });
+    expect.assert(token);
+    await expect(cookies.session.verify(key, token)).resolves.toBeNull();
+    await expect(cookies.login.verify(key, token)).resolves.toEqual({ verifier: "abc" });
   });
 
-  // The cookie's Max-Age is the browser's to honour; this is the server's own
-  // ceiling, so a copied value stops working whatever the browser was told.
-  it("refuses a token past its expiry", async () => {
-    const expired = await issue("session", session, SECRET, -HOUR_MS);
+  it("refuses a copied token past its original expiry even if the limit increases", async () => {
+    const token = await tokenFor({ ...session, signedInAt: Date.now() - HOUR_MS });
+    const longer = createCookies("/cms/api", { ...settings, maxAgeMs: 2 * HOUR_MS });
 
-    await expect(verify("session", expired, SECRET, sessionSchema)).resolves.toBeNull();
+    await expect(longer.session.verify(key, token)).resolves.toBeNull();
   });
 
-  // The key is derived from the secret alone, so every instance of a deployment
-  // reaches the same one and a cookie survives a cold start. Issuing
-  // under a different secret in between evicts the derivation cache, which is
-  // what makes this a test of the derivation rather than of the cache.
-  it("derives the same key wherever it runs", async () => {
-    const token = await issue("session", session, "deployment-secret", HOUR_MS);
+  it("applies a shorter limit from sign-in even to a freshly renewed cookie", async () => {
+    const token = await tokenFor({ ...session, signedInAt: Date.now() - HOUR_MS / 2 });
+    const shorter = createCookies("/cms/api", { ...settings, maxAgeMs: HOUR_MS / 2 });
 
-    await issue("session", session, "some-other-secret", HOUR_MS);
-
-    await expect(
-      verify("session", token, "deployment-secret", sessionSchema),
-    ).resolves.toMatchObject(session);
+    await expect(cookies.session.verify(key, token)).resolves.toBeTruthy();
+    await expect(shorter.session.verify(key, token)).resolves.toBeNull();
   });
 
   it("renews a token before it lapses, not after", () => {
@@ -100,62 +106,36 @@ describe("loopback", () => {
 });
 
 describe("cookie scope", () => {
-  it("is HttpOnly with the given SameSite, and Secure everywhere but loopback", () => {
-    // Plain http, as a TLS-terminating proxy may forward it.
-    const attributes = cmsCookie({
-      name: "s",
-      url: new URL("http://x.test/cms/api/rpc"),
-      path: "/cms/api",
-      value: "v",
-      maxAgeMs: HOUR_MS,
-      sameSite: "Strict",
-    });
+  it("sends only login and known browser cookies on the provider redirect", () => {
+    const proxy = new URL("http://x.test/cms/api/rpc");
+    const local = new URL("http://localhost:4321/cms/api/rpc");
 
-    expect(attributes).toContain("Path=/cms/api");
-    expect(attributes).toContain("HttpOnly");
-    expect(attributes).toContain("SameSite=Strict");
-    expect(attributes).toContain("Secure");
-    // Some browsers drop a Secure cookie on a plain-http dev server.
-    expect(
-      cmsCookie({
-        name: "s",
-        url: new URL("http://localhost:4321/cms/api/rpc"),
-        path: "/cms/api",
-        value: "v",
-        maxAgeMs: HOUR_MS,
-        sameSite: "Strict",
-      }),
-    ).not.toContain("Secure");
-  });
+    for (const cookie of Object.values(cookies)) {
+      const header = cookie.clear(proxy);
+      const lax = cookie === cookies.login || cookie === cookies.knownBrowser;
 
-  it("expires the cookie when there is no value to set", () => {
-    expect(
-      cmsCookie({
-        name: "s",
-        url: new URL("https://x.test/docs/cms/api/logout"),
-        path: "/docs/cms/api",
-        maxAgeMs: HOUR_MS,
-        sameSite: "Strict",
-      }),
-    ).toContain("Max-Age=0");
+      expect(header).toContain("Path=/cms/api");
+      expect(header).toContain("HttpOnly");
+      expect(header).toContain(lax ? "SameSite=Lax" : "SameSite=Strict");
+      expect(header).toContain("Secure");
+      expect(header).toContain("Max-Age=0");
+      expect(cookie.clear(local)).not.toContain("Secure");
+    }
   });
 
   it("reads one cookie out of many", () => {
-    const request = new Request("https://x.test/", {
+    const request = new Request(url, {
       headers: { cookie: "other=1; astronaut_cms_session=abc.def; another=2" },
     });
 
-    const cookies = request.headers.get("cookie");
-
-    expect(readCookie(cookies, "astronaut_cms_session")).toBe("abc.def");
-    expect(readCookie(cookies, "absent")).toBeUndefined();
+    expect(cookies.session.read(request)).toBe("abc.def");
+    expect(cookies.login.read(request)).toBeUndefined();
   });
 });
 
 // Cookie auth is ambient: the browser attaches it to any request to this origin,
 // whoever caused it. This is the check that a third-party page did not.
 describe("same-origin gate", () => {
-  const url = new URL("https://x.test/cms/api/rpc");
   const withHeaders = (headers: Record<string, string>, method = "POST") =>
     isSameOrigin(new Request(url, { method, headers }), url);
 
