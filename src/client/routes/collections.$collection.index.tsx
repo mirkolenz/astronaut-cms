@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, File, Folder } from "lucide-react";
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   entriesQuery,
   fileLayoutQuery,
@@ -23,7 +23,7 @@ import {
   matchesEntry,
 } from "@/client/lib/collections";
 import { SearchInput } from "@/client/components/search-input";
-import { entryLink, listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
+import { entryLink, folderSearch, listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
 import { EntryEditor, entryKey } from "@/client/components/entry-editor";
 import { joinLocale, localeLabel, localeOf, splitLocale } from "@/shared/i18n";
 import { browseLocation, countIn, useCollectionI18n } from "@/client/lib/content-i18n";
@@ -181,6 +181,12 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
     [entries, i18n, subDir, search],
   );
   const isEmpty = folders.length === 0 && files.length === 0 && stray.length === 0;
+  // A folder lasts as long as an entry in it, in any language.
+  const isGone =
+    subDir !== "" &&
+    !(collectionInfo?.fixedEntries ?? entries).some((entry) =>
+      splitLocale(entry.id, locales).slug.startsWith(`${subDir}/`),
+    );
 
   // The header counts what the active language actually holds, so a half-translated
   // collection never reports one inflated total across all of them.
@@ -196,6 +202,17 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
       state: { title },
     });
   };
+
+  if (isGone) {
+    return (
+      <Navigate
+        to="/collections/$collection"
+        params={{ collection }}
+        search={folderSearch(dir)}
+        replace
+      />
+    );
+  }
 
   return (
     <div className="-m-1 min-h-0 flex-1 overflow-auto p-1">
