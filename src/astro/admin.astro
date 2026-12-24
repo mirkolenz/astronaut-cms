@@ -3,6 +3,10 @@ import "astronaut-cms/styles.css";
 import { client as config, server } from "virtual:astronaut-cms/server";
 import { ADMIN_ROOT_ID, ADMIN_SIGNIN_ID, HARDENING_HEADERS } from "astronaut-cms/internal";
 
+// Every view is this same shell, rendered as the root. Astro's i18n routing answers a page
+// whose path holds the default locale, such as the entry `en/hello`, with a 404.
+if (Astro.params.path) return Astro.rewrite(server.root);
+
 // A shell. It reads no session and carries no configuration: the bootstrap it
 // loads asks the server who is asking, and only then imports the admin. That is
 // what keeps the session cookie scoped to the API alone, since a page that had
