@@ -66,89 +66,94 @@ export function AppSidebar() {
   return (
     // Out of sight, its links are out of reach too, which the sheet on mobile sees to itself.
     <Sidebar variant="inset" inert={!open}>
-      <SidebarHeader>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              render={<Link to="/" />}
-              size="lg"
-              className="text-base font-semibold"
-              onClick={() => setOpenMobile(false)}
-            >
-              <img src={logoUrl} alt="" className="size-8" />
-              <span>{t(($) => $.layout.appName)}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarHeader>
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel>{t(($) => $.layout.collections)}</SidebarGroupLabel>
+      {/* The landmark, without a box of its own. */}
+      <nav aria-label={t(($) => $.layout.appName)} className="contents">
+        <SidebarHeader>
           <SidebarMenu>
-            {Object.keys(config.collections).map((name) => (
-              <NavItem
-                key={name}
-                to="/collections/$collection"
-                params={{ collection: name }}
-                icon={collectionIcon(name)}
-                label={collectionLabel(name)}
-                active={collection === name}
-              />
-            ))}
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                render={<Link to="/" />}
+                size="lg"
+                className="text-base font-semibold"
+                onClick={() => setOpenMobile(false)}
+              >
+                <img src={logoUrl} alt="" className="size-8" />
+                <span>{t(($) => $.layout.appName)}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
           </SidebarMenu>
-        </SidebarGroup>
-        <SidebarGroup>
-          <SidebarGroupLabel>{t(($) => $.layout.workspace)}</SidebarGroupLabel>
-          <SidebarMenu>
-            {mediaLibraries(config.media).map((library) => (
-              <NavItem
-                key={library}
-                to="/media/$library"
-                params={{ library }}
-                icon={LIBRARY_ICONS[library]}
-                label={libraryLabel(library)}
-              />
-            ))}
-            <NavItem
-              to="/changes"
-              icon={GitCompareArrows}
-              label={t(($) => $.changes.title)}
-              badge={
-                pending > 0 && (
-                  <SidebarMenuBadge className="pointer-coarse:top-2.5!">{pending}</SidebarMenuBadge>
-                )
-              }
-            />
-            {config.ai && <NavItem to="/assistant" icon={Bot} label={t(($) => $.ai.title)} />}
-          </SidebarMenu>
-        </SidebarGroup>
-        {sidebar.length > 0 && (
+        </SidebarHeader>
+        <SidebarContent>
           <SidebarGroup>
-            <SidebarGroupLabel>{t(($) => $.layout.site)}</SidebarGroupLabel>
+            <SidebarGroupLabel>{t(($) => $.layout.collections)}</SidebarGroupLabel>
             <SidebarMenu>
-              {sidebar.map((item) =>
-                item.kind === "page" ? (
-                  <NavItem
-                    key={item.key}
-                    to="/pages/$page/$"
-                    params={{ page: item.key }}
-                    icon={item.icon ?? PanelsTopLeft}
-                    label={item.label}
-                  />
-                ) : (
-                  // A plain anchor, it leaves the admin, whose unsaved edits the browser guards.
-                  <SidebarMenuItem key={item.key}>
-                    <SidebarMenuButton render={<a href={item.href} />}>
-                      {item.icon ? <item.icon /> : <ExternalLink />}
-                      <span>{item.label}</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ),
-              )}
+              {Object.keys(config.collections).map((name) => (
+                <NavItem
+                  key={name}
+                  to="/collections/$collection"
+                  params={{ collection: name }}
+                  icon={collectionIcon(name)}
+                  label={collectionLabel(name)}
+                  active={collection === name}
+                />
+              ))}
             </SidebarMenu>
           </SidebarGroup>
-        )}
-      </SidebarContent>
+          <SidebarGroup>
+            <SidebarGroupLabel>{t(($) => $.layout.workspace)}</SidebarGroupLabel>
+            <SidebarMenu>
+              {mediaLibraries(config.media).map((library) => (
+                <NavItem
+                  key={library}
+                  to="/media/$library"
+                  params={{ library }}
+                  icon={LIBRARY_ICONS[library]}
+                  label={libraryLabel(library)}
+                />
+              ))}
+              <NavItem
+                to="/changes"
+                icon={GitCompareArrows}
+                label={t(($) => $.changes.title)}
+                badge={
+                  pending > 0 && (
+                    <SidebarMenuBadge className="pointer-coarse:top-2.5!">
+                      {pending}
+                    </SidebarMenuBadge>
+                  )
+                }
+              />
+              {config.ai && <NavItem to="/assistant" icon={Bot} label={t(($) => $.ai.title)} />}
+            </SidebarMenu>
+          </SidebarGroup>
+          {sidebar.length > 0 && (
+            <SidebarGroup>
+              <SidebarGroupLabel>{t(($) => $.layout.site)}</SidebarGroupLabel>
+              <SidebarMenu>
+                {sidebar.map((item) =>
+                  item.kind === "page" ? (
+                    <NavItem
+                      key={item.key}
+                      to="/pages/$page/$"
+                      params={{ page: item.key }}
+                      icon={item.icon ?? PanelsTopLeft}
+                      label={item.label}
+                    />
+                  ) : (
+                    // A plain anchor, it leaves the admin, whose unsaved edits the browser guards.
+                    <SidebarMenuItem key={item.key}>
+                      <SidebarMenuButton render={<a href={item.href} />}>
+                        {item.icon ? <item.icon /> : <ExternalLink />}
+                        <span>{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ),
+                )}
+              </SidebarMenu>
+            </SidebarGroup>
+          )}
+        </SidebarContent>
+      </nav>
     </Sidebar>
   );
 }

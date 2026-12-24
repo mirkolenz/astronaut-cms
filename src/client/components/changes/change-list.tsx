@@ -172,12 +172,12 @@ function ComparisonDetails({ change: { path, previousPath }, digest }: Compariso
 
         return (
           <section key={index} className="space-y-1">
-            <h3 className="font-medium wrap-anywhere">
+            <h2 className="font-medium wrap-anywhere">
               {record && `${toLabel(record)} / `}
               {order
                 ? t(($) => $.changes.order)
                 : (label ?? (field ? toLabel(field) : t(($) => $.changes.content)))}
-            </h3>
+            </h2>
             {isLong(before?.text) || isLong(after?.text) ? (
               <TextDiff before={before?.text ?? ""} after={after?.text ?? ""} />
             ) : (

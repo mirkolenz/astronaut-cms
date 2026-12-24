@@ -267,27 +267,28 @@ function GlobCollectionPage({ collection, entries }: { collection: string; entri
       ) : (
         <ItemGroup className="gap-2">
           {folders.map((folder) => (
-            <Item
-              key={folder.path}
-              variant="outline"
-              render={
-                <Link
-                  to="/collections/$collection"
-                  params={{ collection }}
-                  search={{ dir: folder.path }}
-                />
-              }
-            >
-              <ItemMedia variant="icon" className="text-muted-foreground">
-                <Folder />
-              </ItemMedia>
-              <ItemContent>
-                <ItemTitle>{folder.name}</ItemTitle>
-              </ItemContent>
-              <ItemActions>
-                <ChevronRight className="size-4 text-muted-foreground" />
-              </ItemActions>
-            </Item>
+            <div key={folder.path} role="listitem">
+              <Item
+                variant="outline"
+                render={
+                  <Link
+                    to="/collections/$collection"
+                    params={{ collection }}
+                    search={{ dir: folder.path }}
+                  />
+                }
+              >
+                <ItemMedia variant="icon" className="text-muted-foreground">
+                  <Folder />
+                </ItemMedia>
+                <ItemContent>
+                  <ItemTitle>{folder.name}</ItemTitle>
+                </ItemContent>
+                <ItemActions>
+                  <ChevronRight className="size-4 text-muted-foreground" />
+                </ItemActions>
+              </Item>
+            </div>
           ))}
           {files.map((entry) => (
             <EntryItem
@@ -339,25 +340,27 @@ function EntryItem({
   children?: ReactNode;
 }) {
   return (
-    <Item
-      variant="outline"
-      render={
-        <Link {...entryLink(collection, entry.id)} search={draft ? { new: entry.format } : {}} />
-      }
-    >
-      <ItemMedia variant="icon" className="text-muted-foreground">
-        <File />
-      </ItemMedia>
-      <ItemContent>
-        <ItemTitle>
-          {title}
-          <span className="text-xs text-muted-foreground">{entry.id}</span>
-        </ItemTitle>
-      </ItemContent>
-      <ItemActions>
-        {children}
-        <ChevronRight className="size-4 text-muted-foreground" />
-      </ItemActions>
-    </Item>
+    <div role="listitem">
+      <Item
+        variant="outline"
+        render={
+          <Link {...entryLink(collection, entry.id)} search={draft ? { new: entry.format } : {}} />
+        }
+      >
+        <ItemMedia variant="icon" className="text-muted-foreground">
+          <File />
+        </ItemMedia>
+        <ItemContent>
+          <ItemTitle>
+            {title}
+            <span className="text-xs text-muted-foreground">{entry.id}</span>
+          </ItemTitle>
+        </ItemContent>
+        <ItemActions>
+          {children}
+          <ChevronRight className="size-4 text-muted-foreground" />
+        </ItemActions>
+      </Item>
+    </div>
   );
 }

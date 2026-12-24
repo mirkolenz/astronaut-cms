@@ -118,6 +118,7 @@ export function PathForm({
             placeholder={placeholder}
             aria-invalid={!!error}
             aria-describedby={message ? messageId : undefined}
+            aria-label={label ? undefined : title}
             autoFocus={suggestion === undefined}
             required
           />

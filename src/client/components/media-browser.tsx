@@ -36,6 +36,7 @@ export function MediaBreadcrumbs({
 
   return (
     <ButtonBreadcrumbs
+      label={libraryLabel(library)}
       crumbs={[
         { label: libraryLabel(library), onSelect: () => onNavigate("") },
         ...segments.map(({ name, path }) => ({ label: name, onSelect: () => onNavigate(path) })),

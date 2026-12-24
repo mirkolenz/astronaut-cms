@@ -218,6 +218,7 @@ function BlockInspector({ editor, block }: BlockProps) {
   return (
     <div className="space-y-5">
       <ButtonBreadcrumbs
+        label={t(($) => $.editors.inspector)}
         crumbs={[
           ...crumbs,
           ...(steps

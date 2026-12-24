@@ -134,7 +134,11 @@ const ComponentHeader = memo(function ComponentHeader({
           </span>
         )}
         {missing}
-        <ActionsMenu variant="ghost" size="icon-xs">
+        <ActionsMenu
+          variant="ghost"
+          size="icon-xs"
+          label={t(($) => $.editors.actionsNamed, { label })}
+        >
           <BlockMenuItems editor={editor} blockKey={nodeKey} />
         </ActionsMenu>
       </div>

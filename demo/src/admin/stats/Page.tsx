@@ -13,7 +13,7 @@ export default function StatsPage() {
       <PageHeader title="Statistics" description="Entries per collection." />
       <ItemGroup>
         {data.map(({ collection, entries }) => (
-          <Item key={collection} variant="outline">
+          <Item key={collection} variant="outline" role="listitem">
             <ItemContent>
               <ItemTitle>{collectionLabel(collection)}</ItemTitle>
             </ItemContent>

@@ -15,14 +15,17 @@ interface ButtonCrumb {
 }
 
 export function ButtonBreadcrumbs({
+  label,
   crumbs,
   current,
 }: {
+  /** Tells it apart from the breadcrumbs of the page. */
+  label: string;
   crumbs: readonly ButtonCrumb[];
   current: string;
 }) {
   return (
-    <Breadcrumb>
+    <Breadcrumb aria-label={label}>
       <BreadcrumbList className="text-xs">
         {crumbs.map((crumb, index) => (
           <Fragment key={index}>
