@@ -18,8 +18,7 @@ import { API_BASE, API_PAGES, API_RPC, API_UPLOAD } from "@/shared/auth";
 import { HARDENING_HEADERS, WRITE_HEADER, sandboxedHeaders } from "@/shared/http";
 import { mediaKind, servedContentType } from "@/shared/media";
 import { GIT_SHA } from "@/shared/repo";
-import { isWithinPath } from "@/shared/url";
-import { isLoopback } from "@/server/session";
+import { isLoopback, isWithinPath } from "@/shared/url";
 import { DevBranch, type ManagedContent } from "@/server/storage/dev-branch";
 import type { BranchOptions } from "@/server/storage/base";
 

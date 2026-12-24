@@ -246,18 +246,19 @@ export function resolveServerStorage(
   return { ...storage, ...branches };
 }
 
-/** Where everything the CMS serves lives, the site `base` joined with the `mountPoint`. */
-export const cmsRoot = (base: string, mountPoint: string): string => join("/", base, mountPoint);
-
 export function resolveServerConfig(
   config: ParsedCmsConfig,
   rootDir: string,
   { base, trailingSlash, site }: Pick<AstroConfig, "base" | "trailingSlash" | "site">,
   dev: boolean,
 ): CmsServerConfig {
+  const adminOrigin =
+    config.adminOrigin ??
+    (config.admin !== "standalone" && site ? new URL(site).origin : undefined);
+
   return {
-    ...(!dev && site && { siteOrigin: new URL(site).origin }),
-    root: cmsRoot(base, config.mountPoint),
+    adminOrigin: dev ? undefined : adminOrigin,
+    root: join("/", base, config.mountPoint),
     trailingSlash,
     storage: resolveServerStorage(config, rootDir),
     // Nothing reaches the store in dev, so the route never holds its credential there.

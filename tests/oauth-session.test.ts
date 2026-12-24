@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { handle } from "@/server/handler";
 import { GITHUB_CLIENT_SECRET_ENV } from "@/shared/auth";
 
+vi.mock("astro:env/server", { spy: true });
+
 vi.mock("virtual:astronaut-cms/server", async (importOriginal) => {
   const original = await importOriginal<typeof import("virtual:astronaut-cms/server")>();
 
@@ -9,7 +11,7 @@ vi.mock("virtual:astronaut-cms/server", async (importOriginal) => {
     ...original,
     server: {
       ...original.server,
-      siteOrigin: "https://admin.example",
+      adminOrigin: "https://admin.example",
       storage: {
         type: "github",
         owner: "owner",

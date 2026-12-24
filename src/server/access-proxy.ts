@@ -8,21 +8,47 @@ import { server as serverConfig } from "virtual:astronaut-cms/server";
 import { HttpError } from "@/server/errors";
 import { errorMessage } from "@/shared/errors";
 
-const { access } = serverConfig;
+const { access, adminOrigin } = serverConfig;
+const origin = adminOrigin && new URL(adminOrigin);
+
+const denials = {
+  adminHost: "Unexpected admin host. Open the admin at its configured address.",
+  accessProxy: "Access proxy verification failed. Sign in through the access proxy and try again.",
+};
+
+/** Only these fixed messages and reason codes can reach the denial page and security logs. */
+export class AdminAccessError extends HttpError {
+  readonly reason: keyof typeof denials;
+
+  constructor(reason: keyof typeof denials) {
+    super(denials[reason], "forbidden");
+    this.reason = reason;
+  }
+}
+
+/** The adapter can see HTTP behind TLS termination. Only the configured host gets its public scheme. */
+export async function adminRequest(request: Request) {
+  const url = new URL(request.url);
+
+  if (origin) {
+    if (url.host !== origin.host) throw new AdminAccessError("adminHost");
+
+    url.protocol = origin.protocol;
+  }
+
+  return { url, subject: await proxySubject(request) };
+}
 
 // The keys are fetched on first use and again when a token names a rotated one.
 const proxy = access && { ...access, keys: createRemoteJWKSet(new URL(access.jwksUrl)) };
 
-const refused = () =>
-  new HttpError("The CMS only answers requests that come through its access proxy.", "forbidden");
-
 /** Who the proxy says is asking, null where none is configured. Refuses a missing, forged, expired, foreign or nameless token. */
-export async function proxySubject(request: Request): Promise<string | null> {
+async function proxySubject(request: Request): Promise<string | null> {
   if (!proxy) return null;
 
   const token = request.headers.get(proxy.header);
 
-  if (!token) throw refused();
+  if (!token) throw new AdminAccessError("accessProxy");
 
   try {
     const { payload } = await jwtVerify(token, proxy.keys, {
@@ -37,5 +63,5 @@ export async function proxySubject(request: Request): Promise<string | null> {
     console.warn("[astronaut-cms] Refused an access proxy token:", errorMessage(err, "invalid"));
   }
 
-  throw refused();
+  throw new AdminAccessError("accessProxy");
 }

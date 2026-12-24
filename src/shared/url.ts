@@ -4,7 +4,16 @@
  * they live in one place: a join that disagrees about slashes produces a URL
  * that resolves to the wrong thing rather than failing outright.
  */
+import type { CmsServerConfig } from "@/integration/types";
+
 export const trimSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, "");
+
+/** Hostnames as `URL` spells them, IPv6 in brackets. */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Whether a request was addressed to this machine by a name no DNS answer can redirect, subdomains of `localhost` included (RFC 6761). */
+export const isLoopback = ({ hostname }: URL): boolean =>
+  LOOPBACK_HOSTS.has(hostname) || hostname.endsWith(".localhost");
 
 /** Where a camel-case word ends, or a separator is. */
 const WORD_BOUNDARY = /[-_./]|(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/u;
@@ -69,4 +78,12 @@ export function conformPath(path: string, policy: "always" | "never" | "ignore")
   if (policy === "ignore") return path;
 
   return policy === "always" ? withTrailingSlash(path) : withoutTrailingSlash(path);
+}
+
+/** The same mounted path for OAuth registration at build time and redirects at runtime. */
+export function cmsPath(
+  { root, trailingSlash }: Pick<CmsServerConfig, "root" | "trailingSlash">,
+  path = "",
+): string {
+  return conformPath(joinUrl(root, path), trailingSlash);
 }

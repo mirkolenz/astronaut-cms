@@ -28,6 +28,37 @@ it("rejects boolean admin modes", () => {
   }
 });
 
+it("defaults only integrated builds to site and lets either build pin the admin origin", () => {
+  const astro = { ...ASTRO, site: "https://site.example/base/" };
+  const origin = (config: Parameters<typeof parseConfig>[0], dev = false) =>
+    resolveServerConfig(parseConfig(config, context), "/", astro, dev).adminOrigin;
+
+  expect(origin({})).toBe("https://site.example");
+  expect(origin({ admin: "standalone" })).toBeUndefined();
+  expect(origin({ adminOrigin: "http://localhost:4321" })).toBe("http://localhost:4321");
+
+  for (const admin of ["integrated", "standalone"] as const) {
+    const config = { admin, adminOrigin: "https://CMS.example:8443/" };
+
+    expect(origin(config)).toBe("https://cms.example:8443");
+    expect(origin(config, true)).toBeUndefined();
+  }
+});
+
+it("rejects insecure or non-origin admin URLs", () => {
+  for (const adminOrigin of [
+    "cms.example",
+    "http://cms.example",
+    "ftp://localhost",
+    "https://user@cms.example",
+    "https://cms.example/cms",
+    "https://cms.example/?query",
+    "https://cms.example/#hash",
+  ]) {
+    expect(() => parseConfig({ adminOrigin }, context)).toThrow(/adminOrigin/);
+  }
+});
+
 it("needs the client id only to serve the admin", () => {
   const config = parseConfig(
     { admin: "disabled", storage: { type: "gitlab", project: "acme/site" } },

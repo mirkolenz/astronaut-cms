@@ -1,11 +1,16 @@
 ---
 import "astronaut-cms/styles.css";
+import { guardAdminPage } from "astronaut-cms/endpoint";
 import { client as config, server } from "virtual:astronaut-cms/server";
 import { ADMIN_ROOT_ID, ADMIN_SIGNIN_ID, HARDENING_HEADERS } from "astronaut-cms/internal";
 
 // Every view is this same shell, rendered as the root. Astro's i18n routing answers a page
 // whose path holds the default locale, such as the entry `en/hello`, with a 404.
 if (Astro.params.path) return Astro.rewrite(server.root);
+
+const denial = await guardAdminPage(Astro.request);
+
+if (denial) return denial;
 
 // A shell. It reads no session and carries no configuration: the bootstrap it
 // loads asks the server who is asking, and only then imports the admin. That is

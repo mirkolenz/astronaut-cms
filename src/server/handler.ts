@@ -38,12 +38,12 @@ import {
 import { fetchRange } from "@/server/ranges";
 import { sha256Schema } from "@/server/lfs";
 import { mediaOriginError, parseMediaLibrary, servedContentType } from "@/shared/media";
-import { conformPath, isWithinPath, joinUrl, withoutTrailingSlash } from "@/shared/url";
+import { cmsPath, isLoopback, isWithinPath, joinUrl, withoutTrailingSlash } from "@/shared/url";
 import { RateLimiter } from "@/shared/rate-limit";
 import { Coalesced } from "@/shared/coalesce";
 import { createRelay } from "@/ai/handler";
 import { createContext, type RequestContext } from "@/server/context";
-import { proxySubject } from "@/server/access-proxy";
+import { AdminAccessError, adminRequest } from "@/server/access-proxy";
 import { ApiError, ERROR_STATUS, HttpError, readJson } from "@/server/errors";
 import { upstreamFetch } from "@/server/upstream";
 import { MergeConflictError, StaleWriteError, isNotFound } from "@/server/storage/types";
@@ -65,7 +65,6 @@ import {
   SESSION_COOKIE,
   cmsCookie,
   editorActor,
-  isLoopback,
   isSameOrigin,
   issue,
   loginSchema,
@@ -138,33 +137,20 @@ async function issueSession(url: URL, session: Session, secret: string): Promise
   return sessionCookie(url, await issue("session", session, secret, lifetimeMs), lifetimeMs);
 }
 
-/** The CMS's own path for a path under its root, which is what every redirect of the admin names. */
-const cmsPath = (path: string): string =>
-  conformPath(joinUrl(serverConfig.root, path), serverConfig.trailingSlash);
-
-const site = serverConfig.siteOrigin ? new URL(serverConfig.siteOrigin) : null;
-
-/** The request's URL with the scheme `site` gives its host, since a TLS-terminating proxy may pass on plain http. */
-function adminUrl(url: URL): URL {
-  if (!site || !provider || site.host !== url.host) return url;
-
-  const resolved = new URL(site.origin);
-  resolved.pathname = url.pathname;
-  resolved.search = url.search;
-
-  return resolved;
-}
-
-const callbackUrl = (url: URL): string => new URL(cmsPath(API_CALLBACK), url.origin).href;
+const homePath = cmsPath(serverConfig, "/");
+const loginPath = cmsPath(serverConfig, API_LOGIN);
+const callbackPath = cmsPath(serverConfig, API_CALLBACK);
+const callbackUrl = (url: URL): string => new URL(callbackPath, url.origin).href;
 
 /** What the session cookie's key is derived from, so rotating the client secret ends every session. JSON, so no combination collides. */
-function sessionSecret(provider: ProviderConfig, subject: string | null): string {
+function sessionSecret(provider: ProviderConfig, url: URL, subject: string | null): string {
   return JSON.stringify([
     clientSecret(provider),
     provider.provider,
     provider.clientId,
     provider.instanceUrl,
     provider.target,
+    url.origin,
     subject,
   ]);
 }
@@ -217,6 +203,7 @@ type Authenticated =
 async function unseal(
   request: Request,
   provider: ProviderConfig,
+  url: URL,
   subject: string | null,
 ): Promise<{ kind: "sealed"; session: Session; secret: string } | Unauthenticated> {
   const raw = readCookie(request.headers.get("cookie"), SESSION_COOKIE);
@@ -226,7 +213,7 @@ async function unseal(
 
   let secret: string;
   try {
-    secret = sessionSecret(provider, subject);
+    secret = sessionSecret(provider, url, subject);
   } catch (err) {
     // A deployment without its secret cannot have issued this cookie, so the sender learns nothing.
     return { kind: "misconfigured", error: describeFailure(err) };
@@ -257,7 +244,7 @@ async function authenticate(
     return { kind: "session", session: { id: 0, token: "", signedInAt: 0, login, local } };
   }
 
-  const sealed = await unseal(request, provider, subject);
+  const sealed = await unseal(request, provider, url, subject);
 
   if (sealed.kind !== "sealed") return sealed;
 
@@ -358,7 +345,7 @@ function sessionState(request: Request, authenticated: Authenticated): SessionSt
   const cookies = request.headers.get("cookie");
 
   return {
-    loginUrl: cmsPath(API_LOGIN),
+    loginUrl: loginPath,
     // Suppressed while a sign-in is in flight and after a sign-out, so a browser dropping the cookie finds no redirect loop.
     autoLogin:
       readCookie(cookies, LOGIN_COOKIE) == null && readCookie(cookies, SIGNED_OUT_COOKIE) == null,
@@ -371,6 +358,22 @@ function sessionState(request: Request, authenticated: Authenticated): SessionSt
 }
 
 const hardening = Object.entries(HARDENING_HEADERS);
+
+/** Apply the same access checks and bounded security logging to admin pages and the API. */
+export async function guardAdminPage(request: Request): Promise<Response | undefined> {
+  try {
+    await adminRequest(request);
+
+    return undefined;
+  } catch (error) {
+    if (!(error instanceof AdminAccessError)) throw error;
+
+    return new Response(failureOf(error).message, {
+      status: ERROR_STATUS.forbidden,
+      headers: { ...HARDENING_HEADERS, "cache-control": "private, no-store" },
+    });
+  }
+}
 
 /** The whole API for one request, `clientAddress` being the caller's as the adapter determined it, `local` set by `astro dev`. */
 export async function handle(
@@ -396,17 +399,14 @@ async function answer(
   clientAddress?: string,
   local?: DevBranch,
 ): Promise<Response> {
-  const url = adminUrl(new URL(request.url));
-  // The build can only compare the library with `site`, the admin may run on another host.
+  const { url, subject } = await adminRequest(request);
+  // The adapter may supply an origin the build could not check.
   const originError =
     clientConfig.media.s3 && mediaOriginError(clientConfig.media.s3.publicUrl, url.origin);
 
   if (originError) throw new HttpError(originError, "internal");
 
   const path = withoutTrailingSlash(url.pathname.slice(apiPath.length));
-
-  // Before anything else, so a request that went around the proxy reaches nothing.
-  const subject = await proxySubject(request);
 
   // Both sign-in steps share a budget and are navigations, so a failure lands on the admin, not on JSON.
   const signingIn = (step: () => Promise<Response>): Promise<Response> =>
@@ -417,7 +417,7 @@ async function answer(
     }).catch((err: unknown) =>
       endSignIn(
         url,
-        `${cmsPath("/")}?${new URLSearchParams({ [ERROR_PARAM]: signInFailure(err) })}`,
+        `${homePath}?${new URLSearchParams({ [ERROR_PARAM]: signInFailure(err) })}`,
       ),
     );
 
@@ -471,7 +471,7 @@ function endSignIn(url: URL, location: string, session?: string): Response {
 }
 
 async function signOut(request: Request, url: URL, subject: string | null): Promise<Response> {
-  const sealed = provider && (await unseal(request, provider, subject));
+  const sealed = provider && (await unseal(request, provider, url, subject));
 
   // The token as well as the cookie, so the grant ends here. `astro dev` has no provider and no token.
   if (sealed && sealed.kind === "sealed") await revokeToken(provider, sealed.session.token);
@@ -733,7 +733,7 @@ async function startLogin(url: URL, subject: string | null): Promise<Response> {
 
   // Without a provider there is nothing to ask, so signing in only ends having signed out.
   if (!provider) {
-    return endSignIn(url, returnTo ?? cmsPath("/"), sessionCookie(url));
+    return endSignIn(url, returnTo ?? homePath, sessionCookie(url));
   }
 
   const verifier = createVerifier();
@@ -751,7 +751,7 @@ async function startLogin(url: URL, subject: string | null): Promise<Response> {
           await issue(
             "oauth-login",
             { verifier, returnTo } satisfies Login,
-            sessionSecret(provider, subject),
+            sessionSecret(provider, url, subject),
             LOGIN_MAX_AGE_MS,
           ),
         ),
@@ -767,7 +767,7 @@ async function completeLogin(
 ): Promise<Response> {
   if (!provider) return fail("This deployment does not sign in.", "invalid");
 
-  const secret = sessionSecret(provider, subject);
+  const secret = sessionSecret(provider, url, subject);
   const cookie = readCookie(request.headers.get("cookie"), LOGIN_COOKIE);
   const login = cookie ? await verify("oauth-login", cookie, secret, loginSchema) : null;
   const params = url.searchParams;
@@ -786,7 +786,7 @@ async function completeLogin(
 
   const session = await exchangeCode(provider, code, callbackUrl(url), login.verifier);
 
-  return endSignIn(url, login.returnTo ?? cmsPath("/"), await issueSession(url, session, secret));
+  return endSignIn(url, login.returnTo ?? homePath, await issueSession(url, session, secret));
 }
 
 /** A page of the admin as a path and query, or undefined, so a sign-in link cannot redirect off the admin. */

@@ -6,12 +6,20 @@ import { z } from "astro/zod";
 import { DEFAULT_AI_MAX_STEPS, REASONING_EFFORTS } from "@/shared/ai";
 import { DEFAULT_MOUNT_POINT } from "@/shared/auth";
 import { DRAFT_PREFIX, GITLAB_CLOUD } from "@/shared/repo";
-import { trimSlashes } from "@/shared/url";
+import { isLoopback, trimSlashes } from "@/shared/url";
 
 /** A string that has to be set, `error` saying what it holds. */
 const required = (error: string) => z.string({ error }).min(1, { error });
 
 const httpUrl = (error?: string) => z.url({ protocol: /^https?$/, error });
+
+const adminOrigin = httpUrl()
+  .transform((value) => new URL(value))
+  .refine(
+    (url) => url.href === url.origin + "/" && (url.protocol === "https:" || isLoopback(url)),
+    "Expected an HTTPS origin without a path, or HTTP on loopback",
+  )
+  .transform((url) => url.origin);
 
 const positiveInt = z.int().positive();
 
@@ -499,6 +507,8 @@ export const cmsConfigSchema = z.strictObject({
    * ("standalone"). `astro dev` always serves both.
    */
   admin: z.enum(["disabled", "integrated", "standalone"]).optional(),
+  /** Public origin for the deployed admin and OAuth callbacks. Overrides Astro's site. */
+  adminOrigin: adminOrigin.optional(),
   /** Storage backend configuration. See {@link StorageConfig}. */
   storage: storageSchema.default({ type: "local" }),
   /** Substitute the local filesystem backend during `astro dev`, even when a remote storage is configured (default: true) */

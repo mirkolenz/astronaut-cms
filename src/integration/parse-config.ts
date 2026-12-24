@@ -57,11 +57,13 @@ export function parseConfig(
     );
   }
 
-  // On the origin of `site`, where the admin usually runs. The server checks the
-  // origin the admin really runs on.
-  const originError = s3 && site && mediaOriginError(s3.publicUrl, new URL(site).origin);
+  if (s3) {
+    for (const origin of [site && new URL(site).origin, config.adminOrigin]) {
+      const error = origin && mediaOriginError(s3.publicUrl, origin);
 
-  if (originError) throw new Error(originError);
+      if (error) throw new Error(error);
+    }
+  }
 
   if (config.config && !existsSync(resolve(rootDir, config.config))) {
     throw new Error(

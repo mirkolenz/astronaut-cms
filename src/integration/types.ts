@@ -71,8 +71,8 @@ type Branches<T extends StorageType> = Extract<ParsedCmsConfig["storage"], { typ
  * alone.
  */
 export interface CmsServerConfig {
-  /** Public origin from Astro's site, used if the adapter substitutes localhost. */
-  siteOrigin?: string;
+  /** Public admin origin, or the adapter's request origin when omitted. */
+  adminOrigin?: string;
   /** Path everything the CMS serves lives under, the site `base` joined with the `mountPoint`. */
   root: string;
   /** The site's `trailingSlash` policy, which the CMS's own URLs have to follow for Astro to match them. */

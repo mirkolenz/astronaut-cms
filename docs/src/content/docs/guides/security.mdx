@@ -73,7 +73,9 @@ The key is derived from the OAuth client secret your deployment already holds: h
 The derivation is HKDF-SHA256 with a fixed `info` string, so the two are separate keys that happen to share one input: the cookie key reveals nothing about the client secret, and a secret used for anything else derives a different key.
 Reusing it costs nothing in strength, because anyone holding the client secret can already impersonate your OAuth app at the provider, which is strictly worse than forging a session.
 
-Beside the client secret, the derivation also takes the provider, the OAuth app, the GitLab instance and the repository as input, and the editor's identity behind an access proxy.
+The key also depends on the provider, OAuth app, GitLab instance, repository, admin origin and any access proxy identity.
+Moving the admin to a different origin requires a fresh sign-in.
+Editors with cookies issued before origin binding must sign in once after upgrading.
 One OAuth app may serve several sites, a GitHub App installed on several repositories say, and a session one of them issued does not decrypt on another.
 Otherwise an editor of one site could present their own cookie to the other and spend its AI gateway and bucket until the next access check.
 On the Astro Node adapter, configure `security.allowedDomains` with the public admin hostname, or the adapter substitutes `localhost` and sign-in fails.
@@ -145,6 +147,12 @@ It says where the store lives and nothing about what is in it.
 
 A request with no session cookie does no cryptography and reads no environment variable before its 401, and a request with a forged one is answered identically to one with none.
 A deployment that cannot reach its own secret reports that through the session endpoint, so it reaches the sign-in screen where an operator looks, rather than whoever sends a cookie.
+
+Set [`adminOrigin`](../../reference/configuration/#adminorigin) to restrict admin pages and the API to a specific host and port.
+By default, integrated builds use Astro's `site` when available.
+Other deployments use the request origin supplied by the adapter.
+The CMS returns a 403 for a host mismatch or failed access proxy verification.
+The server logs these refusals as `forbidden` with the reason `adminHost` or `accessProxy`.
 
 ### Behind an access proxy
 
@@ -348,8 +356,9 @@ Restoring and purging are the media view's alone, and agents cannot change cloud
 ### Serve the library from its own origin
 
 Uploaded files are attacker-influenced bytes your site serves back, and some allowed types are documents a browser will run.
-`media.publicUrl` must therefore not share an origin with the admin.
-The integration refuses the configuration when it shares the origin of the `site` in your `astro.config`, and the server refuses every request when it shares the origin the admin is served from.
+`media.s3.publicUrl` must therefore use its own origin.
+The integration checks against Astro's `site` and any explicit `adminOrigin` at build time.
+The server checks the request origin as well.
 
 Serve the bucket from a dedicated host (a CDN subdomain), without cookies, and with `X-Content-Type-Options: nosniff` on its responses.
 

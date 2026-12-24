@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   cmsCookie,
-  isLoopback,
   isSameOrigin,
   needsRefresh,
   issue,
@@ -11,6 +10,7 @@ import {
   type Session,
 } from "@/server/session";
 import { readCookie } from "@/shared/http";
+import { isLoopback } from "@/shared/url";
 
 // The session cookie is now the only thing standing between a visitor and the
 // repository, so these pin the three properties it has to have: it cannot be

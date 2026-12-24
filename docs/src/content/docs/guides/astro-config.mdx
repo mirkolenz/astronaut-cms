@@ -55,9 +55,11 @@ const standalone = process.env.BUILD_TARGET === "cms";
 export default defineConfig({
   site: "https://example.com",
   adapter: standalone ? node({ mode: "standalone" }) : undefined,
+  security: { allowedDomains: [{ hostname: "cms.example.com" }] },
   integrations: [
     cms({
       admin: standalone ? "standalone" : "disabled",
+      adminOrigin: "https://cms.example.com",
       mountPoint: standalone ? "/" : "/cms",
       storage: { type: "github", repo: "acme/site", clientId: process.env.GITHUB_CLIENT_ID },
     }),
@@ -66,11 +68,14 @@ export default defineConfig({
 ```
 
 Keep `site` pointed at the public website in both builds so editors can open the published site.
+Astro's `security.allowedDomains` lets the Node adapter accept the public hostname.
+The optional [`adminOrigin`](../../reference/configuration/#adminorigin) pins OAuth and the admin to that origin.
 Register `https://cms.example.com/api/callback` with the GitHub App.
 Set `GITHUB_CLIENT_ID` and `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` on the admin host.
 For other adapters and providers, see [Storage Backends](../storage-backends/).
 
 The standalone build reads the same collection schemas and CMS configuration.
+Page handlers using Astro's `getCollection()` see the content at build time, including in the demo Statistics page.
 It skips the site's pages, endpoints, middleware, and public files.
 If the build reports an unexpected route, enable the redirect or integration that adds it only in the public build.
 If you change `base`, `mountPoint`, or `trailingSlash`, update the OAuth callback URL to match.

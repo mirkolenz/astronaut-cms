@@ -13,6 +13,7 @@ interface CmsConfig {
   config?: string;
   mountPoint?: string;
   admin?: "disabled" | "integrated" | "standalone";
+  adminOrigin?: string;
   storage?: StorageConfig;
   localStorageInDev?: boolean;
   media?: MediaConfig;
@@ -33,6 +34,7 @@ interface CmsConfig {
 | `config`            | `string`               | auto-discovered           | Path to the CMS config file, absolute or relative to the project root, default `cms.config.*` in `srcDir`           |
 | `mountPoint`        | `string`               | `"/cms"`                  | URL path of the admin panel and its API                                                                             |
 | `admin`             | [`admin`](#admin)      | depends on storage        | Which parts of the project to deploy                                                                                |
+| `adminOrigin`       | `string`               | [automatic](#adminorigin) | Public origin of the deployed admin and OAuth callback                                                              |
 | `storage`           | `StorageConfig`        | `{ type: "local" }`       | Storage backend configuration                                                                                       |
 | `localStorageInDev` | `boolean`              | `true`                    | Edit the working tree during `astro dev` instead of the configured backend. Required with `media.s3`                |
 | `media`             | `MediaConfig`          | `{}`                      | Media libraries configuration                                                                                       |
@@ -57,6 +59,17 @@ interface CmsConfig {
 Both modes that deploy the admin require Git storage and an SSR adapter.
 `astro dev` always serves the site and admin together.
 See [Separate deployments](../../guides/astro-config/#separate-deployments) to host the public site statically and the admin on another domain.
+
+### `adminOrigin`
+
+Set `adminOrigin` to an HTTPS origin such as `https://cms.example.com` to restrict the admin pages and API to one host and port.
+Keep the path in `mountPoint`.
+The CMS uses the public scheme for OAuth callbacks and cookies even when a proxy forwards requests over HTTP.
+HTTP origins are accepted for loopback testing.
+
+By default, integrated builds use the origin of Astro's `site`.
+Standalone builds and builds without `site` use the request URL supplied by the adapter.
+`astro dev` ignores `adminOrigin`.
 
 ### `i18n`
 

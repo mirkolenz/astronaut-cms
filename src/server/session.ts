@@ -7,19 +7,13 @@
 import { EncryptJWT } from "jose/jwt/encrypt";
 import { jwtDecrypt } from "jose/jwt/decrypt";
 import { z } from "astro/zod";
+import { isLoopback } from "@/shared/url";
 import type { DevBranch } from "@/server/storage/dev-branch";
 
 export const SESSION_COOKIE = "astronaut_cms_session";
 
 /** Renewed this long before the provider token lapses, so a request never races it. */
 const REFRESH_MARGIN_MS = 60_000;
-
-/** Hostnames as `URL` spells them, IPv6 in brackets. */
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/** Whether a request was addressed to this machine by a name no DNS answer can redirect, subdomains of `localhost` included (RFC 6761). */
-export const isLoopback = ({ hostname }: URL): boolean =>
-  LOOPBACK_HOSTS.has(hostname) || hostname.endsWith(".localhost");
 
 /** Who issued the token, so one verifier can refuse a well-formed foreign one. */
 const ISSUER = "astronaut-cms";

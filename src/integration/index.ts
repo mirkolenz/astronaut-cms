@@ -3,9 +3,10 @@ import { fileURLToPath } from "node:url";
 import react from "@astrojs/react";
 import { join, resolve } from "pathe";
 import { defaultClientConditions, loadEnv } from "vite";
+import type { CmsServerConfig } from "@/integration/types";
 import type { CmsConfig } from "@/integration/config-schema";
 import { ADMIN_PATTERN, API_CALLBACK, API_PATTERN, LICENSES_PATH } from "@/shared/auth";
-import { conformPath } from "@/shared/url";
+import { cmsPath } from "@/shared/url";
 import { parseConfig } from "@/integration/parse-config";
 import { cmsVitePlugin } from "@/integration/vite-plugin";
 import { cmsDevPlugin } from "@/integration/dev-api";
@@ -27,7 +28,6 @@ import {
   resolveClientConfig,
   resolveContentI18n,
   resolvePlatform,
-  cmsRoot,
   resolveServerConfig,
 } from "@/integration/resolve-config";
 import { fetchLfsObjects } from "@/integration/lfs-objects";
@@ -150,24 +150,25 @@ function warnUnexposable(collections: CollectionManifest, logger: AstroIntegrati
 /** Where the admin is served, and what its OAuth app has to name. */
 function logAdminInfo(
   logger: AstroIntegrationLogger,
-  {
-    root,
-    trailingSlash,
-    oauth,
-    ai,
-  }: { root: string; trailingSlash: AstroConfig["trailingSlash"]; oauth: boolean; ai: boolean },
+  server: CmsServerConfig,
+  { adapter, security }: Pick<AstroConfig, "adapter" | "security">,
+  shipped: boolean,
 ): void {
-  logger.info(`Admin panel will be available at ${conformPath(root, trailingSlash)}`);
+  const { storage, ai, adminOrigin = "" } = server;
 
-  // Spelled the way this site's routes answer, since a provider matches the
-  // redirect URI exactly. Only the path, since the origin is whichever host serves the admin.
-  if (oauth) {
-    const callback = conformPath(join(root, API_CALLBACK), trailingSlash);
+  logger.info(`Admin panel will be available at ${adminOrigin}${cmsPath(server)}`);
 
-    logger.info(`OAuth callback path: ${callback} on the host that serves the admin`);
+  if (storage.type !== "local") {
+    const callback = cmsPath(server, API_CALLBACK);
+
+    logger.info(`OAuth callback${adminOrigin ? "" : " path"}: ${adminOrigin}${callback}`);
   }
 
   if (ai) logger.info("AI assistant enabled");
+
+  if (shipped && adapter?.name === "@astrojs/node" && !security.allowedDomains.length) {
+    logger.warn("The Node adapter needs the admin hostname in Astro security.allowedDomains.");
+  }
 }
 
 export default function cms(config: CmsConfig = {}): CmsIntegration {
@@ -326,7 +327,6 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
         // Route patterns are relative to `base`, the CMS's own URLs include it.
         const { mountPoint } = options;
-        const root = cmsRoot(astroConfig.base, mountPoint);
         const routes = [
           {
             pattern: join("/", mountPoint, ADMIN_PATTERN),
@@ -424,7 +424,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
               licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
               ...(devApi
                 ? [
-                    cmsDevPlugin(root, rootDir, clientConfig, {
+                    cmsDevPlugin(serverConfig.root, rootDir, clientConfig, {
                       builds: options.deployments.builds,
                       cacheDir: fileURLToPath(astroConfig.cacheDir),
                     }),
@@ -464,12 +464,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
         for (const route of routes) injectRoute({ ...route, prerender: false });
 
-        logAdminInfo(logger, {
-          root,
-          trailingSlash: astroConfig.trailingSlash,
-          oauth: serverConfig != null && serverConfig.storage.type !== "local",
-          ai: clientConfig.ai != null,
-        });
+        if (serverConfig) logAdminInfo(logger, serverConfig, astroConfig, shipped);
       },
 
       "astro:routes:resolved": ({ routes }) => {
