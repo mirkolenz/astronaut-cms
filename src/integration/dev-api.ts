@@ -115,7 +115,8 @@ function serveDevApi(
   }
 
   server.middlewares.use((req, res, next) => {
-    const url = URL.parse(req.url ?? "/", "http://localhost");
+    // Astro strips the site's `base` from `req.url`, which the CMS's own paths include.
+    const url = URL.parse(req.originalUrl ?? "/", "http://localhost");
     const path = url?.pathname ?? "/";
 
     if (!isWithinPath(path, apiPath)) return next();
@@ -149,6 +150,8 @@ function serveDevApi(
         if (res.statusCode < 400) suppressUntil = Date.now() + 5000;
       });
     }
+
+    req.url = req.originalUrl;
 
     // Astro's own bridge, so an aborted browser cancels `request.signal`.
     // Created before the import resolves, since a body aborted meanwhile can no longer become a `Request`.
