@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { copyFile, link, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "pathe";
 import { isErrnoCode } from "@/server/storage/types";
 
@@ -34,18 +34,12 @@ export async function hashFile(path: string, algorithm: "md5" | "sha256"): Promi
   return hash.digest("hex");
 }
 
-/** Errors of a filesystem that cannot hard link, or not across the two paths. */
-const LINKLESS = ["EPERM", "EXDEV", "ENOTSUP", "ENOSYS"];
-
-/** Puts the file at `source` at `target` too, refusing an occupied target with `EEXIST` in one step. */
+/**
+ * Copies the file at `source` to `target`, refusing an occupied target with `EEXIST` in one step.
+ * A clone where the filesystem can. Never a hard link, since a watcher loses track of a file whose other name is removed.
+ */
 export async function claim(source: string, target: string): Promise<void> {
-  try {
-    await link(source, target);
-  } catch (error) {
-    if (!LINKLESS.some((code) => isErrnoCode(error, code))) throw error;
-
-    await copyFile(source, target, constants.COPYFILE_EXCL);
-  }
+  await copyFile(source, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
 }
 
 /** {@link claim}s a content-named `target`, one already holding the same bytes being as good. */
