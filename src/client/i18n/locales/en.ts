@@ -433,7 +433,7 @@ const en = {
     attach: "Attach files",
     newChat: "New chat",
     saveToLibrary: "Save to media library",
-    attachError: "Could not read one of the attached files.",
+    attachUnreadable: "Could not read {{name}}.",
     attachUnsupported: "{{name}} cannot be attached. Attach images, text, PDF or Word documents.",
     attachTooLarge: "{{name}} is larger than {{size}}.",
     attachTooMany: "Attach at most {{count}} files to one message.",

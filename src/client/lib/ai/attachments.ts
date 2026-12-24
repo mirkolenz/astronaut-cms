@@ -102,6 +102,18 @@ async function extractDocumentText(file: File): Promise<string> {
   return file.text();
 }
 
+/** What `read` makes of an attached file, a failure naming the file rather than the parser's reason. */
+async function readAttachment<T>(file: File, read: (file: File) => Promise<T>): Promise<T> {
+  try {
+    return await read(file);
+  } catch (cause) {
+    throw new Error(
+      i18n.t(($) => $.ai.attachUnreadable, { name: file.name }),
+      { cause },
+    );
+  }
+}
+
 // A data URL (not a blob URL), because the part is serialized into the model request.
 const fileToDataUrl = async (file: File): Promise<string> =>
   `data:${file.type || "application/octet-stream"};base64,${(await file.bytes()).toBase64()}`;
@@ -158,12 +170,17 @@ export async function prepareMessage(
         type: "data-document" as const,
         data: {
           name: file.name,
-          text: truncate((await extractDocumentText(file)).trim(), MAX_DOCUMENT_CHARS),
+          text: truncate(
+            (await readAttachment(file, extractDocumentText)).trim(),
+            MAX_DOCUMENT_CHARS,
+          ),
         },
       })),
     ),
     Promise.all(
-      images.map(async ({ file }) => imageToFilePart(await optimizeImage(file, MODEL_IMAGE))),
+      images.map(({ file }) =>
+        readAttachment(file, async () => imageToFilePart(await optimizeImage(file, MODEL_IMAGE))),
+      ),
     ),
     Promise.all(
       images

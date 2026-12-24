@@ -231,13 +231,7 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
     try {
       prepared = await prepareMessage(prompt, attachments);
     } catch (error) {
-      if (revision === chatRevision.current)
-        toastError(
-          errorMessage(
-            error,
-            t(($) => $.ai.attachError),
-          ),
-        );
+      if (revision === chatRevision.current) toastError(errorMessage(error));
 
       return;
     } finally {

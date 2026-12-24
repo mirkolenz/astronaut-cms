@@ -443,7 +443,7 @@ const de: TranslationShape<typeof en> = {
     attach: "Dateien anhängen",
     newChat: "Neuer Chat",
     saveToLibrary: "In Medienbibliothek speichern",
-    attachError: "Eine der angehängten Dateien konnte nicht gelesen werden.",
+    attachUnreadable: "{{name}} konnte nicht gelesen werden.",
     attachUnsupported:
       "{{name}} kann nicht angehängt werden. Hängen Sie Bilder, Text-, PDF- oder Word-Dokumente an.",
     attachTooLarge: "{{name}} ist größer als {{size}}.",
