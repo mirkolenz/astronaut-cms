@@ -178,6 +178,8 @@ describe("media types", () => {
     // A rename publishes no new bytes, unless it changes what they are served as.
     expect(repoMediaWriteError("brand/logo.svg", null, "logo.svg")).toBeNull();
     expect(repoMediaWriteError("logo.svg", null, "logo.png")).toMatch(/file type/);
+    expect(repoMediaWriteError("photo.png", null, "photo.jpg")).toMatch(/file type/);
+    expect(repoMediaWriteError("photo.jpeg", null, "photo.jpg")).toBeNull();
     expect(repoMediaWriteError("component.astro")).toMatch(/file type/);
     expect(repoMediaWriteError("brief #2.pdf")).toMatch(/file or folder name/);
     expect(repoMediaWriteError("brief (2).pdf")).toBeNull();

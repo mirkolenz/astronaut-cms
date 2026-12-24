@@ -123,7 +123,7 @@ export const DEFAULT_UPLOADS = [
 
 /**
  * Why the repository library refuses to write a file at `path`. A rename of `from` publishes
- * no new bytes, so a file keeping its extension may have a type no new file may, such as SVG.
+ * no new bytes, so it keeps the file's type, which may be one no new file may have, such as SVG.
  */
 export function repoMediaWriteIssue(
   path: string,
@@ -140,6 +140,7 @@ export function repoMediaWriteIssue(
   if (from !== undefined && extension(from) === extension(path)) return null;
 
   if (
+    (from !== undefined && mediaContentType(from) !== mediaContentType(path)) ||
     !hasAllowedExtension(path, extensions ?? DEFAULT_UPLOADS) ||
     isActiveContentType(mediaContentType(path))
   ) {

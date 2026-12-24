@@ -74,7 +74,7 @@ const en = {
   },
   media: {
     actionsFor: "Actions for {{name}}",
-    wrongType: '"{{name}}" is not of a type this media library accepts.',
+    wrongType: "This media library does not accept files of this type.",
     tooLarge: "File is larger than the {{size}} limit for this media library.",
     tooSmall: "File is smaller than the {{size}} minimum for this media library.",
     libraries: { repo: "Media", s3: "Cloud Media" },
@@ -252,7 +252,7 @@ const en = {
     absolute: "Use a relative path without backslashes.",
     segments: "Remove empty, . and .. parts from the path.",
     length: "This name is too long.",
-    type: "Use a visible file name with an extension this library accepts.",
+    type: "Use a visible file name with an extension that suits this file.",
     slug: 'Use "{{id}}" as the address.',
     mediaFilename: "Remove # and ? from the file or folder name.",
     exists: '"{{name}}" already exists.',

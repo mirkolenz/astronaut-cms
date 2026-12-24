@@ -78,7 +78,7 @@ const de: TranslationShape<typeof en> = {
   },
   media: {
     actionsFor: "Aktionen für {{name}}",
-    wrongType: "„{{name}}“ hat keinen Dateityp, den diese Medienbibliothek akzeptiert.",
+    wrongType: "Diese Medienbibliothek akzeptiert Dateien dieses Typs nicht.",
     tooLarge: "Die Datei überschreitet die Grenze von {{size}} für diese Medienbibliothek.",
     tooSmall: "Die Datei unterschreitet das Minimum von {{size}} für diese Medienbibliothek.",
     libraries: { repo: "Medien", s3: "Cloud-Medien" },
@@ -259,7 +259,7 @@ const de: TranslationShape<typeof en> = {
     absolute: "Verwenden Sie einen relativen Pfad ohne Backslashes.",
     segments: "Entfernen Sie leere, . und .. Teile aus dem Pfad.",
     length: "Dieser Name ist zu lang.",
-    type: "Verwenden Sie einen sichtbaren Dateinamen mit einer Endung, die diese Bibliothek akzeptiert.",
+    type: "Verwenden Sie einen sichtbaren Dateinamen mit einer Endung, die zu dieser Datei passt.",
     slug: "Verwenden Sie „{{id}}“ als Adresse.",
     mediaFilename: "Entfernen Sie # und ? aus dem Datei- oder Ordnernamen.",
     exists: "„{{name}}“ existiert bereits.",

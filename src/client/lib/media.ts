@@ -147,7 +147,7 @@ export function refusalOf(library: MediaLibraryId, { name, size }: UploadInfo): 
     case "length":
       return i18n.t(($) => $.validation.length);
     case "type":
-      return i18n.t(($) => $.media.wrongType, { name: basename(name) });
+      return i18n.t(($) => $.media.wrongType);
     case "tooLarge":
       return i18n.t(($) => $.media.tooLarge, { size: formatSize(limits.maxFileSize) });
     case "tooSmall":
