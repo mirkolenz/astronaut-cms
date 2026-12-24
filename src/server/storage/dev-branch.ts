@@ -52,6 +52,8 @@ export class DevBranch {
 
   readonly rootDir: string;
   readonly managed: ManagedPaths;
+  /** Keep each version check and its write together across requests sharing this working tree. */
+  readonly write = limiter(1);
   private readonly env: NodeJS.ProcessEnv;
   /** The route serving a blob a review names. */
   private readonly blobRoute: string;

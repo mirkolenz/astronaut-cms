@@ -4,6 +4,7 @@ import { join } from "pathe";
 import { expect, it, vi } from "vitest";
 import { client } from "virtual:astronaut-cms/server";
 import { LocalObjectStore, LocalStorage } from "@/server/storage/local";
+import { StaleWriteError } from "@/server/storage/types";
 import { project } from "@tests/fixtures/project";
 import { devBranch } from "@tests/fixtures/dev-branch";
 import { storageOptions } from "@tests/fixtures/storage";
@@ -73,6 +74,21 @@ it("compares the working tree with what was published, leaving git alone", async
   await open().publish((await open().getChanges()).digest);
   await expect(open().getChanges()).resolves.toMatchObject({ changes: [] });
   expect(state()).toBe(before);
+});
+
+it("accepts only one concurrent save based on the same local version", async () => {
+  const { open } = await dev();
+  const { version, body, format } = await open().getEntry("posts", "kept");
+  const save = (title: string) =>
+    open().saveEntry("posts", "kept", { data: { title }, body, format, expectedVersion: version });
+  const results = await Promise.allSettled([save("First"), save("Second")]);
+
+  expect(results.filter((result) => result.status === "rejected")).toEqual([
+    { status: "rejected", reason: expect.any(StaleWriteError) },
+  ]);
+  expect((await open().getEntry("posts", "kept")).data.title).toBe(
+    results[0]?.status === "fulfilled" ? "First" : "Second",
+  );
 });
 
 it("discards back to what was published", async () => {

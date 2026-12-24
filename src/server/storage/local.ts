@@ -60,6 +60,10 @@ export class LocalStorage extends StorageBase {
     this.branch = branch;
   }
 
+  protected override invalidating<T>(write: () => Promise<T>): Promise<T> {
+    return this.branch.write(() => super.invalidating(write));
+  }
+
   private roots(): Promise<{ root: string; managed: Map<string, string> }> {
     this.canonicalRoots ??= (async () => {
       const { rootDir } = this.branch;
@@ -288,20 +292,24 @@ export class LocalStorage extends StorageBase {
     return draft;
   }
 
-  async publish(digest: string): Promise<void> {
-    const { tree } = await this.reviewedDraft(digest);
+  publish(digest: string): Promise<void> {
+    return this.invalidating(async () => {
+      const { tree } = await this.reviewedDraft(digest);
 
-    await this.invalidating(() => this.branch.publish(tree));
+      await this.branch.publish(tree);
+    });
   }
 
   // Only publishing moves what is published, so the draft is never behind it.
   async update(): Promise<void> {}
 
-  async discard(digest: string, path?: string): Promise<void> {
-    const { changes } = await this.reviewedDraft(digest);
-    const only = path === undefined ? undefined : changeAt(changes, path);
+  discard(digest: string, path?: string): Promise<void> {
+    return this.invalidating(async () => {
+      const { changes } = await this.reviewedDraft(digest);
+      const only = path === undefined ? undefined : changeAt(changes, path);
 
-    await this.invalidating(() => this.branch.discard(changes, only));
+      await this.branch.discard(changes, only);
+    });
   }
 
   async getDeployment(target: DeploymentTarget): Promise<Deployment | null> {
