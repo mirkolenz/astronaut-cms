@@ -15,7 +15,8 @@ import type {
 } from "@/server/operations";
 import { ANSWER_HEADER, ANSWERED, API_LOGOUT, API_RPC, MAX_BATCH_OPS } from "@/shared/auth";
 import { ContentValidationError } from "@/shared/diagnostics";
-import { CmsError, readFailure, type Failure } from "@/shared/errors";
+import { readFailure } from "@/client/lib/failure";
+import { CmsError, type Failure } from "@/shared/errors";
 import { ASSISTANT_HEADER, WRITE_HEADER } from "@/shared/http";
 import { isWriteOperation } from "@/shared/operations";
 import { limiter } from "@/shared/parallel";

@@ -4,6 +4,8 @@
  *
  * Keep its static imports trivial, as they land in the shell's chunk, served to anyone.
  */
+// Here, since the bundler may order any schema ahead of it within the admin's chunks.
+import "@/client/jitless";
 import {
   ADMIN_ROOT_ID,
   ADMIN_SIGNIN_ID,
@@ -16,7 +18,7 @@ import {
 import { setConfig } from "@/client/lib/config";
 import { apiFetch, apiUrl, returningTo } from "@/client/lib/routes";
 import { activateSession, sessionSignal } from "@/client/lib/reauth";
-import { errorMessage, readFailure } from "@/shared/errors";
+import { errorMessage } from "@/shared/errors";
 
 const root = document.getElementById(ADMIN_ROOT_ID);
 const panel = document.getElementById(ADMIN_SIGNIN_ID);
@@ -42,6 +44,8 @@ async function start(): Promise<void> {
   const response = await apiFetch(apiUrl(API_SESSION), { headers: { accept: "application/json" } });
 
   if (!response.ok) {
+    const { readFailure } = await import("@/client/lib/failure");
+
     throw new Error((await readFailure(response))?.message ?? `HTTP ${response.status}`);
   }
 

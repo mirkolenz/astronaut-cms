@@ -1,5 +1,5 @@
-import { z } from "astro/zod";
-import { diagnosticSchema } from "@/shared/diagnostics";
+/** Kept free of Zod, since the bootstrap serves it to anyone. */
+import type { Diagnostic } from "@/shared/diagnostics";
 
 /**
  * What a thrown value says, or `fallback` when it is no error. `Error.isError`
@@ -13,7 +13,7 @@ export const errorMessage = (err: unknown, fallback = String(err)): string =>
  * status alone cannot say it, since a 409 is a merge conflict or an occupied
  * path and a 412 is any of three stale reads.
  */
-const ERROR_CODES = [
+export const ERROR_CODES = [
   "invalid",
   "signedOut",
   "forbidden",
@@ -37,21 +37,19 @@ const ERROR_CODES = [
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
-const errorCodeSchema = z.enum(ERROR_CODES);
-
 /** Why the CMS refused, read off an error carrying a known code, or undefined for anything else. */
 export const errorCode = (error: unknown): ErrorCode | undefined =>
-  Error.isError(error) && "code" in error ? errorCodeSchema.safeParse(error.code).data : undefined;
-
-const failureSchema = z.object({
-  code: errorCodeSchema,
-  message: z.string(),
-  /** What the content itself got wrong, for a refusal it caused. */
-  validation: z.array(diagnosticSchema).optional(),
-});
+  Error.isError(error) && "code" in error
+    ? ERROR_CODES.find((code) => code === error.code)
+    : undefined;
 
 /** A refusal as the CMS sends it, for a whole response or for one operation of a batch. */
-export type Failure = z.infer<typeof failureSchema>;
+export interface Failure {
+  code: ErrorCode;
+  message: string;
+  /** What the content itself got wrong, for a refusal it caused. */
+  validation?: Diagnostic[];
+}
 
 /** A refusal as an error, keeping the code the UI reacts to. */
 export class CmsError extends Error {
@@ -65,11 +63,4 @@ export class CmsError extends Error {
     this.code = code;
     this.retryAfter = retryAfter;
   }
-}
-
-const failureBodySchema = z.object({ error: failureSchema });
-
-/** The refusal a response carries, or undefined for an answer the CMS did not send, such as a host's error page. */
-export async function readFailure(response: Response): Promise<Failure | undefined> {
-  return failureBodySchema.safeParse(await response.json().catch(() => null)).data?.error;
 }
