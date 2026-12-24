@@ -12,7 +12,7 @@ export const diagnosticSchema = z.object({
     .optional(),
   /** Body paths are display labels and may coincide with field names. */
   body: z.literal(true).optional(),
-  /** Set where the value breaks its field schema, which the admin has too, and says in its own language. */
+  /** Set where the value breaks its field schema without words of the site's, which the admin then says in its own language. */
   schema: z.literal(true).optional(),
 });
 
@@ -52,14 +52,15 @@ const cmsIssueWords = z.locales.en().localeError;
 export const parseWithCmsWords = (schema: z.ZodType, value: unknown) =>
   schema.safeParse(value, { error: cmsIssueWords });
 
+/** `isStock` tells a message of Zod or the CMS from one the site wrote, which is shown as it is. */
 export const zodDiagnostics = (
   issues: readonly { message: string; path: readonly PropertyKey[] }[],
-  wording: "cms" | "site" = "cms",
+  isStock: (message: string) => boolean = () => true,
 ): Diagnostic[] =>
   issues.map(({ message, path }) => ({
     message,
     path: diagnosticPath(path),
-    ...(wording === "cms" && { schema: true }),
+    ...(isStock(message) && { schema: true }),
   }));
 
 /** A path as it reads, such as "items[0].title". */

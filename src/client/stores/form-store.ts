@@ -22,10 +22,9 @@ import { isRecord, objectShape } from "@/shared/field-schema";
 import {
   asRecord,
   editedText,
-  fieldError,
+  fieldErrors,
   fieldLocale,
   fieldsAlong,
-  isBlank,
   isInvalid,
   pathLabels,
   propLabels,
@@ -237,9 +236,9 @@ export function showErrors(
     errors.push({
       key,
       locale,
-      // A missing value needs no words of the site's, whose schema reports it in Zod's.
+      // The field words what its own schema refuses.
       message:
-        (schema || isBlank(form.values[key])) && isInvalid(form.shape[key]!, form.values[key])
+        schema && isInvalid(form.shape[key]!, form.values[key])
           ? undefined
           : [...place, message].filter(Boolean).join(": "),
     });
@@ -289,13 +288,13 @@ function invalidProps(diagnostics: readonly Diagnostic[]) {
 
         return Object.entries(objectShape(definition.props) ?? {}).flatMap(([key, field]) => {
           const path = propPath(component.name, key);
-          const error = paths.has(path) ? fieldError(field, props[key]) : undefined;
+          const errors = paths.has(path) ? fieldErrors(field, props[key]) : [];
 
-          if (!error) return [];
+          return errors.map((error) => {
+            const label = propLabels(definition.label, key, field, error.path).join(", ");
 
-          const label = propLabels(definition.label, key, field).join(", ");
-
-          return [{ key: node.getKey(), path, message: `${label}: ${error}` }];
+            return { key: node.getKey(), path, message: `${label}: ${error.message}` };
+          });
         });
       }),
     ) ?? []

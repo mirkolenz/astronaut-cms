@@ -555,18 +555,27 @@ function issueText(issue: z.core.$ZodIssue, field: FieldSchema, value: unknown):
   }
 }
 
-/** Why the schema of a field refuses its value. What is wrong inside the value shows at the fields there. */
-export function fieldError(field: FieldSchema, value: unknown): string | undefined {
+/** Why the schema of a field refuses its value, each with the path to what is wrong inside it. */
+export function fieldErrors(
+  field: FieldSchema,
+  value: unknown,
+): { path: ValuePath; message: string }[] {
   const issues = fieldSchemaToZod(field).safeParse(value).error?.issues ?? [];
-  // A path to no field, such as to the unknown kind of a union, is about the value itself.
-  const issue = issues.find(
-    (issue) =>
-      (fieldsAlong({ "": field }, { "": value }, ["", ...diagnosticPath(issue.path)])?.length ??
-        1) === 1,
-  );
 
-  return issue && issueText(issue, field, value);
+  return issues.map((issue) => {
+    const path = diagnosticPath(issue.path);
+    const step = fieldsAlong({ "": field }, { "": value }, ["", ...path])?.at(-1);
+
+    // A path to no field, such as to the unknown kind of a union, is about the value itself.
+    return step
+      ? { path, message: issueText(issue, step.field, step.value) }
+      : { path: [], message: issueText(issue, field, value) };
+  });
 }
+
+/** Why the schema of a field refuses its value itself. What is wrong inside it shows at the fields there. */
+export const fieldError = (field: FieldSchema, value: unknown): string | undefined =>
+  fieldErrors(field, value).find(({ path }) => path.length === 0)?.message;
 
 /** What a variant of a union is called: the value of its discriminator, else its position. */
 export function variantLabel(

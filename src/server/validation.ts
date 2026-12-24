@@ -1,4 +1,4 @@
-import type { z } from "astro/zod";
+import { z } from "astro/zod";
 import { resolveSchema, type RawCollection } from "@/internal/loader-stubs";
 import { HttpError } from "@/server/errors";
 import { arrayEntries } from "@/shared/content-parser";
@@ -52,10 +52,27 @@ async function validateSchema(
 ): Promise<Diagnostic[]> {
   if (!schema) return [];
 
-  try {
-    const result = await schema.safeParseAsync(data);
+  const { customError, localeError } = z.config();
+  const stock = new Set<string>();
 
-    return result.success ? [] : zodDiagnostics(result.error.issues, "site");
+  // Reached only where the schema has no message of its own.
+  const error: z.core.$ZodErrorMap = (issue) => {
+    const own = customError?.(issue);
+
+    if (own) return own;
+
+    const words = localeError?.(issue) ?? "Invalid input";
+
+    // The admin knows nothing of a refinement.
+    if (issue.code !== "custom") stock.add(typeof words === "string" ? words : words.message);
+
+    return words;
+  };
+
+  try {
+    const result = await schema.safeParseAsync(data, { error });
+
+    return result.success ? [] : zodDiagnostics(result.error.issues, (text) => stock.has(text));
   } catch (cause) {
     throw new HttpError("The site validation rules could not run.", "internal", { cause });
   }

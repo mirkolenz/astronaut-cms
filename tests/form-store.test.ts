@@ -1,7 +1,7 @@
 import i18n from "i18next";
 import { describe, expect, it } from "vitest";
 import en from "@/client/i18n/locales/en";
-import { fieldError } from "@/client/lib/field-values";
+import { fieldError, fieldErrors } from "@/client/lib/field-values";
 import {
   closeForm,
   getForm,
@@ -130,6 +130,9 @@ it("leaves what breaks the schema to the fields, which word it themselves", asyn
     "Too long, the maximum length is 3.",
   );
   expect(fieldError(shape.links, links)).toBeUndefined();
+  expect(fieldErrors(shape.links, links)).toEqual([
+    { path: [0, "name"], message: "Too long, the maximum length is 3." },
+  ]);
 
   resetForms();
   openForm("a", { values: { links }, shape });
@@ -137,15 +140,14 @@ it("leaves what breaks the schema to the fields, which word it themselves", asyn
     "a",
     [
       { path: ["title"], message: "Invalid input", schema: true },
-      // The site's own schema reports a missing value in Zod's words.
-      { path: ["excerpt"], message: "Invalid input: expected string, received undefined" },
+      { path: ["excerpt"], message: "Give it an excerpt." },
       { path: ["links", 0, "name"], message: "Taken." },
     ],
     { links },
   );
   expect(getForm("a")?.errors).toEqual([
     { key: "title", message: undefined },
-    { key: "excerpt", message: undefined },
+    { key: "excerpt", message: "Give it an excerpt." },
     { key: "links", message: "long: Name: Taken." },
   ]);
 });

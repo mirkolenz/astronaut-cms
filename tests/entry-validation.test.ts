@@ -138,7 +138,7 @@ it("reports the site's wording beside CMS-only checks", async () => {
   expect(error instanceof ContentValidationError && error.diagnostics).toEqual([
     { path: ["cta"], message: LINK_MESSAGE, schema: true },
     { path: ["title"], message: "A headline needs three letters." },
-    { path: ["publishDate"], message: expect.stringContaining("expected date") },
+    { path: ["publishDate"], message: expect.stringContaining("expected date"), schema: true },
   ]);
 });
 
