@@ -72,16 +72,18 @@ type SortKey = number | string | undefined;
 
 /** A value as a sort compares it: a date by its time, a reference by its id, a boolean as text, anything not scalar as missing. */
 export function sortKey(value: unknown): SortKey {
-  if (value instanceof Date) return value.getTime();
+  if (value instanceof Date || typeof value === "number") {
+    const key = Number(value);
+
+    return Number.isFinite(key) ? key : undefined;
+  }
 
   // Astro loads a reference as `{ collection, id }`, while the admin reads the id.
   if (isRecord(value) && typeof value.collection === "string" && typeof value.id === "string") {
     return value.id;
   }
 
-  if (typeof value === "number" || typeof value === "string") return value;
-
-  return typeof value === "boolean" ? String(value) : undefined;
+  return typeof value === "string" || typeof value === "boolean" ? String(value) : undefined;
 }
 
 function compareKeys(a: SortKey, b: SortKey): number {

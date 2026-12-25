@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import { team } from "@tests/fixtures/astro-content";
-import { orderEntries } from "@/shared/types";
+import { orderEntries, sortKey } from "@/shared/types";
 import {
   cacheKey,
   getLocalizedEntry,
@@ -16,6 +16,15 @@ const ids = (collection: string, ...list: string[]) =>
 // Astro's content store returns a collection sorted by id, so the order a
 // collection declares is restored here, the same one the admin shows.
 describe("sortEntries", () => {
+  it("treats sort keys that cannot round-trip through JSON as missing", () => {
+    for (const value of [Infinity, -Infinity, NaN, new Date(NaN)]) {
+      expect(sortKey(value)).toBeUndefined();
+    }
+
+    expect(sortKey(new Date(0))).toBe(0);
+    expect(sortKey(0)).toBe(0);
+  });
+
   it("keeps astro's id order by default", () => {
     expect(ids("posts", "b", "10", "2")).toEqual(["10", "2", "b"]);
   });
