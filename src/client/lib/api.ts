@@ -6,16 +6,13 @@
  * which saves cold starts and repository reads, but for {@link SENT_ALONE} and the assistant's.
  */
 import type { QueryKey } from "@tanstack/react-query";
+import type { z } from "astro/zod";
 import i18n from "i18next";
-import type {
-  OperationInput,
-  OperationName,
-  OperationOutput,
-  OperationResult,
-} from "@/server/operations";
+import type { OperationInput, OperationName, OperationOutput } from "@/server/operations";
 import { ANSWER_HEADER, ANSWERED, API_LOGOUT, API_RPC, MAX_BATCH_OPS } from "@/shared/auth";
 import { ContentValidationError } from "@/shared/diagnostics";
 import { readFailure } from "@/client/lib/failure";
+import { batchResponse, ok, outputs } from "@/client/lib/responses";
 import { CmsError, type Failure } from "@/shared/errors";
 import { ASSISTANT_HEADER, WRITE_HEADER } from "@/shared/http";
 import { isWriteOperation } from "@/shared/operations";
@@ -43,6 +40,7 @@ function toError(failure: Failure, retryAfter?: number): Error {
  * A `bare` one goes past `apiFetch` and takes nothing but the CMS's own answer.
  */
 export async function cmsFetch<T>(
+  schema: z.ZodType<T>,
   url: string,
   init?: RequestInit,
   { write = false, bare = false }: { write?: boolean; bare?: boolean } = {},
@@ -54,7 +52,11 @@ export async function cmsFetch<T>(
 
     // `apiFetch` catches what a proxy answers in place of the CMS, a bare request has to itself.
     if (response.ok && (!bare || response.headers.get(ANSWER_HEADER) === ANSWERED)) {
-      return (await response.json()) as T;
+      const result = schema.safeParse(await response.json());
+
+      if (!result.success) throw new PlatformError(response.status, write, { cause: result.error });
+
+      return result.data;
     }
   } catch (error) {
     // `fetch` rejects with a TypeError, and `json` with a SyntaxError on an answer cut short or foreign.
@@ -124,7 +126,8 @@ async function send(batch: Queued[]): Promise<void> {
   try {
     // A failure of the request itself, such as the whole batch being refused,
     // belongs to every call in it.
-    const results = await cmsFetch<OperationResult[]>(
+    const results = await cmsFetch(
+      batchResponse,
       apiUrl(API_RPC),
       {
         method: "POST",
@@ -138,22 +141,21 @@ async function send(batch: Queued[]): Promise<void> {
       },
       { write },
     );
+
+    // A shifted batch could give a caller another entry of the same type.
+    if (results.length !== batch.length) throw new PlatformError(200, write);
+
     // Collected across the batch, so twenty writes to one collection age its keys once.
     const aged: QueryKey[] = [];
     // Refused for want of a session, so not run and sent again once the editor signed in.
     const lapsed: Queued[] = [];
 
-    batch.forEach((call, index) => {
-      const result = results[index];
+    results.forEach((result, index) => {
+      const call = batch[index];
 
-      if (!result) {
-        call.reject(
-          toError({
-            code: "internal",
-            message: "The server answered with fewer results than operations.",
-          }),
-        );
-      } else if (result.ok) {
+      if (!call) return;
+
+      if (result.ok) {
         call.resolve(result.data);
         aged.push(...call.keys);
       } else if (result.error.code === "signedOut") {
@@ -192,7 +194,12 @@ export function call<K extends OperationName>(
     input,
     assistant,
     keys: keysFor(op, input),
-    resolve: resolve as (data: unknown) => void,
+    resolve(data) {
+      const result = outputs[op].safeParse(data);
+
+      if (result.success) resolve(result.data);
+      else reject(new PlatformError(200, isWriteOperation(op), { cause: result.error }));
+    },
     reject,
   };
 
@@ -216,6 +223,6 @@ export function call<K extends OperationName>(
 export async function signOut(): Promise<void> {
   const init: RequestInit = { method: "POST", credentials: "same-origin", redirect: "manual" };
 
-  await cmsFetch(apiUrl(API_LOGOUT), init, { bare: true });
+  await cmsFetch(ok, apiUrl(API_LOGOUT), init, { bare: true });
   announceSignedOut();
 }

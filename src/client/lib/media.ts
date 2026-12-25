@@ -32,6 +32,7 @@ import {
   repoMediaWriteIssue,
 } from "@/shared/validation";
 import { hooks } from "virtual:astronaut-cms/ui";
+import { ok } from "@/client/lib/responses";
 import { call, cmsFetch } from "@/client/lib/api";
 import { dirSegments } from "@/client/lib/entry-tree";
 import { contactName, isTransient, PlatformError } from "@/client/lib/errors";
@@ -297,7 +298,7 @@ async function putThroughServer(
   for (let attempt = 1; ; attempt++) {
     try {
       // A refusal sent before the whole file arrived can reach the browser as a network failure.
-      await cmsFetch(url, { method: "PUT", body: file }, { write: true });
+      await cmsFetch(ok, url, { method: "PUT", body: file }, { write: true });
 
       return;
     } catch (error) {

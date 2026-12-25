@@ -57,8 +57,7 @@ export function usePageQuery<T>({ segments = [], output }: PageQueryOptions<T>):
 
   return useSuspenseQuery({
     queryKey: queryKey(key, segments),
-    queryFn: async ({ signal }) =>
-      output.parse(await cmsFetch(handlerUrl(key, segments), { signal })),
+    queryFn: async ({ signal }) => cmsFetch(output, handlerUrl(key, segments), { signal }),
   }).data;
 }
 
@@ -98,7 +97,7 @@ export function usePageMutation<I, O>({
         body: JSON.stringify(input.parse(body)),
       };
 
-      return output.parse(await cmsFetch(handlerUrl(key, segments), init, { write: true }));
+      return cmsFetch(output, handlerUrl(key, segments), init, { write: true });
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKey(key) }),
   });

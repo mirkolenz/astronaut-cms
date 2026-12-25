@@ -2,7 +2,7 @@ import { z } from "astro/zod";
 import { diagnosticSchema } from "@/shared/diagnostics";
 import { ERROR_CODES, type Failure } from "@/shared/errors";
 
-const failureBodySchema = z.object({
+export const failureBodySchema = z.object({
   error: z.object({
     code: z.enum(ERROR_CODES),
     message: z.string(),

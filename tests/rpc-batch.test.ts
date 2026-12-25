@@ -1,3 +1,4 @@
+import "@tests/fixtures/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Calls made in the same tick travel as one request, which is what turns a
@@ -34,7 +35,14 @@ afterEach(() => {
 
 describe("batched calls", () => {
   it("sends one request and answers each caller from its own result", async () => {
-    stubFetch((ops) => ({ body: ops.map((_, index) => ({ ok: true, data: index })) }));
+    const answersByIndex = [
+      null,
+      { changes: [], digest: "empty", behind: false },
+      [{ path: "image.png" }],
+    ];
+    stubFetch((ops) => ({
+      body: ops.map((_, index) => ({ ok: true, data: answersByIndex[index] })),
+    }));
 
     const { call } = await import("@/client/lib/api");
     const answers = await Promise.all([
@@ -49,10 +57,24 @@ describe("batched calls", () => {
       { op: "getChanges", input: {} },
       { op: "listMedia", input: { library: "repo" } },
     ]);
-    expect(answers).toEqual([0, 1, 2]);
+    expect(answers).toEqual(answersByIndex);
     // Nothing in this batch changes anything, so the dev server is not told to
     // treat it as a write.
     expect(requests[0]?.headers.has("x-astronaut-cms-write")).toBe(false);
+  });
+
+  it("rejects malformed results and a batch that cannot be matched to its calls", async () => {
+    const { call } = await import("@/client/lib/api");
+    stubFetch(() => ({ body: [{ ok: true, data: { ok: "false" } }] }));
+    await expect(call("publish", { digest: "x" })).rejects.toMatchObject({ name: "PlatformError" });
+
+    stubFetch(() => ({ body: [{ ok: true, data: [] }] }));
+    const replies = await Promise.allSettled([
+      call("listMedia", { library: "repo" }),
+      call("listMedia", { library: "s3" }),
+    ]);
+
+    expect(replies.map((reply) => reply.status)).toEqual(["rejected", "rejected"]);
   });
 
   it("fails only the operation that failed, and marks a batch carrying a write", async () => {
@@ -71,7 +93,7 @@ describe("batched calls", () => {
     ]);
 
     expect(failed.status).toBe("rejected");
-    expect(errorCode((failed as PromiseRejectedResult).reason)).toBe("mergeConflict");
+    expect(errorCode(failed.status === "rejected" && failed.reason)).toBe("mergeConflict");
     expect(succeeded.status).toBe("fulfilled");
     expect(requests[0]?.headers.get("x-astronaut-cms-write")).toBe("1");
   });
@@ -94,7 +116,9 @@ it("sends source and data entries unchanged in the same batch", async () => {
 });
 
 it("sends each batched provider read as a request of its own", async () => {
-  stubFetch((ops) => ({ body: ops.map(() => ({ ok: true, data: [] })) }));
+  stubFetch((ops) => ({
+    body: ops.map(({ op }) => ({ ok: true, data: op === "getMediaSizes" ? {} : [] })),
+  }));
 
   const { call } = await import("@/client/lib/api");
 
