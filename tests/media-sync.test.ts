@@ -1,3 +1,4 @@
+import { backend } from "@tests/fixtures/context";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "pathe";
@@ -16,12 +17,12 @@ describe("syncMedia", () => {
     calls: string[],
     download: (path: string) => Promise<ReadableStream<Uint8Array>>,
   ) =>
-    ({
+    backend<ObjectStoreLibrary>({
       admits: () => true,
       listMedia: async () => [{ path: "a.png", size: 3 }],
       download,
       deleteMedia: async (path: string) => void calls.push(`delete ${path}`),
-    }) as unknown as ObjectStoreLibrary;
+    });
   const empty = async () => new Blob().stream();
   const options = { delete: false, rename: false, dryRun: false };
 

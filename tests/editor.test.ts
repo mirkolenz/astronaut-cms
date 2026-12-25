@@ -595,9 +595,10 @@ describe("moving blocks", () => {
   it("leaves a place for text where the last block goes, and takes one there", () => {
     const source = "<Note>\n  <Figure />\n</Note>\n\n<Gallery />\n\n> <Tile />";
     const { editor, key, read } = openEditor(source);
-    const [note, figure, gallery, tile] = ["Note", "Figure", "Gallery", "Tile"].map((name) =>
-      key(named(name)),
-    ) as [string, string, string, string];
+    const note = key(named("Note"));
+    const figure = key(named("Figure"));
+    const gallery = key(named("Gallery"));
+    const tile = key(named("Tile"));
     const quote = key($isQuoteNode);
     const canMove = (from: string, to: string) =>
       editor.read(() => $canMoveTo($getNodeByKeyOrThrow(from), $getNodeByKeyOrThrow(to), "inside"));

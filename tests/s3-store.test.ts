@@ -43,7 +43,7 @@ describe("S3Store", () => {
     const request = fetcher.mock.calls[0]?.[0];
 
     expect(request).toBeInstanceOf(Request);
-    expect(new URL((request as Request).url).pathname).toBe("/media");
+    expect(request instanceof Request && new URL(request.url).pathname).toBe("/media");
     expect(objects).toEqual([{ key: "image<one>.png", size: 7 }]);
   });
 

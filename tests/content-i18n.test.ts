@@ -63,23 +63,17 @@ describe("resolveContentI18n", () => {
   });
 
   it("speaks the language of the default locale's first code in the admin", () => {
-    const astro = {
-      defaultLocale: "deutsch",
-      locales: [{ path: "deutsch", codes: ["de"] as [string] }],
-    };
-    const resolve = (i18n: typeof astro) =>
+    const resolve = (path: string, code: string) =>
       resolveClientConfig(
         cmsConfigSchema.parse({}),
-        { i18n },
+        { i18n: { defaultLocale: path, locales: [{ path, codes: [code] }] } },
         false,
         siteManifest(),
         resolvePlatform({}),
       ).locale;
 
-    expect(resolve(astro)).toBe("de");
-    expect(
-      resolve({ defaultLocale: "zh_cn", locales: [{ path: "zh_cn", codes: ["zh_CN"] }] }),
-    ).toBe("en");
+    expect(resolve("deutsch", "de")).toBe("de");
+    expect(resolve("zh_cn", "zh_CN")).toBe("en");
   });
 
   it("stays off without an i18n config, and when explicitly disabled", () => {

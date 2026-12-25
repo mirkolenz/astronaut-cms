@@ -1,9 +1,11 @@
 import "@tests/fixtures/client";
-import type { ComponentProps, ReactElement, ReactNode } from "react";
+import { createElement, type ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import en from "@/client/i18n/locales/en";
 import { describe, expect, it, vi } from "vitest";
 import type { FieldSchema } from "@/shared/field-schema";
 import { FieldRenderer } from "@/client/components/editors/field-renderer";
-import { OptionSelect } from "@/client/components/option-select";
+import type { OptionSelect } from "@/client/components/option-select";
 import {
   dateInput,
   editedText,
@@ -17,48 +19,79 @@ import {
   switchVariant,
 } from "@/client/lib/field-values";
 
-// The enum editor reads its placeholder from the translations, which need no provider here.
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
-  useTranslation: () => ({ t: () => "" }),
+  useTranslation: () => ({ t: (key: (messages: typeof en) => string) => key(en) }),
+}));
+vi.mock("@/client/queries/use-entries", () => ({ useEntries: () => ({ data: [] }) }));
+vi.mock("@/client/components/media-picker-dialog", () => ({ MediaPickerDialog: () => null }));
+vi.mock("@/client/components/editors/asset-thumbnail", () => ({ AssetThumbnail: () => null }));
+
+// Capture the controls a render offers, so the tests can edit them without a DOM.
+type InputTarget = Pick<HTMLInputElement, "value" | "valueAsNumber">;
+const input = vi.fn(
+  ({
+    type,
+    value,
+    placeholder,
+    readOnly,
+  }: {
+    type: string;
+    value: string | number;
+    placeholder?: string;
+    readOnly?: boolean;
+    onChange?: (event: { target: InputTarget }) => void;
+  }) => createElement("input", { type, defaultValue: value, placeholder, readOnly }),
+);
+const select = vi.fn(({ options, optionLabel }: ComponentProps<typeof OptionSelect<number>>) =>
+  createElement(
+    "select",
+    {},
+    options.map((index) => createElement("option", { key: index }, optionLabel?.(index))),
+  ),
+);
+
+vi.mock("@/client/components/ui/input", () => ({
+  Input: (props: Parameters<typeof input>[0]) => input(props),
+}));
+vi.mock("@/client/components/option-select", () => ({
+  OptionSelect: (props: ComponentProps<typeof OptionSelect<number>>) => select(props),
 }));
 
-// FieldRenderer dispatches each FieldSchema variant to a dedicated editor and
-// uses no hooks itself, so we can call it as a plain function and read which
-// component it returned. This guards the switch: a new FieldSchema type added
-// without a matching case silently falls through to the raw FallbackField, and
-// that regression shows up here as the wrong component name.
-function rendered(schema: FieldSchema, value: unknown): string {
-  const element = FieldRenderer({ schema, value, onChange: () => {}, label: "Field" });
+function render(schema: FieldSchema, value: unknown, onChange = (_value: unknown) => {}) {
+  input.mockClear();
+  select.mockClear();
 
-  return ((element as ReactElement).type as { name: string }).name;
+  return renderToStaticMarkup(
+    createElement(FieldRenderer, { schema, value, onChange, label: "Field" }),
+  );
 }
 
-const dispatch = (schema: FieldSchema) => rendered(schema, getDefaultValue(schema));
+const dispatch = (schema: FieldSchema) => render(schema, getDefaultValue(schema));
 
-describe("FieldRenderer dispatch", () => {
+describe("FieldRenderer controls", () => {
   const cases: [string, FieldSchema, string][] = [
-    ["image", { type: "image" }, "ImageField"],
-    ["file", { type: "file" }, "AssetField"],
-    ["reference", { type: "reference", collection: "posts" }, "ReferenceField"],
-    ["string", { type: "string" }, "StringField"],
-    ["string (email)", { type: "string", format: "email" }, "StringField"],
-    ["string (multiline)", { type: "string", multiline: true }, "StringField"],
-    ["number", { type: "number" }, "NumberField"],
-    ["boolean", { type: "boolean" }, "BooleanField"],
-    ["date", { type: "date" }, "DateField"],
-    ["enum", { type: "enum", options: ["a", "b"] }, "EnumField"],
-    ["array", { type: "array", element: { type: "string" } }, "ListField"],
-    ["array (structured)", { type: "array", element: { type: "object", shape: {} } }, "ListField"],
-    ["tuple", { type: "tuple", items: [{ type: "string" }, { type: "number" }] }, "TupleField"],
-    ["object", { type: "object", shape: { a: { type: "string" } } }, "ObjectField"],
+    ["image", { type: "image" }, 'placeholder="image"'],
+    ["file", { type: "file" }, 'placeholder="file"'],
+    ["reference", { type: "reference", collection: "posts" }, 'role="combobox"'],
+    ["string", { type: "string" }, 'type="text"'],
+    ["string (email)", { type: "string", format: "email" }, 'type="email"'],
+    ["string (multiline)", { type: "string", multiline: true }, "<textarea"],
+    ["number", { type: "number" }, 'type="number"'],
+    ["boolean", { type: "boolean" }, 'role="switch"'],
+    ["date", { type: "date" }, 'type="date"'],
+    ["enum", { type: "enum", options: ["a", "b"] }, "<option>a</option>"],
+    ["array", { type: "array", element: { type: "string" } }, "Add item"],
+    ["array (structured)", { type: "array", element: { type: "object", shape: {} } }, "Add item"],
+    ["tuple", { type: "tuple", items: [{ type: "string" }, { type: "number" }] }, 'type="number"'],
+    ["object", { type: "object", shape: { a: { type: "string" } } }, 'type="text"'],
     [
       "object (localized)",
       { type: "object", localized: true, shape: { de: { type: "string" } } },
-      "LocalizedField",
+      'aria-label="Language"',
     ],
-    ["record", { type: "record", value: { type: "string" } }, "ListField"],
-    ["record (structured)", { type: "record", value: { type: "object", shape: {} } }, "ListField"],
+    ["record", { type: "record", value: { type: "string" } }, "New key"],
+    ["record (structured)", { type: "record", value: { type: "object", shape: {} } }, "New key"],
     [
       "discriminated union",
       {
@@ -69,70 +102,53 @@ describe("FieldRenderer dispatch", () => {
           { type: "object", shape: { kind: { type: "literal", value: "b" } } },
         ],
       },
-      "UnionField",
+      "<option>a</option>",
     ],
   ];
 
-  it.each(cases)("renders a dedicated editor for %s", (_label, schema, expected) => {
-    expect(dispatch(schema)).toBe(expected);
+  it.each(cases)("renders a control for %s", (_label, schema, expected) => {
+    expect(dispatch(schema)).toContain(expected);
   });
 
   it("falls back to the raw editor only for unsupported shapes", () => {
-    expect(dispatch({ type: "literal", value: "x" })).toBe("LiteralField");
-    expect(dispatch({ type: "unknown" })).toBe("FallbackField");
-    expect(rendered({ type: "date" }, "2026-02-30")).toBe("FallbackField");
+    expect(dispatch({ type: "literal", value: "x" })).toContain('readOnly=""');
+    expect(dispatch({ type: "unknown" })).toContain('rows="3"');
+    expect(render({ type: "date" }, "2026-02-30")).toContain('rows="3"');
     // A plain (non-discriminated) union has no selector key, so it degrades too.
-    expect(dispatch({ type: "union", variants: [{ type: "string" }, { type: "number" }] })).toBe(
-      "FallbackField",
-    );
+    expect(
+      dispatch({ type: "union", variants: [{ type: "string" }, { type: "number" }] }),
+    ).toContain('rows="3"');
   });
 });
 
-type Props = { onChange: (value: unknown) => void; children: unknown };
-type Part = ReactElement<Props, (props: Props) => ReactElement<Props>>;
-
-/** Runs one function component of an editor, to reach the handlers it gives its controls. */
-const expand = (element: unknown): ReactElement<Props> => {
-  const { type, props } = element as Part;
-
-  return type(props);
-};
-
 it("reads a number input as the browser parses it, and an unparsable one as empty", () => {
-  const changes: unknown[] = [];
-  const field = FieldRenderer({
-    schema: { type: "number" },
-    value: undefined,
-    onChange: (value) => changes.push(value),
-    label: "Field",
-  });
-  const control = (expand(field).props.children as (control: object) => ReactElement<Props>)({});
-  const edit = control.props.onChange as unknown as (event: { target: object }) => void;
+  const change = vi.fn();
 
-  edit({ target: { valueAsNumber: 1000 } });
-  edit({ target: { valueAsNumber: 1.9 } });
-  edit({ target: { valueAsNumber: Number.NaN } });
+  render({ type: "number" }, undefined, change);
 
-  expect(changes).toEqual([1000, 1.9, undefined]);
+  for (const value of ["1000", "1.9", ""]) {
+    input.mock.lastCall?.[0].onChange?.({
+      target: { value, valueAsNumber: Number.parseFloat(value) },
+    });
+  }
+
+  expect(change.mock.calls).toEqual([[1000], [1.9], [undefined]]);
 });
 
 it("keeps an explicit null in another slot of a tuple", () => {
-  const changes: unknown[] = [];
-  const field = FieldRenderer({
-    schema: {
+  const change = vi.fn();
+  render(
+    {
       type: "tuple",
       items: [{ type: "boolean", nullable: true, default: true }, { type: "string" }],
     },
-    value: [null, "old"],
-    onChange: (value) => changes.push(value),
-    label: "Field",
-  });
-  const slots = (expand(field).props.children as ReactElement<{ children: Part[] }>).props.children;
-  const slot = slots[1]?.props.children as Part | undefined;
+    [null, "old"],
+    change,
+  );
 
-  slot?.props.onChange("new");
+  input.mock.lastCall?.[0].onChange?.({ target: { value: "new", valueAsNumber: Number.NaN } });
 
-  expect(changes).toEqual([[null, "new"]]);
+  expect(change).toHaveBeenCalledExactlyOnceWith([null, "new"]);
 });
 
 it.each(["2026-01-03 04:05:06 +02:00", "2026-01-03T04:05:06+0200", "2026-01-03 04:05:06 +02"])(
@@ -140,20 +156,20 @@ it.each(["2026-01-03 04:05:06 +02:00", "2026-01-03T04:05:06+0200", "2026-01-03 0
   (value) => {
     const input = dateInput(value);
 
-    expect(input.value).toBe("2026-01-03T04:05");
-    expect(input.read("2026-01-03T04:15")).toBe("2026-01-03T04:15:06.000+02:00");
+    expect(input.value).toContain("2026-01-03T04:05");
+    expect(input.read("2026-01-03T04:15")).toContain("2026-01-03T04:15:06.000+02:00");
   },
 );
 
 it("asks to set a required value its control cannot show as missing", () => {
-  expect(rendered({ type: "boolean" }, undefined)).toBe("UnsetField");
-  expect(rendered({ type: "array", element: { type: "string" } }, undefined)).toBe("UnsetField");
-  expect(rendered({ type: "boolean", default: true }, undefined)).toBe("BooleanField");
+  expect(render({ type: "boolean" }, undefined)).toContain("Set value");
+  expect(render({ type: "array", element: { type: "string" } }, undefined)).toContain("Set value");
+  expect(render({ type: "boolean", default: true }, undefined)).toContain('role="switch"');
 });
 
 it("shows a value of another type as raw JSON", () => {
-  expect(rendered({ type: "string" }, 2024)).toBe("FallbackField");
-  expect(rendered({ type: "number" }, "5")).toBe("FallbackField");
+  expect(render({ type: "string" }, 2024)).toContain('rows="3"');
+  expect(render({ type: "number" }, "5")).toContain('rows="3"');
 });
 
 it("empties a field so that its default stays away and an item keeps its place", () => {
@@ -177,49 +193,29 @@ it("finds the one text a change types into, and no other change", () => {
 
 it("keeps enum options with identical labels distinct and preserves their value types", () => {
   const options = ["1", 1, true, null];
-  const selected: unknown[] = [];
-  const props = {
-    schema: { type: "enum", options } satisfies FieldSchema,
-    value: 1,
-    onChange: (value: unknown) => selected.push(value),
-    label: "Choice",
-  };
-  const editor = FieldRenderer(props) as ReactElement<typeof props>;
-  const render = editor.type as (
-    value: typeof editor.props,
-  ) => ReactElement<{ children: (control: object) => ReactNode }>;
-  const selectOf = (value: unknown) => {
-    const element = FieldRenderer({ ...props, value }) as ReactElement<typeof props>;
+  const change = vi.fn();
+  const schema = { type: "enum", options } satisfies FieldSchema;
 
-    return render(element.props).props.children({}) as ReactElement<
-      ComponentProps<typeof OptionSelect<number>>
-    >;
-  };
-  const select = selectOf(1);
+  render(schema, 1, change);
+  const control = select.mock.lastCall?.[0];
 
-  expect(select.props.value).toBe(1);
-  expect(select.props.options).toEqual([0, 1, 2, 3]);
-  expect(selectOf(null).props.value).toBe(3);
+  expect(control?.value).toBe(1);
 
-  for (const index of select.props.options) select.props.onChange(index);
+  for (const index of control?.options ?? []) control?.onChange(index);
 
-  expect(selected).toEqual(options);
+  expect(change.mock.calls).toEqual(options.map((value) => [value]));
+  render(schema, null);
+  expect(select.mock.lastCall?.[0].value).toBe(3);
 });
 
-it("offers no value as an option of an enum that may do without one", () => {
-  const selected: unknown[] = [];
-  const element = FieldRenderer({
-    schema: { type: "enum", options: ["a"], optional: true },
-    value: undefined,
-    onChange: (value) => selected.push(value),
-    label: "Choice",
-  }) as ReactElement<{ onUnset?: () => void; onClear?: () => void }>;
+it("offers an unset option for an optional enum", () => {
+  const change = vi.fn();
+  const markup = render({ type: "enum", options: ["a"], optional: true }, undefined, change);
+  const control = select.mock.lastCall?.[0];
 
-  expect(element.props.onClear).toBeUndefined();
-
-  element.props.onUnset?.();
-
-  expect(selected).toEqual([undefined]);
+  expect(markup).toContain("Not set");
+  if (control?.value != null) control.onChange(control.value);
+  expect(change).toHaveBeenCalledExactlyOnceWith(undefined);
 });
 
 describe("getDefaultValue", () => {

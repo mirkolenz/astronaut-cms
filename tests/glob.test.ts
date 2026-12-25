@@ -1,6 +1,6 @@
-import { pathToFileURL } from "node:url";
-import type { AstroConfig, AstroIntegrationLogger } from "astro";
-import { glob, type DataStore, type LoaderContext } from "astro/loaders";
+import { validateConfig } from "astro/config";
+import { backend } from "@tests/fixtures/context";
+import { glob, type LoaderContext } from "astro/loaders";
 import { describe, expect, it } from "vitest";
 import { contentEntries } from "@/integration/content-files";
 import { parseContent } from "@/shared/content-parser";
@@ -31,21 +31,22 @@ const cases: [pattern: string | string[], base: string, loaded: string[], skippe
 /** The ids astro's own `glob()` loader gives the markdown files below `src/content/posts` of `root`. */
 async function astroIds(root: string, pattern = "**/*.md"): Promise<string[]> {
   const ids: string[] = [];
-  const context: Partial<LoaderContext> & { entryTypes: Map<string, unknown> } = {
+  const context: LoaderContext & { entryTypes: Map<string, unknown> } = {
     collection: "posts",
-    config: {
-      root: pathToFileURL(`${root}/`),
-      srcDir: pathToFileURL(`${root}/src/`),
-    } as AstroConfig,
-    logger: {
+    config: await validateConfig({}, root, "build"),
+    meta: backend({}),
+    renderMarkdown: async () => {
+      throw new Error("Unexpected render");
+    },
+    logger: backend<LoaderContext["logger"]>({
       warn: () => {},
       error: () => {},
-    } as Partial<AstroIntegrationLogger> as AstroIntegrationLogger,
-    store: {
+    }),
+    store: backend<LoaderContext["store"]>({
       keys: () => [],
       get: () => undefined,
       set: ({ id }) => ids.push(id) > 0,
-    } as Partial<DataStore> as DataStore,
+    }),
     parseData: ({ data }) => Promise.resolve(data),
     generateDigest: () => "",
     entryTypes: new Map([
@@ -56,7 +57,7 @@ async function astroIds(root: string, pattern = "**/*.md"): Promise<string[]> {
     ]),
   };
 
-  await glob({ pattern, base: "src/content/posts" }).load(context as LoaderContext);
+  await glob({ pattern, base: "src/content/posts" }).load(context);
 
   return ids.toSorted();
 }

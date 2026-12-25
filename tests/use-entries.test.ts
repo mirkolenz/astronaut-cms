@@ -4,7 +4,7 @@ import { fieldsQuery } from "@/client/queries/use-entries";
 import type { OperationInput } from "@/server/operations";
 import type { StoredEntryMeta } from "@/server/storage/types";
 
-const server = vi.hoisted(() => ({ second: "b1", asked: [] as string[][] }));
+const server = vi.hoisted(() => ({ second: "b1", asked: new Array<string[]>() }));
 
 vi.mock("@/client/lib/api", () => ({
   call: async (_: string, { ids }: OperationInput<"getEntryFields">) => {
