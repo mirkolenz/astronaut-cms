@@ -54,7 +54,7 @@ export interface MediaStore {
 }
 
 /** How long a presigned upload URL stays valid. Long enough for a slow upload of a large file. */
-const UPLOAD_EXPIRY_MS = 15 * 60_000;
+const UPLOAD_EXPIRY_SECONDS = 15 * 60;
 
 /** What every upload is served with. A key is written once, named by its content, so whatever it serves never changes. */
 const CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -189,7 +189,7 @@ export class S3Store implements MediaStore {
     };
 
     const url = this.url(key);
-    url.searchParams.set("X-Amz-Expires", String(UPLOAD_EXPIRY_MS / 1000));
+    url.searchParams.set("X-Amz-Expires", String(UPLOAD_EXPIRY_SECONDS));
 
     const signed = await this.client.sign(url, {
       method: "PUT",

@@ -27,10 +27,9 @@ const reviewValue = (value: unknown) =>
 function compareFields(
   a: Values,
   b: Values,
-  schema: FieldSchema | null,
+  shape: ReturnType<typeof objectShape>,
   record?: string,
 ): FieldEdit[] {
-  const shape = objectShape(schema);
   const fields: FieldEdit[] = [];
 
   for (const field of new Set([...Object.keys(a), ...Object.keys(b)])) {
@@ -56,8 +55,9 @@ function compareRecords(
   b: Map<string, Values>,
   schema: FieldSchema | null,
 ) {
+  const shape = objectShape(schema);
   const fields = [...new Set([...a.keys(), ...b.keys()])].flatMap((id) =>
-    compareFields(a.get(id) ?? {}, b.get(id) ?? {}, schema, id),
+    compareFields(a.get(id) ?? {}, b.get(id) ?? {}, shape, id),
   );
   const oldOrder = [...a.keys()].filter((id) => b.has(id));
   const newOrder = [...b.keys()].filter((id) => a.has(id));
@@ -109,7 +109,7 @@ export function reviewChange(
 
       if ((a && !isRecord(a.data)) || (b && !isRecord(b.data))) return source;
 
-      const fields = compareFields(a?.data ?? {}, b?.data ?? {}, col.schema);
+      const fields = compareFields(a?.data ?? {}, b?.data ?? {}, objectShape(col.schema));
       const title = entryTitle(b?.data, col) ?? entryTitle(a?.data, col);
 
       if ((a?.body ?? "") !== (b?.body ?? "")) fields.push({ before: a?.body, after: b?.body });

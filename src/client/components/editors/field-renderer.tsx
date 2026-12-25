@@ -167,7 +167,7 @@ const CONTROLS = ":is(input, textarea, button, [contenteditable=true])";
  * Makes a change that adds or removes a control, and focuses the field it adds, so it can be filled in right away.
  * Where it only removes the focused control, the one before it in the same field takes the focus.
  */
-export function keepFocus(change: () => void): void {
+function keepFocus(change: () => void): void {
   const controls = (root: ParentNode) => [
     ...root.querySelectorAll<HTMLElement>(`[data-slot=field-content] ${CONTROLS}`),
   ];

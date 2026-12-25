@@ -69,7 +69,7 @@ export function gatewayEndpoint(
   if (!address)
     throw new Error(`The AI gateway needs ${typeof base === "string" ? "a base URL" : base.env}.`);
 
-  const key = keys.map(read).find(Boolean);
+  const key = keys.values().map(read).find(Boolean);
 
   return {
     url: joinUrl(address, path, "chat/completions"),

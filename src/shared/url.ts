@@ -74,7 +74,7 @@ export function conformTrailingSlash(
 }
 
 /** {@link conformTrailingSlash} for a path alone. */
-export function conformPath(path: string, policy: "always" | "never" | "ignore"): string {
+function conformPath(path: string, policy: "always" | "never" | "ignore"): string {
   if (policy === "ignore") return path;
 
   return policy === "always" ? withTrailingSlash(path) : withoutTrailingSlash(path);

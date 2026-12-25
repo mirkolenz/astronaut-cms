@@ -104,7 +104,7 @@ export async function pasteClipboard<T>(paste: (text: string) => T): Promise<T |
 }
 
 /** Writes text to the clipboard, and tells whether it did. */
-export async function writeClipboard(text: string): Promise<boolean> {
+async function writeClipboard(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
 
