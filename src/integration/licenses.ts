@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { z } from "astro/zod";
 import { dirname, join, relative } from "pathe";
 import type { Plugin, Rolldown } from "vite";
 
@@ -26,13 +27,16 @@ const LICENSE_FILE = /^(licen[cs]e|copying)/i;
 /** The file npm's `"license": "SEE LICENSE IN <file>"` names. */
 const SEE_LICENSE_IN = /^SEE LICEN[CS]E IN (.+)$/i;
 
+const packageName = z.object({ name: z.string().optional() });
+const packageInfo = z.object({
+  name: z.string(),
+  version: z.string(),
+  license: z.unknown().optional(),
+});
+
 /** The entry of the package installed in `dir`, its text read from the file its manifest or the convention names. */
 export async function packageLicense(dir: string): Promise<License> {
-  const manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as {
-    name: string;
-    version: string;
-    license?: unknown;
-  };
+  const manifest = packageInfo.parse(JSON.parse(await readFile(join(dir, "package.json"), "utf8")));
   const { name, version } = manifest;
   // Legacy manifests may hold an object such as `{ "type": "MIT" }`.
   const license = typeof manifest.license === "string" ? manifest.license : undefined;
@@ -76,7 +80,7 @@ export function owningPackage(file: string): OwningPackage | null {
 
   const manifest = join(dir, "package.json");
   const name =
-    existsSync(manifest) && (JSON.parse(readFileSync(manifest, "utf8")) as { name?: string }).name;
+    existsSync(manifest) && packageName.parse(JSON.parse(readFileSync(manifest, "utf8"))).name;
   const found = name ? { dir, name } : dir === dirname(dir) ? null : owningPackage(dir);
   owners.set(dir, found);
 

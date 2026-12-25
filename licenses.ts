@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { z } from "astro/zod";
 import spdxLicenses from "spdx-license-list/full.js";
 
 /** The license of a package, a file at its root such as `LICENSE`, `LICENCE.md` or `COPYING`. */
@@ -26,14 +27,14 @@ export interface LicenseOptions {
 }
 
 /** An entry of `packages` in package-lock.json. */
-interface LockedPackage {
-  version: string;
-  license?: string;
-  dev?: boolean;
-  devOptional?: boolean;
-  link?: boolean;
-  optionalDependencies?: Record<string, string>;
-}
+const lockedPackage = z.object({
+  version: z.string().optional(),
+  license: z.string().optional(),
+  dev: z.boolean().optional(),
+  devOptional: z.boolean().optional(),
+  link: z.boolean().optional(),
+  optionalDependencies: z.record(z.string(), z.string()).optional(),
+});
 
 /** A package or vendored code with the texts of its notices. */
 interface Section {
@@ -76,9 +77,9 @@ function spdxText(identifier: string): string {
  * each package with its license files or else its fallback, as Markdown.
  */
 export function licenses(root: string, { fallbacks = {}, vendored = {} }: LicenseOptions = {}) {
-  const { packages } = JSON.parse(read(join(root, "package-lock.json"))) as {
-    packages: Record<string, LockedPackage>;
-  };
+  const { packages } = z
+    .object({ packages: z.record(z.string(), lockedPackage) })
+    .parse(JSON.parse(read(join(root, "package-lock.json"))));
   // The installed packages by their directory, which is their key in the lockfile.
   const installed = new Map(
     Object.entries(packages).filter(
@@ -100,7 +101,7 @@ export function licenses(root: string, { fallbacks = {}, vendored = {} }: Licens
   const section = (dir: string): Section & { bundled: string[] } => {
     const entry = installed.get(dir);
 
-    if (!entry) throw new Error(`${dir} is not installed.`);
+    if (!entry?.version) throw new Error(`Missing package version for ${dir}.`);
 
     const name = nameOf(dir);
     const parent = parents.get(name);

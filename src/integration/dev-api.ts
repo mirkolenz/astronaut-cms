@@ -11,7 +11,7 @@ import {
   type EnvironmentOptions,
   type HotPayload,
   type Plugin,
-  type RunnableDevEnvironment,
+  isRunnableDevEnvironment,
   type ViteDevServer,
 } from "vite";
 import { API_BASE, API_PAGES, API_RPC, API_UPLOAD } from "@/shared/auth";
@@ -95,7 +95,12 @@ function serveDevApi(
   const pagesPath = join(root, API_PAGES);
   const rpc = join(root, API_RPC);
   const upload = join(root, API_UPLOAD);
-  const environment = server.environments[DEV_API_ENVIRONMENT] as RunnableDevEnvironment;
+  const environment = server.environments[DEV_API_ENVIRONMENT];
+
+  if (!environment || !isRunnableDevEnvironment(environment)) {
+    throw new Error("Missing CMS dev environment.");
+  }
+
   let writing = 0;
   let suppressUntil = 0;
 
