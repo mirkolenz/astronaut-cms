@@ -104,50 +104,56 @@ const CONCLUSION_STATE: Record<string, CommitCheck["state"]> = {
   stale: "failure",
 };
 
-interface CombinedStatus {
-  statuses: Array<{
-    context: string;
-    state: CommitCheck["state"] | "error";
-    target_url: string | null;
-  }>;
-}
+const combinedStatus = z.object({
+  statuses: z.array(
+    z.object({
+      context: z.string(),
+      state: z.enum(["pending", "success", "failure", "error"]),
+      target_url: z.string().nullable(),
+    }),
+  ),
+});
 
-interface CheckRuns {
-  check_runs: Array<{
-    name: string;
-    status: string;
-    conclusion: string | null;
-    details_url: string | null;
-  }>;
-}
+const checkRunsSchema = z.object({
+  check_runs: z.array(
+    z.object({
+      name: z.string(),
+      status: z.string(),
+      conclusion: z.string().nullable(),
+      details_url: z.string().nullable(),
+    }),
+  ),
+});
 
-/** A changed file from the compare API. */
-interface ChangedFile {
-  filename: string;
-  status: string;
-  previous_filename?: string;
-}
+const gitObject = z.object({ sha: z.string().min(1) });
+const changedFile = z.object({
+  filename: z.string(),
+  status: z.string(),
+  previous_filename: z.string().optional(),
+});
 
-interface Comparison {
-  behind_by: number;
-  merge_base_commit: { sha: string };
-  files?: ChangedFile[];
-  total_commits: number;
-  commits?: Array<{ commit: { message: string } }>;
-}
+const comparisonSchema = z.object({
+  behind_by: z.int().nonnegative(),
+  merge_base_commit: gitObject,
+  files: z.array(changedFile).optional(),
+  total_commits: z.int().nonnegative().optional(),
+  commits: z.array(z.object({ commit: z.object({ message: z.string() }) })).optional(),
+});
 
-interface TreeListing {
-  tree: TreeObject[];
-  truncated?: boolean;
-}
+const treeListing = z.object({
+  tree: z.array(
+    gitObject.extend({
+      type: z.string(),
+      path: z.string(),
+      mode: z.string(),
+      size: z.number().optional(),
+    }),
+  ),
+  truncated: z.boolean().optional(),
+});
 
-interface TreeObject {
-  type: string;
-  path: string;
-  mode: string;
-  size?: number;
-  sha: string;
-}
+type TreeListing = z.infer<typeof treeListing>;
+type TreeObject = TreeListing["tree"][number];
 
 /** Tree listings by commit or tree. */
 const listings = new BoundedCache<TreeListing | undefined>(8);
@@ -187,28 +193,28 @@ const COMPARE_FILE_LIMIT = 300;
 /** How often a commit is rebuilt on a draft branch that moved while it was being made. */
 const COMMIT_ATTEMPTS = 3;
 
-interface RepoFile {
-  type: string;
-  sha: string;
-  content?: string;
-  encoding?: string;
-  download_url?: string | null;
-  size?: number;
-}
+const repoFile = gitObject.extend({
+  type: z.string(),
+  content: z.string().optional(),
+  encoding: z.string().optional(),
+  download_url: z.string().nullish(),
+  size: z.number().optional(),
+});
 
-interface CommitData {
-  message: string;
-  tree: { sha: string };
-  committer: { date: string };
-}
-
-interface PullRequest {
-  number: number;
-  title: string;
-  merged_at: string | null;
-  head: { ref: string; sha: string; repo: { id: number } | null };
-  base: { ref: string; repo: { id: number } };
-}
+const parents = z.array(gitObject).optional();
+const commitData = z.object({
+  message: z.string(),
+  tree: gitObject,
+  committer: z.object({ date: z.string() }),
+});
+const branchHead = z.object({ commit: gitObject.extend({ parents, commit: commitData }) });
+const repository = z.object({ id: z.int() });
+const pullNumber = z.object({ number: z.int().positive() });
+const openPull = pullNumber.extend({
+  head: z.object({ ref: z.string(), repo: repository.nullable() }),
+  base: z.object({ ref: z.string(), repo: repository }),
+});
+const closedPull = z.object({ merged_at: z.string().nullable(), head: gitObject });
 
 export class GitHubStorage extends BranchedStorage {
   private readonly config: GitHubConfig;
@@ -246,7 +252,7 @@ export class GitHubStorage extends BranchedStorage {
     const listing = await memoized(this.treeListings, `${ref}:${path}:${recursive}`, () =>
       this.acrossRequests(listings, [ref], `${recursive}:${path}`, async () => {
         const read = await found(
-          this.api.json<TreeListing>({
+          this.api.json(treeListing, {
             path: `${this.repo}/git/trees/${encodeKeyPath(ref)}${path ? `:${encodeKeyPath(path)}` : ""}`,
             // Any value asks for the recursive tree, so the parameter is left out without it.
             ...(recursive && { query: { recursive: 1 } }),
@@ -256,18 +262,7 @@ export class GitHubStorage extends BranchedStorage {
         // A truncated listing is read again in parts, so its objects are not held.
         if (read?.truncated) return { truncated: true, tree: [] };
 
-        // Held without the URL the answer carries for every object.
-        return (
-          read && {
-            tree: read.tree.map(({ path, mode, type, size, sha }) => ({
-              path,
-              mode,
-              type,
-              size,
-              sha,
-            })),
-          }
-        );
+        return read;
       }),
     );
 
@@ -318,15 +313,15 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   /** The `object` media type raises the 1 MB ceiling to 100 MB and guarantees an object, not a directory array. */
-  private async getRepoObject(path: string, ref?: string): Promise<RepoFile> {
-    return this.api.json<RepoFile>({
+  private async getRepoObject(path: string, ref?: string): Promise<z.infer<typeof repoFile>> {
+    return this.api.json(repoFile, {
       path: `${this.repo}/contents/${encodeKeyPath(path)}`,
       query: { ref: ref ?? (await this.readRef()) },
       accept: "application/vnd.github.object+json",
     });
   }
 
-  private async getRepoFile(path: string, ref?: string): Promise<RepoFile> {
+  private async getRepoFile(path: string, ref?: string): Promise<z.infer<typeof repoFile>> {
     const file = await this.getRepoObject(path, ref);
 
     if (file.type !== "file") throw new Error(`Expected file at ${path}`);
@@ -341,7 +336,7 @@ export class GitHubStorage extends BranchedStorage {
       return { content: fromBase64(file.content ?? "", path), version: file.sha };
     }
 
-    const blob = await this.api.json<{ content: string; encoding: string }>({
+    const blob = await this.api.json(z.object({ content: z.string(), encoding: z.string() }), {
       path: `${this.repo}/git/blobs/${file.sha}`,
     });
 
@@ -407,22 +402,20 @@ export class GitHubStorage extends BranchedStorage {
     const objects = paths
       .map((_, index) => `f${index}: object(expression: $f${index}) { ${fields} }`)
       .join("\n");
-    const { data, errors } = blobTextsSchema.parse(
-      await this.api.json({
-        path: "graphql",
-        method: "POST",
-        body: {
-          query: `query ($owner: String!, $repo: String!, ${declarations}) {
+    const { data, errors } = await this.api.json(blobTextsSchema, {
+      path: "graphql",
+      method: "POST",
+      body: {
+        query: `query ($owner: String!, $repo: String!, ${declarations}) {
           repository(owner: $owner, name: $repo) { ${objects} }
         }`,
-          variables: {
-            owner: this.config.owner,
-            repo: this.config.repo,
-            ...Object.fromEntries(paths.map((path, index) => [`f${index}`, `${ref}:${path}`])),
-          },
+        variables: {
+          owner: this.config.owner,
+          repo: this.config.repo,
+          ...Object.fromEntries(paths.map((path, index) => [`f${index}`, `${ref}:${path}`])),
         },
-      }),
-    );
+      },
+    });
     const repository = data?.repository;
 
     if (errors?.length || !repository) {
@@ -625,8 +618,9 @@ export class GitHubStorage extends BranchedStorage {
 
   protected async compareDraft(head: string, ref: string): Promise<DraftComparison> {
     // Only the commits are paged, the first page listing every file. Without paging they stop at 250.
-    const pages: Comparison[] = [];
-    const commits = await this.api.pages<Comparison, NonNullable<Comparison["commits"]>[number]>(
+    const pages: z.infer<typeof comparisonSchema>[] = [];
+    const commits = await this.api.pages(
+      comparisonSchema,
       { path: `${this.repo}/compare/${encodeKeyPath(head)}...${encodeKeyPath(ref)}` },
       (page) => {
         pages.push(page);
@@ -635,11 +629,9 @@ export class GitHubStorage extends BranchedStorage {
       },
     );
     const { behind_by, merge_base_commit, files, total_commits } = pages[0]!;
-    const base = merge_base_commit?.sha;
+    const base = merge_base_commit.sha;
 
-    if (!base || !Array.isArray(files) || !Number.isSafeInteger(behind_by) || behind_by < 0) {
-      throw incompleteComparison();
-    }
+    if (!files) throw incompleteComparison();
 
     const behind = behind_by > 0;
     const changes = files.map(toFileChange);
@@ -683,7 +675,8 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   protected async listBranches(prefix: string): Promise<string[]> {
-    return this.api.pages<{ ref: string }[], string>(
+    return this.api.pages(
+      z.array(z.object({ ref: z.string() })),
       { path: `${this.repo}/git/matching-refs/heads/${encodeKeyPath(prefix)}` },
       // Filtered again, since encoding the prefix drops its trailing slash.
       (refs) =>
@@ -695,9 +688,9 @@ export class GitHubStorage extends BranchedStorage {
 
   // The branch rather than its commit, which would list the commit's files and patches.
   protected async readHead(branch: string): Promise<BranchHead> {
-    const { commit } = await this.api.json<{
-      commit: { sha: string; parents?: Array<{ sha: string }>; commit: CommitData };
-    }>({ path: `${this.repo}/branches/${encodeKeyPath(branch)}` });
+    const { commit } = await this.api.json(branchHead, {
+      path: `${this.repo}/branches/${encodeKeyPath(branch)}`,
+    });
     const tree = commit.commit.tree.sha;
     this.treeShas.set(commit.sha, tree);
 
@@ -718,7 +711,11 @@ export class GitHubStorage extends BranchedStorage {
     };
   }
 
-  private commitOf(sha: string, commit: CommitData, parents?: Array<{ sha: string }>): Commit {
+  private commitOf(
+    sha: string,
+    commit: z.infer<typeof commitData>,
+    parents?: Array<{ sha: string }>,
+  ): Commit {
     const parent = parents?.length === 1 ? parents[0]?.sha : undefined;
 
     return {
@@ -728,9 +725,12 @@ export class GitHubStorage extends BranchedStorage {
       repeated: async () => {
         if (!parent) return undefined;
 
-        const below = await this.api.json<CommitData & { parents?: Array<{ sha: string }> }>({
-          path: `${this.repo}/git/commits/${parent}`,
-        });
+        const below = await this.api.json(
+          commitData.extend({ parents: z.array(gitObject).optional() }),
+          {
+            path: `${this.repo}/git/commits/${parent}`,
+          },
+        );
 
         return below.tree.sha === commit.tree.sha
           ? this.commitOf(parent, below, below.parents)
@@ -744,7 +744,7 @@ export class GitHubStorage extends BranchedStorage {
 
     if (known) return known;
 
-    const { tree } = await this.api.json<{ tree: { sha: string } }>({
+    const { tree } = await this.api.json(z.object({ tree: gitObject }), {
       path: `${this.repo}/git/commits/${sha}`,
     });
 
@@ -752,7 +752,7 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   private async commitOnTree(message: string, tree: string, parent: string): Promise<string> {
-    const { sha } = await this.api.json<{ sha: string }>({
+    const { sha } = await this.api.json(gitObject, {
       path: `${this.repo}/git/commits`,
       method: "POST",
       body: { message, tree, parents: [parent] },
@@ -774,11 +774,13 @@ export class GitHubStorage extends BranchedStorage {
   protected async readChecks(revision: string): Promise<CommitCheck[]> {
     const ref = encodeURIComponent(revision);
     const [combined, runs] = await Promise.all([
-      this.api.pages<CombinedStatus, CombinedStatus["statuses"][number]>(
+      this.api.pages(
+        combinedStatus,
         { path: `${this.repo}/commits/${ref}/status` },
         (page) => page.statuses,
       ),
-      this.api.pages<CheckRuns, CheckRuns["check_runs"][number]>(
+      this.api.pages(
+        checkRunsSchema,
         { path: `${this.repo}/commits/${ref}/check-runs` },
         (page) => page.check_runs,
       ),
@@ -802,8 +804,8 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   /** The draft's pull requests in `state`, most recently updated first. */
-  private pulls(state: "open" | "closed"): Promise<PullRequest[]> {
-    return this.api.json<PullRequest[]>({
+  private pulls<T>(state: "open" | "closed", schema: z.ZodType<T>): Promise<T[]> {
+    return this.api.json(z.array(schema), {
       path: `${this.repo}/pulls`,
       query: {
         state,
@@ -816,13 +818,13 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   protected async isPublished(sha: string): Promise<boolean> {
-    return (await this.pulls("closed")).some(
+    return (await this.pulls("closed", closedPull)).some(
       (pull) => pull.merged_at !== null && pull.head.sha === sha,
     );
   }
 
   protected async mergeIntoDefault(revision: Revision): Promise<void> {
-    const pulls = await this.pulls("open");
+    const pulls = await this.pulls("open", openPull);
     // The branch pair is what identifies it, an editable title says nothing.
     const { number } =
       pulls.find(
@@ -831,7 +833,7 @@ export class GitHubStorage extends BranchedStorage {
           base.ref === this.defaultBranch &&
           head.repo?.id === base.repo.id,
       ) ??
-      (await this.api.json<PullRequest>({
+      (await this.api.json(pullNumber, {
         path: `${this.repo}/pulls`,
         method: "POST",
         body: { title: PUBLISH_TITLE, head: this.branch, base: this.defaultBranch },
@@ -852,7 +854,7 @@ export class GitHubStorage extends BranchedStorage {
       });
     } catch (error) {
       const pull = await this.api
-        .json<{ mergeable_state?: string }>({ path })
+        .json(z.object({ mergeable_state: z.string().optional() }), { path })
         .catch(() => undefined);
 
       throw await this.mergeRefusal(error, pull?.mergeable_state, revision);
@@ -877,7 +879,7 @@ export class GitHubStorage extends BranchedStorage {
   }
 
   private async createBlob(content: Base64Content): Promise<string> {
-    const { sha } = await this.api.json<{ sha: string }>({
+    const { sha } = await this.api.json(gitObject, {
       path: `${this.repo}/git/blobs`,
       method: "POST",
       body: { content, encoding: "base64" },
@@ -970,7 +972,7 @@ export class GitHubStorage extends BranchedStorage {
 
     if (failed) throw failedPrecondition(failed.path, failed.precondition);
 
-    const tree = await this.api.json<{ sha: string }>({
+    const tree = await this.api.json(gitObject, {
       path: `${this.repo}/git/trees`,
       method: "POST",
       body: { base_tree: parentTree, tree: treeEntries },
@@ -984,7 +986,7 @@ export class GitHubStorage extends BranchedStorage {
 const preconditionsFor = (path: string, precondition?: Precondition) =>
   precondition === undefined ? [] : [{ path, precondition }];
 
-const toFileChange = (file: ChangedFile): FileChange => ({
+const toFileChange = (file: z.infer<typeof changedFile>): FileChange => ({
   path: file.filename,
   kind: FILE_STATUS[file.status] ?? "modified",
   previousPath: file.previous_filename,

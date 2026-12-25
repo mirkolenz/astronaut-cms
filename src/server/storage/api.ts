@@ -99,6 +99,14 @@ interface ApiRequest {
   upload?: boolean;
 }
 
+async function readJson<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
+  const result = schema.safeParse(await response.json().catch(() => undefined));
+
+  if (!result.success) throw new ApiError(502, "Invalid response from the Git provider.");
+
+  return result.data;
+}
+
 export class ApiClient {
   private readonly baseUrl: string;
   private readonly headers: Record<string, string>;
@@ -164,12 +172,16 @@ export class ApiClient {
     return response;
   }
 
-  async json<T>(request: ApiRequest): Promise<T> {
-    return (await this.send(request)).json();
+  async json<T>(schema: z.ZodType<T>, request: ApiRequest): Promise<T> {
+    return readJson(await this.send(request), schema);
   }
 
   /** Follow pagination without sending credentials to an upstream-provided URL. */
-  async pages<T, Item>(request: ApiRequest, items: (result: T) => Item[]): Promise<Item[]> {
+  async pages<T, Item>(
+    schema: z.ZodType<T>,
+    request: ApiRequest,
+    items: (result: T) => Item[],
+  ): Promise<Item[]> {
     const all: Item[] = [];
 
     for (let page = 1; ; page++) {
@@ -177,7 +189,7 @@ export class ApiClient {
         ...request,
         query: { ...request.query, per_page: 100, ...(page > 1 && { page }) },
       });
-      all.push(...items((await response.json()) as T));
+      all.push(...items(await readJson(response, schema)));
 
       // GitHub links the next page, GitLab numbers it.
       if (

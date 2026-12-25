@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getSecret } from "astro:env/server";
 import { server } from "virtual:astronaut-cms/server";
 import { GITHUB_CLIENT_SECRET_ENV } from "@/shared/auth";
-import { refreshSession } from "@/server/oauth";
+import { refreshSession, verifyAccess } from "@/server/oauth";
 
 vi.mock("astro:env/server", { spy: true });
 
@@ -63,6 +63,22 @@ it("refuses alternate hosts before issuing a login cookie or handling a callback
   }
 
   expect(getSecret).not.toHaveBeenCalled();
+});
+
+it.each(["github", "gitlab"] as const)("rejects malformed %s permissions", async (provider) => {
+  vi.stubGlobal("fetch", async (url: URL) => {
+    if (url.pathname.endsWith("/user")) {
+      return Response.json({ id: 21, login: "alice", username: "alice" });
+    }
+
+    if (url.pathname.includes("/members/")) return Response.json({ access_level: "40" });
+
+    return Response.json({ id: 1, permissions: { push: "false" } });
+  });
+
+  await expect(
+    verifyAccess({ provider, clientId: "client", target: "owner/site", scopes: [] }, "test"),
+  ).rejects.toMatchObject({ status: 502 });
 });
 
 function stubProvider(revoke = () => new Response(null, { status: 204 })) {

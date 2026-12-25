@@ -1,3 +1,4 @@
+import { z } from "astro/zod";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, Base64Content } from "@/server/storage/api";
 import { ApiError } from "@/server/errors";
@@ -143,7 +144,7 @@ describe("ApiClient", () => {
 
     const api = new ApiClient("https://api.example.com/v4/", { authorization: "Bearer t" });
 
-    await api.json({ path: "/things", query: { page: 2, skip: undefined, flag: true } });
+    await api.run({ path: "/things", query: { page: 2, skip: undefined, flag: true } });
 
     expect(calls[0]?.url).toBe("https://api.example.com/v4/things?page=2&flag=true");
     expect(calls[0]?.headers.authorization).toBe("Bearer t");
@@ -194,12 +195,12 @@ describe("ApiClient", () => {
     stubFetch([{ status: 409, body: { message: "Merge conflict" } }]);
 
     const error = await new ApiClient("https://api.example.com", {})
-      .json({ path: "x" })
+      .run({ path: "x" })
       .catch((err: unknown) => err);
 
     expect(error).toBeInstanceOf(ApiError);
     expect(getErrorStatus(error)).toBe(409);
-    expect((error as ApiError).message).toBe("Merge conflict");
+    expect(error).toMatchObject({ message: "Merge conflict" });
   });
 
   it("follows a next link only where a link's rel names it", async () => {
@@ -212,19 +213,34 @@ describe("ApiClient", () => {
     ]);
 
     await expect(
-      new ApiClient("https://api.example.com", {}).pages({ path: "x" }, (page: number[]) => page),
+      new ApiClient("https://api.example.com", {}).pages(
+        z.array(z.number()),
+        { path: "x" },
+        (page) => page,
+      ),
     ).resolves.toEqual([1, 2]);
     expect(calls).toHaveLength(2);
+  });
+
+  it("refuses a malformed page instead of returning a partial listing", async () => {
+    stubFetch([{ body: [1], headers: { "x-next-page": "2" } }, { body: ["2"] }]);
+    const api = new ApiClient("https://api.example.com", {});
+
+    await expect(
+      api.pages(z.array(z.number()), { path: "x" }, (page) => page),
+    ).rejects.toMatchObject({ status: 502 });
   });
 
   it("sits out a short rate limit on a read once", async () => {
     stubFetch([{ status: 429, headers: { "retry-after": "0" } }, { body: { ok: true } }]);
 
-    await expect(new ApiClient("https://api.example.com", {}).json({ path: "x" })).resolves.toEqual(
-      {
-        ok: true,
-      },
-    );
+    await expect(
+      new ApiClient("https://api.example.com", {}).json(z.object({ ok: z.boolean() }), {
+        path: "x",
+      }),
+    ).resolves.toEqual({
+      ok: true,
+    });
     expect(calls).toHaveLength(2);
   });
 });
@@ -413,7 +429,7 @@ describe("GitHub requests", () => {
       githubHead("main"),
       {
         body: {
-          tree: [{ type: "blob", path: "src/content/blog/a.md", sha: "a" }],
+          tree: [{ type: "blob", mode: "100644", path: "src/content/blog/a.md", sha: "a" }],
           truncated: true,
         },
       },
@@ -515,7 +531,7 @@ describe("GitHub requests", () => {
 
   it("checks a move again against the parent it is rebuilt on", async () => {
     const listing = (sha: string) => ({
-      body: { tree: [{ type: "blob", path: "source.png", sha }] },
+      body: { tree: [{ type: "blob", mode: "100644", path: "source.png", sha }] },
     });
 
     stubFetch([
@@ -705,7 +721,7 @@ describe("GitHub requests", () => {
     stubFetch([
       { status: 404, body: {} },
       githubHead("main"),
-      { body: { tree: [{ type: "blob", path: "blog/a.md", sha: "a" }] } },
+      { body: { tree: [{ type: "blob", mode: "100644", path: "blog/a.md", sha: "a" }] } },
     ]);
 
     const github = new GitHubStorage(
@@ -973,7 +989,7 @@ describe("GitHub requests", () => {
       { body: [{ number: 7, head: ref("cms/alice"), base: ref("main") }] },
       { status: 405, body: { message: 'Required status check "build" is expected.' } },
       { body: { mergeable_state: "blocked" } },
-      { body: { statuses: [{ context: "build", state: "pending" }] } },
+      { body: { statuses: [{ context: "build", state: "pending", target_url: null }] } },
       { body: { check_runs: [] } },
     ]);
 
@@ -1091,7 +1107,7 @@ describe("GitLab requests", () => {
     stubFetch([
       { status: 404, body: {} },
       gitlabHead("main"),
-      { body: [{ type: "blob", path: "src/content/blog/a.md", id: "a" }] },
+      { body: [{ type: "blob", mode: "100644", path: "src/content/blog/a.md", id: "a" }] },
     ]);
 
     const entries = await storage().listEntries("posts");
@@ -1186,11 +1202,12 @@ describe("GitLab requests", () => {
     { body: { diffs: [{ new_path: path, new_file: true }] } },
   ];
 
-  it("publishes only the reviewed revision as one squashed commit", async () => {
+  it("waits for the merge request SHA and publishes only the reviewed revision", async () => {
     const digest = changesetDigest([{ path, kind: "added" }], "head", "base");
     stubFetch([
       ...reviewedAddition,
       { body: [] },
+      { body: { iid: 42, sha: null, detailed_merge_status: "checking" } },
       { body: { iid: 42, sha: "head", detailed_merge_status: "mergeable" } },
       { body: {} },
     ]);
@@ -1201,7 +1218,8 @@ describe("GitLab requests", () => {
       source_branch: "cms/alice",
       target_branch: "main",
     });
-    expect(JSON.parse(calls[6]?.body ?? "")).toMatchObject({
+    expect(calls[6]?.method).toBe("GET");
+    expect(JSON.parse(calls[7]?.body ?? "")).toMatchObject({
       sha: "head",
       squash: true,
       should_remove_source_branch: true,
@@ -1226,7 +1244,7 @@ describe("GitLab requests", () => {
       { body: { diffs: [{ new_path: path }, { new_path: other, new_file: true }] } },
       { body: "published" },
       { headers: { "x-gitlab-last-commit-id": "c" } },
-      { body: {} },
+      { body: { id: "next" } },
     ]);
 
     await storage().discard(digest, path);
@@ -1284,7 +1302,9 @@ describe("GitLab requests", () => {
       if (pathname.includes("/repository/branches/")) return Response.json(gitlabHead("head").body);
 
       if (pathname.endsWith("/repository/tree")) {
-        return Response.json(paths.map((file) => ({ type: "blob", path: file, id: file })));
+        return Response.json(
+          paths.map((file) => ({ type: "blob", mode: "100644", path: file, id: file })),
+        );
       }
 
       if (pathname.endsWith("/repository/commits")) {
@@ -1357,9 +1377,9 @@ describe("GitLab requests", () => {
       { body: { diffs: [] } },
       { body: [] },
       { body: [] },
-      { body: { iid: 3, sha: "head" } },
+      { body: { iid: 3 } },
       { body: {} },
-      { body: { rebase_in_progress: false, diverged_commits_count: 1 } },
+      { body: { iid: 3, sha: "head", rebase_in_progress: false, diverged_commits_count: 1 } },
     ]);
 
     await expect(storage().update()).rejects.toBeInstanceOf(MergeConflictError);
@@ -1375,6 +1395,7 @@ describe("GitLab requests", () => {
     const paths = Array.from({ length: 250 }, (_, index) => `${index}.png`);
     const tree = paths.map((path) => ({
       type: "blob",
+      mode: "100644",
       path: `src/assets/${path}`,
       id: `id-${path}`,
     }));

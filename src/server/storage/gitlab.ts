@@ -50,10 +50,13 @@ export function gitlabClient(instanceUrl: string, token: string, api = "api/v4")
 }
 
 /** An item of the repository tree API. */
-interface TreeItem extends ReviewObject {
-  type: string;
-  path: string;
-}
+const treeItem = z.object({
+  id: z.string().min(1),
+  mode: z.string().min(1),
+  type: z.string(),
+  path: z.string(),
+});
+const treeItems = z.array(treeItem);
 
 /** Paths per versioned query, keeping the blobs and a `lastCommit` each within even GitLab's anonymous complexity limit of 200. */
 const VERSIONED_BATCH = 30;
@@ -122,12 +125,28 @@ interface CommitAction {
   last_commit_id?: string;
 }
 
-interface GitLabCommit {
-  id: string;
-  message: string;
-  committed_date: string;
-  parent_ids?: string[];
-}
+const commitId = z.object({ id: z.string().min(1) });
+const gitlabCommit = commitId.extend({
+  message: z.string(),
+  committed_date: z.string(),
+  parent_ids: z.array(z.string()).optional(),
+});
+
+const comparison = z.object({
+  compare_timeout: z.boolean().optional(),
+  commits: z.array(z.object({ message: z.string() })).optional(),
+  diffs: z
+    .array(
+      z.object({
+        new_path: z.string(),
+        old_path: z.string().optional(),
+        new_file: z.boolean().optional(),
+        deleted_file: z.boolean().optional(),
+        renamed_file: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+});
 
 /** The compare API lists this many files at most before it may be truncating. */
 const COMPARE_FILE_LIMIT = 100;
@@ -135,20 +154,24 @@ const COMPARE_FILE_LIMIT = 100;
 /** Listings of directories by commit. */
 const listings = new BoundedCache<TreeFile[] | undefined>(32);
 
-interface MergeRequest {
-  iid: number;
-  title: string;
-  sha: string;
-  source_project_id: number | null;
-  target_project_id: number;
-  source_branch: string;
-  target_branch: string;
-  detailed_merge_status?: string;
-  merge_error?: string | null;
-  rebase_in_progress?: boolean;
-  /** How many commits of the target branch the source lacks. */
-  diverged_commits_count?: number;
-}
+const mergeRequest = z.object({
+  iid: z.int().positive(),
+  // GitLab can still be preparing the head when it returns the new request.
+  sha: z.string().nullish(),
+  detailed_merge_status: z.string().optional(),
+  rebase_in_progress: z.boolean().optional(),
+  diverged_commits_count: z.int().optional(),
+});
+type MergeRequest = z.infer<typeof mergeRequest>;
+
+const openRequests = z.array(
+  mergeRequest.extend({
+    source_project_id: z.int().nullable(),
+    target_project_id: z.int(),
+    source_branch: z.string(),
+    target_branch: z.string(),
+  }),
+);
 
 /**
  * How long a request waits for GitLab's background work on a change request, and the first pause between asking.
@@ -160,11 +183,13 @@ const SETTLE_POLL_MS = 500;
 /** Merge states of a change request GitLab has not finished taking a push in for, which refuse a merge meanwhile. */
 const PREPARING = new Set(["preparing", "checking", "unchecked"]);
 
-interface CommitStatus {
-  name: string;
-  status: string;
-  target_url: string | null;
-}
+const commitStatuses = z.array(
+  z.object({
+    name: z.string(),
+    status: z.string(),
+    target_url: z.string().nullable(),
+  }),
+);
 
 // Skipped and manual jobs have not run, so they say nothing about the preview.
 const NOT_RUN = new Set(["skipped", "manual"]);
@@ -211,12 +236,12 @@ export class GitLabStorage extends BranchedStorage {
     path?: string;
     ref: string;
     recursive: boolean;
-  }): Promise<TreeItem[]> {
+  }): Promise<z.infer<typeof treeItems>> {
     const path = `${this.project}/repository/tree`;
 
     return query.recursive
-      ? this.api.json<TreeItem[]>({ path, query: { ...query, pagination: "none" } })
-      : this.api.pages<TreeItem[], TreeItem>({ path, query }, (page) => page);
+      ? this.api.json(treeItems, { path, query: { ...query, pagination: "none" } })
+      : this.api.pages(treeItems, { path, query }, (page) => page);
   }
 
   /** A path that does not exist answers 404 rather than nothing, which is not held. */
@@ -239,13 +264,13 @@ export class GitLabStorage extends BranchedStorage {
 
   /** The JSON form carries `last_commit_id` beside the bytes, so one request reads the state too. */
   protected override async fetchFileContent(path: string, ref?: string): Promise<VersionedContent> {
-    const file = await this.api.json<{
-      content: string;
-      last_commit_id: string;
-    }>({
-      path: this.filePath(path),
-      query: { ref: ref ?? (await this.readRef()) },
-    });
+    const file = await this.api.json(
+      z.object({ content: z.string(), last_commit_id: z.string().min(1) }),
+      {
+        path: this.filePath(path),
+        query: { ref: ref ?? (await this.readRef()) },
+      },
+    );
 
     return { content: fromBase64(file.content, path), version: file.last_commit_id };
   }
@@ -285,21 +310,19 @@ export class GitLabStorage extends BranchedStorage {
     const ref = await this.readRef();
     const versions = versioned ? paths : [];
 
-    return blobsSchema.parse(
-      await this.graphql.json({
-        path: "",
-        method: "POST",
-        body: {
-          query: blobsQuery(fields, versions.length),
-          variables: {
-            project: this.config.project,
-            ref,
-            paths,
-            ...Object.fromEntries(versions.map((path, index) => [`p${index}`, path])),
-          },
+    return this.graphql.json(blobsSchema, {
+      path: "",
+      method: "POST",
+      body: {
+        query: blobsQuery(fields, versions.length),
+        variables: {
+          project: this.config.project,
+          ref,
+          paths,
+          ...Object.fromEntries(versions.map((path, index) => [`p${index}`, path])),
         },
-      }),
-    );
+      },
+    });
   }
 
   /** The repository as {@link queryBlobs} answers for it, refused where it does not. */
@@ -513,7 +536,7 @@ export class GitLabStorage extends BranchedStorage {
     query?: Record<string, boolean>,
   ): Promise<MergeRequest> {
     for (let delay = SETTLE_POLL_MS, waited = 0; ; waited += delay, delay *= 2) {
-      const request = await this.api.json<MergeRequest>({ path: url, query });
+      const request = await this.api.json(mergeRequest, { path: url, query });
 
       if (ready(request) || waited + delay > SETTLE_WAIT_MS) return request;
 
@@ -522,7 +545,7 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   protected async isPublished(sha: string): Promise<boolean> {
-    const requests = await this.api.json<MergeRequest[]>({
+    const requests = await this.api.json(z.array(z.object({ sha: z.string() })), {
       path: `${this.project}/merge_requests`,
       query: { ...this.branchPair(), state: "merged", order_by: "updated_at" },
     });
@@ -552,7 +575,7 @@ export class GitLabStorage extends BranchedStorage {
         },
       });
     } catch (error) {
-      const failed = await this.api.json<MergeRequest>({ path: url }).catch(() => undefined);
+      const failed = await this.api.json(mergeRequest, { path: url }).catch(() => undefined);
       // GitLab answers an editor who may not merge into the branch with a 401, which is no lapsed session.
       const refused =
         getErrorStatus(error) === 401 ? new ApiError(403, errorMessage(error)) : error;
@@ -569,7 +592,7 @@ export class GitLabStorage extends BranchedStorage {
   private async openRequest(): Promise<MergeRequest> {
     const path = `${this.project}/merge_requests`;
     const branches = this.branchPair();
-    const requests = await this.api.json<MergeRequest[]>({
+    const requests = await this.api.json(openRequests, {
       path,
       query: { ...branches, state: "opened" },
     });
@@ -583,7 +606,7 @@ export class GitLabStorage extends BranchedStorage {
           mr.source_project_id != null &&
           mr.source_project_id === mr.target_project_id,
       ) ??
-      (await this.api.json<MergeRequest>({
+      (await this.api.json(mergeRequest, {
         path,
         method: "POST",
         body: { ...branches, title: PUBLISH_TITLE },
@@ -609,34 +632,21 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   protected async compareDraft(head: string, ref: string): Promise<DraftComparison> {
-    const { id: base } = await this.api.json<{ id: string }>({
+    const { id: base } = await this.api.json(commitId, {
       path: `${this.project}/repository/merge_base`,
       query: { "refs[]": [head, ref] },
     });
 
-    if (!base) throw incompleteComparison();
-
-    const { compare_timeout, diffs, commits } = await this.api.json<{
-      compare_timeout: boolean;
-      // Every commit of the range for a signed in caller, oldest first.
-      commits?: Array<{ message: string }>;
-      diffs: Array<{
-        new_path: string;
-        old_path: string;
-        new_file: boolean;
-        deleted_file: boolean;
-        renamed_file: boolean;
-      }>;
-    }>({
+    const { compare_timeout, diffs, commits } = await this.api.json(comparison, {
       path: `${this.project}/repository/compare`,
       query: { from: base, to: ref, straight: true },
     });
 
-    if (!compare_timeout && !Array.isArray(diffs)) throw incompleteComparison();
+    if (!compare_timeout && !diffs) throw incompleteComparison();
 
     const reported = compare_timeout
       ? []
-      : diffs.map((diff): FileChange => ({
+      : (diffs ?? []).map((diff): FileChange => ({
           path: diff.new_path,
           kind: diff.new_file
             ? "added"
@@ -664,8 +674,6 @@ export class GitLabStorage extends BranchedStorage {
   private async reviewObjects(ref: string): Promise<Map<string, ReviewObject>> {
     const items = await this.treeItems({ ref, recursive: true });
 
-    if (items.some((item) => !item.id || !item.mode)) throw incompleteComparison();
-
     return new Map(
       items.filter(({ type }) => type !== "tree").map(({ path, id, mode }) => [path, { id, mode }]),
     );
@@ -673,7 +681,7 @@ export class GitLabStorage extends BranchedStorage {
 
   // The open change request goes too, so a later draft never inherits it or its approvals.
   protected async deleteBranch(): Promise<void> {
-    const requests = await this.api.json<MergeRequest[]>({
+    const requests = await this.api.json(z.array(mergeRequest.pick({ iid: true })), {
       path: `${this.project}/merge_requests`,
       query: { ...this.branchPair(), state: "opened" },
     });
@@ -697,7 +705,8 @@ export class GitLabStorage extends BranchedStorage {
 
   // A leading `^` makes the search a prefix match.
   protected async listBranches(prefix: string): Promise<string[]> {
-    const branches = await this.api.pages<{ name: string }[], string>(
+    const branches = await this.api.pages(
+      z.array(z.object({ name: z.string() })),
       { path: `${this.project}/repository/branches`, query: { search: `^${prefix}` } },
       (page) => page.map(({ name }) => name),
     );
@@ -707,18 +716,21 @@ export class GitLabStorage extends BranchedStorage {
 
   // An empty commit needs GitLab 18.8, which added `allow_empty`.
   protected async readHead(branch: string): Promise<BranchHead> {
-    const { commit } = await this.api.json<{ commit: GitLabCommit }>({
+    const { commit } = await this.api.json(z.object({ commit: gitlabCommit }), {
       path: this.branchPath(branch),
     });
 
     return {
       ...this.commitOf(commit),
       commitEmpty: async (message) => {
-        const { id, parent_ids } = await this.api.json<{ id: string; parent_ids: string[] }>({
-          path: `${this.project}/repository/commits`,
-          method: "POST",
-          body: { branch, commit_message: message, actions: [], allow_empty: true },
-        });
+        const { id, parent_ids } = await this.api.json(
+          commitId.extend({ parent_ids: z.array(z.string()) }),
+          {
+            path: `${this.project}/repository/commits`,
+            method: "POST",
+            body: { branch, commit_message: message, actions: [], allow_empty: true },
+          },
+        );
 
         if (!id || parent_ids?.length !== 1 || parent_ids[0] !== commit.id)
           throw changedAfterReview();
@@ -728,7 +740,7 @@ export class GitLabStorage extends BranchedStorage {
     };
   }
 
-  private commitOf(commit: GitLabCommit): Commit {
+  private commitOf(commit: z.infer<typeof gitlabCommit>): Commit {
     const parent = commit.parent_ids?.length === 1 ? commit.parent_ids[0] : undefined;
 
     return {
@@ -738,13 +750,13 @@ export class GitLabStorage extends BranchedStorage {
       repeated: async () => {
         if (!parent) return undefined;
 
-        const diff = await this.api.json<unknown[]>({
+        const diff = await this.api.json(z.array(z.unknown()), {
           path: `${this.project}/repository/commits/${commit.id}/diff`,
         });
 
         return diff.length === 0
           ? this.commitOf(
-              await this.api.json<GitLabCommit>({
+              await this.api.json(gitlabCommit, {
                 path: `${this.project}/repository/commits/${parent}`,
               }),
             )
@@ -754,7 +766,8 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   protected async readChecks(revision: string, branch: string): Promise<CommitCheck[]> {
-    const statuses = await this.api.pages<CommitStatus[], CommitStatus>(
+    const statuses = await this.api.pages(
+      commitStatuses,
       { path: `${this.project}/repository/commits/${revision}/statuses`, query: { ref: branch } },
       (page) => page,
     );
@@ -779,9 +792,9 @@ export class GitLabStorage extends BranchedStorage {
     // A streamed file is spent with the request, so only whoever holds it can send it again.
     const streamed = actions.some((action) => action.content instanceof Base64Content);
 
-    let created: { id?: string };
+    let created: z.infer<typeof commitId>;
     try {
-      created = await this.api.json<{ id?: string }>({
+      created = await this.api.json(commitId, {
         path: `${this.project}/repository/commits`,
         method: "POST",
         body: {

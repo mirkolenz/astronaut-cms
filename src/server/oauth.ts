@@ -208,7 +208,9 @@ export async function exchangeCode(
 /** Refuses the token of a classic OAuth App, which may not list the installations of a GitHub App. */
 async function requireGitHubApp(token: string): Promise<void> {
   const installations = await optional(
-    githubClient(token).json<unknown>({ path: "user/installations" }),
+    githubClient(token).json(z.object({ installations: z.array(z.unknown()) }), {
+      path: "user/installations",
+    }),
   );
 
   if (!installations) throw new OAuthError("GitHub sign-in needs a GitHub App.");
@@ -305,8 +307,12 @@ async function verifyGitHub(token: string, repo: string): Promise<EditorIdentity
   const { owner, repo: name } = parseRepo(repo);
   const api = githubClient(token);
   const [user, repository] = await Promise.all([
-    optional(api.json<EditorIdentity>({ path: "user" })),
-    optional(api.json<{ permissions?: { push?: boolean } }>({ path: `repos/${owner}/${name}` })),
+    optional(api.json(editorIdentity, { path: "user" })),
+    optional(
+      api.json(z.object({ permissions: z.object({ push: z.boolean().optional() }).optional() }), {
+        path: `repos/${owner}/${name}`,
+      }),
+    ),
   ]);
 
   if (!repository?.permissions?.push || !user) {
@@ -323,9 +329,9 @@ async function verifyGitLab(
 ): Promise<EditorIdentity> {
   const api = gitlabClient(instanceUrl, token);
   const [user, repository] = await Promise.all([
-    optional(api.json<{ id: number; username: string }>({ path: "user" })),
+    optional(api.json(z.object({ id: z.int(), username: z.string() }), { path: "user" })),
     optional(
-      api.json<{ id: number }>({
+      api.json(z.object({ id: z.int() }), {
         path: `projects/${encodeURIComponent(project)}`,
       }),
     ),
@@ -336,7 +342,7 @@ async function verifyGitLab(
     user &&
     repository &&
     (await optional(
-      api.json<{ access_level: number }>({
+      api.json(z.object({ access_level: z.int() }), {
         path: `projects/${repository.id}/members/all/${user.id}`,
       }),
     ));
