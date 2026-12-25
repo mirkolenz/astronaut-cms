@@ -1302,7 +1302,7 @@ describe("GitLab requests", () => {
     const request: CmsCall = (op, input) => {
       const gitlab = storage();
 
-      return dispatch(context({ storage: gitlab, media: () => gitlab }), op, input) as never;
+      return dispatch(context({ storage: gitlab, media: () => gitlab }), op, input);
     };
     const scan = await referrersOf(scanContext(request), { library: "repo", path: "a.png" });
     const scanned = calls.splice(0).length;

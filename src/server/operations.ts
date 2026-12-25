@@ -663,6 +663,12 @@ export type CmsCall = <K extends OperationName>(
 const isOperation = (name: string): name is OperationName => Object.hasOwn(operations, name);
 
 /** Runs one named operation, async so a schema rejection reaches the caller like a backend failure. */
+export function dispatch<K extends OperationName>(
+  ctx: RequestContext,
+  name: K,
+  input: OperationInput<K>,
+): Promise<OperationOutput<K>>;
+export function dispatch(ctx: RequestContext, name: string, input: unknown): Promise<unknown>;
 export async function dispatch(
   ctx: RequestContext,
   name: string,

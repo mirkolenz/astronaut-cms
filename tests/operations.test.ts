@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "astro/zod";
-import { dispatch, operations, type CmsCall, type OperationInput } from "@/server/operations";
+import { dispatch, operations, type OperationInput } from "@/server/operations";
 import { DETAIL_BATCH, FIELD_BATCH } from "@/shared/operations";
 import { titledEntries } from "@/shared/entry-listing";
 import { assertUnreferenced, referrersOf } from "@/shared/reference-scan";
@@ -106,13 +106,11 @@ describe("dispatch", () => {
       format: "md",
     }));
     const batches: number[] = [];
-    const call = (async (_, input) => {
-      const { ids } = input as OperationInput<"getEntryFields">;
-
+    const call = async (_: "getEntryFields", { ids }: OperationInput<"getEntryFields">) => {
       batches.push(ids.length);
 
-      return ids.map((id) => ({ id, title: `T${id}`, key: -Number(id) }));
-    }) as CmsCall;
+      return ids.map((id) => ({ id, title: `T${id}`, blob: undefined, key: -Number(id) }));
+    };
 
     const titled = await titledEntries(call, col, entries);
 

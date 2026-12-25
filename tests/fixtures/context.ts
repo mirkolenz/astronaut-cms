@@ -1,6 +1,6 @@
 import { client } from "virtual:astronaut-cms/server";
 import type { RequestContext } from "@/server/context";
-import { dispatch, type CmsCall, type OperationOutput } from "@/server/operations";
+import { dispatch, type CmsCall } from "@/server/operations";
 import type { ScanContext } from "@/shared/reference-scan";
 
 export type Storage = RequestContext["storage"];
@@ -21,8 +21,8 @@ export function backend<T extends object>(methods: Partial<T>): T {
 /** A call that runs each operation against `ctx`, as the server does. */
 export const calling =
   (ctx: RequestContext): CmsCall =>
-  async (name, input) =>
-    (await dispatch(ctx, name, input)) as OperationOutput<typeof name>;
+  (name, input) =>
+    dispatch(ctx, name, input);
 
 /** The admin's side of a reference scan, over `call`. */
 export const scanContext = (call: CmsCall): ScanContext => ({

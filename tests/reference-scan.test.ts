@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import type { CmsCall, OperationName } from "@/server/operations";
+import type { CmsCall } from "@/server/operations";
 import { assertUnreferenced, referrersOf, trashUnused } from "@/shared/reference-scan";
 import { DETAIL_BATCH } from "@/shared/operations";
 import {
@@ -24,10 +24,10 @@ const COUNT = 2 * DETAIL_BATCH + 1;
 function site() {
   const state = {
     revision: "r1",
-    drafts: [] as string[],
-    reads: [] as number[],
+    drafts: new Array<string>(),
+    reads: new Array<number>(),
     writes: 0,
-    trashed: [] as string[],
+    trashed: new Array<string>(),
   };
   const text = (path: string) =>
     path.endsWith(`/${COUNT - 1}.md`) ? "![a](https://cdn.example.com/used.png)" : "Text";
@@ -120,7 +120,7 @@ it("refuses a deletion once a source moved since its scan", async () => {
 it("never trashes a mentioned file, nor anything once content moved", async () => {
   const { state, call } = site();
   const moving: CmsCall = (op, input) => {
-    if ((op as OperationName) === "trashUnusedMedia") state.revision = "r2";
+    if (op === "trashUnusedMedia") state.revision = "r2";
 
     return call(op, input);
   };

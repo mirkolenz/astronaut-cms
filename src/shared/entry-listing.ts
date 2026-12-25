@@ -2,7 +2,7 @@
  * A glob collection titled or ordered by its entries' contents takes every file read, more than
  * one request may, so the caller of `listEntries` asks for those a batch at a time.
  */
-import type { CmsCall, OperationOutput } from "@/server/operations";
+import type { OperationInput, OperationOutput } from "@/server/operations";
 import type { StoredEntryMeta } from "@/server/storage/types";
 import { FIELD_BATCH } from "@/shared/operations";
 import { chunked } from "@/shared/parallel";
@@ -36,7 +36,7 @@ export function arrangeEntries(
 
 /** The entries `listEntries` answered with, titled and ordered as their collection says. */
 export async function titledEntries(
-  call: CmsCall,
+  call: (op: "getEntryFields", input: OperationInput<"getEntryFields">) => Promise<EntryFields[]>,
   col: CollectionManifestEntry | undefined,
   entries: StoredEntryMeta[],
 ): Promise<EntryMeta[]> {
