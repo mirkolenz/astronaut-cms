@@ -63,7 +63,7 @@ const authors = defineCollection({
   loader: file("src/data/authors.json"),
   schema: z.object({
     name: z.string(),
-    email: z.string().email().optional(),
+    email: z.email().optional(),
     bio: z.string().optional(),
   }),
 });
@@ -218,7 +218,7 @@ The CMS admin panel generates appropriate form controls based on the Zod schema 
 | Zod Type                  | Admin Panel Control                     |
 | ------------------------- | --------------------------------------- |
 | `z.string()`              | Text input                              |
-| `z.string().email()`      | Email input                             |
+| `z.email()`               | Email input                             |
 | `z.number()`              | Number input                            |
 | `z.boolean()`             | Toggle switch                           |
 | `z.coerce.date()`         | Date picker                             |

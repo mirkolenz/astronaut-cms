@@ -52,7 +52,7 @@ const studio = defineCollection({
   loader: glob({ pattern: "studio.yaml", base: "src/content" }),
   schema: z.object({
     name: z.string(),
-    email: z.string().email(),
+    email: z.email(),
     address: z.string(),
   }),
 });
