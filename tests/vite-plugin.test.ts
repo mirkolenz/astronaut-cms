@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { join } from "pathe";
 import { build, resolveConfig } from "vite";
 import { expect, it } from "vitest";
@@ -65,6 +66,14 @@ it("loads a CMS config that exports collections without components", async () =>
   });
 
   expect(result).toBeDefined();
+});
+
+it("allows linked admin styles and fonts in dev without the local storage plugin", async () => {
+  const root = project({});
+  const config = await resolveConfig({ root, plugins: [plugin(root)] }, "serve");
+  const styles = new URL(".", import.meta.resolve("astronaut-cms/styles.css"));
+
+  expect(config.server.fs.allow).toContain(fileURLToPath(styles));
 });
 
 it("pre-bundles the package only where a server environment discovers dependencies", async () => {

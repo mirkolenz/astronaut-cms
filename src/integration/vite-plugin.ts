@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join } from "pathe";
 import type { Plugin } from "vite";
 import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
@@ -88,6 +89,14 @@ export const LocalStorage = null;`,
   const virtualModulesPlugin: Plugin = {
     name: "astronaut-cms:virtual-modules",
     enforce: "pre",
+
+    configResolved(config) {
+      if (config.command !== "serve") return;
+
+      // Linked checkouts keep the admin stylesheet and fonts outside the site.
+      const styles = new URL(".", import.meta.resolve("astronaut-cms/styles.css"));
+      config.server.fs.allow.push(fileURLToPath(styles));
+    },
 
     resolveId(id) {
       if (id === COMPONENTS_MODULE) return options.componentsEntry;
