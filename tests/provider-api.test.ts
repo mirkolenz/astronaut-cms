@@ -9,6 +9,7 @@ import { changesetDigest } from "@/shared/digest";
 import type { StorageOptions } from "@/server/storage/base";
 import { client } from "virtual:astronaut-cms/server";
 import { storageOptions } from "@tests/fixtures/storage";
+import { globCollection } from "@tests/fixtures/collections";
 import { formatPointer } from "@/server/lfs";
 import { dispatch, type CmsCall } from "@/server/operations";
 import { referrersOf } from "@/shared/reference-scan";
@@ -228,7 +229,7 @@ describe("ApiClient", () => {
   });
 });
 
-const githubStorage = () =>
+const githubStorage = (settings = options) =>
   new GitHubStorage(
     {
       owner: "acme",
@@ -237,11 +238,11 @@ const githubStorage = () =>
       builds: "on-demand",
       deploymentChecks: ["netlify/site"],
     },
-    options,
+    settings,
     "ghu_token",
   );
 
-const gitlabStorage = () =>
+const gitlabStorage = (settings = options) =>
   new GitLabStorage(
     {
       project: "group/site",
@@ -250,14 +251,41 @@ const gitlabStorage = () =>
       builds: "on-demand",
       deploymentChecks: ["deploy"],
     },
-    options,
+    settings,
     "glpat",
   );
 
-it.each([
+const providers = [
   ["GitHub", githubStorage],
   ["GitLab", gitlabStorage],
-] as const)("%s reports a failed repository listing", async (_, storage) => {
+] as const;
+
+it.each(providers)("%s lists literal siblings with one directory read", async (name, storage) => {
+  const posts = globCollection(["a.md", "b.md"], "legal");
+  const files = ["a.md", "b.md", "other.md"].map((path) => ({
+    path,
+    type: "blob",
+    mode: "100644",
+  }));
+  const github = name === "GitHub";
+
+  stubFetch([
+    { status: 404 },
+    github ? githubHead("legal") : gitlabHead("legal"),
+    {
+      body: github
+        ? { tree: files.map((file) => ({ ...file, sha: file.path })) }
+        : files.map((file) => ({ ...file, id: file.path, path: `legal/${file.path}` })),
+    },
+  ]);
+
+  const entries = await storage(storageOptions({ posts })).listEntries("posts");
+
+  expect(entries.map((entry) => entry.id)).toEqual(["a", "b"]);
+  expect(calls).toHaveLength(3);
+});
+
+it.each(providers)("%s reports a failed repository listing", async (_, storage) => {
   stubFetch([
     { status: 404, body: {} },
     { status: 503, body: { message: "Unavailable" } },

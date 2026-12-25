@@ -1299,14 +1299,14 @@ export abstract class BranchedStorage extends StorageBase {
   /** Only the roots a collection reads from, filtered from its directory's listing, or a literal pattern's file from its directory's blobs. */
   protected async globPaths(col: CollectionManifestEntry): Promise<TreeFile[]> {
     const trees = await Promise.all(
-      globRoots(col).map(async ({ path }) => {
+      globRoots(col).map(async ({ path, file }) => {
         const outer = foldedRoots(this.schemas).find((root) => isWithinDir(path, root));
+        const files = await this.listTree(outer ?? projectPath(dirname(path)), outer !== undefined);
 
-        if (outer === undefined) return this.listTree(projectPath(dirname(path)), false);
+        // Literal siblings share a listing, but each contributes only its own file.
+        if (file) return files.filter((entry) => entry.path === path);
 
-        const files = await this.listTree(outer);
-
-        return outer === path ? files : files.filter((file) => isWithinDir(file.path, path));
+        return outer === path ? files : files.filter((entry) => isWithinDir(entry.path, path));
       }),
     );
 
