@@ -39,12 +39,11 @@ describe("validateBody", () => {
     expect(validateBody("<Note text={x} />", "mdx", registry).diagnostics).toHaveLength(1);
   });
 
-  it("reports asset props so their targets can be checked", () => {
-    const { diagnostics, leaves } = validateBody(
-      '<Figure src="/src/assets/hero.png" alt="Hero" />',
-      "mdx",
-      components,
-    );
+  it.each([
+    ["quoted", '<Figure src="/src/assets/hero.png" alt="Hero" />'],
+    ["statically known expression", "<Figure src={'/src/assets/hero.png'} alt={`Hero`} />"],
+  ])("reports %s asset props so their targets can be checked", (_, source) => {
+    const { diagnostics, leaves } = validateBody(source, "mdx", components);
 
     expect(diagnostics).toEqual([]);
     expect(leaves).toEqual([
@@ -64,21 +63,6 @@ describe("validateBody", () => {
     expect(diagnostics).toEqual([]);
     expect(leaves).toEqual([
       { kind: "image", value: "/src/assets/tile.png", path: ['<Tile> prop "src"'] },
-    ]);
-  });
-
-  // A braced prop is JavaScript, not JSON, so a single-quoted string is valid
-  // and has to resolve like the quoted form: the build bundles what this reports.
-  it("reads a statically-known expression prop", () => {
-    const { diagnostics, leaves } = validateBody(
-      "<Figure src={'/src/assets/hero.png'} alt={`Hero`} />",
-      "mdx",
-      components,
-    );
-
-    expect(diagnostics).toEqual([]);
-    expect(leaves).toEqual([
-      { kind: "image", value: "/src/assets/hero.png", path: ['<Figure> prop "src"'] },
     ]);
   });
 

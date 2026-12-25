@@ -145,6 +145,12 @@ describe("LfsClient", () => {
 });
 
 describe("fetchLfsObjects", () => {
+  const storage = cmsConfigSchema.parse({
+    storage: { type: "github", repo: "acme/site", clientId: "id" },
+  }).storage;
+  const fetchObjects = (root: string) =>
+    fetchLfsObjects(root, join(root, "dist"), storage, undefined);
+
   it("replaces every tracked pointer with its object", async () => {
     const root = project({
       ".gitattributes": "*.png filter=lfs diff=lfs merge=lfs -text\n",
@@ -158,15 +164,7 @@ describe("fetchLfsObjects", () => {
       "https://storage.example/get": () => new Response(bytes),
     });
 
-    await expect(
-      fetchLfsObjects(
-        root,
-        join(root, "dist"),
-        cmsConfigSchema.parse({ storage: { type: "github", repo: "acme/site", clientId: "id" } })
-          .storage,
-        undefined,
-      ),
-    ).resolves.toBe(2);
+    await expect(fetchObjects(root)).resolves.toBe(2);
     await expect(readFile(join(root, "src/assets/a.png"), "utf8")).resolves.toBe("hello lfs");
     await expect(readFile(join(root, "src/assets/b.png"), "utf8")).resolves.toBe("hello lfs");
     // Untracked, so a pointer-shaped text file is left as it is.
@@ -186,15 +184,7 @@ describe("fetchLfsObjects", () => {
       "https://storage.example/get": () => new Response("tampered!"),
     });
 
-    await expect(
-      fetchLfsObjects(
-        root,
-        join(root, "dist"),
-        cmsConfigSchema.parse({ storage: { type: "github", repo: "acme/site", clientId: "id" } })
-          .storage,
-        undefined,
-      ),
-    ).rejects.toThrow(/does not match its pointer/);
+    await expect(fetchObjects(root)).rejects.toThrow(/does not match its pointer/);
     await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
   });
 });

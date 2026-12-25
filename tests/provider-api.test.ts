@@ -228,19 +228,46 @@ describe("ApiClient", () => {
   });
 });
 
+const githubStorage = () =>
+  new GitHubStorage(
+    {
+      owner: "acme",
+      repo: "site",
+      branch: "main",
+      builds: "on-demand",
+      deploymentChecks: ["netlify/site"],
+    },
+    options,
+    "ghu_token",
+  );
+
+const gitlabStorage = () =>
+  new GitLabStorage(
+    {
+      project: "group/site",
+      branch: "main",
+      instanceUrl: "https://gitlab.com",
+      builds: "on-demand",
+      deploymentChecks: ["deploy"],
+    },
+    options,
+    "glpat",
+  );
+
+it.each([
+  ["GitHub", githubStorage],
+  ["GitLab", gitlabStorage],
+] as const)("%s reports a failed repository listing", async (_, storage) => {
+  stubFetch([
+    { status: 404, body: {} },
+    { status: 503, body: { message: "Unavailable" } },
+  ]);
+
+  await expect(storage().listEntries("posts")).rejects.toMatchObject({ status: 503 });
+});
+
 describe("GitHub requests", () => {
-  const storage = () =>
-    new GitHubStorage(
-      {
-        owner: "acme",
-        repo: "site",
-        branch: "main",
-        builds: "on-demand",
-        deploymentChecks: ["netlify/site"],
-      },
-      options,
-      "ghu_token",
-    );
+  const storage = githubStorage;
 
   it("checks the draft branch and lists only the collection's subtree", async () => {
     stubFetch([
@@ -350,15 +377,6 @@ describe("GitHub requests", () => {
 
     expect(JSON.parse(calls.at(-2)?.body ?? "")).toMatchObject({ parents: ["moved"] });
     expect(calls.at(-1)).toMatchObject({ method: "PATCH", body: '{"sha":"commit2"}' });
-  });
-
-  it("does not turn a failed repository listing into an empty repository", async () => {
-    stubFetch([
-      { status: 404, body: {} },
-      { status: 503, body: { message: "Unavailable" } },
-    ]);
-
-    await expect(storage().listEntries("posts")).rejects.toMatchObject({ status: 503 });
   });
 
   it("refuses a truncated repository tree instead of hiding its remaining files", async () => {
@@ -1030,18 +1048,7 @@ describe("GitHub with Git LFS", () => {
 });
 
 describe("GitLab requests", () => {
-  const storage = () =>
-    new GitLabStorage(
-      {
-        project: "group/site",
-        branch: "main",
-        instanceUrl: "https://gitlab.com",
-        builds: "on-demand",
-        deploymentChecks: ["deploy"],
-      },
-      options,
-      "glpat",
-    );
+  const storage = gitlabStorage;
 
   it("encodes the project path as one segment", async () => {
     stubFetch([{ status: 404, body: {} }, gitlabHead("main"), { body: [] }]);
@@ -1396,14 +1403,6 @@ describe("GitLab requests", () => {
     expect(calls[2]).toMatchObject({ url: "https://gitlab.com/api/graphql", method: "POST" });
   });
 
-  it("does not turn a failed repository listing into an empty repository", async () => {
-    stubFetch([
-      { status: 404, body: {} },
-      { status: 503, body: { message: "Unavailable" } },
-    ]);
-
-    await expect(storage().listEntries("posts")).rejects.toMatchObject({ status: 503 });
-  });
   // Relayed like GitHub's proxied download: the range is forwarded, and a 206
   // is passed through as it came.
   it("streams a media range with the range forwarded", async () => {

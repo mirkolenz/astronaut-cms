@@ -1,5 +1,18 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { optimizeImage } from "@/client/lib/image-utils";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function stubEncoder(width: number, height: number, encode: (type: string) => Blob) {
+  vi.stubGlobal("createImageBitmap", () => Promise.resolve({ width, height, close() {} }));
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      getContext = () => ({ drawImage() {} });
+      convertToBlob = ({ type }: { type: string }) => Promise.resolve(encode(type));
+    },
+  );
+}
 
 it("keeps every side of a scaled image at least one pixel", async () => {
   const sizes: [number, number][] = [];
@@ -37,17 +50,7 @@ it("keeps every side of a scaled image at least one pixel", async () => {
 });
 
 it("keeps the original where a re-encode at its size and format is no smaller", async () => {
-  vi.stubGlobal("createImageBitmap", () =>
-    Promise.resolve({ width: 800, height: 600, close() {} }),
-  );
-  vi.stubGlobal(
-    "OffscreenCanvas",
-    class {
-      getContext = () => ({ drawImage() {} });
-      convertToBlob = ({ type }: { type: string }) =>
-        Promise.resolve(new Blob(["x".repeat(20)], { type }));
-    },
-  );
+  stubEncoder(800, 600, (type) => new Blob(["x".repeat(20)], { type }));
 
   const original = new File(["x".repeat(10)], "photo.jpg", { type: "image/jpeg" });
   const optimized = await optimizeImage(original, {
@@ -59,17 +62,11 @@ it("keeps the original where a re-encode at its size and format is no smaller", 
 });
 
 it("scales an image in its own format where the browser cannot encode the configured one", async () => {
-  vi.stubGlobal("createImageBitmap", () =>
-    Promise.resolve({ width: 4000, height: 3000, close() {} }),
-  );
-  vi.stubGlobal(
-    "OffscreenCanvas",
-    class {
-      getContext = () => ({ drawImage() {} });
-      // Safari answers a WebP request with a PNG.
-      convertToBlob = ({ type }: { type: string }) =>
-        Promise.resolve(new Blob(["x"], { type: type === "image/webp" ? "image/png" : type }));
-    },
+  // Safari answers a WebP request with a PNG.
+  stubEncoder(
+    4000,
+    3000,
+    (type) => new Blob(["x"], { type: type === "image/webp" ? "image/png" : type }),
   );
 
   const optimized = await optimizeImage(new File(["x"], "photo.jpg", { type: "image/jpeg" }), {
