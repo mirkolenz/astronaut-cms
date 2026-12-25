@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { basename, dirname } from "pathe";
 import { z } from "astro/zod";
 import type { ChangeKind, CommitCheck, FileChange, MediaFile, ReviewFile } from "@/shared/types";
@@ -151,12 +153,11 @@ interface TreeObject {
 const listings = new BoundedCache<TreeListing | undefined>(8);
 
 /** The id git gives a blob of `content`. */
-export async function blobSha(content: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const object = encoder.encode(`blob ${encoder.encode(content).length}\0${content}`);
-  const digest = await crypto.subtle.digest("SHA-1", object);
-
-  return new Uint8Array(digest).toHex();
+export function blobSha(content: string): string {
+  return createHash("sha1")
+    .update(`blob ${Buffer.byteLength(content)}\0`)
+    .update(content)
+    .digest("hex");
 }
 
 /** A batch of aliased blob lookups, `text` being null for a binary file. */
@@ -465,7 +466,7 @@ export class GitHubStorage extends BranchedStorage {
         : { content },
       this.parent(),
     ]);
-    const sha = "sha" in blob ? blob.sha : await blobSha(blob.content);
+    const sha = "sha" in blob ? blob.sha : blobSha(blob.content);
 
     await this.commitTree(
       [treeEntry(path, blob)],

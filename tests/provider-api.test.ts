@@ -5,7 +5,7 @@ import { blobSha, GitHubStorage } from "@/server/storage/github";
 import { GitLabStorage } from "@/server/storage/gitlab";
 import { commitMessage } from "@/server/storage/authorship";
 import { getErrorStatus, MergeConflictError, StaleWriteError } from "@/server/storage/types";
-import { changesetDigest } from "@/shared/digest";
+import { changesetDigest } from "@/server/digest";
 import type { StorageOptions } from "@/server/storage/base";
 import { client } from "virtual:astronaut-cms/server";
 import { storageOptions } from "@tests/fixtures/storage";
@@ -431,7 +431,7 @@ describe("GitHub requests", () => {
     expect(calls.map(({ method }) => method)).toEqual(["GET", "GET", "GET"]);
 
     calls.length = 0;
-    const digest = await changesetDigest(
+    const digest = changesetDigest(
       [{ path: trackedChange.filename, kind: "added" }],
       "head",
       "base",
@@ -451,7 +451,7 @@ describe("GitHub requests", () => {
     const listing = (...files: [string, string][]) => ({
       body: { tree: files.map(([path, sha]) => ({ type: "blob", mode: "100644", path, sha })) },
     });
-    const digest = await changesetDigest(
+    const digest = changesetDigest(
       [
         { path: to!, kind: "renamed", previousPath: from },
         { path: other!, kind: "added" },
@@ -491,7 +491,7 @@ describe("GitHub requests", () => {
   it("retrieves a verified raster image from the reviewed commit", async () => {
     const path = "src/assets/photo.gif";
     const pixels = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-    const digest = await changesetDigest([{ path, kind: "added" }], "head", "base");
+    const digest = changesetDigest([{ path, kind: "added" }], "head", "base");
     stubFetch([
       githubHead("head"),
       githubHead("main"),
@@ -872,10 +872,8 @@ describe("GitHub requests", () => {
   });
 
   // What `git hash-object` answers.
-  it("names a text blob as git does", async () => {
-    await expect(blobSha("hello world\n")).resolves.toBe(
-      "3b18e512dba79e4c8300dd08aeb37f8e728b8dad",
-    );
+  it("names a text blob as git does using its UTF-8 byte length", () => {
+    expect(blobSha("Käse 🧀\n")).toBe("8c1f82d49e69a81898689d9c853849e9453c51e7");
   });
 
   it("publishes only the reviewed draft as one squashed commit and deletes the branch", async () => {
@@ -1189,7 +1187,7 @@ describe("GitLab requests", () => {
   ];
 
   it("publishes only the reviewed revision as one squashed commit", async () => {
-    const digest = await changesetDigest([{ path, kind: "added" }], "head", "base");
+    const digest = changesetDigest([{ path, kind: "added" }], "head", "base");
     stubFetch([
       ...reviewedAddition,
       { body: [] },
@@ -1212,7 +1210,7 @@ describe("GitLab requests", () => {
 
   it("discards one change by committing the published bytes back", async () => {
     const other = "src/content/blog/b.md";
-    const digest = await changesetDigest(
+    const digest = changesetDigest(
       [
         { path, kind: "modified" },
         { path: other, kind: "added" },

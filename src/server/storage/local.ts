@@ -3,6 +3,7 @@
  * A {@link DevBranch} stands in for the remote repository, so publishing, review and builds work as they do there.
  * Node-only, the integration substitutes a stub in any build that is not a dev run.
  */
+import { hash } from "node:crypto";
 import { constants, openAsBlob, type Stats } from "node:fs";
 import { copyFile, mkdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "pathe";
@@ -33,7 +34,7 @@ import { markPreReviewed, touchedByWrites, type Touched } from "@/server/storage
 import { assertWithinBase, isWithin } from "@/server/storage/paths";
 import { claim, listFiles, writeAtomic } from "@/server/storage/files";
 import { partialContent, type ByteRange } from "@/shared/http";
-import { changesetDigest, sha256 } from "@/shared/digest";
+import { changesetDigest } from "@/server/digest";
 import { assertSize, occupied } from "@/server/library-path";
 import { ObjectStoreLibrary } from "@/server/media";
 import { HttpError } from "@/server/errors";
@@ -148,7 +149,7 @@ export class LocalStorage extends StorageBase {
   protected override async fetchFileContent(path: string): Promise<VersionedContent> {
     const content = decodeText(await this.fileBytes(path), path);
 
-    return { content, version: await sha256(content) };
+    return { content, version: hash("sha256", content) };
   }
 
   private async fileBytes(path: string): Promise<Uint8Array> {
@@ -181,7 +182,7 @@ export class LocalStorage extends StorageBase {
     await this.writeFileAt(path, content, absent);
     this.record(message, [{ path, from: copyOf }]);
 
-    return sha256(content);
+    return hash("sha256", content);
   }
 
   protected async removeFile(
@@ -279,7 +280,7 @@ export class LocalStorage extends StorageBase {
     return {
       tree,
       changes,
-      digest: await changesetDigest(changes, this.branch.published),
+      digest: changesetDigest(changes, this.branch.published),
       revision: this.branch.revisionOf(tree),
     };
   }

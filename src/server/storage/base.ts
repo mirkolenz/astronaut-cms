@@ -70,7 +70,6 @@ import { isLibraryFile, type ClientMediaConfig, type MediaLibraryId } from "@/sh
 import { isRecord, type ComponentSchemaMap, type FieldSchema } from "@/shared/field-schema";
 import { activeVariant } from "@/shared/field-to-zod";
 import { isWithinDir, projectPath, stripMediaPrefix } from "@/shared/paths";
-import { changesetDigest } from "@/shared/digest";
 import { HttpError, parsable } from "@/server/errors";
 import { peek } from "@/server/parallel";
 import { DETAIL_BATCH } from "@/shared/operations";
@@ -89,7 +88,7 @@ import {
   type LfsRemote,
 } from "@/server/lfs";
 import { Base64Content } from "@/server/storage/api";
-import { sha256Stream } from "@/server/digest";
+import { changesetDigest, sha256Stream } from "@/server/digest";
 
 // The marker leads the message, since Cloudflare Pages only reads it as a prefix.
 // GitHub Actions, GitLab CI, Netlify and Cloudflare Workers Builds read it anywhere.
@@ -1640,7 +1639,7 @@ export abstract class BranchedStorage extends StorageBase {
 
     return {
       changes: draft.changes,
-      digest: await changesetDigest(draft.changes, draft.reviewed, draft.base),
+      digest: changesetDigest(draft.changes, draft.reviewed, draft.base),
       revision: draft.head.sha,
       branch: this.branch,
       behind: await this.isBehind(draft),
@@ -1653,7 +1652,7 @@ export abstract class BranchedStorage extends StorageBase {
 
     if (
       !draft?.changes.length ||
-      digest !== (await changesetDigest(draft.changes, draft.reviewed, draft.base))
+      digest !== changesetDigest(draft.changes, draft.reviewed, draft.base)
     ) {
       throw changedAfterReview();
     }

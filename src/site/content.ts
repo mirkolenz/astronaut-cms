@@ -10,7 +10,6 @@ import { contentI18n, fileOrder, references, sorts } from "virtual:astronaut-cms
 import { entryReferences } from "@/shared/entry-references";
 import { type ContentI18n, joinLocale, splitLocale } from "@/shared/i18n";
 import { DEFAULT_SORT, orderEntries } from "@/shared/types";
-import { sha256 } from "@/shared/digest";
 
 /** What ordering reads off an entry of astro's `getCollection`. */
 interface SortableEntry {
@@ -71,7 +70,10 @@ export async function cacheKey(
   );
 
   // Sorted, since references resolve in no fixed order.
-  return sha256(JSON.stringify([...keys].toSorted(([a], [b]) => (a < b ? -1 : 1))));
+  const sorted = [...keys].toSorted(([a], [b]) => (a < b ? -1 : 1));
+  const bytes = new TextEncoder().encode(JSON.stringify(sorted));
+
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
 }
 
 // Keys `dependency` and every entry it reaches through references, each once.

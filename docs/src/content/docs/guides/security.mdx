@@ -173,6 +173,7 @@ Use edge controls for distributed traffic.
 
 ### Cloudflare Workers
 
+- Use a compatibility date of `2026-08-04` or later to enable `node:crypto` for sign-in, sessions and file hashing without extra flags.
 - A [standalone admin](../astro-config/#separate-deployments) lets the public site stay static.
   [Worker-level Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) can protect all admin hostnames, including previews.
 - [Rate-limit](https://developers.cloudflare.com/waf/rate-limiting-rules/) `/api/login` and `/api/callback` together under the admin mount point, including trailing slashes.
