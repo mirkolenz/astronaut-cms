@@ -140,7 +140,7 @@ function parseData(raw: string, format: DataFormat): unknown {
     switch (format) {
       case "yaml":
       case "yml":
-        return stripUndefined(parseYaml(raw, YAML_OPTIONS) as unknown) ?? {};
+        return stripUndefined(parseYaml(raw, YAML_OPTIONS)) ?? {};
       case "toml":
         return parseToml(raw);
       case "json":
@@ -312,7 +312,9 @@ function expandAliases(doc: Document): void {
           diagnostic(`Cannot expand YAML alias "*${node.source}".`),
         ]);
 
-      const copy = target.clone() as Node;
+      const copy = target.clone();
+
+      if (!isNode(copy)) throw new Error("Cannot clone YAML node.");
 
       removeAnchors(copy);
       copy.commentBefore = node.commentBefore;

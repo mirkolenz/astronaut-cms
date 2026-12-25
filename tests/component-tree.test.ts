@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { mdxFromMarkdown, type MdxJsxFlowElement } from "mdast-util-mdx";
 import { mdxjs } from "micromark-extension-mdxjs";
-import { objectShape, type FieldSchema } from "@/shared/field-schema";
+import { isRecord, objectShape, type FieldSchema } from "@/shared/field-schema";
 import { attributeValue } from "@/shared/mdx-attributes";
 import {
   misplacedComponents,
@@ -101,7 +101,8 @@ describe("props", () => {
 
     expect(expression("-3")).toEqual({ known: true, value: -3 });
     expect(expression('-"3"')).toEqual({ known: false });
-    expect(own.known && Object.keys(own.value as object)).toEqual(["__proto__"]);
+    assert(own.known && isRecord(own.value));
+    expect(Object.keys(own.value)).toEqual(["__proto__"]);
   });
 
   it("reports required props without a value, unless a spread may supply them", () => {

@@ -168,15 +168,15 @@ function base(field: FieldSchema): z.ZodType {
 
       if (variants.length < 2) return variants[0] ?? z.unknown();
 
-      // The discriminator is only set for unions whose variants are all objects, so the cast is sound.
-      if (field.discriminator !== undefined) {
-        return z.discriminatedUnion(
-          field.discriminator,
-          variants as [z.ZodObject, z.ZodObject, ...z.ZodObject[]],
-        );
+      if (
+        field.discriminator !== undefined &&
+        variants.every((variant) => variant instanceof z.ZodObject) &&
+        nonEmpty(variants)
+      ) {
+        return z.discriminatedUnion(field.discriminator, variants);
       }
 
-      return z.union(variants as [z.ZodType, z.ZodType, ...z.ZodType[]]);
+      return z.union(variants);
     }
 
     case "unknown":

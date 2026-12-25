@@ -149,12 +149,23 @@ function childSchema(
 }
 
 /** Restores the dates lost in the JSON API, which YAML and TOML write as dates and as strings only what is no date. */
-function restoreDates<T>(
-  value: T,
+function restoreDates(
+  value: Record<string, unknown>,
+  previous: unknown,
+  schema: FieldSchema | null | undefined,
+): Record<string, unknown>;
+function restoreDates(
+  value: unknown,
+  previous: unknown,
+  schema: FieldSchema | undefined,
+  path: DiagnosticPath,
+): unknown;
+function restoreDates(
+  value: unknown,
   previous: unknown,
   schema: FieldSchema | null | undefined,
   path: DiagnosticPath = [],
-): T {
+): unknown {
   const field = schema?.type === "union" ? activeVariant(schema, value) : (schema ?? undefined);
   const restore = (item: unknown, old: unknown, key: string | number): unknown =>
     restoreDates(item, old, childSchema(field, key), [...path, key]);
@@ -162,7 +173,7 @@ function restoreDates<T>(
   if (typeof value === "string" && (previous instanceof Date || field?.type === "date")) {
     const date = contentDate(value, field?.type !== "date");
 
-    if (date) return date as T;
+    if (date) return date;
     if (field?.type !== "date") return value;
 
     throw new ContentValidationError([diagnostic("Expected a date.", path)]);
@@ -171,7 +182,7 @@ function restoreDates<T>(
   if (Array.isArray(value)) {
     const old = Array.isArray(previous) ? previous : [];
 
-    return value.map((item, index) => restore(item, old[index], index)) as T;
+    return value.map((item, index) => restore(item, old[index], index));
   }
 
   if (isRecord(value)) {
@@ -179,7 +190,7 @@ function restoreDates<T>(
 
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [key, restore(item, old[key], key)]),
-    ) as T;
+    );
   }
 
   return value;

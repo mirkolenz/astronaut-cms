@@ -17,5 +17,5 @@ export async function resolveImage(
   base?: string,
 ): Promise<ResolvedImage> {
   // Only sites with an object store can receive a URL.
-  return typeof src === "string" ? ((await loadImage(src, base)) as ResolvedImage) : src;
+  return typeof src === "string" ? loadImage(src, base) : src;
 }

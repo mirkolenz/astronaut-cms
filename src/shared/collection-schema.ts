@@ -42,9 +42,10 @@ function perSchema(
  * Full data/frontmatter schema for a collection, as an agent writes it: a complete
  * overwrite that refuses a top-level key the schema lacks. Without a schema it is a link-checked record.
  */
-export const collectionDataSchema = perSchema(
-  (schema) =>
-    fieldSchemaToZod(schema.type === "object" ? { ...schema, strict: true } : schema) as DataSchema,
+export const collectionDataSchema = perSchema((schema) =>
+  fieldSchemaToZod(schema.type === "object" ? { ...schema, strict: true } : schema).refine(
+    isRecord,
+  ),
 );
 
 /**
@@ -58,7 +59,7 @@ export const collectionPatchSchema = perSchema((schema) =>
           Object.entries(schema.shape).map(([key, field]) => [key, patchField(field)]),
         ),
       )
-    : (fieldSchemaToZod(schema) as DataSchema),
+    : fieldSchemaToZod(schema).refine(isRecord),
 );
 
 /**

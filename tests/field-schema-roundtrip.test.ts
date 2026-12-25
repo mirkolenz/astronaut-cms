@@ -131,7 +131,7 @@ describe("zodToFieldSchema lowering", () => {
 
     const plain = zodToFieldSchema(z.union([z.string(), z.number()]));
     expect(plain.type).toBe("union");
-    expect((plain as { discriminator?: string }).discriminator).toBeUndefined();
+    expect(plain).not.toHaveProperty("discriminator");
   });
 
   it("lowers the input of a bare transform and the output of a preprocess", () => {
@@ -368,7 +368,10 @@ describe("tool JSON Schema stays simple", () => {
     });
 
   it("emits no regex for dates and emails", () => {
-    for (const field of [{ type: "date" }, { type: "string", format: "email" }] as FieldSchema[]) {
+    for (const field of [
+      { type: "date" },
+      { type: "string", format: "email" },
+    ] satisfies FieldSchema[]) {
       expect(JSON.stringify(jsonSchema(field))).not.toContain("pattern");
     }
   });

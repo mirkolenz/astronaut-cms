@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { isRecord } from "@/shared/field-schema";
+import { assert, describe, expect, it } from "vitest";
 import { parseFrontmatter } from "astro/markdown";
 import {
   parseContent,
@@ -245,7 +246,8 @@ describe("rewriting a stored entry", () => {
 
     const written = save(raw, "yaml", (data) => {
       delete data.a;
-      delete (data.b as Record<string, unknown>).y;
+      assert(isRecord(data.b));
+      delete data.b.y;
     });
 
     expect(written).toContain("# merge\n  x: 12345678901234567890");
@@ -300,7 +302,8 @@ describe("rewriting a stored entry", () => {
     ] as const) {
       const edited = save(raw, format, (data) => {
         data.t = 1.5;
-        (data.n as number[]).shift();
+        assert(Array.isArray(data.n));
+        data.n.shift();
       });
 
       expect(edited).toBe(raw.replace(/1(?=,?\n)/, "1.5").replace(/^.*2\.0,?\n/m, ""));
@@ -311,7 +314,10 @@ describe("rewriting a stored entry", () => {
     "keeps indistinguishable %s numbers in source order",
     (format) => {
       const raw = '{"numbers":[12345678901234567890,12345678901234567891]}';
-      const written = save(raw, format, (data) => (data.numbers as number[]).shift());
+      const written = save(raw, format, (data) => {
+        assert(Array.isArray(data.numbers));
+        data.numbers.shift();
+      });
 
       expect(written).toContain("12345678901234567890");
       expect(written).not.toContain("12345678901234567891");
@@ -415,7 +421,10 @@ describe("rewriting a stored entry", () => {
   // Each item of the old list is continued at most once.
   it("writes an item without an id in front of the others", () => {
     const raw = "items:\n  - id: a\n    t: 1\n  - id: b\n    t: 2\n";
-    const written = save(raw, "yaml", (data) => (data.items as unknown[]).unshift({ t: 9 }));
+    const written = save(raw, "yaml", (data) => {
+      assert(Array.isArray(data.items));
+      data.items.unshift({ t: 9 });
+    });
 
     expect(parseContent(written, "yaml").data.items).toEqual([
       { t: 9 },

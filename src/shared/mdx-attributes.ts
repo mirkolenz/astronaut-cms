@@ -3,8 +3,12 @@
  * An attribute is a string literal (`title="x"`) or a braced JavaScript expression (`items={['a']}`), which is
  * ordinary JS and not JSON. Only literal data is evaluated, anything needing a runtime is reported as unknown.
  */
-import { parseExpressionAt } from "acorn";
-import type { Expression, Property } from "estree";
+import {
+  parseExpressionAt,
+  type Expression as AcornExpression,
+  type Property as AcornProperty,
+} from "acorn";
+import type { Expression, Property, Pattern } from "estree";
 import { name as isIdentifierName } from "estree-util-is-identifier-name";
 import type { Nodes } from "mdast";
 import type {
@@ -43,7 +47,7 @@ export function attributeValue(attr: MdxJsxAttribute): StaticValue {
   if (typeof value === "string") return { known: true, value };
 
   try {
-    return evaluate(parseExpressionAt(value.value, 0, { ecmaVersion: "latest" }) as Expression);
+    return evaluate(parseExpressionAt(value.value, 0, { ecmaVersion: "latest" }));
   } catch {
     return UNKNOWN;
   }
@@ -83,7 +87,7 @@ export function printExpression(value: unknown, width = Infinity, lead = 0, inde
 }
 
 /** The edits that respell the literals of `node` which differ in `next`, a value of the same shape. */
-export function literalEdits(node: Expression, next: unknown): TextEdit[] {
+export function literalEdits(node: Expression | Pattern, next: unknown): TextEdit[] {
   if (node.type === "ArrayExpression" && Array.isArray(next)) {
     return node.elements.flatMap((element, i) =>
       element && element.type !== "SpreadElement" ? literalEdits(element, next[i]) : [],
@@ -92,11 +96,11 @@ export function literalEdits(node: Expression, next: unknown): TextEdit[] {
 
   if (node.type === "ObjectExpression" && isRecord(next)) {
     return node.properties.flatMap((property) => {
-      const key = property.type === "Property" ? propertyKey(property) : null;
+      if (property.type !== "Property") return [];
 
-      return key === null
-        ? []
-        : literalEdits((property as Property).value as Expression, next[key]);
+      const key = propertyKey(property);
+
+      return key === null ? [] : literalEdits(property.value, next[key]);
     });
   }
 
@@ -136,7 +140,7 @@ export function attributeSource(name: string, value: unknown): string {
   return /["&]/u.test(spelled) ? `${name}={${JSON.stringify(spelled)}}` : `${name}="${spelled}"`;
 }
 
-function evaluate(node: Expression): StaticValue {
+function evaluate(node: Expression | Pattern | AcornExpression): StaticValue {
   switch (node.type) {
     case "Literal":
       // What JSON cannot spell is left to the runtime.
@@ -191,7 +195,7 @@ function evaluate(node: Expression): StaticValue {
         if (property.type !== "Property" || property.computed) return UNKNOWN;
 
         const key = propertyKey(property);
-        const item = evaluate(property.value as Expression);
+        const item = evaluate(property.value);
 
         if (key === null || !item.known) return UNKNOWN;
 
@@ -207,7 +211,7 @@ function evaluate(node: Expression): StaticValue {
   }
 }
 
-function propertyKey(property: Property): string | null {
+function propertyKey(property: Property | AcornProperty): string | null {
   if (property.key.type === "Identifier") return property.key.name;
 
   if (property.key.type === "Literal") return String(property.key.value);

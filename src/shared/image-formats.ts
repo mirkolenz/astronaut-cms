@@ -25,7 +25,7 @@ const FORMATS = {
 export type AstroImageFormat = keyof typeof FORMATS;
 
 /** The same formats as a list, for the library glob's `{png,jpg,…}` brace pattern. */
-export const ASTRO_IMAGE_FORMATS = Object.keys(FORMATS) as AstroImageFormat[];
+export const ASTRO_IMAGE_FORMATS = Object.keys(FORMATS);
 
 /** Whether astro:assets can optimize the file, by its extension in any case. */
 export const isImagePath = (path: string) =>

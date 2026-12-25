@@ -7,8 +7,7 @@
  * every visitor: registered components with literal props and a few plain HTML wrappers.
  * Any other element, expression, handler or script is code, which belongs in a component.
  */
-import type { Root } from "mdast";
-import type { Program } from "estree";
+import type { Nodes, Root } from "mdast";
 import GithubSlugger from "github-slugger";
 import { fromMarkdown, type Extension } from "mdast-util-from-markdown";
 import { mdxjs } from "micromark-extension-mdxjs";
@@ -17,7 +16,7 @@ import {
   type MdxJsxAttribute,
   type MdxJsxExpressionAttribute,
 } from "mdast-util-mdx";
-import { attributeValue, type StaticValue } from "@/shared/mdx-attributes";
+import { attributeValue, isJsxElement, type StaticValue } from "@/shared/mdx-attributes";
 import { childComponents, componentLookup } from "@/shared/component-lookup";
 import { objectShape, type ComponentSchema, type ComponentSchemaMap } from "@/shared/field-schema";
 import { fieldSchemaToZod } from "@/shared/field-to-zod";
@@ -39,17 +38,6 @@ import { textOf } from "@/shared/mdast-text";
 // The HTML an MDX body may use directly, enough to wrap content in utility classes.
 const HTML_ELEMENTS: ReadonlySet<string> = new Set(["div", "span"]);
 const HTML_ATTRIBUTES: ReadonlySet<string> = new Set(["class"]);
-
-/** The parts of an mdast tree this walk reads. */
-interface BodyNode {
-  type: string;
-  name?: string | null;
-  url?: string;
-  value?: string;
-  attributes?: Array<MdxJsxAttribute | MdxJsxExpressionAttribute>;
-  children?: BodyNode[];
-  data?: { estree?: Program | null };
-}
 
 // The nearest CMS-component ancestor of a node, or null at the document root.
 type Parent = { name: string; def: ComponentSchema } | null;
@@ -73,7 +61,7 @@ function isComponentName(name: string): boolean {
 
 // A heading is an anchor and a Markdown link may target one, so both are checked
 // along with the anchors and links among the props.
-function markdownLeaf(ctx: WalkContext, node: BodyNode): ResolvableLeaf | null {
+function markdownLeaf(ctx: WalkContext, node: Nodes): ResolvableLeaf | null {
   switch (node.type) {
     case "heading": {
       const text = textOf(node);
@@ -93,7 +81,7 @@ function markdownLeaf(ctx: WalkContext, node: BodyNode): ResolvableLeaf | null {
 // Why a node that is not a JSX element breaks the subset, or null when it does
 // not. A missing program counts as code, so a parser that stops attaching one
 // fails closed.
-function nodeViolation(node: BodyNode): string | null {
+function nodeViolation(node: Nodes): string | null {
   switch (node.type) {
     case "mdxjsEsm":
       return "Imports and exports are not allowed, every component of cms.config is available by name.";
@@ -239,7 +227,7 @@ function placementMessage(name: string, parent: Parent, allowed: ReadonlySet<str
   return `<${name}> is not allowed inside <${parent.name}>${list}.`;
 }
 
-function walk(ctx: WalkContext, nodes: BodyNode[], parent: Parent): void {
+function walk(ctx: WalkContext, nodes: Nodes[], parent: Parent): void {
   const allowed = allowedChildren(ctx, parent);
 
   for (const node of nodes) {
@@ -251,12 +239,10 @@ function walk(ctx: WalkContext, nodes: BodyNode[], parent: Parent): void {
 
     if (leaf) ctx.leaves.push(leaf);
 
-    const isElement = node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement";
     // A fragment has no name and passes its component context through.
-    const name = isElement ? node.name : null;
-
-    if (name) {
-      const values = readAttributes(ctx, name, node.attributes ?? []);
+    if (isJsxElement(node) && node.name) {
+      const { name } = node;
+      const values = readAttributes(ctx, name, node.attributes);
       const def = ctx.index.get(name);
 
       if (def) {
@@ -266,7 +252,7 @@ function walk(ctx: WalkContext, nodes: BodyNode[], parent: Parent): void {
 
         validateProps(ctx, name, def, values);
 
-        if (node.children) walk(ctx, node.children, { name, def });
+        walk(ctx, node.children, { name, def });
 
         continue;
       }
@@ -281,7 +267,7 @@ function walk(ctx: WalkContext, nodes: BodyNode[], parent: Parent): void {
     }
 
     // Plain markdown nodes, fragments and HTML wrappers pass the component context through.
-    if (node.children) walk(ctx, node.children, parent);
+    if ("children" in node) walk(ctx, node.children, parent);
   }
 }
 
@@ -360,7 +346,7 @@ export function validateTree(root: Root, components: ComponentSchemaMap): BodyVa
     leaves: [],
   };
 
-  walk(ctx, root.children as BodyNode[], null);
+  walk(ctx, root.children, null);
 
   return { diagnostics: ctx.diagnostics, leaves: ctx.leaves, images: imageUrls(root) };
 }
