@@ -5,21 +5,10 @@ import { BoundedCache, Coalesced } from "@/shared/coalesce";
 // the same one does not just waste a call, it invalidates the first. This is the
 // thing that stops that happening.
 
-const deferred = <T>() => {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-
-  return { promise, resolve, reject };
-};
-
 describe("coalesced calls", () => {
   it("runs one call for everyone who asks while it is in flight", async () => {
     const shared = new Coalesced<string>(60_000);
-    const { promise, resolve } = deferred<string>();
+    const { promise, resolve } = Promise.withResolvers<string>();
     let calls = 0;
 
     const work = () => {

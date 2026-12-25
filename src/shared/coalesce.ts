@@ -7,11 +7,11 @@
  */
 
 import { sleep } from "@/shared/parallel";
-import { Sweeper } from "@/shared/sweep";
 
 /** How long a call is waited for, past the upstream timeout, since a cancelled request on Workers may never settle one. */
 const PENDING_MS = 35_000;
 const POLL_MS = 50;
+const SWEEP_INTERVAL_MS = 10_000;
 
 interface Entry<T> {
   /** When the entry stops being worth reading. */
@@ -30,7 +30,7 @@ export class Coalesced<T> {
   private readonly ttlMs: number;
   private readonly failureTtlMs: number;
   private readonly entries = new Map<string, Entry<T>>();
-  private readonly sweeper = new Sweeper();
+  private nextSweep = 0;
 
   constructor(ttlMs: number, failureTtlMs = 0) {
     this.ttlMs = ttlMs;
@@ -56,7 +56,14 @@ export class Coalesced<T> {
   private async call(key: string, work: () => Promise<T>): Promise<T> {
     const now = Date.now();
 
-    this.sweeper.run(this.entries, now, (entry) => entry.expiry <= now);
+    // Drop expired credentials even on quiet instances, without scanning on every call.
+    if (now >= this.nextSweep) {
+      this.nextSweep = now + SWEEP_INTERVAL_MS;
+
+      for (const [id, entry] of this.entries) {
+        if (entry.expiry <= now) this.entries.delete(id);
+      }
+    }
 
     const entry: Entry<T> = { expiry: now + PENDING_MS };
 
