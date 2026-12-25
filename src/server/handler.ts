@@ -129,7 +129,7 @@ async function countExchange(token: string | undefined, key: Uint8Array): Promis
   return exchanges.count("all");
 }
 
-const homePath = cmsPath(serverConfig, "/");
+export const homePath = cmsPath(serverConfig, "/");
 const loginPath = cmsPath(serverConfig, API_LOGIN);
 const callbackPath = cmsPath(serverConfig, API_CALLBACK);
 const callbackUrl = (url: URL): string => new URL(callbackPath, url.origin).href;
@@ -209,9 +209,8 @@ async function unseal(
 
   try {
     key = sessionKey(provider, url, subject);
-  } catch (err) {
-    // A deployment without its secret cannot have issued this cookie, so the sender learns nothing.
-    return { kind: "misconfigured", error: describeFailure(err) };
+  } catch {
+    return { kind: "misconfigured", error: "Sign-in is unavailable." };
   }
 
   const session = await cookies.session.verify(key, raw);
@@ -289,9 +288,6 @@ async function authenticate(
   return { kind: "session", session, cookie };
 }
 
-const describeFailure = (err: unknown): string =>
-  err instanceof OAuthError ? err.message : "Sign-in is unavailable.";
-
 /** What the provider answered about a token, and when. */
 interface AccessCheck {
   /** Why the token may no longer be used, absent while it still may. */
@@ -325,7 +321,9 @@ async function checkAccess(provider: ProviderConfig, token: string): Promise<Acc
       try {
         return { at: Date.now(), actor: editorActor(await verifyAccess(provider, token)) };
       } catch (err) {
-        if (err instanceof AccessDeniedError) return { error: err.message, at: Date.now() };
+        if (err instanceof AccessDeniedError) {
+          return { error: "You no longer have permission to edit this site.", at: Date.now() };
+        }
 
         throw err;
       }
@@ -335,17 +333,23 @@ async function checkAccess(provider: ProviderConfig, token: string): Promise<Acc
   }
 }
 
-/** Whether there is a session and, if so, what this deployment is. The only route that answers without one. */
+/** Only a verified session can receive site metadata. */
 function sessionState(request: Request, authenticated: Authenticated): SessionState {
+  if (authenticated.kind === "session") {
+    const { session } = authenticated;
+
+    return {
+      loginUrl: loginPath,
+      editor: { actor: editorActor(session), login: session.login },
+      config: clientConfig,
+    };
+  }
+
   return {
     loginUrl: loginPath,
     // Suppressed while a sign-in is in flight and after a sign-out, so a browser dropping the cookie finds no redirect loop.
     autoLogin: !cookies.login.read(request) && !cookies.signedOut.read(request),
     ...("error" in authenticated && { error: authenticated.error }),
-    ...(authenticated.kind === "session" && {
-      config: clientConfig,
-      editor: { actor: editorActor(authenticated.session), login: authenticated.session.login },
-    }),
   };
 }
 

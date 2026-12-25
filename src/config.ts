@@ -1,13 +1,21 @@
 import type { ComponentType, ReactNode } from "react";
 import type { z } from "astro/zod";
 import type { schemaHelpers } from "@/shared/cms-markers";
-import type { CollectionSort } from "@/shared/types";
+import type { CollectionSort, IconName } from "@/shared/types";
 import type { MediaLibraryId, MediaLocation } from "@/shared/media";
 
 export { DEFAULT_MOUNT_POINT } from "@/shared/auth";
 
-/** An icon for the admin, such as one of `lucide-react`'s. */
+/** A rendered icon in the admin. */
 export type ComponentIcon = (props: { className?: string }) => ReactNode;
+
+export type { IconRegistry } from "@/shared/types";
+
+/** The public client's icons, taking precedence over Lucide in the site config. */
+/* @__NO_SIDE_EFFECTS__ */
+export function defineIcons<T extends Record<string, ComponentIcon>>(icons: T): T {
+  return icons;
+}
 
 /**
  * `file()` names an asset in either media library that is bundled as the file
@@ -82,10 +90,10 @@ export interface ComponentDefinition<
    * the first required text prop with a value, then to any text prop with one.
    */
   summary?: string;
-  icon?: ComponentIcon;
+  icon?: IconName;
 }
 
-export type { CollectionSort };
+export type { CollectionSort, IconName };
 
 /** What `cms.config` adds to one collection of the content config. */
 export interface CollectionOptions {
@@ -100,7 +108,7 @@ export interface CollectionOptions {
   label?: string;
   /** What the collection is for, shown in the admin and told to agents. */
   description?: string;
-  icon?: ComponentIcon;
+  icon?: IconName;
   /**
    * Preview path such as `"/blog/{id}/"`. For localized entries, `{locale}`
    * and `{slug}` split the id, as in `"/{locale}/blog/{slug}/"`.
@@ -135,7 +143,7 @@ export interface LinkOptions {
   label: string;
   /** A path of the site, such as `"/"`, or a full URL, opened in place of the admin. */
   href: string;
-  icon?: ComponentIcon;
+  icon?: IconName;
 }
 
 /** One link of the `sidebar` export of `cms.config`. */
@@ -146,7 +154,7 @@ export function defineLink(options: LinkOptions): LinkOptions {
 /** A page the site adds to the admin, which opens it below `pages/<key>/` within its own layout. */
 export interface PageOptions {
   label: string;
-  icon?: ComponentIcon;
+  icon?: IconName;
   /**
    * The module whose default export renders the page, a React component taking
    * `PageProps` from `astronaut-cms/admin`, imported as the site imports it,
@@ -203,7 +211,7 @@ export function defineHandler(handler: PageHandler): PageHandler {
 /** A page's `handler` module as the server imports it. */
 export type PageHandlerModule = () => Promise<{ default: PageHandler }>;
 
-/** The `hooks` export of `cms.config`: functions the admin runs at fixed points. */
+/** Functions the admin runs at fixed points. */
 export interface HooksOptions {
   /** Names each new upload. */
   uploadPath?: UploadPathHook;
@@ -211,7 +219,7 @@ export interface HooksOptions {
   isSiteMedia?: (file: MediaLocation) => boolean;
 }
 
-/** The `hooks` export of `cms.config`. */
+/** The `hooks` export of the public client module. */
 export function defineHooks(hooks: HooksOptions): HooksOptions {
   return hooks;
 }

@@ -1,3 +1,4 @@
+import "@tests/fixtures/client";
 import { expect, it } from "vitest";
 import { $getNodeByKey, $getSelection, $isNodeSelection } from "lexical";
 import { $isComponentNode } from "@/client/editor/nodes/component-nodes";

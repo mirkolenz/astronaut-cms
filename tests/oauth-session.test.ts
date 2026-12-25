@@ -160,6 +160,18 @@ it("requires a session before any privileged route reads input or contacts a pro
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("keeps missing provider settings out of anonymous session responses", async () => {
+  vi.stubEnv(GITHUB_CLIENT_SECRET_ENV, undefined);
+  const headers = { cookie: "astronaut_cms_session=x" };
+  const session = await handle(new Request(`${api}/session`, { headers }));
+
+  expect(await session.json()).toEqual({
+    loginUrl: "/cms/api/login",
+    autoLogin: true,
+    error: "Sign-in is unavailable.",
+  });
+});
+
 it("ignores oversized cookies and malformed callbacks before reading the secret", async () => {
   const value = "a".repeat(4097);
   const cookie = `astronaut_cms_session=${value}; astronaut_cms_login=${value}`;
@@ -270,6 +282,15 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   expect(signedIn.headers.get("location")).toBe("/cms/posts/");
   expect(cookie).toMatch(/^astronaut_cms_session=/);
 
+  const session = await handle(new Request(`${api}/session`, { headers: { cookie } }));
+  expect(session.headers.get("cache-control")).toBe("private, no-store");
+  expect(await session.json()).toMatchObject({
+    config: {
+      components: { Figure: { label: "Figure" } },
+      collections: { posts: { name: "posts" } },
+    },
+  });
+
   const page = "https://admin.example/cms/api/pages/echo";
   const allowed = await handle(new Request(page, { headers: { cookie } }));
   expect(allowed.status).toBe(200);
@@ -286,6 +307,10 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   expect(logout.headers.get("clear-site-data")).toBe('"cache"');
   const after = await handle(new Request(page, { headers: { cookie: `${cookie}; ${signedOut}` } }));
   expect(after.status).toBe(401);
+  const probe = await handle(
+    new Request(`${api}/session`, { headers: { cookie: `${cookie}; ${signedOut}` } }),
+  );
+  expect(await probe.json()).toEqual({ loginUrl: "/cms/api/login", autoLogin: false });
 
   // A renewal carries the sign-in time on, so even a session in use ends 30 days after it.
   const DAY_MS = 86_400_000;
@@ -380,9 +405,9 @@ it("uses one fallback budget when the adapter lacks an IP, ignoring forwarding h
     expect(response.status).toBe(i < 20 ? 302 : 429);
   }
 
-  const warnings = vi.mocked(console.warn).mock.calls.filter(
-    ([entry]) => entry.event === "invalidClientAddress",
-  );
+  const warnings = vi
+    .mocked(console.warn)
+    .mock.calls.filter(([entry]) => entry.event === "invalidClientAddress");
 
   expect(warnings).toHaveLength(5);
   expect(warnings[0]).toEqual([{ source: "astronaut-cms", event: "invalidClientAddress" }]);

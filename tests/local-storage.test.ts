@@ -148,7 +148,7 @@ it("builds a preview when asked and the site when published", async () => {
 
 it("moves a deleted object-store file into the trash, from where it comes back", async () => {
   const rootDir = project({ "s3/a.png": "a" });
-  const library = { ...client.media.repo, publicUrl: "https://cdn.example.com", storeOrigin: "" };
+  const library = { ...client.media.repo, publicUrl: "https://cdn.example.com" };
   const store = new LocalObjectStore(join(rootDir, "s3"), library);
 
   await store.deleteMedia("a.png");

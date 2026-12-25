@@ -31,7 +31,7 @@ import {
   repoMediaWriteError,
   repoMediaWriteIssue,
 } from "@/shared/validation";
-import { hooks } from "virtual:astronaut-cms/user-config";
+import { hooks } from "virtual:astronaut-cms/ui";
 import { call, cmsFetch } from "@/client/lib/api";
 import { dirSegments } from "@/client/lib/entry-tree";
 import { contactName, isTransient, PlatformError } from "@/client/lib/errors";

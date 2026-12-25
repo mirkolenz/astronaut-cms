@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs";
 import { join } from "pathe";
 
-// Astro looks up the site and content configs in different orders.
+// Astro looks up the site config and source modules in different orders.
+const SOURCE_EXTENSIONS = ["mjs", "js", "mts", "ts"];
 const CONFIG_EXTENSIONS = {
   "astro.config": ["mjs", "js", "ts", "mts"],
-  "content.config": ["mjs", "js", "mts", "ts"],
+  "content.config": SOURCE_EXTENSIONS,
+  "live.config": SOURCE_EXTENSIONS,
   "cms.config": ["ts", "tsx", "mts", "js", "jsx", "mjs"],
 };
 

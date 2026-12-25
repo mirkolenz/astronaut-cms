@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { client, components } from "virtual:astronaut-cms/server";
-import { entryMentions } from "@/shared/mentions";
+import { client } from "virtual:astronaut-cms/server";
+import { entryMentions, scanFile } from "@/shared/mentions";
 import { validateBody } from "@/shared/body-validation";
 import { rebased, renamed, rewriteEntry } from "@/server/rewrite";
 import {
@@ -39,7 +39,7 @@ vi.mock("virtual:astronaut-cms/server", async (importOriginal) => {
 // evidence: a schema field, a component prop or a markdown image that declares
 // a value to be an asset or a reference, and a body that merely mentions a path.
 
-const site = { media: client.media, components };
+const site = { media: client.media, components: client.components };
 
 const posts = globCollection("**/*.mdx", "src/content/blog", {
   schema: {
@@ -65,6 +65,36 @@ const hello: EntryContent = {
 const scanned = (entry: EntryContent): ScannedEntry => ({
   entry: { id: entry.id, collection: "posts", format: entry.format, path: entry.path },
   mentions: entryMentions(posts, entry, site),
+});
+
+it("finds what one version of a file references of the targets", async () => {
+  const text = "---\ncover: /src/assets/cover.png\nauthor: priya\n---\n";
+  const targets: Target[] = [
+    { library: "repo", path: "cover.png" },
+    { library: "repo", path: "other.png" },
+  ];
+  const scan = (path: string) => scanFile({ ...site, collections: { posts } }, path, text, targets);
+
+  expect(await scan(hello.path)).toMatchObject([
+    { entry: { collection: "posts", id: "hello" }, mentions: [{ where: ["cover"] }] },
+  ]);
+  expect(await scan("README.md")).toEqual([]);
+
+  // A source file goes by its name, as in every other scan.
+  const pages = {
+    ...posts,
+    loaderType: "source" as const,
+    loaderFileName: "src/pages/index.astro",
+  };
+
+  expect(
+    await scanFile(
+      { ...site, collections: { pages } },
+      pages.loaderFileName,
+      '<img src="/src/assets/cover.png">',
+      targets,
+    ),
+  ).toMatchObject([{ entry: { collection: "pages", id: "index.astro" } }]);
 });
 
 const own = new Map([[OWN_DRAFT, [scanned(hello)]]]);

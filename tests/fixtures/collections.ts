@@ -1,4 +1,10 @@
-import type { CollectionManifestEntry } from "@/shared/types";
+import type { CollectionManifest, CollectionManifestEntry } from "@/shared/types";
+
+export const siteManifest = (collections: CollectionManifest = {}) => ({
+  collections,
+  components: {},
+  sidebar: [],
+});
 
 /** A glob collection of `posts`, with `overrides` for whatever else a test cares about. */
 export const globCollection = (

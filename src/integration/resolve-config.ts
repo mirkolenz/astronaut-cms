@@ -1,8 +1,4 @@
-/**
- * The one place the parsed config is split in two: what the admin bundle may
- * hold ({@link CmsClientConfig}) and what only the injected route may
- * ({@link CmsServerConfig}), so nothing server-only reaches the browser.
- */
+/** Split the settings a signed-in editor receives from those only the server uses. */
 import type { AstroConfig } from "astro";
 import type { RemotePattern } from "astro/assets/utils";
 import { join } from "pathe";
@@ -146,7 +142,11 @@ export function resolveClientConfig(
   config: ParsedCmsConfig,
   astro: { i18n?: AstroI18n; site?: string; base?: string },
   dev: boolean,
-  collections: CollectionManifest,
+  {
+    collections,
+    components,
+    sidebar,
+  }: Pick<CmsClientConfig, "collections" | "components" | "sidebar">,
   platform: ResolvedPlatform,
 ): CmsClientConfig {
   assertDistinctSlugs(collections);
@@ -166,10 +166,10 @@ export function resolveClientConfig(
     home,
     deployments: { preview: deployed(preview), site: deployed(checks && astro.site) },
     ...(ai && { ai: ai.settings }),
-    ...(config.webmcp?.enabled && {
-      webmcp: { originTrialToken: config.webmcp.originTrialToken },
-    }),
+    ...(config.webmcp?.enabled && { webmcp: true }),
     collections,
+    components,
+    sidebar,
   };
 }
 
@@ -202,8 +202,6 @@ export function resolveClientMedia({ repo, s3 }: ParsedMedia, dev: boolean): Cli
       ? {
           ...resolveLibrary(s3),
           publicUrl: s3.publicUrl,
-          // Where every presigned upload goes, which the admin's CSP has to allow.
-          storeOrigin: new URL(s3.url).origin,
           ...(dev && { directory: s3.devDirectory }),
         }
       : null,
@@ -260,6 +258,7 @@ export function resolveServerConfig(
     adminOrigin: dev ? undefined : adminOrigin,
     root: join("/", base, config.mountPoint),
     trailingSlash,
+    originTrialToken: config.webmcp?.enabled ? config.webmcp.originTrialToken : undefined,
     storage: resolveServerStorage(config, rootDir),
     // Nothing reaches the store in dev, so the route never holds its credential there.
     media: dev ? null : resolveMediaServer(config.media),

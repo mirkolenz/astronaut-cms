@@ -1,3 +1,4 @@
+import { symlinkSync } from "node:fs";
 import { join } from "pathe";
 import { expect, it } from "vitest";
 import { findConfig } from "@/integration/config-files";
@@ -83,6 +84,69 @@ it("carries a collection's label and description into the manifest", async () =>
     label: "Jobs",
     description: "Open positions.",
   });
+});
+
+it("collects each Lucide icon once across collections, nested components and sidebar items", async () => {
+  const root = project({
+    "src/content.config.ts":
+      'export const collections = { jobs: { loader: { __cmsPattern: "*.md" } } };',
+    "src/cms.config.ts": `export const collections = { jobs: { icon: "House" } };
+export const components = {
+  Grid: { component: "./Grid.astro", icon: "House", children: {
+    Tile: { component: "./Tile.astro", icon: "Image" },
+  } },
+};
+export const sidebar = {
+  docs: { label: "Docs", href: "/docs", icon: "Book" },
+  reports: { label: "Reports", component: "./reports", handler: "./handler" },
+};`,
+    "src/Grid.astro": "",
+    "src/Tile.astro": "",
+    "src/reports.ts": "export default () => null;",
+    "src/handler.ts": "export default () => null;",
+  });
+  const result = await loadConfigs(root, paths(root), null, warn);
+
+  expect(result.ui).toEqual({
+    clientPath: null,
+    lucide: ["House", "Image", "Book"],
+    pages: { reports: join(root, "src/reports.ts") },
+  });
+  expect(result.handlers).toEqual({ reports: join(root, "src/handler.ts") });
+  expect(result.sidebar).toEqual([
+    { key: "docs", label: "Docs", icon: "Book", kind: "link", href: "/docs" },
+    { key: "reports", label: "Reports", kind: "page" },
+  ]);
+});
+
+it("loads React icons with Astro's preserved JSX and skips overridden Lucide imports", async () => {
+  const root = project({
+    "tsconfig.json": '{"compilerOptions":{"jsx":"preserve"}}',
+    "src/cms.client.tsx": `export const icons = { Winery: () => <svg />, House: () => <svg /> };
+export const hooks = { isSiteMedia: () => true };`,
+    "src/cms.config.ts": `export const sidebar = {
+  wines: { label: "Wine", href: "/", icon: "Winery" },
+  home: { label: "Home", href: "/", icon: "House" },
+  docs: { label: "Docs", href: "/", icon: "Book" },
+};`,
+  });
+  symlinkSync(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir");
+  const result = await loadConfigs(root, paths(root, { content: false }), null, warn);
+
+  expect(result.ui.lucide).toEqual(["Book"]);
+  expect(result.siteMediaPath).toBe(join(root, "src/cms.client.tsx"));
+  expect(result.sidebar.map(({ icon }) => icon)).toEqual(["Winery", "House", "Book"]);
+});
+
+it("rejects names missing from the site registry and Lucide before generating imports", async () => {
+  const root = project({
+    "src/cms.client.ts": "export const icons = { Winery: () => null };",
+    "src/cms.config.ts": `export const sidebar = { docs: { label: "Docs", href: "/", icon: "Boook" } };`,
+  });
+
+  await expect(loadConfigs(root, paths(root, { content: false }), null, warn)).rejects.toThrow(
+    'unknown icon "Boook"',
+  );
 });
 
 it("carries a localized collection's languages, which it needs", async () => {

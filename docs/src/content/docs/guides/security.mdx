@@ -117,9 +117,19 @@ The server renders the admin HTML on demand with a fresh CSP nonce.
 The bootstrap checks `/cms/api/session` and starts sign-in automatically for new visitors.
 Only authenticated editors receive the runtime configuration or can use content, media and AI operations.
 
-The JavaScript bundle is public and includes the collection schema.
-The page's CSP also exposes configured object store origins.
-Protect the asset paths too if the schema is sensitive.
+For signed-out visitors the session probe returns the login path, whether to start sign-in and any sign-in error.
+Only a verified editor receives the collection and component schemas, labels, descriptions, sidebar links, contact and deployment settings.
+The response is private and cannot be cached.
+
+The sign-in page, static JavaScript, styles, fonts and license notices are public unless protected at the edge.
+This includes selected Lucide icons, every [registered icon](../cms-config/#custom-icons), [hooks](../cms-config/#hooks) and custom page components, even when the browser loads them only after sign-in.
+Keep private data in authenticated page handlers.
+The CMS package build limits the admin to client code, shared code and the public config helpers.
+Your site build rejects browser imports of the CMS and content configs, the default Astro config, server modules and page handlers, including indirect imports through shared modules.
+The page's CSP lists configured object store origins and its headers can include a public WebMCP origin trial token.
+OAuth redirects identify the provider, public client ID, callback URL and scopes.
+Protect the asset paths at the proxy if the UI itself must stay private.
+When upgrading, remove old public bundles from the deployment and any CDN caches.
 
 Set [`adminOrigin`](../../reference/configuration/#adminorigin) to restrict admin pages and the API to a specific host and port.
 By default, integrated builds use Astro's `site` when available.
@@ -251,8 +261,8 @@ The CMS ships its code in two halves that treat their dependencies differently.
 The server half, meaning the API, the storage backends and the integration, compiles in no third-party code.
 Its libraries are regular `dependencies` of the package, so a fix reaches your site through `npm update`, Renovate or Dependabot without waiting for a release, and `npm audit` sees them.
 
-The admin half is one prebuilt bundle, so your site installs none of its several hundred packages, the editor and its toolchain among them.
-None of that code ever runs on the server.
+The CMS prebuilds the editor and its toolchain.
+The site build shares React, Astro and Lucide with the admin so it can include just the Lucide icons in use.
 The package's build enforces this: a server import of any package that is not a declared dependency fails it, and so does a type declaration naming a package your site cannot install.
 The admin's UI components name the packages they wrap, such as `@base-ui/react`, which are optional peer dependencies: install them only if you want their full types in your pages.
 
@@ -265,7 +275,9 @@ A PDF or Word file is read in a worker of its own that has no DOM and no admin s
 
 The licenses of the bundled packages, including those of the stylesheet and its fonts, ship in the package as `dist/admin/THIRD_PARTY_LICENSES.md`.
 The admin header links to `THIRD_PARTY_LICENSES.txt` under the admin mount point.
-Your site's build adds the packages it bundles into the admin, such as React and whatever your `cms.config` imports.
+Your site's build adds the packages it bundles into the admin, such as React, Lucide and the dependencies of your icons, hooks and custom pages.
+The development server adds the admin's external packages directly.
+The full Lucide license file includes the ISC notice and the MIT notice for icons derived from Feather.
 The dependencies of your site's own pages remain yours to credit.
 
 ## Media

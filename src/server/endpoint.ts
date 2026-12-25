@@ -1,11 +1,22 @@
 /** Astro-route shell over `handler.ts`, one injected route covering every CMS API path. */
 import type { APIRoute } from "astro";
-import { guardAdminPage, handle } from "@/server/handler";
+import { server } from "virtual:astronaut-cms/server";
+import { guardAdminPage, handle, homePath } from "@/server/handler";
 
 export const prerender = false;
 
 /** The whole API for one request, also what the dev server calls without a route around it. */
 export { guardAdminPage, handle };
+
+/** Only routing and browser policy values belong on the public page. */
+export const shell = {
+  homePath,
+  root: server.root,
+  trailingSlash: server.trailingSlash,
+  originTrialToken: server.originTrialToken,
+  uploadOrigin: server.media?.s3.origin,
+  mediaOrigin: server.media && new URL(server.media.publicUrl).origin,
+};
 
 const route: APIRoute = (context) => {
   let address: string | undefined;

@@ -1,16 +1,5 @@
 import { defineCollection, defineComponent, definePage } from "astronaut-cms/config";
 import { z } from "astro/zod";
-import {
-  Sparkles,
-  LayoutGrid,
-  Star,
-  MousePointerClick,
-  Quote as QuoteIcon,
-  Image as ImageIcon,
-  Images,
-  Building2,
-  ChartColumn,
-} from "lucide-react";
 
 // A small, curated palette of blocks. Editors compose pages by inserting these
 // and filling short forms, so the set stays intentionally tight: a hero, a
@@ -36,7 +25,7 @@ export const components = {
     component: "@/components/Hero.astro",
     label: "Hero",
     description: "A large page opener with a headline, an image and a button.",
-    icon: Sparkles,
+    icon: "Sparkles",
   }),
 
   FeatureGrid: defineComponent({
@@ -52,13 +41,13 @@ export const components = {
         children: "markdown",
         component: "@/components/Feature.astro",
         label: "Feature",
-        icon: Star,
+        icon: "Star",
       }),
     },
     component: "@/components/FeatureGrid.astro",
     label: "Feature Grid",
     description: "A grid of features, each with an icon and a short text.",
-    icon: LayoutGrid,
+    icon: "LayoutGrid",
   }),
 
   CallToAction: defineComponent({
@@ -72,7 +61,7 @@ export const components = {
     component: "@/components/CallToAction.astro",
     label: "Call to Action",
     description: "A closing prompt with a button.",
-    icon: MousePointerClick,
+    icon: "MousePointerClick",
   }),
 
   Quote: defineComponent({
@@ -84,7 +73,7 @@ export const components = {
     component: "@/components/Quote.astro",
     label: "Quote",
     description: "A pull quote with its author.",
-    icon: QuoteIcon,
+    icon: "Quote",
   }),
 
   Figure: defineComponent({
@@ -97,7 +86,7 @@ export const components = {
     component: "@/components/Figure.astro",
     label: "Figure",
     description: "An image with a caption.",
-    icon: ImageIcon,
+    icon: "Image",
   }),
 
   // A list of objects, edited in place as a card per image.
@@ -109,7 +98,7 @@ export const components = {
     component: "@/components/Gallery.astro",
     label: "Gallery",
     description: "A grid of images.",
-    icon: Images,
+    icon: "Images",
   }),
 };
 
@@ -129,7 +118,7 @@ export const collections = {
   studio: defineCollection({
     label: "Studio",
     description: "Contact details shown in the footer.",
-    icon: Building2,
+    icon: "BuildingComplex",
   }),
 };
 
@@ -137,7 +126,7 @@ export const collections = {
 export const sidebar = {
   stats: definePage({
     label: "Statistics",
-    icon: ChartColumn,
+    icon: "ChartColumn",
     component: "@/admin/stats/Page.tsx",
     handler: "@/admin/stats/handler.ts",
   }),

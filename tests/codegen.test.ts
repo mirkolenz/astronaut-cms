@@ -1,7 +1,12 @@
 import { readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "pathe";
 import { expect, it } from "vitest";
-import { componentModules, componentTypes, writeModules } from "@/integration/component-codegen";
+import {
+  componentModules,
+  componentTypes,
+  standaloneModules,
+  writeModules,
+} from "@/integration/codegen";
 import { project } from "@tests/fixtures/project";
 
 const modules = componentModules("/site/src/cms.config.ts", {
@@ -29,6 +34,15 @@ it("declares no components without reading them off a config that may export non
 
   expect(types).not.toContain("typeof import");
   expect(types).toContain("InferComponentProps<{}, Side>");
+});
+
+it("carries the site's content and live collections into the standalone admin", () => {
+  const root = project({ "content.config.ts": "", "live.config.mjs": "" });
+
+  expect(standaloneModules(root)).toEqual({
+    "content.config.ts": `export * from ${JSON.stringify(join(root, "content.config.ts"))};\n`,
+    "live.config.ts": `export * from ${JSON.stringify(join(root, "live.config.mjs"))};\n`,
+  });
 });
 
 it("rewrites only changed files and removes stale ones", () => {

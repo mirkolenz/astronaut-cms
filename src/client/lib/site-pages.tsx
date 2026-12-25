@@ -6,7 +6,7 @@ import { createContext, lazy, use, type ComponentProps } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
 import type { z } from "astro/zod";
-import { sidebar } from "virtual:astronaut-cms/user-config";
+import { sidebar } from "@/client/lib/sidebar";
 import { API_PAGES } from "@/shared/auth";
 import { joinUrl } from "@/shared/url";
 import { cmsFetch } from "@/client/lib/api";

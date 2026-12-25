@@ -1,7 +1,6 @@
 import i18n from "i18next";
 import { call } from "@/client/lib/api";
 import config from "@/client/lib/config";
-import { components } from "virtual:astronaut-cms/user-config";
 import { libraryDirectories } from "@/shared/media";
 import { stripMediaPrefix } from "@/shared/paths";
 import { globEntry, type FileChange } from "@/shared/types";
@@ -68,7 +67,7 @@ export async function restoredReferences(
   if (before?.text === undefined) throw new Error(i18n.t(($) => $.changes.unavailableFile));
 
   const { scanFile } = await import("@/shared/mentions");
-  const scanned = await scanFile({ ...config, components }, previousPath, before.text, targets);
+  const scanned = await scanFile(config, previousPath, before.text, targets);
 
   return scanned.flatMap(({ entry, mentions }) =>
     mentions.map(({ where, declared }) => ({

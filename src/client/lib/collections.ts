@@ -1,7 +1,7 @@
 import { BarChart3, FileCode, FileText, NotebookPen } from "lucide-react";
 import { basename } from "pathe";
 import { notFound, useParams } from "@tanstack/react-router";
-import { collectionIcons } from "virtual:astronaut-cms/user-config";
+import { iconFor } from "@/client/lib/icons";
 import { joinLocale, localeOf, splitLocale } from "@/shared/i18n";
 import { singletonEntry } from "@/shared/types";
 import { collectionSlug } from "@/shared/url";
@@ -41,7 +41,7 @@ export function collectionDescription(name: string): string | undefined {
 
 /** A collection's own icon, or one for the kind of collection it is. */
 export function collectionIcon(name: string): ComponentIcon {
-  return collectionIcons[name] ?? ICONS[collectionKind(name)];
+  return iconFor(config.collections[name]?.icon) ?? ICONS[collectionKind(name)];
 }
 
 /** The entry the page edits, which for a singleton's default language is at its collection's own URL. */

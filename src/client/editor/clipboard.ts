@@ -36,7 +36,7 @@ import {
   type LexicalEditor,
   type LexicalNode,
 } from "lexical";
-import { components } from "virtual:astronaut-cms/user-config";
+import config from "@/client/lib/config";
 import type { ClientComponentDef } from "@/internal/user-config";
 import { findComponent } from "@/shared/component-lookup";
 import { isAllowedLink } from "@/shared/links";
@@ -76,7 +76,9 @@ function $parse(text: string): RootContent[] | undefined {
 function isAccepted(misplaced: string[]): boolean {
   if (misplaced.length === 0) return true;
 
-  const names = new Set(misplaced.map((name) => findComponent(name, components)?.label ?? name));
+  const names = new Set(
+    misplaced.map((name) => findComponent(name, config.components)?.label ?? name),
+  );
 
   toastError(i18n.t(($) => $.editors.pasteMisplaced, { names: [...names].join(", ") }));
 
@@ -85,7 +87,7 @@ function isAccepted(misplaced: string[]): boolean {
 
 /** Whether components go where the `allowed` ones do, or the user learns which do not. */
 const isPlaced = (content: RootContent[], allowed: Record<string, ClientComponentDef>): boolean =>
-  isAccepted(misplacedComponents(content, allowed, components));
+  isAccepted(misplacedComponents(content, allowed, config.components));
 
 // Whole blocks stay blocks of their own, after the one with the caret or the one selected.
 function $insertWhole(blocks: LexicalNode[]): void {
@@ -221,7 +223,12 @@ function $handlePaste(event: ClipboardEvent | InputEvent | KeyboardEvent): boole
   const line = parsed?.[0];
   const first = line?.type === "paragraph" ? line.children[0] : line;
 
-  if (!parsed || !first || !isJsxElement(first) || !findComponent(first.name ?? "", components)) {
+  if (
+    !parsed ||
+    !first ||
+    !isJsxElement(first) ||
+    !findComponent(first.name ?? "", config.components)
+  ) {
     // What is pasted on a block selected as a whole goes after it, rather than in its place,
     // but files go to whatever takes them, which may fail.
     if (data?.types.some((type) => type.startsWith("text/"))) $startLine();

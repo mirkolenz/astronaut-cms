@@ -1,3 +1,4 @@
+import "@tests/fixtures/client";
 import { afterEach, expect, it } from "vitest";
 import { $getNodeByKey, $getRoot, $isParagraphNode, $isTextNode, HISTORY_MERGE_TAG } from "lexical";
 import { buildEditorFromExtensions, getExtensionDependencyFromEditor } from "@lexical/extension";

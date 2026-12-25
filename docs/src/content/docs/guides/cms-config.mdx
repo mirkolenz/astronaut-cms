@@ -5,17 +5,58 @@ description: Define collection options, the pages and links of the admin's sideb
 
 import { Aside } from "@astrojs/starlight/components";
 
-The CMS config file (`src/cms.config.ts`, in the site's `srcDir`) holds everything the CMS adds to your content collections: the MDX block components editors can use in entry bodies, options per collection, the pages and links of the admin's sidebar, and the hooks the admin runs.
+The CMS config file (`src/cms.config.ts`, in the site's `srcDir`) holds everything the CMS adds to your content collections: the MDX block components editors can use in entry bodies, options per collection, and the pages and links of the admin's sidebar.
 Everything else, such as storage, media and the assistant, is configured in `astro.config.ts`.
 
-The file is bundled into the admin and loaded on the server to render components, so keep secrets and Node-only imports out of it.
+The integration reads this file in Node and uses it on the server to render components.
+The editor receives collection options, field schemas, component definitions and sidebar entries through the authenticated session endpoint.
+Keep credentials in server environment variables.
+
+## Icons
+
+Set `icon` to a [Lucide](https://lucide.dev/icons/) name in PascalCase, such as `"House"`.
+The same names work for collections, components, nested children and sidebar items.
+TypeScript suggests the available names and the CMS checks them when loading the config.
+Use the current name, such as `"BuildingComplex"` for the former `"Building2"` icon.
+The CMS imports the selected icons automatically.
+
+### Custom icons
+
+Export `icons` from `cms.client`, a module in the same directory as the CMS config, to add names or override Lucide icons.
+Each React component should pass `className` to its SVG so the admin can size it.
+
+```ts title="src/cms.client.ts"
+import { defineIcons } from "astronaut-cms/config";
+import { CustomHouse, Winery } from "@/icons";
+
+export const icons = defineIcons({ Winery, House: CustomHouse });
+```
+
+```ts title="src/cms.config.ts"
+import { defineCollection } from "astronaut-cms/config";
+
+export const collections = {
+  wines: defineCollection({ icon: "Winery" }),
+  pages: defineCollection({ icon: "House" }),
+  news: defineCollection({ icon: "Newspaper" }),
+};
+```
+
+Here `House` uses the site's component wherever the config names it.
+`Newspaper` still comes from Lucide.
+The admin's own controls keep their original icons.
+Astro generates the types for the client module during sync, so TypeScript picks up the registry keys directly.
+
+The client module can export icons, [hooks](#hooks) or both.
+The CMS reads it in Node during setup, so keep browser APIs out of module initialization.
+Restart the dev server after creating it.
+All registered icons ship in public JavaScript, even unused ones.
 
 ## Basic Setup
 
 ```ts title="src/cms.config.ts"
 import { defineComponent } from "astronaut-cms/config";
 import { z } from "astro/zod";
-import { TriangleAlert } from "lucide-react";
 
 export const components = {
   Alert: defineComponent({
@@ -25,7 +66,7 @@ export const components = {
     component: "@/components/Alert.astro",
     children: "markdown",
     label: "Alert",
-    icon: TriangleAlert,
+    icon: "TriangleExclamationPoint",
   }),
 };
 ```
@@ -40,14 +81,13 @@ The `collections` export gives options to collections of `src/content.config.ts`
 
 ```ts title="src/cms.config.ts"
 import { defineCollection } from "astronaut-cms/config";
-import { Users } from "lucide-react";
 
 export const collections = {
   team: defineCollection({
     sort: { by: "file" },
     label: "Team",
     description: "The people shown on the about page.",
-    icon: Users,
+    icon: "Users",
   }),
   posts: defineCollection({
     preview: "/blog/{id}/",
@@ -74,15 +114,18 @@ An entry is either a page the admin renders within its own layout or a link that
 
 ```ts title="src/cms.config.ts"
 import { defineLink, definePage } from "astronaut-cms/config";
-import { BookOpen, Store } from "lucide-react";
 
 export const sidebar = {
   shop: definePage({
     label: "Shop",
-    icon: Store,
+    icon: "Store",
     component: "@/admin/shop/Page.tsx",
   }),
-  handbook: defineLink({ label: "Handbook", href: "https://example.com/handbook", icon: BookOpen }),
+  handbook: defineLink({
+    label: "Handbook",
+    href: "https://example.com/handbook",
+    icon: "BookOpen",
+  }),
 };
 ```
 
@@ -184,15 +227,17 @@ Of the handler's headers, only `Content-Type`, `Content-Language`, `Content-Disp
 
 ## Hooks
 
-The `hooks` export holds functions the admin runs at fixed points.
-They run in the browser, like everything else of `cms.config.ts`.
+Export `hooks` from `cms.client`, which they share with [custom icons](#custom-icons).
+The admin runs them in the browser, and the server also checks `isSiteMedia`.
+This module, its imports and custom page components are public JavaScript.
+Keep private settings in `cms.config.ts` and data access in page handlers.
 
 ### `uploadPath`
 
 Names every new upload before the admin checks it against the files already there, so its dialog asks about the path the file will really take.
 It receives the library and the path the editor chose (the open folder and the file's name), and returns the path to store the file at:
 
-```ts title="src/cms.config.ts"
+```ts title="src/cms.client.ts"
 import { defineHooks } from "astronaut-cms/config";
 
 export const hooks = defineHooks({
@@ -217,7 +262,7 @@ An object store then adds the file's content hash to the name it returns.
 Use this hook when the site reads files directly, for example when it builds a gallery from a folder.
 The media library labels matching files as used by the site and excludes them from **Unused only**.
 
-```ts title="src/cms.config.ts"
+```ts title="src/cms.client.ts"
 import { defineHooks } from "astronaut-cms/config";
 
 export const hooks = defineHooks({
@@ -302,10 +347,10 @@ The body shows it on the component's block, and the inspector lists structured c
 
 ### `icon`
 
-- **Type:** `ComponentIcon`
+- **Type:** `IconName`
 - **Default:** `undefined`
 
-An icon shown in the admin panel, any React component that takes a `className`, such as a [Lucide React](https://lucide.dev) icon.
+A [Lucide or custom icon name](#icons).
 
 ## Nested Components
 
@@ -335,7 +380,7 @@ export const components = {
 };
 ```
 
-In MDX content, the tabs use JSX.
+In MDX content, this renders as:
 
 ```jsx
 <Tabs>

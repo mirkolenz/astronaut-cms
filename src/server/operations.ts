@@ -3,7 +3,7 @@
  * provider parameter. The typed client and the assistant's tools are projections of this registry.
  */
 import { z } from "astro/zod";
-import { client, components, loadSiteMediaHook } from "virtual:astronaut-cms/server";
+import { client, loadSiteMediaHook } from "virtual:astronaut-cms/server";
 import { componentEntries } from "@/shared/component-lookup";
 import { referencedCollections, referenceSchema } from "@/shared/entry-references";
 import { collectionEnum } from "@/shared/collection-schema";
@@ -136,7 +136,7 @@ const hasLiveLibrary = mediaLibraries(client.media).some((id) => !isTransactiona
 const referable = new Set(
   [
     ...Object.values(client.collections).map((col) => col.schema),
-    ...componentEntries(components).map(([, def]) => def.props),
+    ...componentEntries(client.components).map(([, def]) => def.props),
   ].flatMap((schema) => {
     const references = schema && referenceSchema(schema);
 

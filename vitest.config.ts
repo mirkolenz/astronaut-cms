@@ -11,7 +11,7 @@ export default defineConfig({
     alias: [
       { find: "astro:env/server", replacement: path("tests/fixtures/env.ts") },
       { find: /^astro:content$/, replacement: path("tests/fixtures/astro-content.ts") },
-      ...["server", "local-storage", "content", "user-config"].map((name) => ({
+      ...["ui", "server", "local-storage", "content"].map((name) => ({
         find: `virtual:astronaut-cms/${name}`,
         replacement: path("tests/fixtures", `${name}.ts`),
       })),

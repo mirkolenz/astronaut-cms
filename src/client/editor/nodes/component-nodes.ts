@@ -20,7 +20,7 @@ import {
   type ElementDOMSlot,
   type LexicalNode,
 } from "lexical";
-import { components } from "virtual:astronaut-cms/user-config";
+import config from "@/client/lib/config";
 import type { ClientComponentDef } from "@/internal/user-config";
 import { findComponent } from "@/shared/component-lookup";
 import { $isRawNode } from "@/client/editor/nodes/raw-node";
@@ -203,7 +203,7 @@ export const $setComponent = (node: ComponentNode, value: Component): ComponentN
   $setState(node, componentState, value);
 
 export const definitionOf = ({ name }: Component): ClientComponentDef | undefined =>
-  name === null ? undefined : findComponent(name, components);
+  name === null ? undefined : findComponent(name, config.components);
 
 /** The components a component consists of, where it takes those alone. */
 export function $structuredChildren(

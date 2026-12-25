@@ -2,7 +2,7 @@ import i18n from "i18next";
 import { expect, it } from "vitest";
 import en from "@/client/i18n/locales/en";
 import { setConfig } from "@/client/lib/config";
-import type { CmsClientConfig } from "@/integration/types";
+import { client } from "@tests/fixtures/server";
 import type { FieldSchema } from "@/shared/field-schema";
 import { referenceLabel } from "@/client/lib/reference-label";
 import { blogCollection } from "@tests/fixtures/collections";
@@ -18,10 +18,11 @@ it("words a reference by the labels that lead to its value", async () => {
       },
     },
   };
-  // Only the collections are read.
+
   setConfig({
+    ...client,
     collections: { posts: { ...blogCollection, schema } },
-  } as unknown as CmsClientConfig);
+  });
   const at = (where: (string | number)[]) =>
     referenceLabel({ collection: "posts", entryId: "hello", where, declared: true });
 

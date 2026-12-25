@@ -41,22 +41,11 @@ export const API_UPLOAD = `${API_BASE}/upload`;
 /** Requests of the site's pages as `${API_PAGES}/<key>/<path>`, run in the adapter's runtime. */
 export const API_PAGES = `${API_BASE}/pages`;
 
-/**
- * What {@link API_SESSION} answers, declared here so the client can name the shape without the server.
- * `config` is present for a recognised editor and absent for everyone else, which doubles as "signed in".
- */
-export interface SessionState {
-  /** Where the sign-in link goes. */
-  loginUrl: string;
-  /** Whether the shell should start the redirect without waiting for a click. */
-  autoLogin: boolean;
-  /** Why nobody can sign in, or why this session stopped counting. */
-  error?: string;
-  /** The account this tab was opened under. */
-  editor?: { actor: string; login: string };
-  /** Sent only to a recognised editor: it is an inventory of the deployment. */
-  config?: CmsClientConfig;
-}
+/** The session probe returns either sign-in instructions or the verified editor and configuration. */
+export type SessionState = { loginUrl: string } & (
+  | { editor?: never; config?: never; autoLogin: boolean; error?: string }
+  | { editor: { actor: string; login: string }; config: CmsClientConfig }
+);
 
 /** The OAuth client secret of the configured GitHub App or GitLab application, which also derives the session cookie's key. */
 export const GITHUB_CLIENT_SECRET_ENV = "ASTRONAUT_CMS_GITHUB_CLIENT_SECRET";

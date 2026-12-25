@@ -15,7 +15,6 @@
     "@fontsource-variable/geist": "^5",
     "astro": "^7",
     "astronaut-cms": "file:..",
-    "lucide-react": "^1",
     "react": "^19",
     "react-dom": "^19"
   }

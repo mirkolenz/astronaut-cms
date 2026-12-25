@@ -3,7 +3,6 @@
  * the value, such as "Gallery, Images, Item 3".
  */
 import i18n from "i18next";
-import { components } from "virtual:astronaut-cms/user-config";
 import config from "@/client/lib/config";
 import { collectionLabel } from "@/client/lib/collections";
 import { pathLabels, propLabels } from "@/client/lib/field-values";
@@ -21,7 +20,7 @@ function placeLabels({ collection, where, declared }: Reference): string[] {
   if (first === MARKDOWN_IMAGE) return [i18n.t(($) => $.references.image)];
 
   // The prop of a component in the body, see `propPath`.
-  for (const [name, def] of componentLookup(components)) {
+  for (const [name, def] of componentLookup(config.components)) {
     const prop = Object.entries(objectShape(def.props) ?? {}).find(
       ([key]) => propPath(name, key) === first,
     );

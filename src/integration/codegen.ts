@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "pathe";
+import { findConfig } from "@/integration/config-files";
 
 /** The module a site imports its MDX components and their props from. */
 export const COMPONENTS_MODULE = "astronaut-cms:components";
@@ -55,6 +56,19 @@ export const resolveProps = propsResolver(components, resolveImage);
   return modules;
 }
 
+/** The standalone admin has a source directory of its own, which only carries over the site's collections. */
+export function standaloneModules(srcDir: string): Record<string, string> {
+  const modules: Record<string, string> = {};
+
+  for (const name of ["content.config", "live.config"] as const) {
+    const path = findConfig(srcDir, name);
+
+    if (path) modules[`${name}.ts`] = `export * from ${quote(path)};\n`;
+  }
+
+  return modules;
+}
+
 /**
  * Writes `modules` into `dir` and removes any other file there. A file whose
  * content is unchanged is left alone, so the dev server reloads nothing.
@@ -63,7 +77,7 @@ export function writeModules(dir: string, modules: Record<string, string>): void
   mkdirSync(dir, { recursive: true });
 
   for (const file of readdirSync(dir)) {
-    if (!Object.hasOwn(modules, file)) rmSync(join(dir, file));
+    if (!Object.hasOwn(modules, file)) rmSync(join(dir, file), { recursive: true });
   }
 
   for (const [file, content] of Object.entries(modules)) {
@@ -71,6 +85,13 @@ export function writeModules(dir: string, modules: Record<string, string>): void
 
     if (!existsSync(path) || readFileSync(path, "utf-8") !== content) writeFileSync(path, content);
   }
+}
+
+/** A reference to a site module from Astro's generated declarations. */
+export function moduleType(typesDir: string, file: string): string {
+  const path = relative(typesDir, file);
+
+  return `typeof import(${quote(path.startsWith("../") ? path : `./${path}`)})`;
 }
 
 /**
@@ -83,10 +104,8 @@ export function componentTypes(
   names: string[],
 ): string {
   // A config that defines no components may not export any, which the type would then name.
-  const config = configPath && names.length > 0 && relative(typesDir, configPath);
-  const components = config
-    ? `typeof import(${quote(config.startsWith("../") ? config : `./${config}`)}).components`
-    : "{}";
+  const components =
+    configPath && names.length > 0 ? `${moduleType(typesDir, configPath)}.components` : "{}";
 
   return `declare module "${COMPONENTS_MODULE}" {
   type Infer<Side extends "input" | "output"> = import("astronaut-cms/internal").InferComponentProps<${components}, Side>;

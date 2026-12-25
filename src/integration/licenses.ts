@@ -17,6 +17,9 @@ const LICENSES_FILE = "THIRD_PARTY_LICENSES.md";
 
 const BOOTSTRAP = "astronaut-cms/bootstrap";
 
+/** The site supplies these imports to the prebuilt admin. */
+export const ADMIN_EXTERNALS = ["astro", "react", "react-dom", "lucide-react"];
+
 /** A license file by its conventional name, such as `LICENSE`, `LICENCE.md` or `COPYING`. */
 const LICENSE_FILE = /^(licen[cs]e|copying)/i;
 
@@ -105,23 +108,36 @@ function reachable(
 /**
  * Serves the notices of everything the admin ships at `path` under `base`: those
  * the package's build compiled in, and in a site's build the packages it bundles
- * into the admin, such as React and what `cms.config` imports.
+ * into the admin, including the selected Lucide icons and any custom pages.
  */
 export function licensesPlugin(path: string, base: string): Plugin {
-  const own = async () => {
+  const notices = async (dirs: Iterable<string>) => {
     const dir = dirname(fileURLToPath(import.meta.resolve(BOOTSTRAP)));
+    const [compiled, bundled] = await Promise.all([
+      readFile(join(dir, LICENSES_FILE), "utf8"),
+      Promise.all([...dirs].map(packageLicense)),
+    ]);
 
-    return readFile(join(dir, LICENSES_FILE), "utf8");
+    return `${compiled.trimEnd()}\n\n${render(bundled)}\n`;
   };
 
   return {
     name: "astronaut-cms:licenses",
 
     configureServer(server) {
+      // Dev has no output chunks to trace. Resolve the admin's external imports directly.
+      const dirs = ADMIN_EXTERNALS.map((name) => {
+        const owner = owningPackage(fileURLToPath(import.meta.resolve(name)));
+
+        if (!owner) throw new Error(`Cannot find the package for ${name}.`);
+
+        return owner.dir;
+      });
+
       server.middlewares.use(join("/", base, path), (_req, res, next) => {
-        own().then((notices) => {
+        notices(dirs).then((text) => {
           res.setHeader("content-type", "text/plain; charset=utf-8");
-          res.end(notices);
+          res.end(text);
         }, next);
       });
     },
@@ -153,14 +169,10 @@ export function licensesPlugin(path: string, base: string): Plugin {
         }
       }
 
-      const [compiled, bundled] = await Promise.all([
-        own(),
-        Promise.all([...dirs].map(packageLicense)),
-      ]);
       this.emitFile({
         type: "asset",
         fileName: relative("/", path),
-        source: `${compiled.trimEnd()}\n\n${render(bundled)}\n`,
+        source: await notices(dirs),
       });
     },
   };

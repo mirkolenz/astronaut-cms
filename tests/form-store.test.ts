@@ -1,3 +1,4 @@
+import "@tests/fixtures/client";
 import i18n from "i18next";
 import { describe, expect, it } from "vitest";
 import en from "@/client/i18n/locales/en";

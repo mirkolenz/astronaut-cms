@@ -8,6 +8,7 @@ import { dts } from "rolldown-plugin-dts";
 import pkg from "./package.json" with { type: "json" };
 import { thirdPartyLicenses } from "./vite.licenses.ts";
 import { dependencyPolicy, environmentAliases } from "./vite.plugins.ts";
+import { ADMIN_EXTERNALS } from "./src/integration/licenses.ts";
 
 const src = (path: string) => resolve(import.meta.dirname, "src", path);
 
@@ -15,9 +16,8 @@ const src = (path: string) => resolve(import.meta.dirname, "src", path);
 const UI_DIR = "client/components/ui";
 
 // The server compiles in no third-party code and may import only the declared
-// dependencies. The admin is one bundle with everything compiled in but React,
-// which the site's pages render inside it. Every declaration names only what
-// a site can install. See the security guide.
+// dependencies. The admin shares React, Astro and Lucide with the site's build.
+// Every declaration names only what a site can install. See the security guide.
 export default defineConfig({
   base: "./",
   // The declarations the dts plugin emits are modules too, and not for stripping.
@@ -154,11 +154,8 @@ export default defineConfig({
           entry: {
             bootstrap: src("client/bootstrap.ts"),
             admin: src("client/admin.ts"),
-            // What the admin loads of `cms.config`, as `astronaut-cms/config` and
-            // `astronaut-cms/internal` resolve under the admin's export condition,
-            // so it shares the admin's chunks instead of the server's unbundled ones.
+            // Helpers available to the public client module and custom pages.
             config: src("config.ts"),
-            internal: src("internal/user-config.ts"),
             // Every UI component, each its own entry, as `astronaut-cms/ui/*` exports them.
             ...Object.fromEntries(
               globSync("*.tsx", { cwd: src(UI_DIR) }).map((file) => [
@@ -174,12 +171,12 @@ export default defineConfig({
           checks: { moduleLevelDirective: false },
           // Worker builds take these too.
           plugins: [
-            // React and astro's zod are the site's, one instance for the admin and its
-            // `cms.config`. The declarations of the UI components name the packages
+            // Share Lucide with the icons selected by the site's config.
+            // The declarations of the UI components name the packages
             // they wrap, optional peers a site installs for their types.
             dependencyPolicy({
               self: pkg.name,
-              external: ["astro", "react", "react-dom"],
+              external: ADMIN_EXTERNALS,
               types: Object.keys(pkg.peerDependencies),
             }),
           ],

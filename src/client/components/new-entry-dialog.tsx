@@ -5,7 +5,6 @@ import { objectShape } from "@/shared/field-schema";
 import { toLabel } from "@/shared/labels";
 import { useTranslation } from "react-i18next";
 import { join } from "pathe";
-import { components } from "virtual:astronaut-cms/user-config";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { collectionLabel } from "@/client/lib/collections";
 import config from "@/client/lib/config";
@@ -61,7 +60,7 @@ function NewEntryForm({
   const [entryLocale, setEntryLocale] = useState(locale ?? "");
   const [title, setTitle] = useState("");
   const [preferred, setPreferred] = useState<EntryFormat | undefined>(
-    Object.keys(components).length ? "mdx" : undefined,
+    Object.keys(config.components).length ? "mdx" : undefined,
   );
   const input = useId();
   const { titleField: key } = col;

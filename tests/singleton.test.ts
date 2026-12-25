@@ -17,7 +17,7 @@ import { collectionSlug } from "@/shared/url";
 import { resolveClientConfig, resolvePlatform } from "@/integration/resolve-config";
 import { cmsConfigSchema } from "@/integration/config-schema";
 import type { CmsClientConfig } from "@/integration/types";
-import { globCollection } from "@tests/fixtures/collections";
+import { globCollection, siteManifest } from "@tests/fixtures/collections";
 import { TreeStorage, storageOptions } from "@tests/fixtures/storage";
 
 const firma = globCollection("firma.yml", "src/content", {
@@ -223,9 +223,10 @@ it("addresses collections in lowercase and a singleton by its language alone, th
 
 it("refuses collections that share an admin URL", () => {
   const options = cmsConfigSchema.parse({});
-  const clashing = { newsPage: firma, "news-page": firma };
+  const collections = { newsPage: firma, "news-page": firma };
+  const manifest = siteManifest(collections);
 
-  expect(() => resolveClientConfig(options, {}, false, clashing, resolvePlatform(options))).toThrow(
+  expect(() => resolveClientConfig(options, {}, false, manifest, resolvePlatform(options))).toThrow(
     "share the admin URL 'news-page'",
   );
 });

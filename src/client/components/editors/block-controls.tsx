@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlert, ClipboardPaste, Copy, CopyPlus, Plus, Scissors, Trash2 } from "lucide-react";
 import type { ComponentIcon } from "@/config";
+import { iconFor } from "@/client/lib/icons";
 import type { ClientComponentDef } from "@/internal/user-config";
 import type { ClipboardActions } from "@/client/lib/item-actions";
 import { IconButton, LabelTooltip } from "@/client/components/icon-button";
@@ -127,7 +128,11 @@ export function AddChildMenu({
 }) {
   return (
     <AddMenu
-      options={Object.entries(childDefs).map(([key, { label, icon }]) => ({ key, label, icon }))}
+      options={Object.entries(childDefs).map(([key, { label, icon }]) => ({
+        key,
+        label,
+        icon: iconFor(icon),
+      }))}
       onAdd={(name) => {
         const def = childDefs[name];
 

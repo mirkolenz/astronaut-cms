@@ -1,3 +1,4 @@
+import type { ComponentManifest, SidebarItem } from "@/internal/user-config";
 import type { ContentI18n } from "@/shared/i18n";
 import type { ClientMediaConfig, S3Target } from "@/shared/media";
 import type { CollectionManifest } from "@/shared/types";
@@ -77,6 +78,8 @@ export interface CmsServerConfig {
   root: string;
   /** The site's `trailingSlash` policy, which the CMS's own URLs have to follow for Astro to match them. */
   trailingSlash: "always" | "never" | "ignore";
+  /** Public token for the admin page's Origin-Trial header. */
+  originTrialToken?: string;
   storage: ServerStorageConfig;
   /** The object store, null when there is none or a dev run keeps it in the working tree. */
   media: MediaServerConfig | null;
@@ -111,6 +114,8 @@ export interface CmsClientConfig {
   deployments: { preview: string | null; site: string | null };
   ai?: AiSettings;
   /** Present exactly when the tools are exposed to agents in the browser. */
-  webmcp?: { originTrialToken?: string };
+  webmcp?: true;
   collections: CollectionManifest;
+  components: ComponentManifest;
+  sidebar: SidebarItem[];
 }

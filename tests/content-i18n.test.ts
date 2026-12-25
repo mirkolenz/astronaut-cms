@@ -6,6 +6,7 @@ import {
   resolveContentI18n,
   resolvePlatform,
 } from "@/integration/resolve-config";
+import { siteManifest } from "@tests/fixtures/collections";
 
 const locales = ["en", "de"];
 
@@ -67,8 +68,13 @@ describe("resolveContentI18n", () => {
       locales: [{ path: "deutsch", codes: ["de"] as [string] }],
     };
     const resolve = (i18n: typeof astro) =>
-      resolveClientConfig(cmsConfigSchema.parse({}), { i18n }, false, {}, resolvePlatform({}))
-        .locale;
+      resolveClientConfig(
+        cmsConfigSchema.parse({}),
+        { i18n },
+        false,
+        siteManifest(),
+        resolvePlatform({}),
+      ).locale;
 
     expect(resolve(astro)).toBe("de");
     expect(

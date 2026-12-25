@@ -50,8 +50,6 @@ type RepoLibrary = ClientLibrary & { directory: string };
 export interface ClientS3Library extends ClientLibrary {
   /** The base the library's keys are publicly served under. */
   publicUrl: string;
-  /** Origin of the store's S3 API, where presigned uploads go, which the admin's CSP has to allow. */
-  storeOrigin: string;
   /** `astro dev` only: the directory holding the bytes instead of the store, while references keep the store's URL format. */
   directory?: string;
 }
@@ -92,8 +90,8 @@ export function mediaLibrary(media: ClientMediaConfig, library: MediaLibraryId):
 }
 
 /** Every directory of the project a library keeps its bytes in. */
-export function libraryDirectories(media: ClientMediaConfig): string[] {
-  return mediaLibraries(media).flatMap((id) => mediaLibrary(media, id).directory ?? []);
+export function libraryDirectories({ repo, s3 }: MediaRefConfig): string[] {
+  return s3?.directory == null ? [repo.directory] : [repo.directory, s3.directory];
 }
 
 /** Whether a media write joins the pending changeset, as the repository's does, an object store being live, its dev copy included. */

@@ -8,28 +8,36 @@ import {
   resolveServerConfig,
 } from "@/integration/resolve-config";
 import { cmsVitePlugin, type CmsVitePluginOptions } from "@/integration/vite-plugin";
+import { loadConfigs } from "@/integration/load-config";
 import { cmsConfigSchema, type CmsConfig } from "@/integration/config-schema";
 import type { CollectionManifest } from "@/shared/types";
 import { project } from "@tests/fixtures/project";
+import { siteManifest } from "@tests/fixtures/collections";
+
+type Options = Partial<
+  Pick<CmsVitePluginOptions, "referenced" | "ui" | "handlers" | "configPath">
+> & {
+  config?: CmsConfig;
+  collections?: CollectionManifest;
+};
 
 const plugin = (
   root: string,
-  userConfigPath: string | null = null,
   {
     referenced = null,
+    ui,
+    handlers = {},
+    configPath = null,
     config = {},
     collections = {},
-  }: Partial<Pick<CmsVitePluginOptions, "referenced">> & {
-    config?: CmsConfig;
-    collections?: CollectionManifest;
-  } = {},
+  }: Options = {},
 ) =>
   cmsVitePlugin({
     clientConfig: resolveClientConfig(
       cmsConfigSchema.parse(config),
       {},
       false,
-      collections,
+      siteManifest(collections),
       resolvePlatform({}),
     ),
     serverConfig: resolveServerConfig(
@@ -38,35 +46,109 @@ const plugin = (
       { base: "/", trailingSlash: "ignore", site: undefined },
       false,
     ),
-    userConfigPath,
-    components: {},
+    ui: ui ?? { clientPath: null, lucide: [], pages: {} },
+    siteMediaPath: null,
     componentsEntry: join(root, "components.ts"),
     collectionsEntry: join(root, "collections.js"),
-    pages: {},
+    handlers,
+    configPath,
     rootDir: root,
     referenced,
   });
 
-it("loads a CMS config that exports collections without components", async () => {
-  const root = project({
-    "src/cms.config.ts": "export const collections = {};",
-    "src/entry.ts":
-      'import { components } from "virtual:astronaut-cms/user-config"; export default components;',
-  });
-  const result = await build({
+function emittedCode(result: Awaited<ReturnType<typeof build>>) {
+  return [result]
+    .flat()
+    .flatMap((output) =>
+      "output" in output ? output.output.map((chunk) => ("code" in chunk ? chunk.code : "")) : [],
+    )
+    .join("\n");
+}
+
+const browserBuild = (root: string, options?: Options) =>
+  build({
     root,
     logLevel: "silent",
-    resolve: {
-      alias: {
-        "astronaut-cms/internal": join(import.meta.dirname, "../src/internal/user-config.ts"),
-      },
-    },
-    plugins: [plugin(root, join(root, "src/cms.config.ts"))],
+    plugins: [plugin(root, options)],
     build: { lib: { entry: "src/entry.ts", formats: ["es"] }, write: false },
   });
 
-  expect(result).toBeDefined();
+it("keeps private settings and unused Lucide icons out of every public chunk", async () => {
+  const root = project({
+    "src/cms.client.ts": 'export const hooks = { uploadPath: () => "public-hook" };',
+    "src/page.ts": 'export default "public-page";',
+    "src/entry.ts": 'export { icons, hooks, pages } from "virtual:astronaut-cms/ui";',
+  });
+  const result = await browserBuild(root, {
+    config: { contact: "private-contact" },
+    ui: {
+      clientPath: join(root, "src/cms.client.ts"),
+      lucide: ["House"],
+      pages: { page: join(root, "src/page.ts") },
+    },
+  });
+  const code = emittedCode(result);
+
+  expect(code).toContain("public-hook");
+  expect(code).toContain("public-page");
+  expect(code).toContain('"house"');
+  expect(code).not.toContain('"alarm-clock"');
+  expect(code).not.toContain("private-contact");
 });
+
+it("bundles an icons-only registry without requiring hooks or importing the overridden icon", async () => {
+  const root = project({
+    "src/cms.config.ts": `export const sidebar = { home: { label: "Home", href: "/", icon: "House" } };`,
+    "src/cms.client.ts": `export const icons = {
+      House: () => "custom-house",
+      Winery: () => "custom-winery",
+    };`,
+    "src/entry.ts": 'export { icons, hooks } from "virtual:astronaut-cms/ui";',
+  });
+  const { ui, siteMediaPath } = await loadConfigs(
+    root,
+    { cms: join(root, "src/cms.config.ts"), content: null },
+    null,
+    () => {},
+  );
+  const code = emittedCode(await browserBuild(root, { ui }));
+
+  expect(siteMediaPath).toBeNull();
+  expect(code).toContain("custom-house");
+  expect(code).toContain("custom-winery");
+  expect(code).not.toContain('"house"');
+});
+
+it.each([
+  "virtual:astronaut-cms/server",
+  "virtual:astronaut-cms/content",
+  "virtual:astronaut-cms/local-storage",
+])("refuses indirect browser imports of %s", async (source) => {
+  const root = project({
+    "src/entry.ts": 'export const page = () => import("./shared");',
+    "src/shared.ts": `export * from "${source}";`,
+  });
+
+  await expect(browserBuild(root)).rejects.toThrow(/Server-only CMS/);
+});
+
+it.each(["./cms.config", "./cms.config.ts?raw", "./handler"])(
+  "refuses to publish %s with a custom page",
+  async (source) => {
+    const root = project({
+      "src/entry.ts": `export * from "${source}";`,
+      "src/cms.config.ts": "export const collections = {};",
+      "src/handler.ts": 'export const key = "private-handler";',
+    });
+
+    await expect(
+      browserBuild(root, {
+        configPath: join(root, "src/cms.config.ts"),
+        handlers: { reports: join(root, "src/handler.ts") },
+      }),
+    ).rejects.toThrow(/Server-only CMS/);
+  },
+);
 
 it("allows linked admin styles and fonts in dev without the local storage plugin", async () => {
   const root = project({});
@@ -95,14 +177,7 @@ it("pre-bundles the package only where a server environment discovers dependenci
 it("leaves an import named like an object property to other plugins", async () => {
   const root = project({ "src/entry.ts": 'export { default } from "toString";' });
 
-  await expect(
-    build({
-      root,
-      logLevel: "silent",
-      plugins: [plugin(root)],
-      build: { lib: { entry: "src/entry.ts", formats: ["es"] }, write: false },
-    }),
-  ).rejects.toThrow(/resolve/i);
+  await expect(browserBuild(root)).rejects.toThrow(/resolve/i);
 });
 
 it("serves an empty file order while a file collection's file does not parse", async () => {
@@ -125,20 +200,15 @@ it("serves an empty file order while a file collection's file does not parse", a
   const result = await build({
     root,
     logLevel: "silent",
-    plugins: [plugin(root, null, { collections: { team } })],
-    build: { lib: { entry: "src/entry.ts", formats: ["es"] }, write: false },
+    plugins: [plugin(root, { collections: { team } })],
+    build: { ssr: "src/entry.ts", write: false },
   });
-  const [output] = [result].flat();
-  const code =
-    output && "output" in output
-      ? output.output.map((chunk) => ("code" in chunk ? chunk.code : "")).join()
-      : "";
 
-  expect(code).toMatch(/team:\s*\[\]/);
+  expect(emittedCode(result)).toMatch(/"?team"?:\s*\[\]/);
 });
 
 /** The files Vite emits when the site uses a single resolver. */
-async function assetMaps(root: string, options: Parameters<typeof plugin>[2]) {
+async function assetMaps(root: string, options: Options) {
   const result = await build({
     root,
     logLevel: "silent",
@@ -149,7 +219,7 @@ async function assetMaps(root: string, options: Parameters<typeof plugin>[2]) {
         "astronaut-cms/files": join(import.meta.dirname, "../src/site/files.ts"),
       },
     },
-    plugins: [plugin(root, null, options)],
+    plugins: [plugin(root, options)],
     build: { rolldownOptions: { input: "src/entry.ts" }, assetsInlineLimit: 0, write: false },
   });
   const [output] = [result].flat();

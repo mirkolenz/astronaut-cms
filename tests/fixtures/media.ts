@@ -20,7 +20,6 @@ export const s3Media = (directory?: string): ClientMediaConfig => ({
   s3: {
     ...library(),
     publicUrl: "https://cdn.example.com",
-    storeOrigin: "https://s3.example.com",
     ...(directory && { directory }),
   },
 });

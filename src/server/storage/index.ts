@@ -1,9 +1,4 @@
-import {
-  client,
-  components,
-  loadCollections,
-  server as serverConfig,
-} from "virtual:astronaut-cms/server";
+import { client, loadCollections, server as serverConfig } from "virtual:astronaut-cms/server";
 import { LocalStorage } from "virtual:astronaut-cms/local-storage";
 import { GitHubStorage } from "@/server/storage/github";
 import { GitLabStorage } from "@/server/storage/gitlab";
@@ -32,7 +27,7 @@ export function createStorage(
     collections: client.collections,
     loadCollections,
     media: client.media,
-    components,
+    components: client.components,
     login,
     published,
     byAssistant,

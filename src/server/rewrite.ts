@@ -2,7 +2,7 @@
 import type { Root } from "mdast";
 import type { Handle } from "mdast-util-from-markdown";
 import { toMarkdown } from "mdast-util-to-markdown";
-import { client as config, components } from "virtual:astronaut-cms/server";
+import { client as config } from "virtual:astronaut-cms/server";
 import { parseBody } from "@/shared/body-validation";
 import { findComponent } from "@/shared/component-lookup";
 import { isRecord, objectShape, type FieldSchema } from "@/shared/field-schema";
@@ -112,7 +112,7 @@ function rewriteBody(entry: EntryContent, visit: LeafVisitor): string {
     if (!isJsxElement(node)) continue;
 
     const shape: Record<string, FieldSchema> =
-      objectShape(node.name ? findComponent(node.name, components)?.props : undefined) ?? {};
+      objectShape(node.name ? findComponent(node.name, config.components)?.props : undefined) ?? {};
 
     for (const attr of node.attributes.filter((attribute) => isAttribute(attribute))) {
       const field = shape[attr.name];

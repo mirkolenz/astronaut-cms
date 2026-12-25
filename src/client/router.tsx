@@ -1,5 +1,5 @@
 import { createRouter } from "@tanstack/react-router";
-import { sidebar } from "virtual:astronaut-cms/user-config";
+import { sidebar } from "@/client/lib/sidebar";
 import { routeTree } from "@/client/routeTree.gen";
 import { RouteError, RouteNotFound } from "@/client/components/route-fallbacks";
 import { adminRoot } from "@/client/lib/routes";

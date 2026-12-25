@@ -16,7 +16,7 @@
   },
   "workspaces": {
     "demo": {
-      "ignoreDependencies": ["@fontsource-variable/geist", "lucide-react"]
+      "ignoreDependencies": ["@fontsource-variable/geist"]
     }
   }
 }

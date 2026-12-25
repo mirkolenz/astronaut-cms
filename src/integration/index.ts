@@ -1,4 +1,5 @@
 import type { AstroConfig, AstroIntegration, AstroIntegrationLogger, HookParameters } from "astro";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@astrojs/react";
 import { join, resolve } from "pathe";
@@ -18,7 +19,13 @@ import { checkContent, missingFixedEntries, type ContentCheck } from "@/integrat
 import { checkImageOutput } from "@/integration/check-image-output";
 import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
 import { contentEntries } from "@/integration/content-files";
-import { componentModules, componentTypes, writeModules } from "@/integration/component-codegen";
+import {
+  componentModules,
+  componentTypes,
+  moduleType,
+  standaloneModules,
+  writeModules,
+} from "@/integration/codegen";
 import type { ComponentSchemaMap } from "@/shared/field-schema";
 import type { ClientMediaConfig } from "@/shared/media";
 import type { CollectionManifest } from "@/shared/types";
@@ -64,8 +71,8 @@ const INTEGRATION_PATH = fileURLToPath(import.meta.url);
 const typeUnion = (names: string[]) =>
   names.map((name) => JSON.stringify(name)).join(" | ") || "never";
 
-/** Narrows `resolveImage` to the configured libraries and names the collections `cms.config` may point to. */
-function registryTypes(s3: boolean, collections: string[]): string {
+/** Narrows the media, collection and icon types to the site. */
+function registryTypes(s3: boolean, collections: string[], client: string): string {
   return `declare module "astronaut-cms/images" {
   interface MediaRegistry {
     s3: ${s3};
@@ -75,6 +82,9 @@ function registryTypes(s3: boolean, collections: string[]): string {
 declare module "astronaut-cms/config" {
   interface CollectionRegistry {
     name: ${typeUnion(collections)};
+  }
+  interface IconRegistry {
+    client: ${client};
   }
 }
 
@@ -204,7 +214,8 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           dev && (config.localStorageInDev ?? true) && configuredStorage !== "local";
         const options = parseConfig(config, { rootDir, site: astroConfig.site, dev, devStorage });
         const admin = options.admin ?? (configuredStorage === "local" ? "disabled" : "integrated");
-        const shipped = build && admin !== "disabled";
+        const routesEnabled = dev || admin !== "disabled";
+        const shipped = build && routesEnabled;
         const served = dev || shipped;
         const { repo, s3 } = options.media;
         imageDirectory = repo.failOnOriginalImages ? join(rootDir, repo.directory) : undefined;
@@ -274,7 +285,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
             ? serverCollections(rootDir, contentConfigPath)
             : "export const collections = {};",
         ]);
-        const { collections, components, componentFiles, pages, dependencies } = manifest;
+        const { collections, components, componentFiles, ui, handlers, dependencies } = manifest;
 
         // A wrapper per component applies its schema defaults, which MDX would
         // otherwise hand it as written, and `astronaut-cms:components` maps them all.
@@ -285,11 +296,18 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           join(codegenDir, "components"),
           componentModules(userConfigPath, componentFiles),
         );
-        // Imported by name, so Vite prebundles its dependencies for runtimes without CommonJS, such as workerd.
-        writeModules(join(codegenDir, "routes"), {
-          "endpoint.ts": 'export { GET, POST, PUT } from "astronaut-cms/endpoint";\n',
-          "collections.js": serverModule,
-        });
+
+        if (routesEnabled) {
+          writeModules(join(codegenDir, "routes"), {
+            // Astro resolves the script relative to the site, even for a linked CMS checkout.
+            "admin.astro": readFileSync(
+              new URL(import.meta.resolve("astronaut-cms/admin.astro")),
+              "utf8",
+            ),
+            "endpoint.ts": 'export { GET, POST, PUT } from "astronaut-cms/endpoint";\n',
+            "collections.js": serverModule,
+          });
+        }
 
         // An edit of either config or what it imports restarts the dev server, as does a
         // rebuild of the integration itself, which the server only sees in a linked checkout.
@@ -298,7 +316,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         for (const path of watched) addWatchFile(path);
 
         // What the admin and the rest of this hook both read.
-        const clientConfig = resolveClientConfig(options, astroConfig, dev, collections, platform);
+        const clientConfig = resolveClientConfig(options, astroConfig, dev, manifest, platform);
 
         if (clientConfig.contentI18n) {
           const { locales, defaultLocale } = clientConfig.contentI18n;
@@ -330,7 +348,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         const routes = [
           {
             pattern: join("/", mountPoint, ADMIN_PATTERN),
-            entrypoint: "astronaut-cms/admin.astro",
+            entrypoint: join(codegenDir, "routes/admin.astro"),
           },
           {
             pattern: join("/", mountPoint, API_PATTERN),
@@ -340,17 +358,10 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         standaloneRoutes =
           build && admin === "standalone" ? routes.map(({ pattern }) => pattern) : undefined;
 
-        // Keep Astro's content layer available to page handlers without importing site routes.
         const standaloneSrc = new URL("standalone/", generated);
 
         if (standaloneRoutes) {
-          const modules: Record<string, string> = {};
-
-          if (contentConfigPath) {
-            modules["content.config.ts"] = `export * from ${JSON.stringify(contentConfigPath)};\n`;
-          }
-
-          writeModules(fileURLToPath(standaloneSrc), modules);
+          writeModules(fileURLToPath(standaloneSrc), standaloneModules(srcDir));
         }
 
         // The working tree is only reachable from Node, so `astro dev` answers the
@@ -360,7 +371,11 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         injectedTypes = [
           {
             filename: "types.d.ts",
-            content: registryTypes(s3 != null, Object.keys(collections)),
+            content: registryTypes(
+              s3 != null,
+              Object.keys(collections),
+              ui.clientPath ? moduleType(codegenDir, ui.clientPath) : "{}",
+            ),
           },
           {
             filename: "components.d.ts",
@@ -412,11 +427,12 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
               ...cmsVitePlugin({
                 clientConfig,
                 serverConfig,
-                userConfigPath,
-                components,
+                ui,
+                siteMediaPath: manifest.siteMediaPath,
+                handlers,
+                configPath: userConfigPath,
                 componentsEntry: join(codegenDir, "components/index.ts"),
                 collectionsEntry: join(codegenDir, "routes/collections.js"),
-                pages,
                 rootDir,
                 referenced,
               }),
@@ -432,14 +448,14 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
                 : []),
             ],
             // Pre-bundled, an entry would be a copy of what a site's pages share with it.
-            // Astro's client scan skips the `.ts` CMS config, whose dependencies would be
+            // Astro's client scan skips the public client module, whose dependencies would be
             // optimized late, and the reload that follows 504s modules already served.
             optimizeDeps: {
               exclude: ["astronaut-cms"],
-              ...(userConfigPath && { entries: [userConfigPath] }),
+              include: ["astro/zod", "astronaut-cms > lucide-react"],
+              ...(ui.clientPath && { entries: [ui.clientPath] }),
             },
-            // `cms.config` loads `astronaut-cms/config` and `astronaut-cms/internal`
-            // in the browser as builds of the admin's, sharing its chunks.
+            // Public hooks and custom pages share the admin's chunks.
             environments: {
               client: {
                 resolve: { conditions: [...defaultClientConditions, "astronaut-cms-admin"] },
@@ -449,7 +465,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         });
 
         // Without an admin, the build needs no adapter and stays static.
-        if (!dev && admin === "disabled") {
+        if (!routesEnabled) {
           logger.info(`Admin panel disabled for "${command}" (only available via "astro dev")`);
 
           return;

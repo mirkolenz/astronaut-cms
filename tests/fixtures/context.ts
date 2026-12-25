@@ -1,4 +1,4 @@
-import { client, components } from "virtual:astronaut-cms/server";
+import { client } from "virtual:astronaut-cms/server";
 import type { RequestContext } from "@/server/context";
 import { dispatch, type CmsCall, type OperationOutput } from "@/server/operations";
 import type { ScanContext } from "@/shared/reference-scan";
@@ -6,7 +6,7 @@ import type { ScanContext } from "@/shared/reference-scan";
 export type Storage = RequestContext["storage"];
 export type Media = ReturnType<RequestContext["media"]>;
 
-export const unreachable = () => {
+const unreachable = () => {
   throw new Error("the backend should not have been reached");
 };
 
@@ -27,7 +27,7 @@ export const calling =
 /** The admin's side of a reference scan, over `call`. */
 export const scanContext = (call: CmsCall): ScanContext => ({
   call,
-  config: { ...client, components },
+  config: client,
 });
 
 /** A request context whose every backend is unreachable unless `overrides` provides it. */

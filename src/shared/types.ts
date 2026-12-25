@@ -1,4 +1,5 @@
 import { extname, join, relative } from "pathe";
+import type { icons } from "lucide-react";
 // The `.js` extension, since picomatch has no exports map for node to resolve the subpath with.
 import picomatch from "picomatch/posix.js";
 import { isRecord, type FieldSchema } from "@/shared/field-schema";
@@ -45,6 +46,14 @@ type LoaderType = "glob" | "file" | "source";
  * (like `natural`, then by id, entries lacking a value last).
  */
 export type CollectionSort = { by: "id" | "natural" | "file" } | { by: "field"; field: string };
+
+/** Astro supplies the type of the site's public client module. */
+export interface IconRegistry {}
+
+type RegisteredIcons = IconRegistry extends { client: { icons: infer I } } ? I : {};
+
+/** A registered site icon or a canonical Lucide name, such as "House". */
+export type IconName = Extract<keyof (typeof icons & RegisteredIcons), string>;
 
 /** Astro's own order, which a collection keeps unless `cms.config` names another. */
 export const DEFAULT_SORT: CollectionSort = { by: "id" };
@@ -122,6 +131,7 @@ export interface CollectionManifestEntry {
   i18n: ContentI18n | null;
   /** Files named by the loader, null for open collections. */
   fixedEntries: FixedEntry[] | null;
+  icon?: IconName;
   label?: string;
   description?: string;
   /** Path of an entry's page on the site, see `CollectionOptions.preview`. */

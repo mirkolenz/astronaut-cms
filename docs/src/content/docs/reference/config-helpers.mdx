@@ -1,6 +1,6 @@
 ---
 title: Config Helpers
-description: API reference for defineCollection, definePage, defineHandler, pageError, defineLink, defineHooks, defineComponent, the schema helpers, file, link, anchor, localized, and the generated astronaut-cms:components module.
+description: API reference for defineCollection, definePage, defineHandler, pageError, defineLink, defineIcons, defineHooks, defineComponent, the schema helpers, file, link, anchor, localized, and the generated astronaut-cms:components module.
 ---
 
 These functions and types are exported from `astronaut-cms/config`, except for the generated [`astronaut-cms:components`](#astronaut-cmscomponents) module.
@@ -19,7 +19,7 @@ interface CollectionOptions {
   sort?: { by: "id" | "natural" | "file" } | { by: "field"; field: string }; // default: { by: "id" }
   label?: string; // default: the name, title-cased
   description?: string;
-  icon?: ComponentIcon;
+  icon?: IconName;
   preview?: string; // the path of an entry's page, such as "/blog/{id}/"
   titleField?: string; // a top-level string or localized() field, such as "title"
   localized?: boolean; // default: false
@@ -27,6 +27,7 @@ interface CollectionOptions {
 ```
 
 The `label`, `description` and `icon` name and explain the collection in the admin, and agents read the `label` and `description` too.
+`IconName` accepts [Lucide and custom names](/astronaut-cms/guides/cms-config/#icons) wherever the config takes an icon.
 A `localized` collection keeps every entry in a language directory, see [Multilingual Content](/astronaut-cms/guides/multilingual-content/#which-collections-are-localized).
 
 ## `definePage()`
@@ -38,7 +39,7 @@ function definePage(options: PageOptions): PageOptions;
 
 interface PageOptions {
   label: string;
-  icon?: ComponentIcon; // default: a page icon
+  icon?: IconName; // default: a page icon
   component: string; // the module whose default export renders the page
   handler?: string; // the module whose default export answers the page's requests
 }
@@ -72,9 +73,20 @@ A failure of a page handler, which the page shows in its place, or which rejects
 function pageError(message: string, status: number): Response;
 ```
 
+## `defineIcons()`
+
+Types the `icons` export of `src/cms.client.ts` and preserves its keys for autocomplete.
+Registered names take precedence over Lucide in the [CMS configuration](/astronaut-cms/guides/cms-config/#custom-icons).
+
+```ts
+type ComponentIcon = (props: { className?: string }) => ReactNode;
+
+function defineIcons<T extends Record<string, ComponentIcon>>(icons: T): T;
+```
+
 ## `defineHooks()`
 
-Types the `hooks` export of `cms.config.ts`, see [Hooks](/astronaut-cms/guides/cms-config/#hooks).
+Types the `hooks` export of `src/cms.client.ts`, see [Hooks](/astronaut-cms/guides/cms-config/#hooks).
 
 ```ts
 function defineHooks(hooks: HooksOptions): HooksOptions;
@@ -102,7 +114,7 @@ function defineLink(options: LinkOptions): LinkOptions;
 interface LinkOptions {
   label: string;
   href: string; // a path of the site or a full URL
-  icon?: ComponentIcon; // default: an external link icon
+  icon?: IconName; // default: an external link icon
 }
 ```
 
@@ -229,7 +241,8 @@ const TeamMember = defineComponent({
 });
 ```
 
-`cms.config.ts` is bundled into the browser admin and loaded by the component wrappers on the server, so it cannot import `content.config.ts` or anything from `astro:content`.
+The integration reads `cms.config.ts` before Astro loads the collections.
+Keep `astro:content` imports in the site components and handlers that use them.
 Keep values both configs use, such as a shared `z.enum()` of colours, in a module of their own that each imports.
 
 `image` is not importable. A collection field takes astro's own `({ image })` and a component prop takes the one its props function is handed.
@@ -315,6 +328,6 @@ interface ComponentDefinition<T extends z.ZodType = z.ZodType> {
   description?: string;
   collections?: CollectionName[];
   summary?: string;
-  icon?: ComponentIcon; // a React component taking `className`
+  icon?: IconName; // a Lucide or custom icon name
 }
 ```

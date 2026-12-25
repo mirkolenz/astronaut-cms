@@ -1,16 +1,24 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { icons as lucide } from "lucide-react";
 import { relative, resolve } from "pathe";
 import { build, createRunnableDevEnvironment, resolveConfig, type Alias } from "vite";
 import { zodToFieldSchema } from "@/shared/zod-to-field";
-import { objectShape, type FieldSchema } from "@/shared/field-schema";
+import { isRecord, objectShape, type FieldSchema } from "@/shared/field-schema";
 import {
   processUserConfig,
   type CmsConfigModule,
   type ComponentManifest,
+  type SidebarItem,
 } from "@/internal/user-config";
 import { componentLookup } from "@/shared/component-lookup";
-import type { CollectionOptions, ComponentDefinition, SidebarEntry } from "@/config";
+import type {
+  CollectionOptions,
+  ComponentDefinition,
+  ComponentIcon,
+  HooksOptions,
+  SidebarEntry,
+} from "@/config";
 import { resolveSchema, type RawCollection, type LoaderMarker } from "@/internal/loader-stubs";
 import {
   DEFAULT_SORT,
@@ -23,6 +31,7 @@ import {
 import { errorMessage } from "@/shared/errors";
 import { slugId } from "@/shared/validation";
 import type { ContentI18n } from "@/shared/i18n";
+import type { PublicUI } from "@/integration/public-modules";
 
 /**
  * The user's two config files, read in Node and lowered to serializable
@@ -95,9 +104,9 @@ async function withConfigImport<T>(
       envDir: false,
       root: rootDir,
       logLevel: "error",
+      // Astro preserves JSX for its renderers. This runner reads the site's React icons directly.
+      oxc: { jsx: { runtime: "automatic", importSource: "react" } },
       resolve: { alias: ALIASES, tsconfigPaths: true },
-      // An icon may be JSX, which Node cannot run as written.
-      oxc: { jsx: { runtime: "automatic" } },
       // Dependencies run in Node as they are, as astro's own config loader has them.
       environments: {
         [RUNNER]: {
@@ -250,7 +259,7 @@ function withOptions(
   if (unknown !== undefined) fail(`"${unknown}" is not a collection of the content config.`);
 
   const manifest = Object.entries(collections).map(([name, collection]) => {
-    const { sort, label, description, preview, titleField, localized } = options[name] ?? {};
+    const { sort, label, description, icon, preview, titleField, localized } = options[name] ?? {};
 
     if (sort?.by === "file" && collection.loaderType !== "file") {
       fail(
@@ -297,11 +306,11 @@ function withOptions(
       );
     }
 
-    // The icon is a live component, which the admin reads off `cms.config` itself.
     const resolved = {
       ...collection,
       sort: sort ?? collection.sort,
       label,
+      icon,
       description,
       preview,
       titleField,
@@ -327,19 +336,18 @@ function withOptions(
 interface LoadedConfigs {
   collections: CollectionManifest;
   components: ComponentManifest;
+  sidebar: SidebarItem[];
+  ui: PublicUI;
+  siteMediaPath: string | null;
+  handlers: Record<string, string>;
   /** The file of each component's `component`, by name, nested ones included. */
   componentFiles: Record<string, string>;
-  /** The component and handler files of each page of `sidebar`, by key. */
-  pages: Record<string, PageFiles>;
   /** The site's files the configs import, themselves included, whose edits change all of the above. */
   dependencies: string[];
 }
 
 /**
- * Both configs, each empty when the site has none. The components are lowered
- * into a {@link ComponentManifest} of prop schemas only, as `icon` and `editor`
- * are live React refs the admin lowers itself. What the CMS can load but not
- * mirror is reported through `warn`.
+ * Read both configs in Node. Only `cms.client` beside `cms.config` and page components enter the browser build.
  */
 export async function loadConfigs(
   rootDir: string,
@@ -355,14 +363,61 @@ export async function loadConfigs(
 
     const manifest = withOptions(collections, cms?.collections ?? {}, i18n);
     const components = processUserConfig(cms?.components, i18n);
-    const [componentFiles, pages] = paths.cms
-      ? await Promise.all([
-          resolveComponents(cms?.components ?? {}, manifest, paths.cms, resolve),
-          resolvePages(cms?.sidebar ?? {}, paths.cms, resolve),
-        ])
-      : [{}, {}];
 
-    return { collections: manifest, components, componentFiles, pages };
+    if (cms && ("hooks" in cms || "icons" in cms)) {
+      throw new Error("cms.config: export hooks and icons from cms.client in the same directory.");
+    }
+
+    const [componentFiles, { sidebar, pages, handlers }, clientPath] = await Promise.all([
+      paths.cms && cms?.components
+        ? resolveComponents(cms.components, manifest, paths.cms, resolve)
+        : {},
+      paths.cms && cms?.sidebar
+        ? resolveSidebar(cms.sidebar, paths.cms, resolve)
+        : { sidebar: [], pages: {}, handlers: {} },
+      paths.cms ? existingFile(resolve, "./cms.client", paths.cms) : null,
+    ]);
+
+    const client = clientPath
+      ? await load<{ icons?: Record<string, ComponentIcon>; hooks?: HooksOptions }>(clientPath)
+      : {};
+    const { icons = {} } = client;
+
+    if (!isRecord(icons)) throw new Error("cms.client: expected an object of icons.");
+
+    const selected = new Set<keyof typeof lucide>();
+
+    for (const { icon } of [
+      ...Object.values(manifest),
+      ...componentLookup(components).values(),
+      ...sidebar,
+    ]) {
+      if (icon == null) continue;
+
+      if (typeof icon === "string" && Object.hasOwn(icons, icon)) continue;
+
+      if (typeof icon !== "string") {
+        throw new Error("cms.config: icons are names. Export components as `icons` of cms.client.");
+      }
+
+      if (!Object.hasOwn(lucide, icon)) {
+        throw new Error(
+          `cms.config: unknown icon "${icon}". Use a Lucide name or register it in cms.client.`,
+        );
+      }
+
+      selected.add(icon);
+    }
+
+    return {
+      collections: manifest,
+      components,
+      componentFiles,
+      sidebar,
+      handlers,
+      siteMediaPath: client.hooks?.isSiteMedia ? clientPath : null,
+      ui: { clientPath, pages, lucide: [...selected] },
+    };
   });
 
   return { ...value, dependencies };
@@ -406,50 +461,54 @@ async function resolveComponents(
   return Object.fromEntries(files);
 }
 
-/** The files of one page of `sidebar`. */
-export interface PageFiles {
-  component: string;
-  handler: string | null;
-}
-
 /** A key of `sidebar`, which names its page in the admin's URLs. */
 const SIDEBAR_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** The files of each page of `sidebar`, resolved as imports of `cms.config`, as components are. */
-async function resolvePages(
-  sidebar: Record<string, SidebarEntry>,
+/** The items of `sidebar` with the files of its pages and handlers by key. */
+async function resolveSidebar(
+  entries: Record<string, SidebarEntry>,
   configPath: string,
   resolve: ConfigResolve,
-): Promise<Record<string, PageFiles>> {
-  const pages = await Promise.all(
-    Object.entries(sidebar).map(async ([key, options]) => {
-      if (!SIDEBAR_KEY.test(key)) {
-        throw new Error(
-          `cms.config sidebar: "${key}" has to be lowercase letters and digits joined by hyphens, since it names the page in URLs.`,
-        );
+) {
+  const invalid = Object.keys(entries).find((key) => !SIDEBAR_KEY.test(key));
+
+  if (invalid !== undefined) {
+    throw new Error(
+      `cms.config sidebar: "${invalid}" has to be lowercase letters and digits joined by hyphens, since it names the page in URLs.`,
+    );
+  }
+
+  const pages: Promise<readonly [string, string]>[] = [];
+  const handlers: Promise<readonly [string, string]>[] = [];
+  const sidebar = Object.entries(entries).map(([key, options]): SidebarItem => {
+    const item = { key, label: options.label, icon: options.icon };
+
+    if ("href" in options) return { ...item, kind: "link", href: options.href };
+
+    const file = async (option: "component" | "handler", path: string) => {
+      const found = await existingFile(resolve, path, configPath);
+
+      if (!found) {
+        throw new Error(`cms.config sidebar: the ${option} of "${key}", "${path}", names no file.`);
       }
 
-      if ("href" in options) return [];
+      return found;
+    };
 
-      const file = async (option: "component" | "handler", path: string) => {
-        const found = await existingFile(resolve, path, configPath);
+    if (options.handler) {
+      handlers.push(file("handler", options.handler).then((path) => [key, path] as const));
+    }
 
-        if (!found) {
-          throw new Error(
-            `cms.config sidebar: the ${option} of "${key}", "${path}", names no file.`,
-          );
-        }
+    pages.push(file("component", options.component).then((path) => [key, path] as const));
 
-        return found;
-      };
-      const [component, handler] = await Promise.all([
-        file("component", options.component),
-        options.handler ? file("handler", options.handler) : null,
-      ]);
+    return { ...item, kind: "page" };
+  });
 
-      return [[key, { component, handler }] as const];
-    }),
-  );
+  const [files, routes] = await Promise.all([Promise.all(pages), Promise.all(handlers)]);
 
-  return Object.fromEntries(pages.flat());
+  return {
+    sidebar,
+    pages: Object.fromEntries(files),
+    handlers: Object.fromEntries(routes),
+  };
 }

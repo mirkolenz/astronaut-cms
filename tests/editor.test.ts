@@ -1,3 +1,4 @@
+import "@tests/fixtures/client";
 import { describe, expect, it, vi } from "vitest";
 import {
   $createParagraphNode,
@@ -29,7 +30,7 @@ import {
 } from "@lexical/clipboard";
 import { $isCodeNode } from "@lexical/code-core";
 import { $isHeadingNode, $isQuoteNode } from "@lexical/rich-text";
-import { components } from "virtual:astronaut-cms/user-config";
+import { components } from "@tests/fixtures/user-config";
 import {
   $createComponent,
   $createTextBlock,

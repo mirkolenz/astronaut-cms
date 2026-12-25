@@ -10,7 +10,7 @@ import {
 import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
 import { READ_ONLY_OPERATIONS, isWriteOperation } from "@/shared/operations";
 import { client } from "virtual:astronaut-cms/server";
-import { components } from "virtual:astronaut-cms/user-config";
+import { components } from "@tests/fixtures/user-config";
 import { createCmsTools } from "@/shared/tools/catalog";
 import { TOOL_NAME_PATTERN, unexposable } from "@/shared/tools/exposable";
 import type { CmsCall, CmsToolSet, ToolConfig } from "@/shared/tools/types";

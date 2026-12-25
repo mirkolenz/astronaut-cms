@@ -1,5 +1,6 @@
 import type { CmsClientConfig, CmsServerConfig } from "@/integration/types";
 import type { PageHandlerModule } from "@/config";
+import { components } from "@tests/fixtures/user-config";
 import { blogCollection } from "@tests/fixtures/collections";
 import { repoMedia } from "@tests/fixtures/media";
 
@@ -14,6 +15,8 @@ export const client: CmsClientConfig = {
   home: "/",
   deployments: { preview: null, site: null },
   collections: { posts: blogCollection },
+  components,
+  sidebar: [],
 };
 
 export const server: CmsServerConfig = {
@@ -29,8 +32,6 @@ export const server: CmsServerConfig = {
     accessCheckMs: 5 * 60_000,
   },
 };
-
-export { components } from "@tests/fixtures/user-config";
 
 export const loadSiteMediaHook = async () => undefined;
 

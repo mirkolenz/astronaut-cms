@@ -56,7 +56,7 @@ import {
   QuoteContainerReplacementExtension,
 } from "@lexical/rich-text";
 import { $dfs, $getNearestBlockElementAncestorOrThrow } from "@lexical/utils";
-import { components } from "virtual:astronaut-cms/user-config";
+import config from "@/client/lib/config";
 import type { RichTextMode } from "@/shared/field-schema";
 import type { DataFormat, EntryFormat } from "@/shared/types";
 import {
@@ -503,7 +503,7 @@ const MdxMarkdownExtension = defineExtension({
     BodyMarkdownExtension,
     configExtension(MdastExtension, {
       micromarkExtensions: [MDX_SYNTAX],
-      mdastExtensions: [...mdxFromMarkdown(), structuredChildrenExtension(components)],
+      mdastExtensions: [...mdxFromMarkdown(), structuredChildrenExtension(config.components)],
       toMarkdownExtensions: [...mdxToMarkdownExtensions, ESM_ESCAPES],
       importRules: [
         { type: "mdxJsxFlowElement", $import: $importComponent },

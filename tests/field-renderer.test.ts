@@ -1,3 +1,4 @@
+import "@tests/fixtures/client";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { FieldSchema } from "@/shared/field-schema";

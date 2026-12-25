@@ -1,3 +1,4 @@
+import "@tests/fixtures/client";
 import { expect, it } from "vitest";
 import {
   $createParagraphNode,

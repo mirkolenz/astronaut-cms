@@ -2,7 +2,7 @@
 import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "i18next";
-import { Code, Image, Puzzle, SeparatorHorizontal, Table } from "lucide-react";
+import { Code, Image, SeparatorHorizontal, Table } from "lucide-react";
 import { shallow } from "zustand/shallow";
 import { $isHorizontalRuleNode } from "@lexical/extension";
 import { $isTableNode } from "@lexical/table";
@@ -34,6 +34,7 @@ import { $isRawNode } from "@/client/editor/nodes/raw-node";
 import { $movableOf } from "@/client/editor/placement";
 import { useEditorValue } from "@/client/editor/use-editor-value";
 import { labelOf, missingProps, summaryOf } from "@/client/lib/component-tree";
+import { componentIcon } from "@/client/lib/icons";
 
 export interface BlockInfo {
   key: NodeKey;
@@ -61,7 +62,7 @@ export function $describeNode(node: LexicalNode): Description | undefined {
 
     return {
       kind: "component",
-      icon: def?.icon ?? Puzzle,
+      icon: componentIcon(def),
       label: labelOf(def, component),
       summary: summaryOf(def, component),
       missing: missingProps(def, component),

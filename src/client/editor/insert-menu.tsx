@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "i18next";
-import { Image, Puzzle, SeparatorHorizontal, Table } from "lucide-react";
+import { Image, SeparatorHorizontal, Table } from "lucide-react";
 import { cn } from "cn";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import {
@@ -29,6 +29,7 @@ import {
   type LexicalNode,
   type NodeKey,
 } from "lexical";
+import { componentIcon } from "@/client/lib/icons";
 import type { ComponentIcon } from "@/config";
 import {
   $createComponent,
@@ -80,7 +81,7 @@ function $insertables(at: LexicalNode, pickImage: () => void): Insertable[] {
     group: i18n.t(($) => $.editors.components),
     label: def.label,
     description: def.description,
-    icon: def.icon ?? Puzzle,
+    icon: componentIcon(def),
     insert: block(() => $createComponent(name, def)),
   }));
 

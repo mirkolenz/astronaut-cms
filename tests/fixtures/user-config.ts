@@ -1,11 +1,6 @@
 import type { ClientComponentDef, ComponentManifest } from "@/internal/user-config";
-import type { ComponentIcon, HooksOptions } from "@/config";
 
-// Stand-in for the build-time `virtual:astronaut-cms/user-config` module, which
-// the admin bundle types as the full `ComponentManifest`. A component with an
-// asset prop, one that takes it as a child, one with Markdown content and one
-// within a line are enough to exercise MDX bodies. Anything that only walks prop
-// schemas takes the structural `ComponentSchemaMap`, which this satisfies.
+// The tests use the same component definitions for server validation and the editor.
 
 /** A flow component with an image prop, with `overrides` for what a test changes. */
 export const componentDef = (overrides: Partial<ClientComponentDef> = {}): ClientComponentDef => ({
@@ -35,7 +30,3 @@ export const components: ComponentManifest = {
   Note: { ...figure, label: "Note", children: "markdown" },
   Badge: { ...figure, label: "Badge", kind: "text" },
 };
-
-export const collectionIcons: Record<string, ComponentIcon> = {};
-
-export const hooks: HooksOptions = {};

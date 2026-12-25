@@ -24,18 +24,24 @@ const root = document.getElementById(ADMIN_ROOT_ID);
 const panel = document.getElementById(ADMIN_SIGNIN_ID);
 
 /** Reveals the shell's own sign-in panel, which is why nothing here builds markup. */
-function signIn(loginUrl: string, error?: string): void {
-  const link = panel?.querySelector("a");
-  const message = panel?.querySelector("p");
+function signIn(loginUrl: string, error?: string, label?: string): void {
+  if (!panel) return;
 
-  if (link) link.href = loginUrl;
+  const link = panel.querySelector("a");
+  const message = panel.querySelector("p");
+
+  if (link) {
+    link.href = loginUrl;
+
+    if (label) link.textContent = label;
+  }
 
   if (message) {
     message.textContent = error ?? "";
     message.hidden = !error;
   }
 
-  if (panel) panel.hidden = false;
+  panel.hidden = false;
 }
 
 async function start(): Promise<void> {
@@ -50,15 +56,16 @@ async function start(): Promise<void> {
   }
 
   const state = (await response.json()) as SessionState;
+  const { loginUrl } = state;
   const page = new URL(window.location.href);
-  // Why the last sign-in failed, as a code the callback chose. Only the text
-  // shipped for a known code is shown, never the query string's own.
-  const error = state.error ?? signInErrorText(page.searchParams.get(ERROR_PARAM));
 
-  if (!state.config || !state.editor) {
+  if (!state.editor) {
+    // Display only known callback codes, never the query string's own text.
+    const error = state.error ?? signInErrorText(page.searchParams.get(ERROR_PARAM));
+
     // Back to this page, without the error of the last attempt.
     page.searchParams.delete(ERROR_PARAM);
-    const login = returningTo(state.loginUrl, page);
+    const login = returningTo(loginUrl, page);
 
     // Nobody sees the button unless something has already gone wrong, where
     // redirecting again would only loop, or the editor has signed out.
@@ -74,9 +81,9 @@ async function start(): Promise<void> {
   }
 
   let unmount: (() => void) | undefined;
-  activateSession(state.editor, state.loginUrl, () => {
+  activateSession(state.editor, loginUrl, () => {
     unmount?.();
-    signIn(returningTo(state.loginUrl, new URL(window.location.href)));
+    signIn(returningTo(loginUrl, new URL(window.location.href)));
   });
 
   // A sign-in another tab of the admin started, which the activation above
@@ -96,13 +103,10 @@ async function start(): Promise<void> {
 }
 
 void start().catch((err: unknown) => {
-  const link = panel?.querySelector("a");
-
   // Nothing says where to sign in, so the link loads the page again.
-  if (link) link.textContent = "Try again";
-
   signIn(
     window.location.href,
     `The CMS failed to load. If it keeps failing, ask whoever runs this site. (${errorMessage(err)})`,
+    "Try again",
   );
 });

@@ -46,7 +46,7 @@
     "./theme.css": "./src/astro/theme.css",
     "./bootstrap": "./dist/admin/bootstrap.js",
     "./internal": {
-      "astronaut-cms-admin": "./dist/admin/internal.js",
+      "astronaut-cms-admin": null,
       "default": "./dist/server/internal.js"
     },
     "./endpoint": "./dist/server/endpoint.js",
@@ -72,6 +72,7 @@
     "github-slugger": "^2",
     "hast-util-to-html": "^9",
     "jose": "^6",
+    "lucide-react": "^1",
     "mdast-util-from-markdown": "^2",
     "mdast-util-mdx": "^3",
     "mdast-util-mdx-jsx": "^3",
@@ -126,7 +127,6 @@
     "diff": "^9",
     "i18next": "^27",
     "lexical": "^0.54",
-    "lucide-react": "^1",
     "mammoth": "^1",
     "mdast-util-gfm-footnote": "^2",
     "micromark-extension-gfm-footnote": "^2",
