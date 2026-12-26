@@ -170,7 +170,9 @@ function base(field: FieldSchema): z.ZodType {
 
       if (
         field.discriminator !== undefined &&
-        variants.every((variant) => variant instanceof z.ZodObject) &&
+        variants.every(
+          (variant) => variant instanceof z.ZodObject || variant instanceof z.ZodDiscriminatedUnion,
+        ) &&
         nonEmpty(variants)
       ) {
         return z.discriminatedUnion(field.discriminator, variants);

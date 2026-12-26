@@ -31,15 +31,14 @@ const packageName = z.object({ name: z.string().optional() });
 const packageInfo = z.object({
   name: z.string(),
   version: z.string(),
-  license: z.unknown().optional(),
+  // Legacy manifests may hold an object such as `{ "type": "MIT" }`.
+  license: z.string().optional().catch(undefined),
 });
 
 /** The entry of the package installed in `dir`, its text read from the file its manifest or the convention names. */
 export async function packageLicense(dir: string): Promise<License> {
   const manifest = packageInfo.parse(JSON.parse(await readFile(join(dir, "package.json"), "utf8")));
-  const { name, version } = manifest;
-  // Legacy manifests may hold an object such as `{ "type": "MIT" }`.
-  const license = typeof manifest.license === "string" ? manifest.license : undefined;
+  const { name, version, license } = manifest;
   const file =
     license?.match(SEE_LICENSE_IN)?.[1] ??
     (await readdir(dir, { withFileTypes: true })).find(

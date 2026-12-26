@@ -102,7 +102,10 @@ interface ApiRequest {
 async function readJson<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
   const result = schema.safeParse(await response.json().catch(() => undefined));
 
-  if (!result.success) throw new ApiError(502, "Invalid response from the Git provider.");
+  // The cause names the fields for the server log, without their values.
+  if (!result.success) {
+    throw new ApiError(502, "Invalid response from the Git provider.", { cause: result.error });
+  }
 
   return result.data;
 }

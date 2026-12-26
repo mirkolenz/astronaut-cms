@@ -545,7 +545,7 @@ export class GitLabStorage extends BranchedStorage {
   }
 
   protected async isPublished(sha: string): Promise<boolean> {
-    const requests = await this.api.json(z.array(z.object({ sha: z.string() })), {
+    const requests = await this.api.json(z.array(z.object({ sha: z.string().nullish() })), {
       path: `${this.project}/merge_requests`,
       query: { ...this.branchPair(), state: "merged", order_by: "updated_at" },
     });
@@ -732,8 +732,7 @@ export class GitLabStorage extends BranchedStorage {
           },
         );
 
-        if (!id || parent_ids?.length !== 1 || parent_ids[0] !== commit.id)
-          throw changedAfterReview();
+        if (parent_ids.length !== 1 || parent_ids[0] !== commit.id) throw changedAfterReview();
 
         return id;
       },

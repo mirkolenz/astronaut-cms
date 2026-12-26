@@ -178,7 +178,7 @@ export class LocalStorage extends StorageBase {
 
     if (precondition !== undefined && !absent) await this.assertVersion(path, precondition.version);
 
-    // The claim is one syscall that refuses an occupied path, so nothing can take it in between.
+    // The claim refuses an occupied path in one step, so nothing can take it in between.
     await this.writeFileAt(path, content, absent);
     this.record(message, [{ path, from: copyOf }]);
 
@@ -261,11 +261,7 @@ export class LocalStorage extends StorageBase {
       if (!(await sameFile(source, target))) throw occupied(to);
 
       await rename(source, target);
-
-      return;
     }
-
-    await rm(source);
   }
 
   protected async readRepoMedia(repoPath: string, range?: ByteRange): Promise<MediaContent> {

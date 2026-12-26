@@ -207,6 +207,7 @@ const commitData = z.object({
   tree: gitObject,
   committer: z.object({ date: z.string() }),
 });
+const commitWithParents = commitData.extend({ parents });
 const branchHead = z.object({ commit: gitObject.extend({ parents, commit: commitData }) });
 const repository = z.object({ id: z.int() });
 const pullNumber = z.object({ number: z.int().positive() });
@@ -725,12 +726,9 @@ export class GitHubStorage extends BranchedStorage {
       repeated: async () => {
         if (!parent) return undefined;
 
-        const below = await this.api.json(
-          commitData.extend({ parents: z.array(gitObject).optional() }),
-          {
-            path: `${this.repo}/git/commits/${parent}`,
-          },
-        );
+        const below = await this.api.json(commitWithParents, {
+          path: `${this.repo}/git/commits/${parent}`,
+        });
 
         return below.tree.sha === commit.tree.sha
           ? this.commitOf(parent, below, below.parents)

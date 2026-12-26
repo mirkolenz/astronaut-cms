@@ -73,7 +73,6 @@ async function hashedFiles(
       if (!dryRun) {
         // Claimed, so no file of other bytes already under that name is replaced.
         await claimContent(file, join(directory, named));
-        await rm(file);
       }
 
       local.delete(path);

@@ -68,11 +68,11 @@ export class ApiError extends Error {
   /** Seconds a rate limit asks to wait. */
   readonly retryAfter?: number;
 
-  constructor(status: number, message: string, retryAfter?: number) {
-    super(message);
+  constructor(status: number, message: string, options?: ErrorOptions & { retryAfter?: number }) {
+    super(message, options);
     this.name = "ApiError";
     this.status = status;
-    this.retryAfter = retryAfter;
+    this.retryAfter = options?.retryAfter;
   }
 
   get code(): ErrorCode {
@@ -118,7 +118,9 @@ export async function apiError(response: Response, label?: string): Promise<ApiE
     wait === undefined ? response.status : 429,
     label ? `${label}: ${message}` : message,
     // The `Retry-After` to pass on, none where the upstream did not say.
-    wait !== undefined && Number.isFinite(wait) ? Math.ceil(wait / 1000) : undefined,
+    {
+      retryAfter: wait !== undefined && Number.isFinite(wait) ? Math.ceil(wait / 1000) : undefined,
+    },
   );
 }
 

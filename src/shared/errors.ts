@@ -1,4 +1,3 @@
-/** Kept free of Zod, since the bootstrap serves it to anyone. */
 import type { Diagnostic } from "@/shared/diagnostics";
 
 /**

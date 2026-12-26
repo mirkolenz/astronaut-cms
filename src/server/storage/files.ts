@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { constants, createReadStream } from "node:fs";
-import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "pathe";
 import { isErrnoCode } from "@/server/storage/types";
 
@@ -35,11 +35,20 @@ export async function hashFile(path: string, algorithm: "md5" | "sha256"): Promi
 }
 
 /**
- * Copies the file at `source` to `target`, refusing an occupied target with `EEXIST` in one step.
- * A clone where the filesystem can. Never a hard link, since a watcher loses track of a file whose other name is removed.
+ * Moves the file at `source` to `target`, refusing an occupied target with `EEXIST`.
+ * An empty file claims the name in one step, then the rename replaces it whole.
+ * Never a hard link, since a watcher loses track of a file whose other name is removed.
  */
 export async function claim(source: string, target: string): Promise<void> {
-  await copyFile(source, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+  await writeFile(target, "", { flag: "wx" });
+
+  try {
+    await rename(source, target);
+  } catch (error) {
+    await rm(target);
+
+    throw error;
+  }
 }
 
 /** {@link claim}s a content-named `target`, one already holding the same bytes being as good. */
@@ -53,6 +62,8 @@ export async function claimContent(source: string, target: string): Promise<void
     ) {
       throw error;
     }
+
+    await rm(source);
   }
 }
 
@@ -69,13 +80,7 @@ export async function writeAtomic(
   try {
     await writeFile(temp, content);
 
-    if (exclusive) {
-      // A claim leaves the temporary name beside the target.
-      await claim(temp, path);
-      await rm(temp);
-    } else {
-      await rename(temp, path);
-    }
+    await (exclusive ? claim : rename)(temp, path);
   } catch (error) {
     await rm(temp, { force: true });
 

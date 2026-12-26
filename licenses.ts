@@ -101,7 +101,8 @@ export function licenses(root: string, { fallbacks = {}, vendored = {} }: Licens
   const section = (dir: string): Section & { bundled: string[] } => {
     const entry = installed.get(dir);
 
-    if (!entry?.version) throw new Error(`Missing package version for ${dir}.`);
+    if (!entry) throw new Error(`${dir} is not installed.`);
+    if (!entry.version) throw new Error(`Missing package version for ${dir}.`);
 
     const name = nameOf(dir);
     const parent = parents.get(name);

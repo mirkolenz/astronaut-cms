@@ -17,6 +17,8 @@ Schemas import Zod from `astro/zod`, the copy Astro ships, so there is no `zod` 
   file for Cloudflare Workers Builds.
 </Aside>
 
+On Cloudflare Workers, set a [compatibility date](https://developers.cloudflare.com/workers/configuration/compatibility-dates/) of `2026-08-04` or later, which enables the `node:crypto` module the CMS needs.
+
 <Tabs>
 
 <TabItem label="npm">

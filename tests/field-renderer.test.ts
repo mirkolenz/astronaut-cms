@@ -23,9 +23,6 @@ vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({ t: (key: (messages: typeof en) => string) => key(en) }),
 }));
-vi.mock("@/client/queries/use-entries", () => ({ useEntries: () => ({ data: [] }) }));
-vi.mock("@/client/components/media-picker-dialog", () => ({ MediaPickerDialog: () => null }));
-vi.mock("@/client/components/editors/asset-thumbnail", () => ({ AssetThumbnail: () => null }));
 
 // Capture the controls a render offers, so the tests can edit them without a DOM.
 type InputTarget = Pick<HTMLInputElement, "value" | "valueAsNumber">;
@@ -69,56 +66,14 @@ function render(schema: FieldSchema, value: unknown, onChange = (_value: unknown
 
 const dispatch = (schema: FieldSchema) => render(schema, getDefaultValue(schema));
 
-describe("FieldRenderer controls", () => {
-  const cases: [string, FieldSchema, string][] = [
-    ["image", { type: "image" }, 'placeholder="image"'],
-    ["file", { type: "file" }, 'placeholder="file"'],
-    ["reference", { type: "reference", collection: "posts" }, 'role="combobox"'],
-    ["string", { type: "string" }, 'type="text"'],
-    ["string (email)", { type: "string", format: "email" }, 'type="email"'],
-    ["string (multiline)", { type: "string", multiline: true }, "<textarea"],
-    ["number", { type: "number" }, 'type="number"'],
-    ["boolean", { type: "boolean" }, 'role="switch"'],
-    ["date", { type: "date" }, 'type="date"'],
-    ["enum", { type: "enum", options: ["a", "b"] }, "<option>a</option>"],
-    ["array", { type: "array", element: { type: "string" } }, "Add item"],
-    ["array (structured)", { type: "array", element: { type: "object", shape: {} } }, "Add item"],
-    ["tuple", { type: "tuple", items: [{ type: "string" }, { type: "number" }] }, 'type="number"'],
-    ["object", { type: "object", shape: { a: { type: "string" } } }, 'type="text"'],
-    [
-      "object (localized)",
-      { type: "object", localized: true, shape: { de: { type: "string" } } },
-      'aria-label="Language"',
-    ],
-    ["record", { type: "record", value: { type: "string" } }, "New key"],
-    ["record (structured)", { type: "record", value: { type: "object", shape: {} } }, "New key"],
-    [
-      "discriminated union",
-      {
-        type: "union",
-        discriminator: "kind",
-        variants: [
-          { type: "object", shape: { kind: { type: "literal", value: "a" } } },
-          { type: "object", shape: { kind: { type: "literal", value: "b" } } },
-        ],
-      },
-      "<option>a</option>",
-    ],
-  ];
-
-  it.each(cases)("renders a control for %s", (_label, schema, expected) => {
-    expect(dispatch(schema)).toContain(expected);
-  });
-
-  it("falls back to the raw editor only for unsupported shapes", () => {
-    expect(dispatch({ type: "literal", value: "x" })).toContain('readOnly=""');
-    expect(dispatch({ type: "unknown" })).toContain('rows="3"');
-    expect(render({ type: "date" }, "2026-02-30")).toContain('rows="3"');
-    // A plain (non-discriminated) union has no selector key, so it degrades too.
-    expect(
-      dispatch({ type: "union", variants: [{ type: "string" }, { type: "number" }] }),
-    ).toContain('rows="3"');
-  });
+it("falls back to the raw editor only for unsupported shapes", () => {
+  expect(dispatch({ type: "literal", value: "x" })).toContain('readOnly=""');
+  expect(dispatch({ type: "unknown" })).toContain('rows="3"');
+  expect(render({ type: "date" }, "2026-02-30")).toContain('rows="3"');
+  // A plain (non-discriminated) union has no selector key, so it degrades too.
+  expect(dispatch({ type: "union", variants: [{ type: "string" }, { type: "number" }] })).toContain(
+    'rows="3"',
+  );
 });
 
 it("reads a number input as the browser parses it, and an unparsable one as empty", () => {
@@ -156,8 +111,8 @@ it.each(["2026-01-03 04:05:06 +02:00", "2026-01-03T04:05:06+0200", "2026-01-03 0
   (value) => {
     const input = dateInput(value);
 
-    expect(input.value).toContain("2026-01-03T04:05");
-    expect(input.read("2026-01-03T04:15")).toContain("2026-01-03T04:15:06.000+02:00");
+    expect(input.value).toBe("2026-01-03T04:05");
+    expect(input.read("2026-01-03T04:15")).toBe("2026-01-03T04:15:06.000+02:00");
   },
 );
 

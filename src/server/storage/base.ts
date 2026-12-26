@@ -149,17 +149,6 @@ function childSchema(
 
 /** Restores the dates lost in the JSON API, which YAML and TOML write as dates and as strings only what is no date. */
 function restoreDates(
-  value: Record<string, unknown>,
-  previous: unknown,
-  schema: FieldSchema | null | undefined,
-): Record<string, unknown>;
-function restoreDates(
-  value: unknown,
-  previous: unknown,
-  schema: FieldSchema | undefined,
-  path: DiagnosticPath,
-): unknown;
-function restoreDates(
   value: unknown,
   previous: unknown,
   schema: FieldSchema | null | undefined,
@@ -202,7 +191,11 @@ function storedData(
   previous: () => unknown,
   schema: FieldSchema | null | undefined,
 ): Record<string, unknown> {
-  return format === "json" ? data : restoreDates(data, previous(), schema);
+  if (format === "json") return data;
+
+  const restored = restoreDates(data, previous(), schema);
+
+  return isRecord(restored) ? restored : data;
 }
 
 /** Decoded strictly, so a file that is not UTF-8 is refused rather than corrupted by a save. */

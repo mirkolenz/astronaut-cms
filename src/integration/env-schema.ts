@@ -16,7 +16,7 @@ type SecretField = ReturnType<typeof envField.string>;
  * types them without declaring anything itself. Every one is optional: a host
  * that injects secrets only at runtime (Workers, Netlify, Vercel) has none at
  * build time, so a build with `validateSecrets` must not demand them, and the
- * route names a missing one on the request that needs it.
+ * server log names a missing one on the request that needs it.
  */
 export function secretsSchema(
   { storage, media }: ParsedCmsConfig,
