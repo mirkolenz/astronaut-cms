@@ -6,7 +6,6 @@ import { PublishBar } from "@/client/components/publish-bar";
 import { Toaster } from "@/client/components/ui/toast";
 import { SidebarInset, SidebarProvider } from "@/client/components/ui/sidebar";
 import { PAGE_ID } from "@/client/lib/page-focus";
-import { readCookie } from "@/shared/http";
 
 // Each route has its own error boundary, so a failing page leaves the layout in place.
 export const Route = createRootRoute({
@@ -26,13 +25,9 @@ function RootLayout() {
     [router],
   );
 
-  // Only server rendering reads the sidebar's cookie back, so the admin does it itself.
-  const sidebarOpen = readCookie(document.cookie, "sidebar_state") !== "false";
-
   return (
     <>
       <SidebarProvider
-        defaultOpen={sidebarOpen}
         data-astronaut-cms
         className="h-svh overflow-hidden text-foreground print:h-auto print:overflow-visible print:*:data-[slot=sidebar]:hidden"
       >

@@ -17,7 +17,7 @@ const STORAGE_KEY = "astronaut-cms:ui-locale";
 // Storage is blocked in some browser settings, where the choice is simply not remembered.
 function storedLocale(): string | null {
   try {
-    return localStorage.getItem(STORAGE_KEY);
+    return sessionStorage.getItem(STORAGE_KEY);
   } catch {
     return null;
   }
@@ -25,10 +25,10 @@ function storedLocale(): string | null {
 
 const stored = storedLocale();
 
-/** Switches the admin UI language and remembers the choice for the next visit. */
+/** Switches the admin UI language and remembers the choice for the tab, since keeping it longer takes consent. */
 export function setUiLocale(locale: string): void {
   try {
-    localStorage.setItem(STORAGE_KEY, locale);
+    sessionStorage.setItem(STORAGE_KEY, locale);
   } catch {
     // Not remembered, the language still changes.
   }

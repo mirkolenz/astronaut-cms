@@ -6,7 +6,7 @@ it("starts the admin and changes its language where storage is blocked", async (
     throw new Error("blocked");
   };
 
-  vi.stubGlobal("localStorage", { getItem: blocked, setItem: blocked });
+  vi.stubGlobal("sessionStorage", { getItem: blocked, setItem: blocked });
   vi.stubGlobal("document", { documentElement: {} });
 
   const { setUiLocale } = await import("@/client/i18n");
