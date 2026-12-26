@@ -5,7 +5,7 @@
  * goes through `GET .../media/<path>`, which answers with the bytes, never a redirect to the Git host,
  * so the CSP need not name it. Versioned URLs let private media revalidate.
  */
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 // The shared instance `@/client/i18n` initializes, without the browser storage that module reads on import.
 import i18n from "i18next";
 import { basename } from "pathe";
@@ -32,8 +32,7 @@ import {
   repoMediaWriteIssue,
 } from "@/shared/validation";
 import { hooks } from "virtual:astronaut-cms/ui";
-import { ok } from "@/client/lib/responses";
-import { call, cmsFetch } from "@/client/lib/api";
+import { call, cmsFetch, ok } from "@/client/lib/api";
 import { dirSegments } from "@/client/lib/entry-tree";
 import { contactName, isTransient, PlatformError } from "@/client/lib/errors";
 import { apiUrl } from "@/client/lib/routes";

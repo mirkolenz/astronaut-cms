@@ -41,7 +41,7 @@ import {
 import { SearchInput } from "@/client/components/search-input";
 import { Button } from "@/client/components/ui/button";
 import { Badge } from "@/client/components/ui/badge";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { Skeleton } from "@/client/components/ui/skeleton";
 import { ErrorBanner } from "@/client/components/error-banner";
 

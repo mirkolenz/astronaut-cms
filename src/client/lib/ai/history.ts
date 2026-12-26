@@ -1,7 +1,7 @@
 /** Keeps what a step sends within what the relay forwards, the chat itself keeping everything. */
 import { pruneMessages, type ModelMessage } from "ai";
 import i18n from "i18next";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { isDocumentText } from "@/client/lib/ai/messages";
 
 /** A share of what one relay request may take. */

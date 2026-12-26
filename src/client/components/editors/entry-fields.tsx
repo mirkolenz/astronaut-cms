@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { hasLocalizedFields } from "@/client/lib/field-values";
 import { setField, setFormLocale, useForm } from "@/client/stores/form-store";
 import {
@@ -11,15 +11,16 @@ import {
 /** The fields of a form on the page, such as those of an entry. */
 export const EntryFields = memo(function EntryFields({ form: id }: { form: string }) {
   const form = useForm(id);
-  const locale = form?.locale ?? config.contentI18n?.defaultLocale;
+  const { contentI18n } = config;
+  const locale = form?.locale ?? contentI18n?.defaultLocale;
   const context = useMemo(() => ({ form: id, locale }), [id, locale]);
 
   return (
     form && (
       <FormContext value={context}>
-        {locale && config.contentI18n && Object.values(form.shape).some(hasLocalizedFields) && (
+        {locale && contentI18n && Object.values(form.shape).some(hasLocalizedFields) && (
           <FieldLanguages
-            locales={config.contentI18n.locales}
+            locales={contentI18n.locales}
             active={locale}
             onChange={(next) => setFormLocale(id, next)}
             errors={form.errors}

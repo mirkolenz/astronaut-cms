@@ -4,7 +4,7 @@ import { cn } from "cn";
 import { ChatComposer } from "@/client/components/ai/chat-composer";
 import { ChatError, ChatMessages } from "@/client/components/ai/chat-view";
 import { useCmsChat } from "@/client/hooks/use-cms-chat";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 
 export const Route = createFileRoute("/assistant")({
   component: AssistantPage,

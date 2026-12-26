@@ -15,7 +15,7 @@ import {
   type ElementNode,
   type LexicalNode,
 } from "lexical";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import type { ClientComponentDef } from "@/internal/user-config";
 import { childComponents } from "@/shared/component-lookup";
 import { $isEmptyLine, $selectNode } from "@/client/editor/blocks";
@@ -77,7 +77,8 @@ export function $allowedComponents(parent: LexicalNode): Record<string, ClientCo
     .filter($isComponentNode)
     .map((node) => definitionOf($getComponent(node)))
     .find((definition) => definition !== undefined);
-  const allowed = def ? childComponents(def, config.components) : config.components;
+  const { components } = config;
+  const allowed = def ? childComponents(def, components) : components;
 
   return $isWithinLine(parent)
     ? Object.fromEntries(Object.entries(allowed).filter(([, { kind }]) => kind === "text"))

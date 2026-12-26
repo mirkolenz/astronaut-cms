@@ -34,7 +34,7 @@ import { $createImageNode, $isImageNode } from "@/client/editor/nodes/image-node
 import { $blockAround } from "@/client/editor/placement";
 import { useEditorValue } from "@/client/editor/use-editor-value";
 import { useMediaUpload } from "@/client/hooks/use-media-upload";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { useEntryContext } from "@/client/lib/entry-context";
 import { usePageStore } from "@/client/stores/page-store";
 import { IconButton } from "@/client/components/icon-button";

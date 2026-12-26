@@ -5,7 +5,7 @@ import { iconFor } from "@/client/lib/icons";
 import { joinLocale, localeOf, splitLocale } from "@/shared/i18n";
 import { singletonEntry } from "@/shared/types";
 import { collectionSlug } from "@/shared/url";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import type { ComponentIcon } from "@/config";
 import { collectionLabel as labelOf, toLabel } from "@/shared/labels";
 

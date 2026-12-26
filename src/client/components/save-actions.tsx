@@ -5,7 +5,7 @@ import { Shortcut } from "@/client/components/shortcut";
 import { Button } from "@/client/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/client/components/ui/tooltip";
 
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { useOperation } from "@/client/hooks/use-operation";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { DiscardDialog } from "@/client/components/unsaved-changes-dialog";

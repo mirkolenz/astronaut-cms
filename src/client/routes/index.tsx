@@ -1,7 +1,7 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Library } from "lucide-react";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { collectionDescription, collectionIcon, collectionLabel } from "@/client/lib/collections";
 import { PageHeader } from "@/client/components/page-header";
 import {

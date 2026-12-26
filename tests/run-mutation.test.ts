@@ -1,3 +1,4 @@
+import "@tests/fixtures/client";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClientProvider, useMutation } from "@tanstack/react-query";

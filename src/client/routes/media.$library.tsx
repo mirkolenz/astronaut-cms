@@ -23,7 +23,7 @@ import {
   useTrash,
   useTrashUnused,
 } from "@/client/queries/use-media";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { hooks } from "virtual:astronaut-cms/ui";
 import { preload } from "@/client/lib/query-client";
 import { listDirectory, validateDirSearch } from "@/client/lib/entry-tree";

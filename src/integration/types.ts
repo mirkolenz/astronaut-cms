@@ -74,6 +74,8 @@ type Branches<T extends StorageType> = Extract<ParsedCmsConfig["storage"], { typ
 export interface CmsServerConfig {
   /** Public admin origin, or the adapter's request origin when omitted. */
   adminOrigin?: string;
+  privacyUrl?: string;
+  legalNoticeUrl?: string;
   /** Path everything the CMS serves lives under, the site `base` joined with the `mountPoint`. */
   root: string;
   /** The site's `trailingSlash` policy, which the CMS's own URLs have to follow for Astro to match them. */
@@ -92,7 +94,6 @@ export interface CmsServerConfig {
 /** The session config with its defaults applied, in milliseconds. */
 export interface ServerSessionConfig {
   maxAgeMs: number;
-  knownBrowserMaxAgeMs: number;
   accessCheckMs: number;
 }
 

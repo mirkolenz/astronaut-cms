@@ -28,7 +28,6 @@ export const server: CmsServerConfig = {
   access: null,
   session: {
     maxAgeMs: 30 * 24 * 3_600_000,
-    knownBrowserMaxAgeMs: 365 * 24 * 3_600_000,
     accessCheckMs: 5 * 60_000,
   },
 };

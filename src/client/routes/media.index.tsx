@@ -1,5 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { mediaLibraries } from "@/shared/media";
 
 // The media opens in its first library, the repository's.

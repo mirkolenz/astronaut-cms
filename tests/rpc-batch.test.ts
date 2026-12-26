@@ -63,9 +63,9 @@ describe("batched calls", () => {
     expect(requests[0]?.headers.has("x-astronaut-cms-write")).toBe(false);
   });
 
-  it("rejects malformed results and a batch that cannot be matched to its calls", async () => {
+  it("rejects a malformed batch and one that cannot be matched to its calls", async () => {
     const { call } = await import("@/client/lib/api");
-    stubFetch(() => ({ body: [{ ok: true, data: { ok: "false" } }] }));
+    stubFetch(() => ({ body: [{ ok: "true", data: { ok: true } }] }));
     await expect(call("publish", { digest: "x" })).rejects.toMatchObject({ name: "PlatformError" });
 
     stubFetch(() => ({ body: [{ ok: true, data: [] }] }));

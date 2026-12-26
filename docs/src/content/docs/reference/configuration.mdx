@@ -14,6 +14,8 @@ interface CmsConfig {
   mountPoint?: string;
   admin?: "disabled" | "integrated" | "standalone";
   adminOrigin?: string;
+  privacyUrl?: string;
+  legalNoticeUrl?: string;
   storage?: StorageConfig;
   localStorageInDev?: boolean;
   media?: MediaConfig;
@@ -35,6 +37,8 @@ interface CmsConfig {
 | `mountPoint`        | `string`               | `"/cms"`                  | URL path of the admin panel and its API                                                                             |
 | `admin`             | [`admin`](#admin)      | depends on storage        | Which parts of the project to deploy                                                                                |
 | `adminOrigin`       | `string`               | [automatic](#adminorigin) | Public origin of the deployed admin and OAuth callback                                                              |
+| `privacyUrl`        | `string`               | none                      | Public HTTPS link to the [privacy notice](../../guides/security/#privacy-before-deployment) on the sign-in screen   |
+| `legalNoticeUrl`    | `string`               | none                      | Public HTTPS link to the operator's legal notice on the sign-in screen                                              |
 | `storage`           | `StorageConfig`        | `{ type: "local" }`       | Storage backend configuration                                                                                       |
 | `localStorageInDev` | `boolean`              | `true`                    | Edit the working tree during `astro dev` instead of the configured backend. Required with `media.s3`                |
 | `media`             | `MediaConfig`          | `{}`                      | Media libraries configuration                                                                                       |
@@ -183,17 +187,16 @@ Vercel Deployment Protection and Netlify's password and team-login protection si
 How long an editor stays signed in and how often the provider confirms that they may still write to the repository, see [Revocation](../../guides/security/#revocation).
 
 ```ts
-{ maxAgeSeconds?: number; knownBrowserMaxAgeSeconds?: number; accessCheckSeconds?: number }
+{ maxAgeSeconds?: number; accessCheckSeconds?: number }
 ```
 
-| Property                    | Default            | Description                                                                                                   |
-| --------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `maxAgeSeconds`             | `2592000` (30 d)   | How long a session lasts after sign-in, however often it is renewed                                           |
-| `knownBrowserMaxAgeSeconds` | `31536000` (365 d) | How long a browser has a separate sign-in budget. `0` disables recognition without affecting session lifetime |
-| `accessCheckSeconds`        | `300` (5 min)      | How long a confirmation stands, and so how quickly a revoked editor is signed out. `0` checks every request   |
+| Property             | Default          | Description                                                                                                 |
+| -------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `maxAgeSeconds`      | `2592000` (30 d) | How long a session lasts after sign-in, however often it is renewed                                         |
+| `accessCheckSeconds` | `300` (5 min)    | How long a confirmation stands, and so how quickly a revoked editor is signed out. `0` checks every request |
 
 Reducing `maxAgeSeconds` applies to existing sessions on their next request, measured from the original sign-in.
-Increasing it does not extend an existing cookie's expiry.
+Increasing it extends a session that is still active at its next access check.
 A shorter access check interval costs one provider request per editor and window.
 
 ## `StorageConfig`

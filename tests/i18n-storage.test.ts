@@ -1,3 +1,4 @@
+import "@tests/fixtures/client";
 import { expect, it, vi } from "vitest";
 
 it("starts the admin and changes its language where storage is blocked", async () => {

@@ -6,13 +6,12 @@
  * which saves cold starts and repository reads, but for {@link SENT_ALONE} and the assistant's.
  */
 import type { QueryKey } from "@tanstack/react-query";
-import type { z } from "astro/zod";
+import { z } from "astro/zod";
 import i18n from "i18next";
 import type { OperationInput, OperationName, OperationOutput } from "@/server/operations";
 import { ANSWER_HEADER, ANSWERED, API_LOGOUT, API_RPC, MAX_BATCH_OPS } from "@/shared/auth";
 import { ContentValidationError } from "@/shared/diagnostics";
-import { readFailure } from "@/client/lib/failure";
-import { batchResponse, ok, outputs } from "@/client/lib/responses";
+import { failureBodySchema, readFailure } from "@/client/lib/failure";
 import { CmsError, type Failure } from "@/shared/errors";
 import { ASSISTANT_HEADER, WRITE_HEADER } from "@/shared/http";
 import { isWriteOperation } from "@/shared/operations";
@@ -21,6 +20,17 @@ import { contactName, PlatformError } from "@/client/lib/errors";
 import { invalidate, keysFor } from "@/client/lib/query-keys";
 import { announceSignedOut, waitForSignIn } from "@/client/lib/reauth";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
+
+/** The answer to a request made for its effect. */
+export const ok = z.object({ ok: z.literal(true) });
+
+/** The envelope of a batch. The data itself is typed by the operation registry the server ships with. */
+const batchResponse = z.array(
+  z.discriminatedUnion("ok", [
+    ok.extend({ data: z.unknown() }),
+    failureBodySchema.extend({ ok: z.literal(false) }),
+  ]),
+);
 
 /** A refusal as the error the caller catches, the same for a whole request and for one operation of a batch. */
 function toError(failure: Failure, retryAfter?: number): Error {
@@ -194,12 +204,8 @@ export function call<K extends OperationName>(
     input,
     assistant,
     keys: keysFor(op, input),
-    resolve(data) {
-      const result = outputs[op].safeParse(data);
-
-      if (result.success) resolve(result.data);
-      else reject(new PlatformError(200, isWriteOperation(op), { cause: result.error }));
-    },
+    // The registry types what the server answers this operation with.
+    resolve: resolve as (data: unknown) => void,
     reject,
   };
 

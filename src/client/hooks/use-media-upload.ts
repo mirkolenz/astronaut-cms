@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { basename, extname, join } from "pathe";
 import { mediaQuery, useUploadMedia } from "@/client/queries/use-media";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { optimizeImage } from "@/client/lib/image-utils";
 import { pickFiles, takenPaths, uploadPath } from "@/client/lib/media";
 import { queryClient } from "@/client/lib/query-client";

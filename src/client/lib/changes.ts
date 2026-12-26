@@ -1,6 +1,6 @@
 import i18n from "i18next";
 import { call } from "@/client/lib/api";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { libraryDirectories } from "@/shared/media";
 import { stripMediaPrefix } from "@/shared/paths";
 import { globEntry, type FileChange } from "@/shared/types";

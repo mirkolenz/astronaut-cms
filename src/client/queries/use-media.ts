@@ -6,7 +6,7 @@ import {
   useQuery,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import {
   isTransactionalMedia,
   mediaPath,

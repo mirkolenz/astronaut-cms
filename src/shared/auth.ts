@@ -41,11 +41,10 @@ export const API_UPLOAD = `${API_BASE}/upload`;
 /** Requests of the site's pages as `${API_PAGES}/<key>/<path>`, run in the adapter's runtime. */
 export const API_PAGES = `${API_BASE}/pages`;
 
-/** The session probe returns either sign-in instructions or the verified editor and configuration. */
-export type SessionState = { loginUrl: string } & (
-  | { editor?: never; config?: never; autoLogin: boolean; error?: string }
-  | { editor: { actor: string; login: string }; config: CmsClientConfig }
-);
+/** Only a verified editor receives site configuration. */
+export type SessionState =
+  | { editor: null; error?: SessionError }
+  | { editor: { actor: string; login: string }; config: CmsClientConfig };
 
 /** The OAuth client secret of the configured GitHub App or GitLab application, which also derives the session cookie's key. */
 export const GITHUB_CLIENT_SECRET_ENV = "ASTRONAUT_CMS_GITHUB_CLIENT_SECRET";
@@ -68,18 +67,5 @@ export const ANSWER_HEADER = "x-astronaut-cms";
 export const ANSWERED = "answered";
 export const SIGNED_OUT = "signed-out";
 
-/** Every reason a sign-in can fail with the text shown for it, a closed set so a link cannot put words on the CMS's origin. */
-const SIGN_IN_ERRORS = {
-  expired: "The sign-in link expired. Try again.",
-  denied: "Sign-in was cancelled at the provider.",
-  access: "Ask the site owner for permission to edit this website.",
-  failed: "Sign-in failed. Try again or contact the site owner.",
-} as const;
-
-export type SignInError = keyof typeof SIGN_IN_ERRORS;
-
-const signInErrors: ReadonlyMap<string, string> = new Map(Object.entries(SIGN_IN_ERRORS));
-
-/** The text for a reason the admin page was given, or undefined for anything else. */
-export const signInErrorText = (code: string | null): string | undefined =>
-  code == null ? undefined : signInErrors.get(code);
+export type SessionError = "misconfigured" | "remote" | "revoked";
+export type SignInError = "expired" | "denied" | "access" | "failed";

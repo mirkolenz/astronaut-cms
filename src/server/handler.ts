@@ -11,7 +11,6 @@ import {
 import {
   API_BASE,
   API_CALLBACK,
-  API_LOGIN,
   ANSWER_HEADER,
   ANSWERED,
   ERROR_PARAM,
@@ -69,7 +68,7 @@ import {
   type Session,
 } from "@/server/session";
 import type { DevBranch } from "@/server/storage/dev-branch";
-import type { ErrorCode, Failure } from "@/shared/errors";
+import type { Failure } from "@/shared/errors";
 
 /** An RPC body is entry data, which is text. A media upload takes its own route. */
 const MAX_RPC_BYTES = 4 * 1024 * 1024;
@@ -83,59 +82,33 @@ const signIn = new RateLimiter(20);
 /** Code exchanges, which call the provider, charged to everybody at once and behind {@link signIn}. */
 const exchanges = new RateLimiter(120);
 
-/** Code exchanges of one known browser, spent ahead of {@link exchanges}, so a flood of others cannot lock it out. */
-const knownExchanges = new RateLimiter(5);
-
-// Bound log volume per reason and instance. Never include request data or provider errors.
+// Bound log volume per reason and instance.
 const securityLogs = new RateLimiter(5);
 
 function logSecurity(
   event: "signInFailed" | "signedOut" | "forbidden" | "rateLimited" | "invalidClientAddress",
   reason?: SignInError | "signIn" | AdminAccessError["reason"],
+  cause?: unknown,
 ): void {
   if (securityLogs.count(reason ?? event)) return;
 
-  console.warn({ source: "astronaut-cms", event, reason });
+  console.warn({ source: "astronaut-cms", event, reason, cause });
 }
 
 /** The assistant's relay, which exists only where the assistant does. */
 const assistant = serverConfig.ai && createRelay(serverConfig.ai);
-
-/** Ends a sign-in, which the admin is told of only as one of a closed set of reasons. */
-class SignInFailure extends Error {
-  readonly reason: SignInError;
-
-  constructor(reason: SignInError) {
-    super(reason);
-    this.reason = reason;
-  }
-}
-
-/** For the sign-in steps, which answer a failure as a response rather than throw it. */
-const fail = (message: string, code: ErrorCode): Response =>
-  toResponse(new HttpError(message, code));
 
 /** Path of the CMS API, which is also where its cookies apply, so they never reach the site's or the admin's pages. */
 const apiPath = joinUrl(serverConfig.root, API_BASE);
 
 const cookies = createCookies(apiPath, serverConfig.session);
 
-/** Counts a code exchange and returns zero, or the seconds to wait if refused. */
-async function countExchange(token: string | undefined, key: Uint8Array): Promise<number> {
-  const known = token && (await cookies.knownBrowser.verify(key, token));
-
-  if (known && !knownExchanges.count(known.browser)) return 0;
-
-  return exchanges.count("all");
-}
-
 export const homePath = cmsPath(serverConfig, "/");
-const loginPath = cmsPath(serverConfig, API_LOGIN);
 const callbackPath = cmsPath(serverConfig, API_CALLBACK);
 const callbackUrl = (url: URL): string => new URL(callbackPath, url.origin).href;
 
 /** Bind all cookies to this deployment and proxy identity with one key per request. */
-function sessionKey(provider: ProviderConfig, url: URL, subject: string | null): Uint8Array {
+function sessionKey(provider: ProviderConfig, subject: string | null): Uint8Array {
   return sealingKey(
     JSON.stringify([
       clientSecret(provider),
@@ -143,7 +116,6 @@ function sessionKey(provider: ProviderConfig, url: URL, subject: string | null):
       provider.clientId,
       provider.instanceUrl,
       provider.target,
-      url.origin,
       subject,
     ]),
   );
@@ -179,7 +151,7 @@ function providerConfig(): ProviderConfig | null {
 const provider = providerConfig();
 
 /** A request without a usable session, told apart for the same reason as in {@link Authenticated}. */
-type Unauthenticated = { kind: "anonymous" } | { kind: "misconfigured"; error: string };
+type Unauthenticated = { kind: "anonymous" } | { kind: "misconfigured" } | { kind: "remote" };
 
 /** What a request turned out to be. `misconfigured` stays apart from `anonymous` so the sign-in page can say why nobody can sign in. */
 type Authenticated =
@@ -195,22 +167,19 @@ type Authenticated =
 
 /** The session the cookie carries as sealed, before the provider is asked about it, which is all signing out needs. */
 async function unseal(
-  request: Request,
+  raw: string | undefined,
   provider: ProviderConfig,
-  url: URL,
   subject: string | null,
 ): Promise<{ kind: "sealed"; session: Session; key: Uint8Array } | Unauthenticated> {
-  const raw = cookies.session.read(request);
-
   // No cookie, no work, and no way to learn from the answer whether the deployment is configured.
   if (!raw) return { kind: "anonymous" };
 
   let key: Uint8Array;
 
   try {
-    key = sessionKey(provider, url, subject);
+    key = sessionKey(provider, subject);
   } catch {
-    return { kind: "misconfigured", error: "Sign-in is unavailable." };
+    return { kind: "misconfigured" };
   }
 
   const session = await cookies.session.verify(key, raw);
@@ -225,9 +194,8 @@ async function authenticate(
   subject: string | null,
   local?: DevBranch,
 ): Promise<Authenticated> {
-  if (!provider && !isLoopback(url)) {
-    return { kind: "misconfigured", error: "The local CMS only answers on localhost." };
-  }
+  // Local files are only ever edited on a loopback name.
+  if (!provider && !isLoopback(url)) return { kind: "remote" };
 
   if (cookies.signedOut.read(request)) return { kind: "anonymous" };
 
@@ -238,7 +206,7 @@ async function authenticate(
     return { kind: "session", session: { id: 0, token: "", signedInAt: 0, login, local } };
   }
 
-  const sealed = await unseal(request, provider, url, subject);
+  const sealed = await unseal(cookies.session.read(request), provider, subject);
 
   if (sealed.kind !== "sealed") return sealed;
 
@@ -334,23 +302,19 @@ async function checkAccess(provider: ProviderConfig, token: string): Promise<Acc
 }
 
 /** Only a verified session can receive site metadata. */
-function sessionState(request: Request, authenticated: Authenticated): SessionState {
+function sessionState(authenticated: Authenticated): SessionState {
   if (authenticated.kind === "session") {
     const { session } = authenticated;
 
     return {
-      loginUrl: loginPath,
       editor: { actor: editorActor(session), login: session.login },
       config: clientConfig,
     };
   }
 
-  return {
-    loginUrl: loginPath,
-    // Suppressed while a sign-in is in flight and after a sign-out, so a browser dropping the cookie finds no redirect loop.
-    autoLogin: !cookies.login.read(request) && !cookies.signedOut.read(request),
-    ...("error" in authenticated && { error: authenticated.error }),
-  };
+  return authenticated.kind === "anonymous"
+    ? { editor: null }
+    : { editor: null, error: authenticated.kind };
 }
 
 const hardening = Object.entries(HARDENING_HEADERS);
@@ -412,18 +376,7 @@ async function answer(
   }
 
   if (callback || (path === "/login" && request.method === "GET")) {
-    const retryAfter = signInWait(request.headers, clientAddress);
-
-    if (retryAfter) return signInLimited(url, retryAfter);
-
-    try {
-      return callback ? await completeLogin(request, url, subject) : await startLogin(url, subject);
-    } catch (err) {
-      const reason = signInFailure(err);
-      logSecurity("signInFailed", reason);
-
-      return endSignIn(url, `${homePath}?${new URLSearchParams({ [ERROR_PARAM]: reason })}`);
-    }
+    return handleSignIn(path, request, url, subject, clientAddress);
   }
 
   // A POST, so no page can sign an editor out by navigation, and ahead of `authenticate` so it works for any session.
@@ -440,20 +393,71 @@ async function answer(
   return response;
 }
 
-/** Only charge the sign-in budget for a potential top-level navigation. */
-function signInWait(headers: Headers, clientAddress?: string): number {
-  const destination = headers.get("sec-fetch-dest");
-  const mode = headers.get("sec-fetch-mode");
+/** Whether the browser opens a page, rather than prefetching or embedding one the visitor never asked for. */
+function isPageNavigation({ headers }: Request): boolean {
+  return (
+    (headers.get("sec-fetch-dest") ?? "document") === "document" &&
+    !headers.get("sec-purpose")?.includes("prefetch")
+  );
+}
 
-  if (
-    (destination && destination !== "document") ||
-    (mode && mode !== "navigate") ||
-    headers.get("sec-purpose")?.includes("prefetch") ||
-    headers.get("purpose") === "prefetch"
-  ) {
+async function handleSignIn(
+  path: "/login" | "/callback",
+  request: Request,
+  url: URL,
+  subject: string | null,
+  clientAddress?: string,
+): Promise<Response> {
+  if (!isPageNavigation(request)) {
     throw new HttpError("Sign-in requires a page navigation.", "forbidden");
   }
 
+  // A bookmark or typed URL opens the admin, where the visitor can choose to sign in.
+  if (path === "/login" && request.headers.get("sec-fetch-site") === "none") {
+    return signInRedirect(homePath);
+  }
+
+  const returnTo =
+    path === "/login" ? adminPage(url.searchParams.get(RETURN_PARAM), url) : undefined;
+
+  if (path === "/callback" && !provider) {
+    throw new HttpError("This deployment does not sign in.", "invalid");
+  }
+
+  let login: VerifiedLogin | undefined;
+  let response: Response;
+
+  try {
+    if (path === "/callback") {
+      login = await verifyLogin(request, url, subject);
+
+      // Refused without counting it, since another site can send a visitor here.
+      if (!login) return signInFailed(url, "expired");
+    }
+
+    const retryAfter = signInWait(clientAddress);
+
+    if (retryAfter) return signInLimited(url, retryAfter);
+
+    if (!login) return await startLogin(url, subject, returnTo);
+
+    response = await completeLogin(url, login);
+  } catch (err) {
+    const page = login?.returnTo ?? returnTo;
+    response =
+      err instanceof AccessDeniedError
+        ? signInFailed(url, "access", page)
+        : signInFailed(url, "failed", page, err);
+  }
+
+  // Another tab may have started a newer sign-in. Only consume a matching cookie.
+  if (login) response.headers.append("set-cookie", cookies.login.clear(url));
+
+  return response;
+}
+
+/** Counts a sign-in step of the caller's network and returns zero, or the seconds to wait if refused. */
+function signInWait(clientAddress?: string): number {
   const network = networkOf(clientAddress);
 
   if (!network) logSecurity("invalidClientAddress");
@@ -466,59 +470,55 @@ function signInLimited(url: URL, retryAfter: number): Response {
   logSecurity("rateLimited", "signIn");
 
   const home = new URL(homePath, url).pathname.replaceAll("&", "&amp;");
-  const wait = retryAfter === 1 ? "1 second" : `${retryAfter} seconds`;
+  const lang = clientConfig.locale;
+  const notice =
+    lang === "de"
+      ? `Zu viele Anmeldeversuche. Bitte ${retryAfter} s warten. <a href="${home}">Zurück zur Anmeldung</a>`
+      : `Too many sign-in attempts. Wait ${retryAfter} s. <a href="${home}">Return to sign-in</a>`;
 
   return new Response(
-    `<!doctype html><html lang="en"><title>Astronaut CMS</title>
-<p>Too many sign-in attempts. Wait ${wait}, then <a href="${home}">return to the admin</a>.</p></html>`,
+    `<!doctype html><html lang="${lang}"><title>Astronaut CMS</title><p>${notice}</p></html>`,
     {
       status: 429,
       headers: {
         "content-type": "text/html; charset=utf-8",
         "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
         "retry-after": String(retryAfter),
-        "set-cookie": cookies.login.clear(url),
       },
     },
   );
 }
 
-/** Why a sign-in failed, as the admin is told it. */
-function signInFailure(err: unknown): SignInError {
-  if (err instanceof SignInFailure) return err.reason;
-  if (err instanceof AccessDeniedError) return "access";
+function signInFailed(url: URL, reason: SignInError, returnTo?: string, cause?: unknown): Response {
+  logSecurity("signInFailed", reason, cause);
+  const page = new URL(returnTo ?? homePath, url);
+  page.searchParams.set(ERROR_PARAM, reason);
 
-  return "failed";
+  return signInRedirect(page.pathname + page.search);
 }
 
-/** Finish sign-in with a redirect and clear the verifier cookie. */
-function endSignIn(url: URL, location: string, session?: string, knownBrowser?: string): Response {
+/** Relative destinations and writable headers rule out Response.redirect. */
+function signInRedirect(location: string, ...values: (string | undefined)[]): Response {
   const headers = new Headers({ location });
 
-  headers.append("set-cookie", cookies.login.clear(url));
-
-  if (session) {
-    headers.append("set-cookie", session);
-    headers.append("set-cookie", cookies.signedOut.clear(url));
+  for (const value of values) {
+    if (value) headers.append("set-cookie", value);
   }
-
-  if (knownBrowser) headers.append("set-cookie", knownBrowser);
 
   return new Response(null, { status: 302, headers });
 }
 
 async function signOut(request: Request, url: URL, subject: string | null): Promise<Response> {
-  const sealed = provider && (await unseal(request, provider, url, subject));
+  const raw = cookies.session.read(request);
+  const sealed = provider && (await unseal(raw, provider, subject));
 
-  // The token as well as the cookie, so the grant ends here. `astro dev` has no provider and no token.
-  if (sealed && sealed.kind === "sealed") await revokeToken(provider, sealed.session.token);
+  if (provider && sealed?.kind === "sealed") await revokeToken(provider, sealed.session.token);
 
-  // Media the browser keeps under its versioned URL goes with the session.
-  const response = Response.json(
-    { ok: true },
-    { headers: { "set-cookie": cookies.session.clear(url), "clear-site-data": '"cache"' } },
-  );
+  // Cached media may outlive the session cookie.
+  const response = Response.json({ ok: true }, { headers: { "clear-site-data": '"cache"' } });
 
+  // Expire the cookie even if the server can no longer decrypt it to revoke the token.
+  response.headers.append("set-cookie", cookies.session.clear(url));
   response.headers.append("set-cookie", cookies.signedOut.set(url, "1"));
 
   return response;
@@ -532,7 +532,7 @@ async function route(
 ): Promise<Response> {
   // Answered for anyone, being how the shell asks whether it is signed in.
   if (path === "/session" && request.method === "GET") {
-    return Response.json(sessionState(request, authenticated));
+    return Response.json(sessionState(authenticated));
   }
 
   if (authenticated.kind === "revoked") throw new HttpError(authenticated.error, "forbidden");
@@ -765,33 +765,41 @@ async function upload(ctx: RequestContext, request: Request, url: URL): Promise<
   return Response.json({ ok: true });
 }
 
-async function startLogin(url: URL, subject: string | null): Promise<Response> {
-  const returnTo = adminPage(url.searchParams.get(RETURN_PARAM), url);
-
+async function startLogin(url: URL, subject: string | null, returnTo?: string): Promise<Response> {
   // Without a provider there is nothing to ask, so signing in only ends having signed out.
   if (!provider) {
-    return endSignIn(url, returnTo ?? homePath, cookies.session.clear(url));
+    return signInRedirect(
+      returnTo ?? homePath,
+      cookies.session.clear(url),
+      cookies.signedOut.clear(url),
+    );
   }
 
   const verifier = createVerifier();
   const reauth = returnTo != null && new URL(returnTo, url).searchParams.has(SIGNED_IN_PARAM);
   const location = authorizationUrl(provider, callbackUrl(url), challengeFor(verifier), reauth);
-  const key = sessionKey(provider, url, subject);
+  const key = sessionKey(provider, subject);
   const cookie = await cookies.login.issue(url, key, { verifier, returnTo });
 
-  return new Response(null, { status: 302, headers: { location, "set-cookie": cookie } });
+  return signInRedirect(location, cookie);
 }
 
-async function completeLogin(
+interface VerifiedLogin {
+  provider: ProviderConfig;
+  key: Uint8Array;
+  code?: string;
+  verifier: string;
+  returnTo?: string;
+}
+
+async function verifyLogin(
   request: Request,
   url: URL,
   subject: string | null,
-): Promise<Response> {
-  if (!provider) return fail("This deployment does not sign in.", "invalid");
-
+): Promise<VerifiedLogin | undefined> {
   const cookie = cookies.login.read(request);
 
-  if (!cookie) throw new SignInFailure("expired");
+  if (!provider || !cookie) return;
 
   const states = url.searchParams.getAll("state");
   const codes = url.searchParams.getAll("code");
@@ -803,35 +811,32 @@ async function completeLogin(
     codes.length + errors.length !== 1 ||
     !(codes[0] || errors[0])
   ) {
-    throw new SignInFailure("expired");
+    return;
   }
 
-  const key = sessionKey(provider, url, subject);
+  const key = sessionKey(provider, subject);
   const login = await cookies.login.verify(key, cookie);
 
-  if (!login || states[0] !== challengeFor(login.verifier)) {
-    throw new SignInFailure("expired");
-  }
+  if (!login || states[0] !== challengeFor(login.verifier)) return;
 
-  const code = codes[0];
+  return { provider, key, code: codes[0], verifier: login.verifier, returnTo: login.returnTo };
+}
 
+async function completeLogin(
+  url: URL,
+  { provider, key, code, verifier, returnTo }: VerifiedLogin,
+): Promise<Response> {
   // The provider answers a refusal with `error` in place of a code.
-  if (!code) throw new SignInFailure("denied");
+  if (!code) return signInFailed(url, "denied", returnTo);
 
-  const known = cookies.knownBrowser.read(request);
-  const retryAfter = await countExchange(known, key);
+  const retryAfter = exchanges.count("all");
 
   if (retryAfter) return signInLimited(url, retryAfter);
 
-  const session = await exchangeCode(provider, code, callbackUrl(url), login.verifier);
+  const session = await exchangeCode(provider, code, callbackUrl(url), verifier);
   const sessionCookie = await cookies.session.issue(url, key, session);
 
-  // A fresh id gives the browser a new sign-in budget. Clear old ids when disabled.
-  const browser = cookies.knownBrowser.enabled
-    ? await cookies.knownBrowser.issue(url, key, { browser: crypto.randomUUID() })
-    : known && cookies.knownBrowser.clear(url);
-
-  return endSignIn(url, login.returnTo ?? homePath, sessionCookie, browser);
+  return signInRedirect(returnTo ?? homePath, sessionCookie, cookies.signedOut.clear(url));
 }
 
 /** A page of the admin as a path and query, or undefined, so a sign-in link cannot redirect off the admin. */

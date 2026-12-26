@@ -1,4 +1,3 @@
-import { jwtDecrypt } from "jose/jwt/decrypt";
 import { describe, expect, it } from "vitest";
 import {
   createCookies,
@@ -20,7 +19,7 @@ const session: Session = {
 
 const url = new URL("https://x.test/cms/api/rpc");
 const key = sealingKey("a-long-deployment-secret");
-const settings = { maxAgeMs: HOUR_MS, knownBrowserMaxAgeMs: HOUR_MS, accessCheckMs: 0 };
+const settings = { maxAgeMs: HOUR_MS, accessCheckMs: 0 };
 const cookies = createCookies("/cms/api", settings);
 
 function requestWith(header: string): Request {
@@ -42,14 +41,6 @@ describe("sealed session", () => {
 
     expect(token).not.toContain("ghu_secret");
     await expect(cookies.session.verify(key, token)).resolves.toMatchObject(session);
-  });
-
-  it("keeps the session key derived by Web Crypto for existing cookies", async () => {
-    const original = Uint8Array.fromHex(
-      "00f0afcc7390fc6bc99faf4db6bc4db4984c2dabdc37c3bd80f1f8e34b319630",
-    );
-
-    await expect(jwtDecrypt(await tokenFor(), original)).resolves.toMatchObject({ payload: session });
   });
 
   it("refuses tampered cookies and cookies from another deployment", async () => {
@@ -106,13 +97,13 @@ describe("loopback", () => {
 });
 
 describe("cookie scope", () => {
-  it("sends only login and known browser cookies on the provider redirect", () => {
+  it("sends only the login cookie on the provider redirect", () => {
     const proxy = new URL("http://x.test/cms/api/rpc");
     const local = new URL("http://localhost:4321/cms/api/rpc");
 
     for (const cookie of Object.values(cookies)) {
       const header = cookie.clear(proxy);
-      const lax = cookie === cookies.login || cookie === cookies.knownBrowser;
+      const lax = cookie === cookies.login;
 
       expect(header).toContain("Path=/cms/api");
       expect(header).toContain("HttpOnly");

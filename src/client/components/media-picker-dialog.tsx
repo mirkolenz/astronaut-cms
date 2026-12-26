@@ -16,7 +16,7 @@ import {
   UploadButton,
 } from "@/client/components/media-browser";
 import { useMediaUpload } from "@/client/hooks/use-media-upload";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { libraryLabel, searchMedia, uploadAccept } from "@/client/lib/media";
 import {
   mediaKind,

@@ -21,18 +21,22 @@ Successful script injection in the admin can act as the editor while the tab is 
 ### Signing in
 
 GitHub and GitLab use the authorization code flow with PKCE.
-The server stores the verifier in a short-lived encrypted `HttpOnly` cookie and sends the challenge as `state`.
-The callback checks both before exchanging a code, verifies repository write access and clears the login cookie.
+Choosing **Sign in** starts OAuth.
+The server stores the verifier and return path in a short-lived encrypted `HttpOnly` cookie and sends the challenge as `state`.
+The callback checks both before exchanging a code, verifies repository write access and clears the matching login cookie.
+If two tabs start sign-in, only the latest attempt can finish.
+Cancelling at the provider returns the editor to the requested page to try again.
 The client secret and provider token stay on the server.
 
-After sign-in, return paths over 2 KiB fall back to the admin root so the login cookie fits in the browser.
+Return paths must stay within the admin.
+Paths over 2 KiB fall back to the admin root so the login cookie fits in the browser.
 The admin displays only predefined sign-in errors.
 
 ### Cross-site requests
 
 Cookie authentication is ambient: the browser attaches the cookie to any request to your origin, whoever caused it.
 The session cookie is `SameSite=Strict`, so a browser sends it with no request another site causes, not even a link to the admin, whose page then asks for the session on its own.
-The short-lived sign-in cookie and the [known browser cookie](#denial-of-service) have to be `SameSite=Lax` to survive the provider's redirect back, so they are still sent with a cross-site top-level `GET`.
+The short-lived sign-in cookie has to be `SameSite=Lax` to survive the provider's redirect back, so it is still sent with a cross-site top-level `GET`.
 So every CMS API request, reads included, is checked against `Sec-Fetch-Site` (falling back to `Origin`), and only the provider's redirect back to the callback is exempt, since the sign-in cookie vouches for it.
 A typed URL or a bookmark still works for a read.
 Writes need a same-origin request as indicated by Fetch Metadata or a matching `Origin` header.
@@ -66,9 +70,7 @@ The key is derived from the OAuth client secret your deployment already holds: h
 The derivation is HKDF-SHA256 with a fixed `info` string, so the two are separate keys that happen to share one input: the cookie key reveals nothing about the client secret, and a secret used for anything else derives a different key.
 Reusing it costs nothing in strength, because anyone holding the client secret can already impersonate your OAuth app at the provider, which is strictly worse than forging a session.
 
-The key also depends on the provider, OAuth app, GitLab instance, repository, admin origin and any access proxy identity.
-Moving the admin to a different origin requires a fresh sign-in.
-Editors with cookies issued before origin binding must sign in once after upgrading.
+The key also depends on the provider, OAuth app, GitLab instance, repository and any access proxy identity.
 One OAuth app may serve several sites, a GitHub App installed on several repositories say, and a session one of them issued does not decrypt on another.
 Otherwise an editor of one site could present their own cookie to the other and spend its AI gateway and bucket until the next access check.
 On the Astro Node adapter, configure `security.allowedDomains` with the public admin hostname, or the adapter substitutes `localhost` and sign-in fails.
@@ -97,6 +99,7 @@ A failed check is remembered like an answer, so requests during an outage do not
 
 Signing out closes the editor and clears the in-memory content cache in every open tab of that CMS.
 The CMS expires the session cookie and marks the browser as signed out, so a response that was already on its way cannot sign the browser back in.
+Sign-out asks the browser to clear cached media even if the session cookie has already expired.
 The CMS also asks the provider to revoke the access token it received.
 Provider revocation is best effort and does not guarantee that another device or copy of a stateless cookie is immediately signed out.
 
@@ -114,18 +117,21 @@ Waiting requests resume only after a sign-in as the same editor, and a sign-in a
 ## The unauthenticated surface
 
 The server renders the admin HTML on demand with a fresh CSP nonce.
-The bootstrap checks `/cms/api/session` and starts sign-in automatically for new visitors.
+The bootstrap checks `/cms/api/session` and offers a sign-in button to new visitors.
+The sign-in page uses the configured `locale`.
+When another tab signs in, an open sign-in page reloads to check the session with the server.
+Opening the login URL directly returns the visitor to the admin.
 Only authenticated editors receive the runtime configuration or can use content, media and AI operations.
 
-For signed-out visitors the session probe returns the login path, whether to start sign-in and any sign-in error.
+For signed-out visitors the session probe returns `{ "editor": null }` and an optional error code.
 Only a verified editor receives the collection and component schemas, labels, descriptions, sidebar links, contact and deployment settings.
 The response is private and cannot be cached.
 
 The sign-in page, static JavaScript, styles, fonts and license notices are public unless protected at the edge.
 This includes selected Lucide icons, every [registered icon](../cms-config/#custom-icons), [hooks](../cms-config/#hooks) and custom page components, even when the browser loads them only after sign-in.
 Keep private data in authenticated page handlers.
-The CMS package build limits the admin to client code, shared code and the public config helpers.
-Your site build rejects browser imports of the CMS and content configs, the default Astro config, server modules and page handlers, including indirect imports through shared modules.
+Your site build rejects browser imports of `cms.config.ts`, page handlers and the CMS's server modules.
+Keep what a custom page shares with its handler in a module of its own.
 The page's CSP lists configured object store origins and its headers can include a public WebMCP origin trial token.
 OAuth redirects identify the provider, public client ID, callback URL and scopes.
 Protect the asset paths at the proxy if the UI itself must stay private.
@@ -144,31 +150,62 @@ It binds sessions to the proxy identity.
 Protect static assets and every hostname at the proxy, including previews.
 Terminate TLS at a trusted proxy, preserve the public host and port, and block direct access to the origin server.
 
+## Privacy before deployment
+
+A fresh visit to the sign-in page loads the shell, assets and session check from the admin origin.
+The CMS sets no cookies, contacts no OAuth provider and uses no web storage on that visit.
+After sign-in, the admin keeps the chosen language and scroll positions in `sessionStorage` until the tab closes.
+An access proxy, hosting platform, site middleware or custom code can add its own processing before the CMS runs.
+
+The CMS sign-in page can link to either or both of the operator's notices.
+Use absolute HTTPS URLs that work without editor access.
+Behind an access proxy, visitors see these links only after passing the proxy.
+Provide any notice needed at the proxy on its own sign-in page.
+
+```ts
+cms({
+  privacyUrl: "https://example.com/privacy/",
+  legalNoticeUrl: "https://example.com/imprint/",
+  // Other integration options
+});
+```
+
+### CMS cookies
+
+These are host-only, encrypted where they carry claims, `HttpOnly`, scoped to the admin API and `Secure` outside loopback.
+
+| Cookie                     | When and why                                                                             | Lifetime                                                                            |
+| -------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `astronaut_cms_login`      | After **Sign in**, binds the OAuth callback to the browser and remembers the return path | Cleared on a matching callback, at most 10 minutes                                  |
+| `astronaut_cms_session`    | After repository access is verified, authenticates the editor                            | Up to `session.maxAgeSeconds` from sign-in, 30 days by default, cleared on sign-out |
+| `astronaut_cms_signed_out` | After sign-out, a constant marker blocks late session renewals                           | Until the next successful sign-in or `session.maxAgeSeconds`                        |
+
+As the operator, cover sign-in, IP-based limits, Git provider accounts, the assistant and any custom pages in your privacy notice and processing agreements.
+Removing an entry leaves it in the Git history, so plan separately how to erase personal data.
+
+The server log holds the full error of a failed sign-in or request, which can include text from the Git provider or from your page handlers.
+The CMS adds no IP address, cookie or request body to it.
+Restrict who can read the log and delete it after a short period.
+
 ## Denial of service
 
 The CMS ignores encrypted cookies over 4 KiB and rejects malformed callbacks before decryption.
-Login and callback reject requests that browser headers identify as speculative loads, embedded content or background fetches.
-These checks prevent unintended sign-ins but cannot distinguish a human from a client that sends the same headers.
+Login and callback refuse prefetched and embedded requests, and a direct visit to the login URL only opens the admin.
+A callback without a valid login cookie does not count towards the limits, since another site can send a visitor there.
 Each warm instance enforces these limits locally and returns `429` with `Retry-After` when exceeded.
 
 | Operation                   | Limit per minute                        |
 | --------------------------- | --------------------------------------- |
 | Login and callback combined | 20 per IPv4 address or IPv6 /64 network |
-| OAuth code exchange         | 5 per known browser, then 120 shared    |
+| OAuth code exchange         | 120 shared by all callers               |
 | AI requests                 | 4 times `ai.maxSteps` per editor        |
-
-A completed sign-in marks the browser as known for a year by default, giving it a separate budget when the shared exchanges run out.
-Set [`session.knownBrowserMaxAgeSeconds`](../../reference/configuration/#session) to shorten or extend this period.
-Setting it to `0` immediately ignores existing marks and clears them on the next successful sign-in.
-The mark follows OWASP's [device cookies](https://owasp.org/www-community/Slow_Down_Online_Guessing_Attacks_with_Device_Cookies): an encrypted `HttpOnly` cookie of its own that holds a random id, names no editor and grants no access.
-It is separate from the session cookie, which signing out clears and which `SameSite=Strict` keeps out of the provider's redirect.
 
 The CMS uses the adapter's client IP and ignores raw forwarding headers.
 Check that your adapter reports the real client IP and trusts only your own proxy.
 If the address is missing or invalid, the CMS logs `invalidClientAddress` and groups those callers under one sign-in limit.
 Each local limiter tracks up to 4,096 callers and evicts the oldest window at capacity.
 Cold starts reset local counters.
-Each instance logs up to five warnings per minute per security event or sign-in reason, without request data.
+Each instance logs up to five warnings per minute per security event or sign-in reason.
 Use edge controls for distributed traffic.
 
 ### Cloudflare Workers

@@ -1,6 +1,6 @@
 import type { FileUIPart } from "ai";
 import i18n from "i18next";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import type { ResolvedImageOptimization } from "@/integration/types";
 import { hasAllowedExtension, mediaRef, repoAssetName, uniqueMediaPath } from "@/shared/media";
 import { formatSize, refusalOf, takenPaths, uploadMedia, uploadPath } from "@/client/lib/media";
@@ -136,7 +136,7 @@ async function placeAttachment(file: File): Promise<File> {
   });
   const refusal = refusalOf("repo", optimized);
 
-  if (refusal) throw new Error(refusal);
+  if (refusal) throw new Error(`${optimized.name}: ${refusal}`);
 
   return optimized;
 }

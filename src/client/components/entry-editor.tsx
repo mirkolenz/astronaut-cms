@@ -30,7 +30,7 @@ import { schemaDefaults } from "@/shared/collection-schema";
 import { ActionsMenu } from "@/client/components/actions-menu";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/client/components/ui/dropdown-menu";
 import { entryLink, folderSearch } from "@/client/lib/entry-tree";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import {
   collectionDescription,
   collectionLabel,

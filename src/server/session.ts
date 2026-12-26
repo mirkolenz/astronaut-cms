@@ -63,8 +63,8 @@ export function sealingKey(secret: string): Uint8Array {
   return new Uint8Array(hkdfSync("sha256", secret, "", "astronaut-cms session v2", 32));
 }
 
-/** All cookies stay on the API path. Only the two needed on the OAuth callback use Lax. */
-export function createCookies(path: string, { maxAgeMs, knownBrowserMaxAgeMs }: ServerSessionConfig) {
+/** All cookies stay on the API path. Only the one needed on the OAuth callback uses Lax. */
+export function createCookies(path: string, { maxAgeMs }: Pick<ServerSessionConfig, "maxAgeMs">) {
   function cookie(name: string, lifetime: number, sameSite: "Strict" | "Lax") {
     function set(url: URL, value: string, ageMs = lifetime): string {
       const attributes = [
@@ -97,7 +97,6 @@ export function createCookies(path: string, { maxAgeMs, knownBrowserMaxAgeMs }: 
   ) {
     return {
       clear,
-      enabled: lifetime > 0,
 
       /** Bound the token before looking up the secret or deriving a key. */
       read(request: Request) {
@@ -121,15 +120,12 @@ export function createCookies(path: string, { maxAgeMs, knownBrowserMaxAgeMs }: 
       },
 
       async verify(key: Uint8Array, token: string): Promise<T | null> {
-        if (!lifetime) return null;
-
         try {
           const { payload } = await jwtDecrypt(token, key, {
             keyManagementAlgorithms: [JWE_HEADER.alg],
             contentEncryptionAlgorithms: [JWE_HEADER.enc],
             issuer: ISSUER,
             audience,
-            maxTokenAge: lifetime / 1000,
             requiredClaims: ["exp"],
           });
           const claims = schema.parse(payload);
@@ -156,11 +152,6 @@ export function createCookies(path: string, { maxAgeMs, knownBrowserMaxAgeMs }: 
       cookie("astronaut_cms_login", 10 * 60_000, "Lax"),
       "oauth-login",
       z.object({ verifier: z.string(), returnTo: z.string().optional() }),
-    ),
-    knownBrowser: sealed(
-      cookie("astronaut_cms_known_browser", knownBrowserMaxAgeMs, "Lax"),
-      "known-browser",
-      z.object({ browser: z.uuid() }),
     ),
     // A late renewal must not undo an explicit sign-out.
     signedOut: cookie("astronaut_cms_signed_out", maxAgeMs, "Strict"),

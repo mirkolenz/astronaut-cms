@@ -12,3 +12,4 @@ export * from "@/internal/loader-stubs";
 export { propsResolver, type InferComponentProps } from "@/shared/component-props";
 export { HARDENING_HEADERS } from "@/shared/http";
 export { ADMIN_ROOT_ID, ADMIN_SIGNIN_ID } from "@/shared/auth";
+export { signInText } from "@/shared/sign-in";

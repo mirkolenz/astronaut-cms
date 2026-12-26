@@ -148,15 +148,15 @@ For a static host, set `admin: "disabled"` on the public site and [deploy the ad
 
 ## How signing in works
 
-1. The editor opens the admin panel. The browser asks the server whether it has a session.
-2. If not, the browser navigates to `/cms/api/login` right away, which redirects to the provider. An editor who already granted the app is sent straight back without a prompt.
-3. The provider sends them back to `/cms/api/callback` with a code. The server redeems it, checks that they may write to the configured repository, sets an encrypted `HttpOnly` cookie, and returns them to the admin page they opened.
-4. Every later call carries that cookie. The token inside it never reaches the browser.
+1. When the editor opens the admin, the browser checks for a session.
+2. Without a session, the editor chooses **Sign in**.
+   The browser navigates to `/cms/api/login`, which redirects to the provider.
+3. The provider redirects to `/cms/api/callback` with a code.
+   The server exchanges it for a token, verifies repository write access and returns the editor to the page they opened.
+4. The browser sends the encrypted `HttpOnly` session cookie with each API request.
+   Only the server can read the token inside.
 
-The `state` parameter travels in its own short-lived encrypted cookie rather than in `sessionStorage`, so script in the admin can neither read it nor plant one.
-So does the page to return to, which the server only accepts below the admin's root.
-
-The admin shows a sign-in button instead of redirecting after a sign-out, and when a sign-in failed, where redirecting again would only loop.
+See [Signing in](../security/#signing-in) for the OAuth checks and [CMS cookies](../security/#cms-cookies) for cookie lifetimes.
 
 ## Publishing
 

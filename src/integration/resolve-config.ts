@@ -256,6 +256,8 @@ export function resolveServerConfig(
 
   return {
     adminOrigin: dev ? undefined : adminOrigin,
+    privacyUrl: config.privacyUrl,
+    legalNoticeUrl: config.legalNoticeUrl,
     root: join("/", base, config.mountPoint),
     trailingSlash,
     originTrialToken: config.webmcp?.enabled ? config.webmcp.originTrialToken : undefined,
@@ -267,7 +269,6 @@ export function resolveServerConfig(
     access: dev ? null : resolveAccess(config.access),
     session: {
       maxAgeMs: config.session.maxAgeSeconds * 1000,
-      knownBrowserMaxAgeMs: config.session.knownBrowserMaxAgeSeconds * 1000,
       accessCheckMs: config.session.accessCheckSeconds * 1000,
     },
   };

@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { join } from "pathe";
 import { usePathRefusal } from "@/client/hooks/use-path-refusal";
 import { collectionLabel } from "@/client/lib/collections";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { localeLabel } from "@/shared/i18n";
 import { entryFormats, type CollectionManifestEntry, type EntryFormat } from "@/shared/types";
 import { FormDialog } from "@/client/components/form-dialog";

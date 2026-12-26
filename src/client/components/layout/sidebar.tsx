@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { GitCompareArrows, Image, Cloud, Bot, ExternalLink, PanelsTopLeft } from "lucide-react";
 import { sidebar } from "@/client/lib/sidebar";
 import type { ComponentIcon } from "@/config";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { libraryLabel } from "@/client/lib/media";
 import { mediaLibraries, type MediaLibraryId } from "@/shared/media";
 import { useChanges } from "@/client/queries/use-entries";

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { call } from "@/client/lib/api";
 import { queryClient } from "@/client/lib/query-client";
 import { cmsKeys } from "@/client/lib/query-keys";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { useChanges } from "@/client/queries/use-entries";
 import { useOperation } from "@/client/hooks/use-operation";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
@@ -34,6 +34,7 @@ export function ChangeActions({ signOut }: { signOut: BarAction }) {
   const reviewing = useMatch({ from: "/changes", shouldThrow: false });
   // Only a review has to hear of changes made elsewhere while it is open.
   const changes = useChanges(!!reviewing);
+  const { deployments, home } = config;
   const [dialog, setDialog] = useState<Decision>();
   const publishing = dialog?.action === "publish";
   const submit = useMutation({
@@ -123,7 +124,7 @@ export function ChangeActions({ signOut }: { signOut: BarAction }) {
         !unsaved && changes.data && <DeploymentButton target={count ? "preview" : "production"} />
       )}
       <ExternalLink
-        href={config.deployments.site ?? config.home}
+        href={deployments.site ?? home}
         className={buttonVariants({ variant: "outline", size: "sm" })}
       >
         {t(($) => $.publish.site)}

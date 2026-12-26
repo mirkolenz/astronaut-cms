@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { useSaveEntry } from "@/client/queries/use-entries";
 import { sameJson } from "@/shared/json";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { getForm, markSaved, openForm, setField, showErrors } from "@/client/stores/form-store";
 import { schemaDefaults } from "@/shared/collection-schema";
 import type { FieldSchema } from "@/shared/field-schema";

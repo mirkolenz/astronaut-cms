@@ -1,10 +1,11 @@
 import { contentModel } from "@/shared/tools/content-model";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { toolContext } from "@/client/lib/tool-context";
 
 // A compact content model, without field and prop schemas, which `writeEntry_<collection>` and
 // `getComponents` expose. `getContentModel` answers with the same, for an agent without this prompt.
 const model = contentModel(toolContext.config);
+const { ai, contentI18n } = config;
 
 const componentSection = Object.keys(model.components).length
   ? [
@@ -14,9 +15,9 @@ const componentSection = Object.keys(model.components).length
     ]
   : [];
 
-const i18nGuidelines = config.contentI18n
+const i18nGuidelines = contentI18n
   ? [
-      `- The site is multilingual: locales ${config.contentI18n.locales.join(", ")}, default ${config.contentI18n.defaultLocale}. In a collection marked \`localized\` every entry id starts with its locale ("${config.contentI18n.defaultLocale}/about"), and the rest of the id is the same across all translations of one entry. That is how translations are paired, so never rename a translation's slug on its own.`,
+      `- The site is multilingual: locales ${contentI18n.locales.join(", ")}, default ${contentI18n.defaultLocale}. In a collection marked \`localized\` every entry id starts with its locale ("${contentI18n.defaultLocale}/about"), and the rest of the id is the same across all translations of one entry. That is how translations are paired, so never rename a translation's slug on its own.`,
       "- In a localized collection, getEntry the source and writeEntry the same slug under the target locale, translating the `body` and every human-readable `data` field. Keep the structure identical: component names and non-text props, media paths, references, dates and ids stay exactly as they are.",
       "- For localized fields in a shared entry, keep the same entry id. Update only the target language inside each language map. Preserve every other language and all shared fields.",
     ]
@@ -57,5 +58,5 @@ export const SYSTEM_PROMPT = [
   JSON.stringify(model.collections),
   ...componentSection,
   // The site's own guidance last, so it reads as the most specific.
-  ...(config.ai?.instructions ? ["", "Site instructions:", config.ai.instructions] : []),
+  ...(ai?.instructions ? ["", "Site instructions:", ai.instructions] : []),
 ].join("\n");

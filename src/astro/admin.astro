@@ -1,7 +1,16 @@
 ---
 import "astronaut-cms/styles.css";
 import { guardAdminPage, shell } from "astronaut-cms/endpoint";
-import { ADMIN_ROOT_ID, ADMIN_SIGNIN_ID, HARDENING_HEADERS } from "astronaut-cms/internal";
+import {
+  ADMIN_ROOT_ID,
+  ADMIN_SIGNIN_ID,
+  HARDENING_HEADERS,
+  signInText,
+} from "astronaut-cms/internal";
+// Server-rendered, so each needs an entry in `optimizeDeps` of `vite-plugin.ts`.
+import { Alert } from "astronaut-cms/ui/alert";
+import { Button } from "astronaut-cms/ui/button";
+import { Card, CardContent, CardDescription, CardHeader } from "astronaut-cms/ui/card";
 
 // Every view is this same shell, rendered as the root. Astro's i18n routing answers a page
 // whose path holds the default locale, such as the entry `en/hello`, with a 404.
@@ -11,8 +20,8 @@ const denial = await guardAdminPage(Astro.request);
 
 if (denial) return denial;
 
-// The shell needs only routing and policy settings. The bootstrap asks the API
-// for the editor and site data, keeping the session cookie scoped to the API.
+const lang = shell.locale;
+const text = signInText[lang];
 
 // The admin holds no credential, so a script that got in here can act as the
 // editor while the tab is open but has nothing to send anywhere: every provider
@@ -58,8 +67,7 @@ const csp = [
   "frame-src 'none'",
   "frame-ancestors 'none'",
   "base-uri 'none'",
-  // Sign-in is a link to the CMS's own route, which then redirects to the
-  // provider, so nothing here ever posts off-origin.
+  // Sign-in navigates to the CMS's own route, which redirects to the provider.
   "form-action 'self'",
 ].join("; ");
 
@@ -68,6 +76,7 @@ const csp = [
 // `frame-ancestors`, something a meta policy cannot.
 for (const [name, value] of Object.entries({
   ...HARDENING_HEADERS,
+  "x-dns-prefetch-control": "off",
   "content-security-policy": csp,
   // Admits `document.modelContext` while WebMCP is an origin trial. It is a
   // public, origin-bound token, and the API it unlocks exposes nothing the
@@ -75,17 +84,14 @@ for (const [name, value] of Object.entries({
   ...(shell.originTrialToken && { "origin-trial": shell.originTrialToken }),
   // For the handful of agents that still read only this one.
   "x-frame-options": "DENY",
-  // The page is the same for everyone, but it carries a policy that has to
-  // match what is served, so nothing may keep it.
+  // The browser policy and nonce have to match this response.
   "cache-control": "private, no-store",
 })) {
   Astro.response.headers.set(name, value);
 }
 ---
 
-<!-- The shell states only what it needs before the probe answers, and the
-     admin's language is not that: the bootstrap sets it from the config. -->
-<html lang="en">
+<html lang={lang}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
@@ -98,24 +104,39 @@ for (const [name, value] of Object.entries({
   <body>
     <div
       id={ADMIN_ROOT_ID}
+      class="peer"
       data-root={shell.root}
       data-trailing-slash={shell.trailingSlash}
     ></div>
-    <!-- The whole of the anonymous admin, rendered here rather than built in
-         script: the shell already emits HTML, so the sign-in screen costs no
-         second rendering path and no escaping of the provider's message. Hidden
-         until the bootstrap knows there is no session. -->
-    <main id={ADMIN_SIGNIN_ID} hidden class="grid min-h-screen place-items-center p-4">
-      <div class="text-center">
-        <h1 class="text-lg font-semibold">Astronaut CMS</h1>
-        <p hidden class="mx-auto mt-2 max-w-md text-sm text-destructive"></p>
-        <a
-          href=""
-          class="mt-4 inline-block rounded-md bg-primary px-4 py-2 text-primary-foreground no-underline"
-          >Sign in</a
-        >
-      </div>
-    </main>
+    <!-- Server-rendered, without React hydration. Notices work before the session check. -->
+    <div class="hidden min-h-svh flex-col bg-muted/40 peer-empty:flex">
+      <main id={ADMIN_SIGNIN_ID} lang={lang} hidden class="grid flex-1 place-items-center p-4 short:py-2">
+        <Card className="w-full max-w-sm short:max-w-lg short:[--card-spacing:--spacing(4)]">
+          <CardHeader className="gap-3 short:gap-1">
+            <h1 class="text-xl font-semibold tracking-tight">Astronaut CMS</h1>
+            <CardDescription className="leading-relaxed short:leading-normal">
+              {shell.local ? text.local : text.description}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 short:gap-2">
+            <Alert variant="destructive" hidden />
+            <Button type="button" size="lg" className="w-full cursor-pointer">
+              {shell.local ? text.open : text.signIn}
+            </Button>
+          </CardContent>
+        </Card>
+      </main>
+      {(shell.privacyUrl || shell.legalNoticeUrl) && (
+        <footer class="mt-auto flex flex-wrap justify-center gap-x-6 gap-y-2 p-4 text-sm text-muted-foreground">
+          {shell.privacyUrl && (
+            <a class="underline underline-offset-4" href={shell.privacyUrl} rel="noreferrer">{text.privacy}</a>
+          )}
+          {shell.legalNoticeUrl && (
+            <a class="underline underline-offset-4" href={shell.legalNoticeUrl} rel="noreferrer">{text.legal}</a>
+          )}
+        </footer>
+      )}
+    </div>
     <script>
       // The admin mounts React from this module rather than an island, which is
       // the only page @astrojs/react injects its Fast Refresh preamble into.

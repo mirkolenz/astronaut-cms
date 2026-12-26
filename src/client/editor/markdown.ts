@@ -56,7 +56,7 @@ import {
   QuoteContainerReplacementExtension,
 } from "@lexical/rich-text";
 import { $dfs, $getNearestBlockElementAncestorOrThrow } from "@lexical/utils";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import type { RichTextMode } from "@/shared/field-schema";
 import type { DataFormat, EntryFormat } from "@/shared/types";
 import {

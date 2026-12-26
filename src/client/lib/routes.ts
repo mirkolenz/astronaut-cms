@@ -2,7 +2,7 @@
  * Addressing and reaching the CMS API. Kept apart from `api.ts` as the session probe needs
  * both before the config it delivers exists, so `admin.astro` renders the routing facts onto the shell.
  */
-import { ADMIN_ROOT_ID, ANSWER_HEADER, RETURN_PARAM, SIGNED_OUT } from "@/shared/auth";
+import { ADMIN_ROOT_ID, ANSWER_HEADER, API_LOGIN, RETURN_PARAM, SIGNED_OUT } from "@/shared/auth";
 import { lapsedError, waitForSignIn, withSessionSignal } from "@/client/lib/reauth";
 import { conformTrailingSlash, joinUrl } from "@/shared/url";
 
@@ -37,9 +37,9 @@ export const fileUrl = (path: string): string =>
 export const apiUrl = (path: string): string =>
   conformTrailingSlash(fileUrl(path), adminRoot().trailingSlash);
 
-/** The CMS's sign-in at `login`, a path or a URL, sending the editor back to `page` once done. */
-export function returningTo(login: string, page: URL): string {
-  const url = new URL(login, page);
+/** Sign in through this admin's own API and return to the requested page. */
+export function signInUrl(page: URL): string {
+  const url = new URL(apiUrl(API_LOGIN));
 
   url.searchParams.set(RETURN_PARAM, page.pathname + page.search);
 

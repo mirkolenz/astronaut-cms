@@ -13,6 +13,8 @@ const required = (error: string) => z.string({ error }).min(1, { error });
 
 const httpUrl = (error?: string) => z.url({ protocol: /^https?$/, error });
 
+const noticeUrl = z.url({ protocol: /^https$/ });
+
 const adminOrigin = httpUrl()
   .transform((value) => new URL(value))
   .refine(
@@ -29,11 +31,6 @@ const fraction = z.number().min(0).max(1);
 const sessionSchema = z.strictObject({
   /** How long a session lasts after sign-in, however often it is renewed, in seconds (default: 30 days). */
   maxAgeSeconds: positiveInt.default(30 * 24 * 60 * 60),
-  /** How long to recognize a browser for sign-in limits. Zero disables recognition. */
-  knownBrowserMaxAgeSeconds: z
-    .int()
-    .nonnegative()
-    .default(365 * 24 * 60 * 60),
   /**
    * How long the provider's confirmation that the editor may still write to the
    * repository stands, in seconds (default: 5 minutes). This is how quickly a
@@ -511,6 +508,10 @@ export const cmsConfigSchema = z.strictObject({
   admin: z.enum(["disabled", "integrated", "standalone"]).optional(),
   /** Public origin for the deployed admin and OAuth callbacks. Overrides Astro's site. */
   adminOrigin: adminOrigin.optional(),
+  /** Public privacy notice for editors, linked on the sign-in screen. */
+  privacyUrl: noticeUrl.optional(),
+  /** Public legal notice identifying the operator of the admin. */
+  legalNoticeUrl: noticeUrl.optional(),
   /** Storage backend configuration. See {@link StorageConfig}. */
   storage: storageSchema.default({ type: "local" }),
   /** Substitute the local filesystem backend during `astro dev`, even when a remote storage is configured (default: true) */

@@ -11,12 +11,11 @@ import { createCmsTools } from "@/shared/tools/catalog";
 import { contentModel } from "@/shared/tools/content-model";
 import { missingFixedEntries } from "@/integration/check-content";
 import { client } from "virtual:astronaut-cms/server";
-import config from "@/client/lib/config";
+import { setConfig } from "@/client/lib/config";
 import { collectionAt, entryAt, entryPath } from "@/client/lib/collections";
 import { collectionSlug } from "@/shared/url";
 import { resolveClientConfig, resolvePlatform } from "@/integration/resolve-config";
 import { cmsConfigSchema } from "@/integration/config-schema";
-import type { CmsClientConfig } from "@/integration/types";
 import { globCollection, siteManifest } from "@tests/fixtures/collections";
 import { TreeStorage, storageOptions } from "@tests/fixtures/storage";
 
@@ -204,9 +203,10 @@ it("addresses collections in lowercase and a singleton by its language alone, th
     fixedEntries: findFixedEntries(textsSource),
   };
 
-  Object.assign(config, {
+  setConfig({
+    ...client,
     collections: { firma, texts, newsPage: { ...firma, name: "newsPage", fixedEntries: null } },
-  } satisfies Pick<CmsClientConfig, "collections">);
+  });
 
   expect(entryPath("texts", "de/site")).toBe("");
   expect(entryPath("texts", "en/site")).toBe("en");

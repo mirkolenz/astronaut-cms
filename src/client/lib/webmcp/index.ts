@@ -21,7 +21,7 @@
  */
 import { useEffect } from "react";
 import { z } from "astro/zod";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { abortable } from "@/client/lib/abort";
 import { cmsToolCatalog, runTool } from "@/client/lib/tools";
 import { TOOL_NAME_PATTERN } from "@/shared/tools/exposable";

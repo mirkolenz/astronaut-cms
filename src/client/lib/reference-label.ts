@@ -3,7 +3,7 @@
  * the value, such as "Gallery, Images, Item 3".
  */
 import i18n from "i18next";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { collectionLabel } from "@/client/lib/collections";
 import { pathLabels, propLabels } from "@/client/lib/field-values";
 import { componentLookup } from "@/shared/component-lookup";

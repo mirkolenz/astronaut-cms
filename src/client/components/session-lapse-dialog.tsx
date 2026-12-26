@@ -10,8 +10,8 @@ import {
   AlertDialogTitle,
 } from "@/client/components/ui/alert-dialog";
 import { isLapsed, subscribeLapse } from "@/client/lib/reauth";
-import { apiUrl, returningTo } from "@/client/lib/routes";
-import { API_LOGIN, SIGNED_IN_PARAM } from "@/shared/auth";
+import { apiUrl, signInUrl } from "@/client/lib/routes";
+import { SIGNED_IN_PARAM } from "@/shared/auth";
 
 /** The CMS's sign-in, returning to the admin marked as one started from another tab. */
 function signInAgainUrl(): string {
@@ -19,7 +19,7 @@ function signInAgainUrl(): string {
 
   admin.searchParams.set(SIGNED_IN_PARAM, "");
 
-  return returningTo(apiUrl(API_LOGIN), admin);
+  return signInUrl(admin);
 }
 
 /**

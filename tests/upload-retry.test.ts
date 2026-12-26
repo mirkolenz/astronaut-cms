@@ -1,14 +1,9 @@
+import "@tests/fixtures/client";
 import { afterEach, expect, it, vi } from "vitest";
-import config from "@/client/lib/config";
 import { uploadMedia } from "@/client/lib/media";
 import { apiFetch } from "@/client/lib/routes";
-import type { CmsClientConfig } from "@/integration/types";
 
 vi.mock("@/client/lib/routes", () => ({ apiFetch: vi.fn(), apiUrl: (path: string) => path }));
-
-Object.assign(config, {
-  media: { repo: { directory: "src/assets", extensions: null, maxFileSize: 1e7 } },
-} as unknown as CmsClientConfig);
 
 afterEach(() => {
   vi.useRealTimers();

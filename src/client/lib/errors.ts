@@ -3,7 +3,7 @@
  * can decide on retries without importing what the API client imports.
  */
 import i18n from "i18next";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { CmsError } from "@/shared/errors";
 
 /** Who the editor turns to, as the site configures it. */

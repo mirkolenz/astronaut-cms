@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { entryLink } from "@/client/lib/entry-tree";
 import { localeLabel } from "@/shared/i18n";
 import { entryPreviewLinks } from "@/client/lib/preview-url";

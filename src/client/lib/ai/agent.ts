@@ -1,7 +1,7 @@
 import { ToolLoopAgent, isStepCount } from "ai";
 import { DEFAULT_AI_MAX_STEPS } from "@/shared/ai";
 import { effortFor, modelConfig, useAiSettingsStore } from "@/client/stores/ai-settings-store";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { boundHistory, requestBudget } from "@/client/lib/ai/history";
 import { aiProvider } from "@/client/lib/ai/provider";
 import { SYSTEM_PROMPT } from "@/client/lib/ai/system-prompt";
@@ -23,6 +23,7 @@ function callSettings() {
 
 // What one step's messages may take, the rest left to the system prompt and the tool schemas.
 const historyBudget = requestBudget(3 / 4);
+const { ai } = config;
 
 // The whole agent loop runs in the browser: each step streams from the model
 // (through the relay) and executes its tool calls locally against the storage
@@ -32,11 +33,11 @@ const historyBudget = requestBudget(3 / 4);
 export const cmsAgent = new ToolLoopAgent({
   // Placeholder for a required setting: `prepareCall` supplies the real model on
   // every call, so this value is never used to run one.
-  model: aiProvider.chatModel(config.ai?.models[0]?.id ?? ""),
+  model: aiProvider.chatModel(ai?.models[0]?.id ?? ""),
   instructions: SYSTEM_PROMPT,
   tools: { ...cmsTools, ...todoTools, ...askTools },
-  stopWhen: isStepCount(config.ai?.maxSteps ?? DEFAULT_AI_MAX_STEPS),
-  maxOutputTokens: config.ai?.limits.maxOutputTokens,
+  stopWhen: isStepCount(ai?.maxSteps ?? DEFAULT_AI_MAX_STEPS),
+  maxOutputTokens: ai?.limits.maxOutputTokens,
   // Once, so a gateway that cannot be reached fails in seconds rather than after a long wait.
   maxRetries: 1,
   // A gateway that stops answering fails the step rather than hanging the turn. The first

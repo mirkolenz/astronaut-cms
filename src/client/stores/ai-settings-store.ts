@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import type { AiModel } from "@/integration/config-schema";
 import type { ReasoningEffort } from "@/shared/ai";
 

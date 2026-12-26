@@ -163,6 +163,8 @@ function ComparisonDetails({ change: { path, previousPath }, digest }: Compariso
     </div>
   );
 
+  const FieldHeading = data.title ? "h3" : "h2";
+
   return (
     <div className="space-y-4">
       {data.title && <h2 className="text-lg font-semibold wrap-anywhere">{data.title}</h2>}
@@ -172,12 +174,12 @@ function ComparisonDetails({ change: { path, previousPath }, digest }: Compariso
 
         return (
           <section key={index} className="space-y-1">
-            <h2 className="font-medium wrap-anywhere">
+            <FieldHeading className="font-medium wrap-anywhere">
               {record && `${toLabel(record)} / `}
               {order
                 ? t(($) => $.changes.order)
                 : (label ?? (field ? toLabel(field) : t(($) => $.changes.content)))}
-            </h2>
+            </FieldHeading>
             {isLong(before?.text) || isLong(after?.text) ? (
               <TextDiff before={before?.text ?? ""} after={after?.text ?? ""} />
             ) : (

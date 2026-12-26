@@ -38,7 +38,7 @@ import {
 import { SourceCollectionEditor } from "@/client/components/source-collection-editor";
 import { Button } from "@/client/components/ui/button";
 import { Badge } from "@/client/components/ui/badge";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import {
   Item,
   ItemActions,

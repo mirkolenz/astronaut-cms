@@ -30,7 +30,7 @@ import {
   useAiSettingsStore,
   type Effort,
 } from "@/client/stores/ai-settings-store";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import {
   ATTACHMENT_ACCEPT,
   MAX_ATTACHMENTS,
@@ -144,6 +144,7 @@ function ComposerButton({
 // Images are shown to the model and, when their library toggle is on, uploaded to the media directory.
 // Documents (txt/pdf/docx) are extracted to text in the browser and folded into the message.
 export function ChatComposer({ chat, className }: { chat: CmsChat; className?: string }) {
+  const { ai } = config;
   const { t } = useTranslation();
   const model = useAiSettingsStore((state) => state.model);
   const setModel = useAiSettingsStore((state) => state.setModel);
@@ -328,13 +329,13 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
             />
           )}
 
-          {config.ai && config.ai.models.length > 1 && (
+          {ai && ai.models.length > 1 && (
             <OptionSelect
               size="sm"
               className={SELECT_CLASS}
               aria-label={t(($) => $.ai.model)}
               value={chosen?.id ?? model}
-              options={config.ai.models.map(({ id }) => id)}
+              options={ai.models.map(({ id }) => id)}
               onChange={setModel}
             />
           )}

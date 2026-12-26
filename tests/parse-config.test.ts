@@ -59,18 +59,19 @@ it("rejects insecure or non-origin admin URLs", () => {
   }
 });
 
-it("accepts whole seconds or zero for browser recognition and defaults to one year", () => {
-  const lifetime = (knownBrowserMaxAgeSeconds?: number) => {
-    const config = parseConfig({ session: { knownBrowserMaxAgeSeconds } }, context);
+it("only accepts public HTTPS links for operator notices", () => {
+  const privacyUrl = "https://site.example/privacy";
+  const legalNoticeUrl = "https://site.example/imprint";
+  const config = parseConfig({ privacyUrl, legalNoticeUrl }, context);
 
-    return resolveServerConfig(config, "/", ASTRO, false).session.knownBrowserMaxAgeMs;
-  };
+  expect(resolveServerConfig(config, "/", ASTRO, false)).toMatchObject({
+    privacyUrl,
+    legalNoticeUrl,
+  });
 
-  expect(lifetime()).toBe(31_536_000_000);
-  expect(lifetime(90)).toBe(90_000);
-  expect(lifetime(0)).toBe(0);
-  expect(() => lifetime(-1)).toThrow(/knownBrowserMaxAgeSeconds/);
-  expect(() => lifetime(1.5)).toThrow(/knownBrowserMaxAgeSeconds/);
+  for (const privacyUrl of ["not a URL", "javascript:void(0)", "http://site.example/privacy"]) {
+    expect(() => parseConfig({ privacyUrl }, context)).toThrow(/privacyUrl/);
+  }
 });
 
 it("needs the client id only to serve the admin", () => {

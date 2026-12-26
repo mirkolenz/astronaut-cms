@@ -6,12 +6,6 @@ import { unmountResets } from "@/client/lib/unmount";
 import { resetForms } from "@/client/stores/form-store";
 import { usePageStore } from "@/client/stores/page-store";
 
-// Follows the OS color scheme, set at module load so the dark class is there before the first paint.
-const darkModeQuery = window.matchMedia("(prefers-color-scheme: dark)");
-const applyTheme = (dark: boolean) => document.documentElement.classList.toggle("dark", dark);
-applyTheme(darkModeQuery.matches);
-darkModeQuery.addEventListener("change", (e) => applyTheme(e.matches));
-
 // Mounted from a bundled module script rather than an Astro island, so a strict `script-src 'self'` CSP holds.
 export function mount(element: HTMLElement): () => void {
   const root = createRoot(element);

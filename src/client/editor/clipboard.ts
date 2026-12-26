@@ -36,7 +36,7 @@ import {
   type LexicalEditor,
   type LexicalNode,
 } from "lexical";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import type { ClientComponentDef } from "@/internal/user-config";
 import { findComponent } from "@/shared/component-lookup";
 import { isAllowedLink } from "@/shared/links";

@@ -30,7 +30,7 @@ import { localeLabel } from "@/shared/i18n";
 import { useRefusals } from "@/client/stores/form-store";
 import { usePageStore, type Form } from "@/client/stores/page-store";
 import { mediaRef, type MediaLocation } from "@/shared/media";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { arrayMove } from "@/client/lib/arrays";
 import {
   asArray,

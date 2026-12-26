@@ -5,7 +5,7 @@
 import { createContext, lazy, use, type ComponentProps } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
-import type { z } from "astro/zod";
+import { z } from "astro/zod";
 import { sidebar } from "@/client/lib/sidebar";
 import { API_PAGES } from "@/shared/auth";
 import { joinUrl } from "@/shared/url";
@@ -57,7 +57,8 @@ export function usePageQuery<T>({ segments = [], output }: PageQueryOptions<T>):
 
   return useSuspenseQuery({
     queryKey: queryKey(key, segments),
-    queryFn: async ({ signal }) => cmsFetch(output, handlerUrl(key, segments), { signal }),
+    queryFn: async ({ signal }) =>
+      output.parse(await cmsFetch(z.unknown(), handlerUrl(key, segments), { signal })),
   }).data;
 }
 
@@ -97,7 +98,9 @@ export function usePageMutation<I, O>({
         body: JSON.stringify(input.parse(body)),
       };
 
-      return cmsFetch(output, handlerUrl(key, segments), init, { write: true });
+      const answer = await cmsFetch(z.unknown(), handlerUrl(key, segments), init, { write: true });
+
+      return output.parse(answer);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKey(key) }),
   });

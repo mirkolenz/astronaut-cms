@@ -11,7 +11,7 @@ import { arrangeEntries, fieldBatches, type EntryFields } from "@/shared/entry-l
 import type { StoredEntryMeta } from "@/server/storage/types";
 import { cmsKeys } from "@/client/lib/query-keys";
 import { queryClient } from "@/client/lib/query-client";
-import config from "@/client/lib/config";
+import { config } from "@/client/lib/config";
 import { buildPreviewUrl } from "@/client/lib/preview-url";
 import type {
   Deployment,
