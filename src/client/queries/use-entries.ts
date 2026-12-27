@@ -16,6 +16,7 @@ import { config } from "@/client/lib/config";
 import { buildPreviewUrl } from "@/client/lib/preview-url";
 import {
   entryFilePath,
+  entryTitle,
   type Deployment,
   type DeploymentTarget,
   type EntryContent,
@@ -137,7 +138,7 @@ export function useSaveEntry(collection: string, id: string) {
     // inside that window would look stale and be refused. A new file is cached
     // too, or its page would wait for it and drop what is typed meanwhile, but
     // not a record, which the server may give its id.
-    onSuccess: ({ version }, { data, body, format }) => {
+    onSuccess: async ({ version }, { data, body, format, createOnly }) => {
       const col = config.collections[collection];
 
       queryClient.setQueryData(
@@ -152,6 +153,28 @@ export function useSaveEntry(collection: string, id: string) {
             : { ...current, id, path, data, body, format, ...(version && { version }) };
         },
       );
+
+      // The card of a new record stays until the listing has the one that takes its place.
+      if (createOnly && col?.loaderType === "file") {
+        void queryClient.prefetchQuery(entryQuery(collection, id));
+        await queryClient.refetchQueries(
+          { queryKey: cmsKeys.entries(collection) },
+          { cancelRefetch: false },
+        );
+        // Where that failed, it is listed as saved, dated so that the listing is read again.
+        queryClient.setQueryData(
+          entriesQuery(collection).queryKey,
+          (listing) => {
+            if (!listing || listing.entries.some((entry) => entry.id === id)) return undefined;
+
+            const path = entryFilePath(col, id, format);
+            const saved = { id, collection, format, path, title: entryTitle(data, col) };
+
+            return { ...listing, entries: [...listing.entries, saved] };
+          },
+          { updatedAt: 0 },
+        );
+      }
     },
   });
 }

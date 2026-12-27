@@ -5,16 +5,27 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 import { config } from "@/client/lib/config";
 import { queryClient } from "@/client/lib/query-client";
-import { entryQuery, fieldsQuery, useSaveEntry } from "@/client/queries/use-entries";
+import { entriesQuery, entryQuery, fieldsQuery, useSaveEntry } from "@/client/queries/use-entries";
 import type { OperationInput } from "@/server/operations";
 import type { StoredEntryMeta } from "@/server/storage/types";
 import { authorsCollection } from "@tests/fixtures/collections";
 
-const server = vi.hoisted(() => ({ second: "b1", asked: new Array<string[]>() }));
+const server = vi.hoisted(() => ({
+  second: "b1",
+  asked: new Array<string[]>(),
+  listing: new Array<string>(),
+  isDown: false,
+}));
 
 vi.mock("@/client/lib/api", () => ({
   call: async (operation: string, { ids }: OperationInput<"getEntryFields">) => {
     if (operation === "saveEntry") return { version: "v1" };
+
+    if (operation !== "getEntryFields") {
+      if (server.isDown) throw new Error("Down");
+
+      return { entries: server.listing.map((id) => ({ id })) };
+    }
 
     server.asked.push(ids);
 
@@ -60,6 +71,34 @@ it("caches a new entry as it was saved, unless it is a record of a file", async 
     id: "new",
     version: "v1",
   });
+});
+
+it.each([false, true])("lists a new record once it is saved, the host down: %s", async (isDown) => {
+  let save: (() => Promise<unknown>) | undefined;
+
+  Object.assign(server, { listing: ["old"], isDown: false });
+  queryClient.clear();
+
+  config.collections.team = authorsCollection;
+  await queryClient.fetchQuery(entriesQuery("team"));
+  Object.assign(server, { listing: ["old", "new"], isDown });
+
+  function Page() {
+    const { mutateAsync } = useSaveEntry("team", "new");
+
+    save = () => mutateAsync({ data: {}, body: "", format: "json", createOnly: true });
+
+    return null;
+  }
+
+  renderToStaticMarkup(
+    createElement(QueryClientProvider, { client: queryClient }, createElement(Page)),
+  );
+  await save?.();
+
+  const listing = queryClient.getQueryData(entriesQuery("team").queryKey);
+
+  expect(listing?.entries.map(({ id }) => id)).toEqual(["old", "new"]);
 });
 
 it("reads an entry without a blob again once the draft moved", async () => {
