@@ -97,7 +97,7 @@ export function entryMentions(
           {
             target: { collection: leaf.collection, id: leaf.value },
             where: leaf.path,
-            declared: true,
+            declared: !leaf.guess,
           },
         ]
       : [],
@@ -109,7 +109,7 @@ export function entryMentions(
     if (!location) continue;
 
     seen.add(targetKey(location));
-    mentions.push({ target: location, where: leaf.path, declared: true });
+    mentions.push({ target: location, where: leaf.path, declared: !leaf.guess });
   }
 
   return [...mentions, ...proseMentions(entry.body, root, entry.path, media, seen)];

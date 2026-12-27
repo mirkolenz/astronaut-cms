@@ -67,6 +67,26 @@ describe("collectResolvableLeaves", () => {
     ]);
   });
 
+  // Else a file or an entry in use could be deleted.
+  it("finds what a value references that no branch accepts", () => {
+    const variant: FieldSchema = {
+      type: "union",
+      variants: [
+        { type: "string" },
+        {
+          type: "object",
+          shape: { author: { type: "reference", collection: "authors" }, note: { type: "string" } },
+        },
+      ],
+    };
+
+    expect(
+      collectResolvableLeaves(variant, { author: "jane", note: "https://example.com" }),
+    ).toEqual([
+      { kind: "reference", collection: "authors", value: "jane", path: ["author"], guess: true },
+    ]);
+  });
+
   it("follows a discriminated branch with an enum tag", () => {
     const variant: FieldSchema = {
       type: "union",

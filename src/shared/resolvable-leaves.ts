@@ -17,6 +17,8 @@ export interface ResolvableLeaf {
   value: string;
   path: DiagnosticPath;
   body?: true;
+  /** Found in a value that no variant of its union accepts, so it is reported but never rewritten. */
+  guess?: true;
 }
 
 /** Whether a leaf names a file of a media library. */
@@ -106,7 +108,16 @@ export function mapResolvableLeaves(
     case "union": {
       const variant = activeVariant(schema, value);
 
-      return variant ? mapResolvableLeaves(variant, value, visit, path) : value;
+      if (variant) return mapResolvableLeaves(variant, value, visit, path);
+
+      // An invalid value may still reference what a variant finds in it.
+      const guess = schema.variants.find(
+        (option) => collectResolvableLeaves(option, value).length > 0,
+      );
+
+      return guess
+        ? mapResolvableLeaves(guess, value, (leaf) => visit({ ...leaf, guess: true }), path)
+        : value;
     }
 
     default:

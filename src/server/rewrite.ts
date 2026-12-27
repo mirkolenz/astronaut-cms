@@ -136,8 +136,9 @@ function rewriteBody(entry: EntryContent, visit: LeafVisitor): string {
 export function rewriteEntry(
   col: CollectionManifestEntry,
   entry: EntryContent,
-  visit: LeafVisitor,
+  replace: LeafVisitor,
 ): EntryEdit | null {
+  const visit: LeafVisitor = (leaf) => (leaf.guess ? undefined : replace(leaf));
   const mapped = col.schema ? mapResolvableLeaves(col.schema, entry.data, visit) : entry.data;
   const data = isRecord(mapped) ? mapped : entry.data;
   const body = rewriteBody(entry, visit);

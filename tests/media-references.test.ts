@@ -97,6 +97,38 @@ it("finds what one version of a file references of the targets", async () => {
   ).toMatchObject([{ entry: { collection: "pages", id: "index.astro" } }]);
 });
 
+// Such a value may mean something else, so a rename only warns of it.
+it("reports a reference in a value that no variant accepts, but does not rewrite it", () => {
+  const col = globCollection("**/*.md", "src/content/blog", {
+    schema: {
+      type: "object",
+      shape: {
+        by: {
+          type: "union",
+          discriminator: "kind",
+          variants: [
+            {
+              type: "object",
+              shape: {
+                kind: { type: "literal", value: "member" },
+                name: { type: "reference", collection: "team" },
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  const data = { by: { kind: "legacy", name: "priya" } };
+  const entry: EntryContent = { ...hello, data, body: "" };
+  const rename = renamed({ collection: "team", id: "priya" }, "maya", entry.path);
+
+  expect(entryMentions(col, entry, site)).toMatchObject([
+    { where: ["by", "name"], declared: false },
+  ]);
+  expect(rewriteEntry(col, entry, rename)).toBeNull();
+});
+
 const own = new Map([[OWN_DRAFT, [scanned(hello)]]]);
 
 describe("references", () => {
