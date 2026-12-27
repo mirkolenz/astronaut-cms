@@ -127,7 +127,7 @@ export function EntryEditor({
 
   // Starts the edit over from `stored`, with a history of its own.
   const restore = (stored: StoredEntry) => {
-    // Cleared first, so loading has no history to rebase.
+    // Cleared too, since a form loaded with the values it has keeps its steps.
     clearPageHistory();
     setDropSession((session) => session + 1);
     load(stored);

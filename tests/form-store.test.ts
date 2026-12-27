@@ -73,6 +73,26 @@ describe("form history", () => {
     expect(getForm("draft")?.values.title).toBe("a");
   });
 
+  it("undoes an edit made after that of another form was undone", async () => {
+    resetForms();
+    openForm("posts/a", form("a"));
+    setField("posts/a", "title", "a1");
+    openForm("posts/b", form("b"));
+    undo();
+    await settle();
+    setField("posts/b", "title", "b1");
+    undo();
+    await settle();
+
+    expect([getForm("posts/a")?.values, getForm("posts/b")?.values]).toEqual([
+      { title: "a" },
+      { title: "b" },
+    ]);
+    expect(undo()).toBe(true);
+    await settle();
+    expect(getForm("posts/b")?.values).toBe(getForm("posts/b")?.saved);
+  });
+
   it("passes over the changes of a form loaded anew or closed", async () => {
     resetForms();
     openForm("posts/a", form("a"));

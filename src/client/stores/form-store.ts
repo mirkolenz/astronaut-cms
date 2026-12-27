@@ -14,11 +14,12 @@ import {
   UNDO_COMMAND,
   createEditor,
   createState,
-  type EditorState,
+  mergeRegister,
+  type LexicalEditor,
 } from "lexical";
-import { registerHistory, type HistoryStateEntry } from "@lexical/history";
+import { registerHistory } from "@lexical/history";
 import { $dfs } from "@lexical/utils";
-import { isRecord, objectShape } from "@/shared/field-schema";
+import { objectShape } from "@/shared/field-schema";
 import {
   asRecord,
   editedText,
@@ -36,6 +37,7 @@ import {
   canRedo,
   canUndo,
   clearPageHistory,
+  forgetEditor,
   historicUpdate,
   pageHistory,
   registerPageHistory,
@@ -50,93 +52,54 @@ import { readProps } from "@/client/lib/component-tree";
 import { getBodyEditor, select } from "@/client/stores/inspector-store";
 import { usePageStore, type Form, type FormValues } from "@/client/stores/page-store";
 
-const formsState = createState("cms-forms", {
-  parse: (value): Record<string, FormValues> =>
-    isRecord(value)
-      ? Object.fromEntries(Object.entries(value).map(([id, values]) => [id, asRecord(values)]))
-      : {},
-});
+const valuesState = createState("cms-values", { parse: asRecord });
 
-// Headless, it holds the values of the page's forms for as long as the admin runs.
-const formsEditor = createEditor({
-  namespace: "cms-forms",
-  onError: (error) => {
-    throw error;
-  },
-});
+// Each open form has a headless editor of its own, so dropping its history is dropping the editor's.
+const editors = new Map<string, { editor: LexicalEditor; unregister: () => void }>();
 
-// Lexical restores no state whose root is empty.
-formsEditor.update(() => $getRoot().append($createParagraphNode()), {
-  discrete: true,
-  tag: HISTORIC_TAG,
-});
-registerHistory(formsEditor, pageHistory, 300);
-registerPageHistory(formsEditor);
-formsEditor.registerUpdateListener(({ editorState }) => {
-  const values = formsOf(editorState);
-  const { forms } = usePageStore.getState();
-  // An undo or redo brings the values it restores back to their forms.
-  const restored = Object.entries(forms).flatMap(([id, form]) => {
-    const next = values[id];
+const throwError = (error: Error): never => {
+  throw error;
+};
 
-    return next && next !== form.values ? [[id, { ...form, values: next }] as const] : [];
+// Undo and redo go through an editor without content, so the one they restore commits at once.
+const history = createEditor({ namespace: "cms-history", onError: throwError });
+registerHistory(history, pageHistory, 300);
+registerPageHistory(history);
+
+function openEditor(id: string, values: FormValues): void {
+  const editor = createEditor({ namespace: "cms-form", onError: throwError });
+
+  // Lexical restores no state whose root is empty.
+  editor.update(() => $getRoot().append($createParagraphNode()), {
+    discrete: true,
+    tag: HISTORIC_TAG,
   });
 
-  if (restored.length > 0)
-    usePageStore.setState({ forms: { ...forms, ...Object.fromEntries(restored) } });
-});
+  const unregister = mergeRegister(
+    registerHistory(editor, pageHistory, 300),
+    registerPageHistory(editor),
+    editor.registerUpdateListener(({ editorState }) => {
+      const next = editorState.read(() => $getState($getRoot(), valuesState));
+      const form = getForm(id);
 
-type AllForms = Record<string, FormValues>;
-
-const omit = <T>(record: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(record).filter(([other]) => other !== key));
-
-// Every form, with one set, or left out once it closes.
-const withForm = <T>(
-  forms: Record<string, T>,
-  id: string,
-  form: T | undefined,
-): Record<string, T> => (form === undefined ? omit(forms, id) : { ...forms, [id]: form });
-
-const formsOf = (state: EditorState): AllForms =>
-  state.read(() => $getState($getRoot(), formsState));
-
-// Sets a form's values, or leaves them out, as where its history starts.
-const setBase = (id: string, values: FormValues | undefined) =>
-  baseUpdate(formsEditor, () =>
-    $setState($getRoot(), formsState, (forms) => withForm(forms, id, values)),
+      if (form && next !== form.values) patchForm(id, { values: next });
+    }),
   );
 
-/**
- * Sets a form's values, or leaves them out, in every state the history
- * restores, so undo passes over the form's earlier changes, as for a form
- * loaded anew or closed.
- */
-function rebaseHistory(id: string, values: FormValues | undefined): void {
-  const rebased = (entry: HistoryStateEntry): HistoryStateEntry => {
-    if (entry.editor !== formsEditor) return entry;
+  baseUpdate(editor, () => $setState($getRoot(), valuesState, values));
+  editors.set(id, { editor, unregister });
+}
 
-    const before = formsOf(entry.editorState);
+function closeEditor(id: string): void {
+  const entry = editors.get(id);
 
-    // Most states never held the form, or hold these very values, and stay as they are.
-    if (before[id] === values) return entry;
+  if (!entry) return;
 
-    const forms = withForm(before, id, values);
-
-    // Parsed anew, the state still holds the very values of the other forms, which their dirtiness compares.
-    return {
-      ...entry,
-      editorState: formsEditor.parseEditorState(entry.editorState.toJSON(), () =>
-        $setState($getRoot(), formsState, forms),
-      ),
-    };
-  };
-
-  for (const stack of [pageHistory.undoStack, pageHistory.redoStack]) {
-    stack.splice(0, stack.length, ...stack.map(rebased));
-  }
-
-  if (pageHistory.current) pageHistory.current = rebased(pageHistory.current);
+  entry.unregister();
+  forgetEditor(entry.editor);
+  editors.delete(id);
+  // The next edit of the body still needs a state its step goes back to.
+  baseUpdate(history, () => {});
 }
 
 /**
@@ -158,9 +121,8 @@ export function openForm(id: string, { values, shape }: Pick<Form, "values" | "s
 
   if (same) return;
 
-  if (current) rebaseHistory(id, loaded);
-
-  setBase(id, loaded);
+  closeEditor(id);
+  openEditor(id, loaded);
 }
 
 function patchForm(id: string, patch: Partial<Form>): void {
@@ -176,18 +138,20 @@ export function setFormLocale(id: string, locale: string): void {
 }
 
 export function closeForm(id: string): void {
-  if (!usePageStore.getState().forms[id]) return;
+  if (!getForm(id)) return;
 
-  usePageStore.setState(({ forms }) => ({ forms: withForm(forms, id, undefined) }));
-  rebaseHistory(id, undefined);
-  setBase(id, undefined);
+  usePageStore.setState(({ forms }) => ({
+    forms: Object.fromEntries(Object.entries(forms).filter(([other]) => other !== id)),
+  }));
+  closeEditor(id);
 }
 
 /** Starts the page over, with no forms and no history. */
 export function resetForms(): void {
+  for (const id of editors.keys()) closeEditor(id);
+
   clearPageHistory();
   usePageStore.setState({ forms: {}, bodyDirty: false, creating: undefined });
-  baseUpdate(formsEditor, () => $setState($getRoot(), formsState, {}));
 }
 
 /** Takes the values a form was saved with as the ones stored. */
@@ -313,10 +277,11 @@ export function useForm(id: string): Form | undefined {
 
 /** Sets a field of a form, as a change to undo, which typing into one text merges into. */
 export function setField(id: string, key: string, value: unknown): void {
-  const { forms, creating } = usePageStore.getState();
-  const form = forms[id];
+  const form = getForm(id);
 
-  if (!form || creating === id) return;
+  const entry = editors.get(id);
+
+  if (!form || !entry || usePageStore.getState().creating === id) return;
 
   const values = { ...form.values, [key]: value };
   const typed = editedText(form.values[key], value);
@@ -325,19 +290,17 @@ export function setField(id: string, key: string, value: unknown): void {
   );
 
   patchForm(id, { values, errors });
-  historicUpdate(
-    formsEditor,
-    () => $setState($getRoot(), formsState, (forms) => withForm(forms, id, values)),
-    { mergeKey: typed && [id, key, ...typed] },
-  );
+  historicUpdate(entry.editor, () => $setState($getRoot(), valuesState, values), {
+    mergeKey: typed && [id, key, ...typed],
+  });
 }
 
 /** Undoes the page's latest change, of a form or of the body, which its editor then commits. */
 export const undo = (): boolean =>
-  !usePageStore.getState().creating && formsEditor.dispatchCommand(UNDO_COMMAND, undefined);
+  !usePageStore.getState().creating && history.dispatchCommand(UNDO_COMMAND, undefined);
 
 export const redo = (): boolean =>
-  !usePageStore.getState().creating && formsEditor.dispatchCommand(REDO_COMMAND, undefined);
+  !usePageStore.getState().creating && history.dispatchCommand(REDO_COMMAND, undefined);
 
 export function useCanUndo(): boolean {
   const steps = useSyncExternalStore(subscribeHistory, canUndo);
