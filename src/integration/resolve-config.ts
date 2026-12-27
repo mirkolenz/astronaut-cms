@@ -223,18 +223,24 @@ export function resolveServerStorage(
   return { ...storage, ...branches };
 }
 
+/** The one origin a build serves the admin on, so sign-in and cookies never depend on the host a request names. */
+function resolveAdminOrigin(
+  { admin, adminOrigin }: ParsedCmsConfig,
+  site: string | undefined,
+): string {
+  const siteOrigin = admin !== "standalone" && site ? new URL(site).origin : undefined;
+
+  return adminSetting(adminOrigin ?? siteOrigin, "adminOrigin");
+}
+
 export function resolveServerConfig(
   config: ParsedCmsConfig,
   rootDir: string,
   { base, trailingSlash, site }: Pick<AstroConfig, "base" | "trailingSlash" | "site">,
   dev: boolean,
 ): CmsServerConfig {
-  const adminOrigin =
-    config.adminOrigin ??
-    (config.admin !== "standalone" && site ? new URL(site).origin : undefined);
-
   return {
-    adminOrigin: dev ? undefined : adminOrigin,
+    adminOrigin: dev ? undefined : resolveAdminOrigin(config, site),
     privacyUrl: config.privacyUrl,
     legalNoticeUrl: config.legalNoticeUrl,
     root: join("/", base, config.mountPoint),

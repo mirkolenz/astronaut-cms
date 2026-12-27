@@ -69,7 +69,7 @@ export default defineConfig({
 
 Keep `site` pointed at the public website in both builds so editors can open the published site.
 Astro's `security.allowedDomains` lets the Node adapter accept the public hostname.
-The optional [`adminOrigin`](../../reference/configuration/#adminorigin) pins OAuth and the admin to that origin.
+[`adminOrigin`](../../reference/configuration/#adminorigin) pins OAuth and the admin to that origin, and a standalone build requires it.
 Register `https://cms.example.com/api/callback` with the GitHub App.
 Set `GITHUB_CLIENT_ID` and `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` on the admin host.
 For other adapters and providers, see [Storage Backends](../storage-backends/).

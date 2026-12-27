@@ -16,7 +16,13 @@ afterEach(() => vi.restoreAllMocks());
 describe("S3Store", () => {
   it("splits the bucket URL into the bucket and the key prefix", () => {
     const { media } = cmsConfigSchema.parse({
-      media: { s3: { url: "https://s3.example.com/bucket/a%20b/c/", publicUrl: "https://cdn.x" } },
+      media: {
+        s3: {
+          url: "https://s3.example.com/bucket/a%20b/c/",
+          region: "auto",
+          publicUrl: "https://cdn.x",
+        },
+      },
     });
 
     expect(resolveMediaServer(media)).toMatchObject({
@@ -25,7 +31,9 @@ describe("S3Store", () => {
     });
     expect(() =>
       cmsConfigSchema.parse({
-        media: { s3: { url: "https://s3.example.com", publicUrl: "https://cdn.x" } },
+        media: {
+          s3: { url: "https://s3.example.com", region: "auto", publicUrl: "https://cdn.x" },
+        },
       }),
     ).toThrow("bucket");
   });
@@ -77,23 +85,5 @@ describe("S3Store", () => {
     expect(signed).toContain("content-disposition");
     expect(signed).toContain("cache-control");
     expect(signed).toContain("x-amz-checksum-sha256");
-  });
-
-  it("infers the signing region from the host when none is set", async () => {
-    const { region: _, ...regionless } = target;
-    const store = new S3Store(
-      { ...regionless, origin: "https://s3.eu-central-1.amazonaws.com" },
-      credentials,
-    );
-    const { url } = await store.presignUpload("photo.png", {
-      length: 7,
-      sha256: SHA256,
-      contentType: "image/png",
-      attachment: false,
-    });
-
-    expect(new URL(url).searchParams.get("X-Amz-Credential")).toMatch(
-      /\/eu-central-1\/s3\/aws4_request$/,
-    );
   });
 });

@@ -69,7 +69,7 @@ type Branches<T extends StorageType> = Extract<ParsedCmsConfig["storage"], { typ
  * alone.
  */
 export interface CmsServerConfig {
-  /** Public admin origin, or the adapter's request origin when omitted. */
+  /** Public admin origin, absent in `astro dev`, which answers on the request's. */
   adminOrigin?: string;
   privacyUrl?: string;
   legalNoticeUrl?: string;

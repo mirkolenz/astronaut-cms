@@ -35,7 +35,7 @@ import {
 } from "@/shared/http";
 import { fetchRange } from "@/server/ranges";
 import { sha256Schema } from "@/server/lfs";
-import { mediaOriginError, parseMediaLibrary, servedContentType } from "@/shared/media";
+import { parseMediaLibrary, servedContentType } from "@/shared/media";
 import { cmsPath, isLoopback, isWithinPath, joinUrl, withoutTrailingSlash } from "@/shared/url";
 import { networkOf, RateLimiter } from "@/shared/rate-limit";
 import { Coalesced } from "@/shared/coalesce";
@@ -340,12 +340,6 @@ async function answer(
   local?: DevBranch,
 ): Promise<Response> {
   const { url, subject } = await adminRequest(request);
-  // The adapter may supply an origin the build could not check.
-  const originError =
-    clientConfig.media.s3 && mediaOriginError(clientConfig.media.s3.publicUrl, url.origin);
-
-  if (originError) throw new HttpError(originError, "internal");
-
   const path = withoutTrailingSlash(url.pathname.slice(apiPath.length));
 
   // Only the provider's callback can arrive cross-site. The sign-in cookie vouches for it.

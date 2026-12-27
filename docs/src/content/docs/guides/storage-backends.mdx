@@ -143,6 +143,7 @@ On Cloudflare Workers, declare it in the Worker configuration as well, such as w
 The session cookie's key is derived from it, so there is nothing else to generate or seed.
 See [Where the cookie key comes from](/astronaut-cms/guides/security/#where-the-cookie-key-comes-from).
 
+The build also needs the public address of the admin, from Astro's `site` or [`adminOrigin`](/astronaut-cms/reference/configuration/#adminorigin).
 You also need an SSR adapter (`@astrojs/node`, `@astrojs/cloudflare`, `@astrojs/vercel`, `@astrojs/netlify`, ...).
 For a static host, set `admin: "disabled"` on the public site and [deploy the admin separately](../astro-config/#separate-deployments).
 

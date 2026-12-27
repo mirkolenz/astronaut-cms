@@ -24,6 +24,7 @@ cms({
     },
     s3: {
       url: "https://s3.eu-central-1.amazonaws.com/my-media",
+      region: "eu-central-1",
       publicUrl: "https://cdn.example.com",
       allowedExtensions: [".jpg", ".png", ".webp", ".avif", ".mp4"],
       minFileSize: 500_000,
@@ -173,6 +174,7 @@ The `url` is the bucket's S3 API URL, always addressed path-style: the first pat
       media: {
         s3: {
           url: "https://s3.eu-central-1.amazonaws.com/my-media",
+          region: "eu-central-1",
           publicUrl: "https://cdn.example.com",
         },
       },
@@ -180,7 +182,7 @@ The `url` is the bucket's S3 API URL, always addressed path-style: the first pat
     ```
 
     Use an S3-compatible endpoint that enforces `If-None-Match: *` and `x-amz-checksum-sha256` on object uploads, as S3, R2 and MinIO do.
-    Set `region` for a store whose host does not name it and that rejects the `us-east-1` fallback.
+    Set `region` to the one your store signs for. Stores without regions, such as MinIO, usually take `"us-east-1"`.
 
   </TabItem>
 
@@ -190,6 +192,7 @@ The `url` is the bucket's S3 API URL, always addressed path-style: the first pat
       media: {
         s3: {
           url: "https://<account-id>.r2.cloudflarestorage.com/my-media/media",
+          region: "auto",
           publicUrl: "https://cdn.example.com/media",
         },
       },

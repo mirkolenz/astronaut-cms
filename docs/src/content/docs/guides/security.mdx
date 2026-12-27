@@ -137,9 +137,8 @@ OAuth redirects identify the provider, public client ID, callback URL and scopes
 Protect the asset paths at the proxy if the UI itself must stay private.
 When upgrading, remove old public bundles from the deployment and any CDN caches.
 
-Set [`adminOrigin`](../../reference/configuration/#adminorigin) to restrict admin pages and the API to a specific host and port.
-By default, integrated builds use Astro's `site` when available.
-Other deployments use the request origin supplied by the adapter.
+A deployed admin answers on a single origin, set by [`adminOrigin`](../../reference/configuration/#adminorigin).
+An integrated build uses Astro's `site` by default, any other build that deploys the admin has to set it.
 The CMS returns a 403 for a host mismatch or failed access proxy verification.
 The server logs these refusals as `forbidden` with the reason `adminHost` or `accessProxy`.
 
@@ -396,8 +395,7 @@ Restoring and purging are the media view's alone, and agents cannot change cloud
 
 Uploaded files are attacker-influenced bytes your site serves back, and some allowed types are documents a browser will run.
 `media.s3.publicUrl` must therefore use its own origin.
-The integration checks against Astro's `site` and any explicit `adminOrigin` at build time.
-The server checks the request origin as well.
+The integration checks this against Astro's `site` and `adminOrigin` at build time.
 
 Serve the bucket from a dedicated host (a CDN subdomain), without cookies, and with `X-Content-Type-Options: nosniff` on its responses.
 

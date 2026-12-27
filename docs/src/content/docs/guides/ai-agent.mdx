@@ -175,7 +175,7 @@ Only such a model shows the effort selector, and its `Default` option sends none
 
 | Property       | Type        | Default   | Description                                                                 |
 | -------------- | ----------- | --------- | --------------------------------------------------------------------------- |
-| `enabled`      | `boolean`   | `false`   | Enable the assistant and inject the relay route                             |
+| `enabled`      | `boolean`   | required  | Whether to offer the assistant and inject the relay route                   |
 | `gateway`      | `AiGateway` | required  | Which gateway to reach, and where its credential comes from                 |
 | `models`       | `AiModel[]` | required  | Gateway-qualified models, the first is the default                          |
 | `maxSteps`     | `number`    | `64`      | Maximum model/tool round-trips per turn, a positive integer                 |
@@ -322,7 +322,7 @@ The CMS supports them as follows, but whether a deployment complies depends on t
 During `astro dev` the CMS uses local storage, so you can try the assistant without a provider sign-in.
 For `netlify` and `vercel` gateways, run the dev server through the platform CLI (`netlify dev` or `vercel dev`) so credentials are injected.
 The `cloudflare` and `custom` gateways work directly from the config.
-Without an `accountId`, the `cloudflare` gateway leaves the assistant off in `astro dev`, while a build that serves the admin fails.
+Without an `accountId`, the `cloudflare` gateway logs a warning and leaves the assistant off in `astro dev`, while a build that serves the admin fails.
 
 ### Testing against a local model
 

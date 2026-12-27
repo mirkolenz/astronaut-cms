@@ -34,7 +34,7 @@ async function inspectBuild(
       cacheDir: "./.cache/",
       logLevel: "silent",
       redirects,
-      integrations: [cms(config)],
+      integrations: [cms({ adminOrigin: "https://admin.example", ...config })],
       adapter: {
         name: "inspect",
         hooks: {

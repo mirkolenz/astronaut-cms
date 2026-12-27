@@ -8,7 +8,7 @@ import { cmsConfigSchema } from "@/integration/config-schema";
 const ASTRO: Parameters<typeof resolveServerConfig>[2] = {
   base: "/",
   trailingSlash: "ignore",
-  site: undefined,
+  site: "https://site.test",
 };
 
 const ACCESS = vi.hoisted(() => ({

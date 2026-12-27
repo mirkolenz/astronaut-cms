@@ -7,7 +7,7 @@ const context = { rootDir: process.cwd(), site: undefined, dev: false, devStorag
 const ASTRO: Parameters<typeof resolveServerConfig>[2] = {
   base: "/",
   trailingSlash: "ignore",
-  site: undefined,
+  site: "https://site.example/base/",
 };
 
 // A key a release removed would otherwise do nothing, silently.
@@ -28,13 +28,14 @@ it("rejects boolean admin modes", () => {
   }
 });
 
-it("defaults only integrated builds to site and lets either build pin the admin origin", () => {
-  const astro = { ...ASTRO, site: "https://site.example/base/" };
-  const origin = (config: Parameters<typeof parseConfig>[0], dev = false) =>
-    resolveServerConfig(parseConfig(config, context), "/", astro, dev).adminOrigin;
+it("serves the admin on one origin, which only an integrated build takes from site", () => {
+  const origin = (config: Parameters<typeof parseConfig>[0], dev = false, site = ASTRO.site) =>
+    resolveServerConfig(parseConfig(config, context), "/", { ...ASTRO, site }, dev).adminOrigin;
 
   expect(origin({})).toBe("https://site.example");
-  expect(origin({ admin: "standalone" })).toBeUndefined();
+  expect(() => origin({ admin: "standalone" })).toThrow(/adminOrigin/);
+  expect(() => origin({}, false, "")).toThrow(/adminOrigin/);
+  expect(origin({}, true, "")).toBeUndefined();
   expect(origin({ adminOrigin: "http://localhost:4321" })).toBe("http://localhost:4321");
 
   for (const admin of ["integrated", "standalone"] as const) {

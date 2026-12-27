@@ -64,13 +64,14 @@ See [Separate deployments](../../guides/astro-config/#separate-deployments) to h
 
 ### `adminOrigin`
 
-Set `adminOrigin` to an HTTPS origin such as `https://cms.example.com` to restrict the admin pages and API to one host and port.
+Set `adminOrigin` to an HTTPS origin such as `https://cms.example.com` to name the one host and port that serves the admin pages and API.
 Keep the path in `mountPoint`.
 The CMS uses the public scheme for OAuth callbacks and cookies even when a proxy forwards requests over HTTP.
 HTTP origins are accepted for loopback testing.
 
-By default, integrated builds use the origin of Astro's `site`.
-Standalone builds and builds without `site` use the request URL supplied by the adapter.
+An integrated build uses the origin of Astro's `site` by default.
+A standalone build, or one without `site`, requires `adminOrigin`.
+A build that does not deploy the admin needs neither.
 `astro dev` ignores `adminOrigin`.
 
 ### `i18n`
@@ -281,7 +282,7 @@ It is independent of `storage`: content lives in Git either way.
 interface S3MediaConfig {
   url: string;
   publicUrl: string;
-  region?: string;
+  region: string;
   devDirectory?: string;
 }
 ```
@@ -290,7 +291,7 @@ interface S3MediaConfig {
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `url`          | S3 API URL, the bucket as its first path segment and any further segments the key prefix, e.g. `https://s3.eu-central-1.amazonaws.com/my-bucket`. Required |
 | `publicUrl`    | Public base URL the library is served under. Content stores each file's URL under it. Required                                                             |
-| `region`       | Signing region (default: inferred from the host of `url` on AWS, R2 and Backblaze B2, otherwise `"us-east-1"`)                                             |
+| `region`       | Signing region the store expects, such as `"eu-central-1"` on AWS or `"auto"` on Cloudflare R2. Required                                                   |
 | `devDirectory` | Where `astro dev` keeps the library instead of the bucket (default: `".astronaut-cms/s3"`)                                                                 |
 
 It also takes every [library option](../../guides/media-library/#options).

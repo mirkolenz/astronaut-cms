@@ -314,8 +314,7 @@ export interface S3Target {
   /** Origin of the API. */
   origin: string;
   bucket: string;
-  /** Absent to infer it from the host (AWS, R2, B2), falling back to "us-east-1". */
-  region?: string;
+  region: string;
 }
 
 /**

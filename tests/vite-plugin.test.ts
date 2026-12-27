@@ -38,7 +38,7 @@ const plugin = (
     serverConfig: resolveServerConfig(
       cmsConfigSchema.parse({}),
       root,
-      { base: "/", trailingSlash: "ignore", site: undefined },
+      { base: "/", trailingSlash: "ignore", site: "https://site.test" },
       false,
     ),
     ui: ui ?? { clientPath: null, lucide: [], pages: {} },

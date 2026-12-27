@@ -134,8 +134,8 @@ const deploymentsSchema = z
 export type DeploymentsConfig = z.input<typeof deploymentsSchema>;
 
 const webmcpSchema = z.strictObject({
-  /** Expose the tools to agents in the browser (default: false). */
-  enabled: z.boolean().optional(),
+  /** Whether to expose the tools to agents in the browser. */
+  enabled: z.boolean({ error: "Expected true or false" }),
   /**
    * Chrome origin trial token for this deployment's origin, served as the
    * `Origin-Trial` header on the admin page.
@@ -171,7 +171,7 @@ const gatewaySchema = z.discriminatedUnion(
     z.strictObject({ type: z.literal("vercel") }),
     z.strictObject({
       type: z.literal("cloudflare"),
-      /** Required wherever a build serves the admin, `astro dev` leaves the assistant off without it. */
+      /** Required wherever a build serves the admin, `astro dev` warns and leaves the assistant off without it. */
       accountId: z.string().optional(),
       gatewayId: z.string().optional(),
     }),
@@ -231,8 +231,8 @@ const aiLimitsSchema = z.strictObject({
 export type AiLimits = z.input<typeof aiLimitsSchema>;
 
 const aiSchema = z.strictObject({
-  /** Enable the assistant and inject the relay route (default: false). */
-  enabled: z.boolean().optional(),
+  /** Whether to offer the assistant and inject the relay route. */
+  enabled: z.boolean({ error: "Expected true or false" }),
   /** AI gateway. Its credential comes from the environment, see {@link AiGateway}. */
   gateway: gatewaySchema,
   /**
@@ -423,8 +423,10 @@ const s3MediaSchema = z.strictObject({
     .refine((url) => URL.parse(url)?.pathname !== "/", {
       error: "Expected the bucket as the first path segment of the URL",
     }),
-  /** Signing region (default: inferred from the host on AWS, R2 and B2, falling back to "us-east-1"). */
-  region: z.string().optional(),
+  /** Signing region the store expects, such as `"eu-central-1"` on AWS, or `"auto"` on R2. */
+  region: required(
+    'Expected the signing region, such as "eu-central-1", or "auto" on Cloudflare R2',
+  ),
   /**
    * Public base URL the library's keys are served under, e.g.
    * `https://cdn.example.com`. It must serve the same root as `url`, key prefix
@@ -493,7 +495,10 @@ export const cmsConfigSchema = z.strictObject({
    * ("standalone"). `astro dev` always serves both.
    */
   admin: z.enum(["disabled", "integrated", "standalone"]).optional(),
-  /** Public origin for the deployed admin and OAuth callbacks. Overrides Astro's site. */
+  /**
+   * Public origin of the deployed admin and its OAuth callback, the only one it answers on
+   * (default: the origin of Astro's `site` for an integrated build, required for any other that deploys it).
+   */
   adminOrigin: adminOrigin.optional(),
   /** Public privacy notice for editors, linked on the sign-in screen. */
   privacyUrl: noticeUrl.optional(),

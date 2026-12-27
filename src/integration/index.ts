@@ -352,6 +352,12 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           logger,
         );
 
+        if (options.ai?.enabled && !clientConfig.ai) {
+          logger.warn(
+            "The AI assistant is off in `astro dev`, set ai.gateway.accountId to use it.",
+          );
+        }
+
         // Only worth saying where something would read it.
         if (clientConfig.ai || clientConfig.webmcp) warnUnexposable(collections, logger);
 
