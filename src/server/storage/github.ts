@@ -169,8 +169,7 @@ const blobObject = z.object({
   byteSize: z.number().optional(),
 });
 
-const COMMIT_FIELDS =
-  "... on Commit { oid message committedDate tree { oid } parents(first: 2) { nodes { oid } } }";
+const COMMIT_FIELDS = "... on Commit { oid message committedDate tree { oid } }";
 
 const commitObject = z
   .object({
@@ -178,14 +177,12 @@ const commitObject = z
     message: z.string(),
     committedDate: z.string(),
     tree: z.object({ oid: z.string() }),
-    parents: z.object({ nodes: z.array(z.object({ oid: z.string() })) }),
   })
-  .transform(({ oid, message, committedDate, tree, parents }) => ({
+  .transform(({ oid, message, committedDate, tree }) => ({
     sha: oid,
     message,
     date: Date.parse(committedDate),
     tree: tree.oid,
-    parents: parents.nodes.map((parent) => parent.oid),
   }));
 type GitHubCommit = z.infer<typeof commitObject>;
 
@@ -698,12 +695,8 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
     return { draft, base };
   }
 
-  protected async repeated({ tree, parents }: GitHubCommit): Promise<GitHubCommit | undefined> {
-    if (parents.length !== 1) return undefined;
-
-    const [below] = await this.queryObjects(commitObject, parents, COMMIT_FIELDS);
-
-    return below?.tree === tree ? below : undefined;
+  protected async contentsOf({ tree }: GitHubCommit): Promise<string> {
+    return tree;
   }
 
   protected async commitEmpty(head: GitHubCommit, message: string): Promise<string> {

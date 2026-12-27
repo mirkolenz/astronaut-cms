@@ -94,7 +94,8 @@ const githubCommit = (sha: string | null, message: string, parent?: string) =>
     oid: sha,
     message,
     committedDate: "",
-    tree: { oid: "tree" },
+    // A build commit has the tree of the commit below it.
+    tree: { oid: parent ?? sha },
     parents: { nodes: parent ? [{ oid: parent }] : [] },
   };
 /** What one query finds for each object it asks for. */
@@ -669,7 +670,7 @@ describe("GitHub requests", () => {
 
     expect(JSON.parse(calls[1]?.body ?? "")).toEqual({
       message: "Build preview",
-      tree: "tree",
+      tree: "head",
       parents: ["head"],
     });
     expect(calls[2]).toMatchObject({ method: "PATCH", body: '{"sha":"build"}' });
@@ -1041,12 +1042,7 @@ describe("GitHub requests", () => {
     stubFetch([githubHeads("head"), draftComparison]);
     const { digest } = await storage().getChanges();
 
-    stubFetch([
-      githubHeads("build2", "main", "Build preview", "build1"),
-      githubObjects(githubCommit("build1", "Build preview", "head")),
-      draftComparison,
-      githubObjects(githubCommit("head", "Update")),
-    ]);
+    stubFetch([githubHeads("build2", "main", "Build preview", "head"), draftComparison]);
 
     await expect(storage().getChanges()).resolves.toMatchObject({ digest });
   });
@@ -1058,7 +1054,6 @@ describe("GitHub requests", () => {
     calls.length = 0;
     stubFetch([
       githubHeads("build", "main", "Build preview", "head"),
-      githubObjects(githubCommit("head", "Update")),
       draftComparison,
       { body: [{ number: 7, head: ref("cms/alice"), base: ref("main") }] },
       { status: 405, body: { message: 'Required status check "build" is expected.' } },
@@ -1068,8 +1063,8 @@ describe("GitHub requests", () => {
     ]);
 
     await expect(storage().publish(digest)).rejects.toMatchObject({ code: "pending" });
-    expect(JSON.parse(calls[4]?.body ?? "")).toMatchObject({ sha: "build" });
-    expect(calls.map(({ method }) => method)).not.toContain("DELETE");
+    expect(JSON.parse(calls[3]?.body ?? "")).toMatchObject({ sha: "build" });
+    expect(calls).toHaveLength(7);
   });
 });
 
@@ -1197,6 +1192,7 @@ describe("GitLab requests", () => {
   it("compares immutable trees when the provider cannot produce a complete diff", async () => {
     stubFetch([
       gitlabHeads("late", "early"),
+      { body: [] },
       { body: { id: "early" } },
       { body: { compare_timeout: true, diffs: [] } },
       { body: [{ path: "same", id: "before", type: "blob", mode: "100644" }] },
@@ -1207,8 +1203,8 @@ describe("GitLab requests", () => {
       changes: [{ path: "same", kind: "modified" }],
       behind: false,
     });
-    expect(calls[3]?.url).toContain("ref=early");
-    expect(calls[4]?.url).toContain("ref=late");
+    expect(calls[4]?.url).toContain("ref=early");
+    expect(calls[5]?.url).toContain("ref=late");
   });
 
   // The diff list stops silently at a limit, so a long one is replaced by the tree comparison.
@@ -1226,6 +1222,7 @@ describe("GitLab requests", () => {
 
     stubFetch([
       gitlabHeads("large", "small"),
+      { body: [] },
       { body: { id: "small" } },
       { body: { diffs: reported } },
       { body: [] },
@@ -1261,12 +1258,13 @@ describe("GitLab requests", () => {
   const path = "src/content/blog/a.md";
   const reviewedAddition = [
     gitlabHeads("head", "base"),
+    { body: [] },
     { body: { id: "base" } },
     { body: { diffs: [{ new_path: path, new_file: true }] } },
   ];
 
   it("waits for the merge request SHA and publishes only the reviewed revision", async () => {
-    const digest = changesetDigest([{ path, kind: "added" }], "head", "base");
+    const digest = changesetDigest([{ path, kind: "added" }], "[]", "base");
     stubFetch([
       ...reviewedAddition,
       { body: [] },
@@ -1277,12 +1275,12 @@ describe("GitLab requests", () => {
 
     await storage().publish(digest);
 
-    expect(JSON.parse(calls[4]?.body ?? "")).toMatchObject({
+    expect(JSON.parse(calls[5]?.body ?? "")).toMatchObject({
       source_branch: "cms/alice",
       target_branch: "main",
     });
-    expect(calls[5]?.method).toBe("GET");
-    expect(JSON.parse(calls[6]?.body ?? "")).toMatchObject({
+    expect(calls[6]?.method).toBe("GET");
+    expect(JSON.parse(calls[7]?.body ?? "")).toMatchObject({
       sha: "head",
       squash: true,
       should_remove_source_branch: true,
@@ -1296,12 +1294,13 @@ describe("GitLab requests", () => {
         { path, kind: "modified" },
         { path: other, kind: "added" },
       ],
-      "head",
+      "[]",
       "base",
     );
 
     stubFetch([
       gitlabHeads("head", "base"),
+      { body: [] },
       { body: { id: "base" } },
       { body: { diffs: [{ new_path: path }, { new_path: other, new_file: true }] } },
       { body: "published", headers: { "x-gitlab-size": "11" } },
@@ -1432,9 +1431,10 @@ describe("GitLab requests", () => {
   });
 
   it("discards the draft unless a save moved its branch past the reviewed commit", async () => {
-    const digest = changesetDigest([{ path, kind: "added" }], "head", "main");
+    const digest = changesetDigest([{ path, kind: "added" }], "[]", "main");
     const draft = [
       gitlabHeads("head"),
+      { body: [] },
       { body: { id: "main" } },
       { body: { diffs: [{ new_path: path, new_file: true }] } },
       { body: [{ iid: 3 }] },
@@ -1464,6 +1464,7 @@ describe("GitLab requests", () => {
   it("updates the draft by rebasing its merge request", async () => {
     stubFetch([
       gitlabHeads("head", "newer"),
+      { body: [] },
       { body: { id: "base" } },
       { body: { diffs: [{ new_path: path }] } },
       { body: [] },
@@ -1474,7 +1475,7 @@ describe("GitLab requests", () => {
     ]);
 
     await expect(storage().update()).rejects.toBeInstanceOf(MergeConflictError);
-    expect(calls[6]).toMatchObject({
+    expect(calls[7]).toMatchObject({
       method: "PUT",
       url: "https://gitlab.com/api/v4/projects/group%2Fsite/merge_requests/3/rebase",
     });

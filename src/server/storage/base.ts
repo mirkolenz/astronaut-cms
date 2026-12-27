@@ -248,7 +248,6 @@ const CHECKED_STATES = new Set(["blocked", "ci_must_pass", "status_checks_must_p
 
 // What object ids name never changes, so these are shared across requests.
 const comparisons = new BoundedCache<ReviewedComparison>(32);
-const reviews = new BoundedCache<string>(32);
 const lfsMatchers = new BoundedCache<((path: string) => boolean) | null>(16);
 
 /** One blob of a repository tree, reduced to what a listing needs. */
@@ -1211,8 +1210,8 @@ export interface DraftComparison {
 /** A comparison whose changes are flagged by what its messages record, which are dropped then. */
 type ReviewedComparison = Omit<DraftComparison, "messages">;
 
-/** `reviewed` is the commit a review names, see {@link BranchedStorage.reviewedSha}. */
-type RemoteDraft<Head> = ReviewedComparison & { head: Head; reviewed: string };
+/** `contents` is what a review names, see {@link BranchedStorage.contentsOf}. */
+type RemoteDraft<Head> = ReviewedComparison & { head: Head; contents: string };
 
 /** One draft per editor. All reads within a request share its immutable revision. */
 export abstract class BranchedStorage<Head extends Commit = Commit> extends StorageBase {
@@ -1284,8 +1283,8 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
   protected abstract changeFile(path: string, ref: string): Promise<ReviewFile>;
   /** The heads as they are now, in one request. */
   protected abstract readHeads(): Promise<Heads<Head>>;
-  /** The single commit below `commit`, where that one changes nothing against it. */
-  protected abstract repeated(commit: Head): Promise<Head | undefined>;
+  /** Names all files as they are at `head`, which a build commit leaves alone, so starting a build keeps the review. */
+  protected abstract contentsOf(head: Head): Promise<string>;
   /** Commits nothing on top of the draft's `head`, so the host builds what the branch holds. */
   protected abstract commitEmpty(head: Head, message: string): Promise<string>;
   /** The names of the branches starting with `prefix`. */
@@ -1551,11 +1550,11 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
 
     if (!head) return null;
 
-    const [reviewed, comparison] = await Promise.all([
-      this.reviewedSha(head),
+    const [contents, comparison] = await Promise.all([
+      this.contentsOf(head),
       this.comparison(head.sha),
     ]);
-    const draft = { head, reviewed, ...comparison };
+    const draft = { head, contents, ...comparison };
 
     // A branch whose deletion failed after its publication only holds what is live already.
     // Where a rule keeps it, the editor can still update it.
@@ -1566,23 +1565,6 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
     }
 
     return draft;
-  }
-
-  /** The commit a review names. Build commits change nothing, so they stand for the commit below, and starting a build keeps the review. */
-  private reviewedSha(head: Head): Promise<string> {
-    return this.acrossRequests(reviews, [head.sha], "", async () => {
-      let commit = head;
-
-      while (commit.message === BUILD_MESSAGE) {
-        const below = await this.repeated(commit);
-
-        if (!below) break;
-
-        commit = below;
-      }
-
-      return commit.sha;
-    });
   }
 
   /** Deletes a draft branch that holds nothing to publish, where a rule may keep it. */
@@ -1678,7 +1660,7 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
 
     return {
       changes: draft.changes,
-      digest: changesetDigest(draft.changes, draft.reviewed, draft.base),
+      digest: changesetDigest(draft.changes, draft.contents, draft.base),
       revision: draft.head.sha,
       branch: this.branch,
       behind,
@@ -1691,7 +1673,7 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
 
     if (
       !draft?.changes.length ||
-      digest !== changesetDigest(draft.changes, draft.reviewed, draft.base)
+      digest !== changesetDigest(draft.changes, draft.contents, draft.base)
     ) {
       throw changedAfterReview();
     }

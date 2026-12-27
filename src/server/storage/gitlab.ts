@@ -155,11 +155,6 @@ interface CommitAction {
 }
 
 const commitId = z.object({ id: z.string().min(1) });
-const gitlabCommit = z.object({
-  message: z.string(),
-  committed_date: z.string(),
-  parent_ids: z.array(z.string()),
-});
 
 const comparison = z.object({
   compare_timeout: z.boolean().optional(),
@@ -179,6 +174,9 @@ const comparison = z.object({
 
 /** The compare API lists this many files at most before it may be truncating. */
 const COMPARE_FILE_LIMIT = 100;
+
+/** What {@link GitLabStorage.contentsOf} names commits by. */
+const contents = new BoundedCache<string>(32);
 
 /** Listings of directories by commit. */
 const listings = new BoundedCache<TreeFile[] | undefined>(32);
@@ -230,12 +228,7 @@ const FINISHED: Record<string, CommitCheck["state"]> = {
   canceled: "failure",
 };
 
-/** A commit, with its parents once it was read by its id, which the heads query cannot name. */
-interface GitLabCommit extends Commit {
-  parents?: string[];
-}
-
-export class GitLabStorage extends BranchedStorage<GitLabCommit> {
+export class GitLabStorage extends BranchedStorage<Commit> {
   private readonly config: GitLabConfig;
   private readonly api: ApiClient;
   protected readonly lfsRemote: LfsRemote;
@@ -771,7 +764,7 @@ export class GitLabStorage extends BranchedStorage<GitLabCommit> {
     return branches.filter((name) => name.startsWith(prefix));
   }
 
-  protected readHeads(): Promise<Heads<GitLabCommit>> {
+  protected readHeads(): Promise<Heads<Commit>> {
     // Named in full, since a tag may share a branch's name.
     return this.queryRepository(headsSchema, HEADS_QUERY, {
       draft: `refs/heads/${this.branch}`,
@@ -779,27 +772,13 @@ export class GitLabStorage extends BranchedStorage<GitLabCommit> {
     });
   }
 
-  private async commitAt(sha: string): Promise<Required<GitLabCommit>> {
-    const { message, committed_date, parent_ids } = await this.api.json(gitlabCommit, {
-      path: `${this.project}/repository/commits/${sha}`,
+  // GitLab names no tree of a commit, which its top level stands for.
+  protected contentsOf({ sha }: Commit): Promise<string> {
+    return this.acrossRequests(contents, [sha], "", async () => {
+      const items = await this.treeItems({ ref: sha, recursive: false });
+
+      return JSON.stringify(items.map(({ path, mode, id }) => [path, mode, id]));
     });
-
-    return { sha, message, date: Date.parse(committed_date), parents: parent_ids };
-  }
-
-  protected async repeated(commit: GitLabCommit): Promise<GitLabCommit | undefined> {
-    const { sha } = commit;
-    const [parents, diff] = await Promise.all([
-      commit.parents ?? this.commitAt(sha).then(({ parents }) => parents),
-      this.api.json(z.array(z.unknown()), {
-        path: `${this.project}/repository/commits/${sha}/diff`,
-      }),
-    ]);
-    const [parent, ...others] = parents;
-
-    if (parent === undefined || others.length > 0 || diff.length > 0) return undefined;
-
-    return this.commitAt(parent);
   }
 
   // An empty commit needs GitLab 18.8, which added `allow_empty`.
