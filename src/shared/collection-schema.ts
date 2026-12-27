@@ -1,7 +1,7 @@
 import { z } from "astro/zod";
 import type { CollectionManifest, CollectionManifestEntry } from "@/shared/types";
 import { isRecord, nonEmpty, type FieldSchema } from "@/shared/field-schema";
-import { fieldSchemaToZod } from "@/shared/field-to-zod";
+import { fieldSchemaToZod, normalizeDates } from "@/shared/field-to-zod";
 import { parseWithCmsWords, zodDiagnostics, type Diagnostic } from "@/shared/diagnostics";
 import { weakMemo } from "@/shared/memo";
 
@@ -78,19 +78,6 @@ export function schemaDefaults(
       )
       .map(([key, field]) => [key, field.default]),
   );
-}
-
-/** Replaces `Date` instances with ISO strings, since only TOML yields real dates and the schema reads strings. */
-function normalizeDates(value: unknown): unknown {
-  if (value instanceof Date) return value.toISOString();
-
-  if (Array.isArray(value)) return value.map(normalizeDates);
-
-  if (isRecord(value)) {
-    return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, normalizeDates(v)]));
-  }
-
-  return value;
 }
 
 /**

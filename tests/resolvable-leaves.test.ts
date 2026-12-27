@@ -87,6 +87,23 @@ describe("collectResolvableLeaves", () => {
     ]);
   });
 
+  it("follows the branch that takes a native date of TOML", () => {
+    const variant: FieldSchema = {
+      type: "union",
+      variants: [
+        {
+          type: "object",
+          shape: { name: { type: "reference", collection: "authors" }, role: { type: "string" } },
+        },
+        { type: "object", shape: { name: { type: "string" }, on: { type: "date" } } },
+      ],
+    };
+
+    expect(collectResolvableLeaves(variant, { name: "jane", on: new Date("2026-01-01") })).toEqual(
+      [],
+    );
+  });
+
   it("follows a discriminated branch with an enum tag", () => {
     const variant: FieldSchema = {
       type: "union",

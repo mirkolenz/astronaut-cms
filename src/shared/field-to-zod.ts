@@ -221,6 +221,19 @@ export const fieldSchemaToZod = weakMemo((field: FieldSchema): z.ZodType => {
 
 type UnionField = Extract<FieldSchema, { type: "union" }>;
 
+/** Replaces `Date` instances with ISO strings, since only TOML yields real dates and the schema reads strings. */
+export function normalizeDates(value: unknown): unknown {
+  if (value instanceof Date) return value.toISOString();
+
+  if (Array.isArray(value)) return value.map(normalizeDates);
+
+  if (isRecord(value)) {
+    return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, normalizeDates(v)]));
+  }
+
+  return value;
+}
+
 /**
  * The variant of `schema` that `value` belongs to.
  * A discriminated union is resolved by its tag alone,
@@ -239,5 +252,7 @@ export function activeVariant(schema: UnionField, value: unknown): FieldSchema |
     });
   }
 
-  return variants.find((variant) => fieldSchemaToZod(variant).safeParse(value).success);
+  const plain = normalizeDates(value);
+
+  return variants.find((variant) => fieldSchemaToZod(variant).safeParse(plain).success);
 }
