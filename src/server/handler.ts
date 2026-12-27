@@ -112,58 +112,35 @@ function sessionKey(provider: ProviderConfig, subject: string | null): Uint8Arra
   return sealingKey(
     JSON.stringify([
       clientSecret(provider),
-      provider.provider,
+      provider.type,
       provider.clientId,
-      provider.instanceUrl,
-      provider.target,
+      ...(provider.type === "github"
+        ? [null, `${provider.owner}/${provider.repo}`]
+        : [provider.instanceUrl, provider.project]),
       subject,
     ]),
   );
 }
 
 /** The configured provider, or null when this deployment stores content locally. */
-function providerConfig(): ProviderConfig | null {
-  const { storage } = serverConfig;
-
-  if (storage.type === "github") {
-    return {
-      provider: "github",
-      clientId: storage.clientId,
-      target: `${storage.owner}/${storage.repo}`,
-      scopes: [],
-    };
-  }
-
-  if (storage.type === "gitlab") {
-    return {
-      provider: "gitlab",
-      clientId: storage.clientId,
-      target: storage.project,
-      instanceUrl: storage.instanceUrl,
-      scopes: storage.scopes,
-    };
-  }
-
-  return null;
-}
-
-/** The configured provider, fixed for the life of the instance. */
-const provider = providerConfig();
+const provider = serverConfig.storage.type === "local" ? null : serverConfig.storage;
 
 /** A request without a usable session, told apart for the same reason as in {@link Authenticated}. */
 type Unauthenticated = { kind: "anonymous" } | { kind: "misconfigured" } | { kind: "remote" };
 
-/** What a request turned out to be. `misconfigured` stays apart from `anonymous` so the sign-in page can say why nobody can sign in. */
-type Authenticated =
-  | {
-      kind: "session";
-      session: Session;
-      /** Set when the token was renewed and the browser has to be given the new cookie. */
-      cookie?: string;
-    }
+/** A session after its access check. */
+type CheckedSession =
+  | { kind: "session"; session: Session }
   /** A real session whose editor no longer has repository access. */
-  | { kind: "revoked"; error: string }
-  | Unauthenticated;
+  | { kind: "revoked"; session: Session }
+  /** A real session the provider could not be asked about for too long. */
+  | { kind: "unconfirmed"; session: Session; failure: unknown };
+
+/**
+ * What a request turned out to be. `misconfigured` stays apart from `anonymous` so the sign-in page can say why nobody can sign in.
+ * `cookie` is set when the session changed, which the browser has to be given however the check went, its refresh token being used up.
+ */
+type Authenticated = (CheckedSession & { cookie?: string }) | Unauthenticated;
 
 /** The session the cookie carries as sealed, before the provider is asked about it, which is all signing out needs. */
 async function unseal(
@@ -229,40 +206,47 @@ async function authenticate(
     session = { ...renewed, ...(session.checkedAt != null && { checkedAt: session.checkedAt }) };
   }
 
+  const checked = await checkSession(provider, session);
+
+  if (checked.kind === "anonymous" || checked.session === stored) return checked;
+
+  return { ...checked, cookie: await cookies.session.issue(url, key, checked.session) };
+}
+
+/** Asks the provider about a session whose last check lapsed. */
+async function checkSession(
+  provider: ProviderConfig,
+  session: Session,
+): Promise<CheckedSession | { kind: "anonymous" }> {
   const { accessCheckMs } = serverConfig.session;
   const checkedAt = session.checkedAt ?? 0;
 
-  if (checkedAt + accessCheckMs <= Date.now()) {
-    const check = await checkAccess(provider, session.token);
+  if (checkedAt + accessCheckMs > Date.now()) return { kind: "session", session };
 
-    if (check.error) return { kind: "revoked", error: check.error };
+  try {
+    const { actor, at } = await checks.run(session.token, () =>
+      checkAccess(provider, session.token),
+    );
 
-    if ("failure" in check) {
-      // An unknown token is a lapsed session. An outage keeps the last good check for one more window.
-      if (check.failure instanceof ApiError && check.failure.status === 401) {
-        return { kind: "anonymous" };
-      }
+    if (actor === null) return { kind: "revoked", session };
 
-      if (checkedAt + 2 * accessCheckMs <= Date.now()) throw check.failure;
-    } else if (check.actor === editorActor(session)) {
-      session = { ...session, checkedAt: check.at };
-    } else {
-      return { kind: "anonymous" };
-    }
+    return actor === editorActor(session)
+      ? { kind: "session", session: { ...session, checkedAt: at } }
+      : { kind: "anonymous" };
+  } catch (failure) {
+    // An unknown token is a lapsed session. An outage keeps the last good check for one more window.
+    if (failure instanceof ApiError && failure.status === 401) return { kind: "anonymous" };
+
+    return checkedAt + 2 * accessCheckMs <= Date.now()
+      ? { kind: "unconfirmed", session, failure }
+      : { kind: "session", session };
   }
-
-  const cookie = session === stored ? undefined : await cookies.session.issue(url, key, session);
-
-  return { kind: "session", session, cookie };
 }
 
 /** What the provider answered about a token, and when. */
 interface AccessCheck {
-  /** Why the token may no longer be used, absent while it still may. */
-  error?: string;
-  /** Why the provider could not say, an outage say, kept like an answer so no request waits on it again. */
-  failure?: unknown;
-  actor?: string;
+  /** The editor, null for one who may no longer edit the site. */
+  actor: string | null;
   /** Epoch milliseconds, which becomes the session's `checkedAt`. */
   at: number;
 }
@@ -282,27 +266,23 @@ const REFRESH_TTL_MS = 60_000;
 /** Refresh token to the session that replaced it, or null where the provider refused it. */
 const refreshes = new Coalesced<Session | null>(REFRESH_TTL_MS);
 
-/** Whether this token may still be used. Only a definite refusal is an `error`, anything else a `failure`. */
+/** Whose token this is. Only a definite refusal is an answer, anything else is thrown. */
 async function checkAccess(provider: ProviderConfig, token: string): Promise<AccessCheck> {
   try {
-    return await checks.run(token, async () => {
-      try {
-        return { at: Date.now(), actor: editorActor(await verifyAccess(provider, token)) };
-      } catch (err) {
-        if (err instanceof AccessDeniedError) {
-          return { error: "You no longer have permission to edit this site.", at: Date.now() };
-        }
+    return { at: Date.now(), actor: editorActor(await verifyAccess(provider, token)) };
+  } catch (err) {
+    if (!(err instanceof AccessDeniedError)) throw err;
 
-        throw err;
-      }
-    });
-  } catch (failure) {
-    return { failure, at: Date.now() };
+    logSecurity("forbidden", undefined, err);
+
+    return { at: Date.now(), actor: null };
   }
 }
 
 /** Only a verified session can receive site metadata. */
-function sessionState(authenticated: Authenticated): SessionState {
+function sessionState(
+  authenticated: Exclude<Authenticated, { kind: "unconfirmed" }>,
+): SessionState {
   if (authenticated.kind === "session") {
     const { session } = authenticated;
 
@@ -386,7 +366,7 @@ async function answer(
   const response = await route(path, request, url, authenticated).catch(toResponse);
 
   // A long stream is when a token lapses mid-request, so even a failed answer carries the renewal.
-  if (authenticated.kind === "session" && authenticated.cookie) {
+  if ("cookie" in authenticated && authenticated.cookie) {
     response.headers.append("set-cookie", authenticated.cookie);
   }
 
@@ -446,7 +426,7 @@ async function handleSignIn(
     const page = login?.returnTo ?? returnTo;
     response =
       err instanceof AccessDeniedError
-        ? signInFailed(url, "access", page)
+        ? signInFailed(url, "access", page, err)
         : signInFailed(url, "failed", page, err);
   }
 
@@ -530,12 +510,16 @@ async function route(
   url: URL,
   authenticated: Authenticated,
 ): Promise<Response> {
+  if (authenticated.kind === "unconfirmed") throw authenticated.failure;
+
   // Answered for anyone, being how the shell asks whether it is signed in.
   if (path === "/session" && request.method === "GET") {
     return Response.json(sessionState(authenticated));
   }
 
-  if (authenticated.kind === "revoked") throw new HttpError(authenticated.error, "forbidden");
+  if (authenticated.kind === "revoked") {
+    throw new HttpError("You no longer have permission to edit this site.", "forbidden");
+  }
 
   // A misconfigured deployment reads as unsigned here and says why only to the shell's probe.
   if (authenticated.kind !== "session") throw new HttpError("Not signed in.", "signedOut");

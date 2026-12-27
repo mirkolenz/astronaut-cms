@@ -11,10 +11,10 @@ import {
 // code is spent. These pin both halves of that.
 
 const github: ProviderConfig = {
-  provider: "github",
+  type: "github",
   clientId: "Iv1.abc",
-  target: "owner/repo",
-  scopes: [],
+  owner: "owner",
+  repo: "repo",
 };
 
 describe("PKCE", () => {

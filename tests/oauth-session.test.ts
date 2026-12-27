@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getSecret } from "astro:env/server";
 import { GITHUB_CLIENT_SECRET_ENV } from "@/shared/auth";
-import { refreshSession, verifyAccess } from "@/server/oauth";
+import { refreshSession, verifyAccess, type ProviderConfig } from "@/server/oauth";
 
 vi.mock("astro:env/server", { spy: true });
 
@@ -68,22 +68,56 @@ it("refuses alternate hosts before issuing a login cookie or handling a callback
   expect(getSecret).not.toHaveBeenCalled();
 });
 
-it.each(["github", "gitlab"] as const)("rejects malformed %s permissions", async (provider) => {
+const github: ProviderConfig = {
+  type: "github",
+  clientId: "client",
+  owner: "owner",
+  repo: "site",
+};
+const gitlab: ProviderConfig = {
+  type: "gitlab",
+  clientId: "client",
+  instanceUrl: "https://gitlab.com",
+  project: "owner/site",
+  scopes: [],
+};
+
+it.each([github, gitlab])("rejects malformed $type permissions", async (provider) => {
   vi.stubGlobal("fetch", async (input: string) => {
-    const url = new URL(input);
+    const { pathname } = new URL(input);
 
-    if (url.pathname.endsWith("/user")) {
-      return Response.json({ id: 21, login: "alice", username: "alice" });
+    if (pathname.endsWith("/user")) return Response.json({ id: 21, login: "alice" });
+
+    if (pathname.endsWith("/graphql")) {
+      const currentUser = { id: "gid://gitlab/User/21", username: "alice" };
+      const project = { maxAccessLevel: { integerValue: "40" } };
+
+      return Response.json({ data: { currentUser, project } });
     }
-
-    if (url.pathname.includes("/members/")) return Response.json({ access_level: "40" });
 
     return Response.json({ id: 1, permissions: { push: "false" } });
   });
 
-  await expect(
-    verifyAccess({ provider, clientId: "client", target: "owner/site", scopes: [] }, "test"),
-  ).rejects.toMatchObject({ status: 502 });
+  await expect(verifyAccess(provider, "test")).rejects.toMatchObject({ status: 502 });
+});
+
+it("checks GitLab access in one request, refusing who may not write", async () => {
+  const verify = async (integerValue: number) => {
+    const fetch = vi.fn(async () =>
+      Response.json({
+        data: {
+          currentUser: { id: "gid://gitlab/User/21", username: "alice" },
+          project: { maxAccessLevel: { integerValue } },
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    return verifyAccess(gitlab, "test").finally(() => expect(fetch).toHaveBeenCalledOnce());
+  };
+
+  await expect(verify(30)).resolves.toEqual({ id: 21, login: "alice" });
+  await expect(verify(20)).rejects.toThrow("write access");
 });
 
 function stubProvider(revoke = () => new Response(null, { status: 204 })) {
@@ -117,11 +151,7 @@ it("treats a token redirect as a provider failure without following it or revoki
   vi.stubGlobal("fetch", fetch);
 
   await expect(
-    refreshSession(
-      { provider: "github", clientId: "client", target: "owner/site", scopes: [] },
-      "refresh",
-      { id: 21, login: "alice", signedInAt: Date.now() },
-    ),
+    refreshSession(github, "refresh", { id: 21, login: "alice", signedInAt: Date.now() }),
   ).rejects.toMatchObject({ status: 307 });
   expect(fetch).toHaveBeenCalledOnce();
 });
@@ -406,6 +436,59 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   vi.setSystemTime(signInTime + 31 * DAY_MS);
   const expired = await handle(new Request(page, { headers: { cookie: renewed } }));
   expect(expired.status).toBe(401);
+});
+
+it("hands out a renewed session although its access check fails", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.stubEnv(GITHUB_CLIENT_SECRET_ENV, "test-secret");
+  const used = new Set<string>();
+  let down = false;
+  vi.stubGlobal("fetch", async (input: string | URL, { body }: RequestInit) => {
+    const { pathname } = new URL(input);
+
+    if (pathname === "/login/oauth/access_token") {
+      const spent = body instanceof URLSearchParams && body.get("refresh_token");
+
+      if (spent && used.has(spent)) return Response.json({ error: "bad_refresh_token" });
+
+      if (spent) used.add(spent);
+
+      return Response.json({
+        access_token: `token${used.size}`,
+        refresh_token: `refresh${used.size}`,
+        expires_in: 28_800,
+      });
+    }
+
+    if (down) return new Response(null, { status: 500 });
+
+    return Response.json({
+      id: 21,
+      login: "alice",
+      permissions: { push: true },
+      total_count: 1,
+      installations: [],
+    });
+  });
+  const { authorize, cookie: login } = await startLogin(`${api}/login`);
+  const callback = new URL(`${api}/callback?code=test-code`);
+  callback.searchParams.set("state", authorize.searchParams.get("state") ?? "");
+  const signedIn = await handle(new Request(callback, { headers: { cookie: login } }));
+  const probe = (cookie = "") =>
+    handle(new Request(`${api}/session`, { headers: { ...fromAdmin, cookie } }));
+
+  down = true;
+  vi.setSystemTime(Date.now() + 86_400_000);
+  const failed = await probe(cookieOf(signedIn, "Max-Age=2592000"));
+  expect(failed.ok).toBe(false);
+
+  // Past the minute the renewal answers for the used token.
+  down = false;
+  vi.setSystemTime(Date.now() + 120_000);
+  expect(await (await probe(cookieOf(failed))).json()).toMatchObject({
+    editor: { login: "alice" },
+  });
 });
 
 it("bounds the code exchanges of all networks together", async () => {

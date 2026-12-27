@@ -7,49 +7,37 @@
 import { hash, randomBytes } from "node:crypto";
 import { z } from "astro/zod";
 import { GITHUB_CLIENT_SECRET_ENV, GITLAB_CLIENT_SECRET_ENV } from "@/shared/auth";
-import { GITLAB_CLOUD, parseRepo } from "@/shared/repo";
 import { basicAuthorization } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
 import { getSecret } from "astro:env/server";
 import { ApiError, apiError } from "@/server/errors";
 import { editorIdentity, type EditorIdentity, type Session } from "@/server/session";
 import { upstreamFetch } from "@/server/upstream";
-import { githubClient } from "@/server/storage/github";
-import { gitlabClient } from "@/server/storage/gitlab";
-import type { StorageType } from "@/integration/config-schema";
+import { GITHUB_API_VERSION, githubClient } from "@/server/storage/github";
+import { gitlabClient, unknownProject } from "@/server/storage/gitlab";
+import type { LfsHost } from "@/server/lfs";
 
 /** GitLab access levels: 30 = Developer, the lowest that may push and open MRs. */
 const MIN_GITLAB_ACCESS_LEVEL = 30;
 
-/** The providers that sign anyone in. `astro dev` against the working tree has none. */
-type OAuthProvider = Exclude<StorageType, "local">;
-
-/** What a provider needs from the CMS config to run a login. */
-export interface ProviderConfig {
-  provider: OAuthProvider;
-  clientId: string;
-  /** `owner/repo` for GitHub, the project path for GitLab. */
-  target: string;
-  /** GitLab only. */
-  instanceUrl?: string;
-  scopes: string[];
-}
+/** What a login needs of the storage config. `astro dev` against the working tree has no provider. */
+export type ProviderConfig = { clientId: string } & (
+  | Extract<LfsHost, { type: "github" }>
+  | (Extract<LfsHost, { type: "gitlab" }> & { scopes: string[] })
+);
 
 interface Endpoints {
   authorize: string;
   token: string;
 }
 
-const SECRET_ENV: Record<OAuthProvider, string> = {
+const SECRET_ENV: Record<ProviderConfig["type"], string> = {
   github: GITHUB_CLIENT_SECRET_ENV,
   gitlab: GITLAB_CLIENT_SECRET_ENV,
 };
 
-/** The GitLab instance this deployment talks to. */
-const gitlabUrl = (config: ProviderConfig): string => config.instanceUrl ?? GITLAB_CLOUD;
-
 function endpoints(config: ProviderConfig): Endpoints {
-  if (config.provider === "github") {
+  if (config.type === "github") {
     return {
       authorize: "https://github.com/login/oauth/authorize",
       token: "https://github.com/login/oauth/access_token",
@@ -57,8 +45,8 @@ function endpoints(config: ProviderConfig): Endpoints {
   }
 
   return {
-    authorize: joinUrl(gitlabUrl(config), "oauth/authorize"),
-    token: joinUrl(gitlabUrl(config), "oauth/token"),
+    authorize: joinUrl(config.instanceUrl, "oauth/authorize"),
+    token: joinUrl(config.instanceUrl, "oauth/token"),
   };
 }
 
@@ -69,7 +57,7 @@ export class AccessDeniedError extends OAuthError {}
 
 /** The OAuth client secret, which the session cookie's key is derived from. Missing, it names itself. */
 export function clientSecret(config: ProviderConfig): string {
-  const secretEnv = SECRET_ENV[config.provider];
+  const secretEnv = SECRET_ENV[config.type];
   const secret = getSecret(secretEnv);
 
   if (!secret) {
@@ -105,7 +93,7 @@ export function authorizationUrl(
   url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("state", challenge);
 
-  if (config.provider === "github") {
+  if (config.type === "github") {
     // Permission comes from the app. This scope requests expiring user tokens.
     url.searchParams.set("scope", "offline_access");
 
@@ -193,7 +181,7 @@ export async function exchangeCode(
   try {
     const [editor] = await Promise.all([
       verifyAccess(config, token.access_token),
-      config.provider === "github" && requireGitHubApp(token.access_token),
+      config.type === "github" && requireGitHubApp(token.access_token),
     ]);
     const now = Date.now();
 
@@ -245,7 +233,7 @@ export async function revokeToken(config: ProviderConfig, token: string): Promis
   try {
     const secret = clientSecret(config);
     const [url, init]: [string, RequestInit] =
-      config.provider === "github"
+      config.type === "github"
         ? [
             `https://api.github.com/applications/${encodeURIComponent(config.clientId)}/token`,
             {
@@ -254,12 +242,13 @@ export async function revokeToken(config: ProviderConfig, token: string): Promis
                 accept: "application/vnd.github+json",
                 authorization: basicAuthorization(config.clientId, secret),
                 "content-type": "application/json",
+                "x-github-api-version": GITHUB_API_VERSION,
               },
               body: JSON.stringify({ access_token: token }),
             },
           ]
         : [
-            joinUrl(gitlabUrl(config), "oauth/revoke"),
+            joinUrl(config.instanceUrl, "oauth/revoke"),
             {
               method: "POST",
               headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -296,21 +285,20 @@ const optional = <T>(lookup: Promise<T>): Promise<T | null> =>
 /** The editor's username, once it is established they may write to the target. Live sessions are re-checked against it. */
 export async function verifyAccess(config: ProviderConfig, token: string): Promise<EditorIdentity> {
   const editor =
-    config.provider === "github"
-      ? await verifyGitHub(token, config.target)
-      : await verifyGitLab(token, config.target, gitlabUrl(config));
+    config.type === "github"
+      ? await verifyGitHub(token, `${config.owner}/${config.repo}`)
+      : await verifyGitLab(token, config.project, config.instanceUrl);
 
   return editorIdentity.parse(editor);
 }
 
 async function verifyGitHub(token: string, repo: string): Promise<EditorIdentity> {
-  const { owner, repo: name } = parseRepo(repo);
   const api = githubClient(token);
   const [user, repository] = await Promise.all([
     optional(api.json(editorIdentity, { path: "user" })),
     optional(
       api.json(z.object({ permissions: z.object({ push: z.boolean().optional() }).optional() }), {
-        path: `repos/${owner}/${name}`,
+        path: `repos/${repo}`,
       }),
     ),
   ]);
@@ -322,32 +310,36 @@ async function verifyGitHub(token: string, repo: string): Promise<EditorIdentity
   return user;
 }
 
+/** GitLab names a user by a global id such as `gid://gitlab/User/21`. */
+const globalId = z
+  .string()
+  .transform((id) => Number(id.slice(id.lastIndexOf("/") + 1)))
+  .pipe(z.int().positive());
+
+/** The access level counts membership through ancestor groups and groups the project is shared with too. */
+const GITLAB_ACCESS_QUERY = `query ($project: ID!) {
+  currentUser { id username }
+  project(fullPath: $project) { maxAccessLevel { integerValue } }
+}`;
+
+const gitlabAccess = z.object({
+  currentUser: z.object({ id: globalId, username: z.string() }).nullable(),
+  project: z.object({ maxAccessLevel: z.object({ integerValue: z.int().nullable() }) }).nullable(),
+});
+
 async function verifyGitLab(
   token: string,
   project: string,
   instanceUrl: string,
 ): Promise<EditorIdentity> {
   const api = gitlabClient(instanceUrl, token);
-  const [user, repository] = await Promise.all([
-    optional(api.json(z.object({ id: z.int(), username: z.string() }), { path: "user" })),
-    optional(
-      api.json(z.object({ id: z.int() }), {
-        path: `projects/${encodeURIComponent(project)}`,
-      }),
-    ),
-  ]);
+  const access = await optional(api.graphql(gitlabAccess, GITLAB_ACCESS_QUERY, { project }));
+  const user = access?.currentUser;
+  const level = access?.project?.maxAccessLevel.integerValue ?? 0;
 
-  // Membership through ancestor groups and groups the project is shared with counts too.
-  const member =
-    user &&
-    repository &&
-    (await optional(
-      api.json(z.object({ access_level: z.int() }), {
-        path: `projects/${repository.id}/members/all/${user.id}`,
-      }),
-    ));
+  if (user && !access.project) throw new AccessDeniedError(unknownProject(project));
 
-  if (!user || (member?.access_level ?? 0) < MIN_GITLAB_ACCESS_LEVEL) {
+  if (!user || level < MIN_GITLAB_ACCESS_LEVEL) {
     throw new AccessDeniedError(`You need write access to ${project} to use this CMS.`);
   }
 
