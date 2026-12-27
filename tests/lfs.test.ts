@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "pathe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatPointer, LfsClient, lfsMatcher, lfsRemote, parsePointer } from "@/server/lfs";
@@ -149,9 +149,9 @@ describe("fetchLfsObjects", () => {
     storage: { type: "github", repo: "acme/site", clientId: "id" },
   }).storage;
   const fetchObjects = (root: string) =>
-    fetchLfsObjects(root, join(root, "dist"), storage, undefined);
+    fetchLfsObjects(root, join(root, "dist"), join(root, ".cache"), storage, undefined);
 
-  it("replaces every tracked pointer with its object", async () => {
+  it("replaces every tracked pointer with its object, downloaded once", async () => {
     const root = project({
       ".gitattributes": "*.png filter=lfs diff=lfs merge=lfs -text\n",
       "src/assets/a.png": formatPointer(object),
@@ -159,18 +159,72 @@ describe("fetchLfsObjects", () => {
       "src/assets/c.txt": formatPointer(object),
     });
 
-    stubFetch({
+    let limited = true;
+    const calls = stubFetch({
       [BATCH]: () => batchAnswer({ download: { href: "https://storage.example/get" } }),
-      "https://storage.example/get": () => new Response(bytes),
+      "https://storage.example/get": () => {
+        const wait =
+          limited && new Response(null, { status: 429, headers: { "retry-after": "0" } });
+        limited = false;
+
+        return wait || new Response(bytes);
+      },
     });
 
     await expect(fetchObjects(root)).resolves.toBe(2);
+    // One batch and one object, whose download was refused once.
+    expect(calls).toHaveLength(3);
     await expect(readFile(join(root, "src/assets/a.png"), "utf8")).resolves.toBe("hello lfs");
     await expect(readFile(join(root, "src/assets/b.png"), "utf8")).resolves.toBe("hello lfs");
     // Untracked, so a pointer-shaped text file is left as it is.
     await expect(readFile(join(root, "src/assets/c.txt"), "utf8")).resolves.toBe(
       formatPointer(object),
     );
+
+    // A fresh checkout takes them from the cache.
+    await writeFile(join(root, "src/assets/a.png"), formatPointer(object));
+    await expect(fetchObjects(root)).resolves.toBe(1);
+    await expect(readFile(join(root, "src/assets/a.png"), "utf8")).resolves.toBe("hello lfs");
+    expect(calls).toHaveLength(3);
+  });
+
+  it("evicts corrupt bytes and downloads again on the next build", async () => {
+    const cached = `.cache/lfs/${object.oid}`;
+    const root = project({
+      ".gitattributes": "*.png filter=lfs\n",
+      "src/a.png": formatPointer(object),
+      [cached]: "tampered!",
+    });
+    const calls = stubFetch({
+      [BATCH]: () => batchAnswer({ download: { href: "https://storage.example/get" } }),
+      "https://storage.example/get": () => new Response(bytes),
+    });
+
+    await expect(fetchObjects(root)).rejects.toThrow(/Rebuild to download/);
+    expect(calls).toHaveLength(0);
+    await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(formatPointer(object));
+    await expect(readFile(join(root, cached))).rejects.toMatchObject({ code: "ENOENT" });
+
+    await expect(fetchObjects(root)).resolves.toBe(1);
+    expect(calls).toHaveLength(2);
+    await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe("hello lfs");
+  });
+
+  it("checks each pointer's size and keeps a valid shared cache entry", async () => {
+    const first = formatPointer({ ...object, size: object.size + 1 });
+    const root = project({
+      ".gitattributes": "*.png filter=lfs\n",
+      "src/a.png": first,
+      "src/b.png": formatPointer(object),
+      [`.cache/lfs/${object.oid}`]: "hello lfs",
+    });
+    const calls = stubFetch({});
+
+    await expect(fetchObjects(root)).rejects.toThrow("src/a.png declares");
+    expect(calls).toHaveLength(0);
+    await expect(readFile(join(root, "src/a.png"), "utf8")).resolves.toBe(first);
+    await expect(readFile(join(root, "src/b.png"), "utf8")).resolves.toBe("hello lfs");
+    await expect(readFile(join(root, ".cache/lfs", object.oid), "utf8")).resolves.toBe("hello lfs");
   });
 
   it("refuses a download that is not the object its pointer names", async () => {

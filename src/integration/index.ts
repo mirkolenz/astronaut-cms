@@ -257,7 +257,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           const outDir = resolve(fileURLToPath(astroConfig.outDir));
           // As the CLI reads it, so a token in `.env` counts.
           const token = loadEnv("production", rootDir, LFS_TOKEN_ENV)[LFS_TOKEN_ENV];
-          const fetched = await fetchLfsObjects(rootDir, outDir, options.storage, token);
+          const fetched = await fetchLfsObjects(rootDir, outDir, cacheDir, options.storage, token);
 
           if (fetched > 0) logger.info(`Fetched ${fetched} Git LFS files the checkout lacked`);
         }
