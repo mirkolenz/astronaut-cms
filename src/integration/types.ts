@@ -7,15 +7,12 @@ import type {
   AiGateway,
   BuildMode,
   ParsedCmsConfig,
-  PlatformConfig,
   StorageType,
   SupportedLocale,
 } from "@/integration/config-schema";
 
 /** How a request's proxy identity is checked, null where none is configured or in `astro dev`. */
 export type AccessVerifier = Required<Omit<Extract<AccessConfig, { type: "jwt" }>, "type">>;
-
-export type ResolvedPlatform = Required<PlatformConfig>;
 
 /** A gateway with everything a request to it needs, except its credential. */
 export type ResolvedGateway =

@@ -25,7 +25,6 @@ interface CmsConfig {
   ai?: AiConfig;
   webmcp?: WebmcpConfig;
   contact?: string;
-  platform?: PlatformConfig;
   access?: AccessConfig;
   session?: SessionConfig;
 }
@@ -48,7 +47,6 @@ interface CmsConfig {
 | `ai`                | `AiConfig`             | disabled                  | Built-in assistant, see [AI Assistant](/astronaut-cms/guides/ai-agent/)                                             |
 | `webmcp`            | `WebmcpConfig`         | disabled                  | Expose the CMS tools to agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/) |
 | `contact`           | `string`               | -                         | Who editors turn to for what the CMS cannot take, such as oversized files, or when the server fails: email or URL   |
-| `platform`          | `PlatformConfig`       | from the adapter          | The host's limits, see [`platform`](#platform)                                                                      |
 | `access`            | `AccessConfig`         | -                         | The access proxy in front of the site, see [`access`](#access)                                                      |
 | `session`           | `SessionConfig`        | -                         | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                   |
 
@@ -112,28 +110,6 @@ After publishing, it follows the deployment of Astro's [`site`](https://docs.ast
 
 With local storage in `astro dev`, builds are simulated, see [Local Storage](../../guides/storage-backends/#local-storage).
 See the [Branch Previews](../../guides/branch-previews/) guide.
-
-### `platform`
-
-The host's limits, which cap the repository library's `maxFileSize`: its uploads pass through the host, and its files deploy with the site.
-Detected from the adapter, each one can be overridden, and `null` lifts it.
-
-```ts
-{
-  maxRequestSize?: number | null;
-  maxAssetSize?: number | null;
-}
-```
-
-| Adapter               | `maxRequestSize` | `maxAssetSize` |
-| --------------------- | ---------------- | -------------- |
-| `@astrojs/vercel`     | 4.5 MB           | none           |
-| `@astrojs/netlify`    | 4.5 MB           | none           |
-| `@astrojs/cloudflare` | 100 MB           | 25 MiB         |
-| any other             | none             | none           |
-
-Netlify's 6 MB request limit applies to a base64-encoded body, which leaves 4.5 MB of file.
-Cloudflare's request limit is that of the Free and Pro plans, set `maxRequestSize` for a larger one.
 
 ### `access`
 
@@ -289,8 +265,7 @@ The library in the repository. Its uploads are commits on the draft branch, publ
 | `publicThumbnails`     | `boolean` | `true`         | Publish previews of all library images, including unused ones, with the admin    |
 | `failOnOriginalImages` | `boolean` | `false`        | Fail the build if a public output file matches a repository image byte for byte |
 
-Its uploads stream through the CMS route, so its `maxFileSize` never exceeds the host's limits (see [`platform`](#platform)).
-Every library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys.
+Its `maxFileSize` defaults to what the host of the adapter takes, 4.5 MB on Vercel and Netlify and 25 MiB elsewhere, see [Host limits](../../guides/media-library/#host-limits).
 A media file on a path `.gitattributes` routes through Git LFS is stored there, see [Large files with Git LFS](../../guides/media-library/#large-files-with-git-lfs).
 
 By default, anyone with a [thumbnail URL](../../guides/media-library/#thumbnails) can open it without signing in.

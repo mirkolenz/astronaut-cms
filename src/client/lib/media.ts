@@ -175,11 +175,11 @@ function uploadRefusal(library: MediaLibraryId, file: UploadInfo): string | null
   return error;
 }
 
-/** A file larger than the repository library takes, which only whoever runs the site can add. */
+/** A file larger than the host takes, whatever the library allows, which only whoever runs the site can add. */
 function contactRefusal(file: UploadInfo): string {
   return i18n.t(($) => $.media.tooLargeForSite, {
     name: basename(file.name),
-    size: formatSize(config.media.repo.maxFileSize),
+    size: formatSize(file.size),
     contact: contactName(),
   });
 }

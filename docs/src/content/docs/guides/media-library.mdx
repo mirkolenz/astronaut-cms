@@ -48,7 +48,7 @@ Every library takes these:
 | `optimizeImages`    | `ImageOptimizationConfig \| false` | enabled    | How an image is reshaped in the browser before it is uploaded to this library |
 
 The repository library (`media.repo`) adds `directory` (default `"src/assets"`), [`publicThumbnails`](#thumbnails) (default `true`) and [`failOnOriginalImages`](/astronaut-cms/guides/asset-handling/#what-a-build-bundles) (default `false`).
-Every library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys.
+A library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys, and the repository's to less where the [host](#host-limits) takes less.
 The object store (`media.s3`) is described in [Where files are stored](#where-files-are-stored).
 
 The size is checked against the file as it is uploaded, so after image optimization where that is enabled.
@@ -59,8 +59,18 @@ Replacing a file is checked the same way, so a replacement outside the library's
 Repository uploads stream through the CMS route, so the host's request limit applies to them, and the files deploy with the site, so does its limit on a single file.
 The server passes each file on as it arrives and keeps no copy, so the admin sends an upload again if it failed for a passing reason, such as a rate limit.
 An upload that reached Git although its response was lost is therefore not reported as a conflict when sent again.
-The CMS reads both off the adapter: 4.5 MB on Vercel and Netlify, and on Cloudflare 100 MB per request and 25 MiB per deployed file.
-The repository's `maxFileSize` never exceeds them, and [`platform`](/astronaut-cms/reference/configuration/#platform) overrides them for a plan the adapter does not tell apart.
+The repository's `maxFileSize` defaults to what the host of the adapter takes:
+
+| Adapter               | Default | Set by                                                                                                                        |
+| --------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `@astrojs/vercel`     | 4.5 MB  | [Request body](https://vercel.com/docs/functions/limitations#request-body-size)                                               |
+| `@astrojs/netlify`    | 4.5 MB  | [Request payload](https://docs.netlify.com/build/functions/configuration/) of 6 MB, which holds 4.5 MB of base64-encoded file |
+| `@astrojs/cloudflare` | 25 MiB  | [Deployed file](https://developers.cloudflare.com/workers/platform/limits/#static-assets), a request may carry 100 MB or more |
+| any other             | 25 MiB  | The CMS                                                                                                                       |
+
+Set `maxFileSize` yourself where the host takes more, such as 20 MB on a Vercel project with [large request bodies](https://vercel.com/docs/functions/limitations#request-body-size) enabled, or less, such as behind a proxy.
+Your value always applies, and a build warns when it is above the default of the host.
+See [Host plans](../storage-backends/#host-plans) for the limits of the free plans.
 
 The uploader explains when the selected library cannot take a file and names the other library if it can.
 When the hosting platform refuses an upload, the uploader directs the editor to the configured [`contact`](/astronaut-cms/reference/configuration/#cmsconfig).

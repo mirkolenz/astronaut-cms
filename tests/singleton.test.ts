@@ -14,7 +14,7 @@ import { client } from "virtual:astronaut-cms/server";
 import { setConfig } from "@/client/lib/config";
 import { collectionAt, entryAt, entryPath } from "@/client/lib/collections";
 import { collectionSlug } from "@/shared/url";
-import { resolveClientConfig, resolvePlatform } from "@/integration/resolve-config";
+import { resolveClientConfig } from "@/integration/resolve-config";
 import { cmsConfigSchema } from "@/integration/config-schema";
 import { globCollection, siteManifest } from "@tests/fixtures/collections";
 import { TreeStorage, storageOptions } from "@tests/fixtures/storage";
@@ -226,7 +226,7 @@ it("refuses collections that share an admin URL", () => {
   const collections = { newsPage: firma, "news-page": firma };
   const manifest = siteManifest(collections);
 
-  expect(() => resolveClientConfig(options, {}, false, manifest, resolvePlatform(options))).toThrow(
+  expect(() => resolveClientConfig(options, {}, false, manifest)).toThrow(
     "share the admin URL 'news-page'",
   );
 });

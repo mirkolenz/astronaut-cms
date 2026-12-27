@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { joinLocale, splitLocale, translationsOf } from "@/shared/i18n";
 import { cmsConfigSchema } from "@/integration/config-schema";
-import {
-  resolveClientConfig,
-  resolveContentI18n,
-  resolvePlatform,
-} from "@/integration/resolve-config";
+import { resolveClientConfig, resolveContentI18n } from "@/integration/resolve-config";
 import { siteManifest } from "@tests/fixtures/collections";
 
 const locales = ["en", "de"];
@@ -69,7 +65,6 @@ describe("resolveContentI18n", () => {
         { i18n: { defaultLocale: path, locales: [{ path, codes: [code] }] } },
         false,
         siteManifest(),
-        resolvePlatform({}),
       ).locale;
 
     expect(resolve("deutsch", "de")).toBe("de");

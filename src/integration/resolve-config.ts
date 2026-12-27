@@ -18,7 +18,6 @@ import type {
   CmsServerConfig,
   MediaServerConfig,
   ResolvedGateway,
-  ResolvedPlatform,
   ServerStorageConfig,
 } from "@/integration/types";
 import type { ClientLibrary, ClientMediaConfig } from "@/shared/media";
@@ -43,33 +42,17 @@ type ParsedMedia = ParsedCmsConfig["media"];
 
 type ParsedS3 = NonNullable<ParsedMedia["s3"]>;
 
-const UNLIMITED: ResolvedPlatform = { maxRequestSize: null, maxAssetSize: null };
-
-/** What Vercel and Netlify accept of a request body. */
-const SERVERLESS_REQUEST_SIZE = 4_500_000;
-
-/** What each host accepts, by the adapter that deploys to it. */
-const PLATFORM_LIMITS: Record<string, ResolvedPlatform> = {
-  "@astrojs/vercel": { maxRequestSize: SERVERLESS_REQUEST_SIZE, maxAssetSize: null },
+/** The largest file each host takes into the repository library by default, by its adapter: a request body or a deployed file. */
+const HOST_FILE_LIMITS = new Map([
+  ["@astrojs/vercel", 4_500_000],
   // 6 MB, of which a binary body is base64-encoded and so gets three quarters.
-  "@astrojs/netlify": { maxRequestSize: SERVERLESS_REQUEST_SIZE, maxAssetSize: null },
-  // The request limit of the Free and Pro plans, and the size of a Workers static asset.
-  "@astrojs/cloudflare": { maxRequestSize: 100_000_000, maxAssetSize: DEFAULT_MAX_FILE_SIZE },
-};
+  ["@astrojs/netlify", 4_500_000],
+  // The size of a Workers static asset, well below the request limit.
+  ["@astrojs/cloudflare", 25 * 1024 * 1024],
+]);
 
-/** The host's limits: what the adapter implies, each one overridable, `null` included. */
-export function resolvePlatform(
-  config: Pick<ParsedCmsConfig, "platform">,
-  adapter?: string,
-): ResolvedPlatform {
-  const detected = (adapter && PLATFORM_LIMITS[adapter]) || UNLIMITED;
-  const { maxRequestSize, maxAssetSize } = config.platform ?? {};
-
-  return {
-    maxRequestSize: maxRequestSize === undefined ? detected.maxRequestSize : maxRequestSize,
-    maxAssetSize: maxAssetSize === undefined ? detected.maxAssetSize : maxAssetSize,
-  };
-}
+/** What the host behind an adapter takes unless it is set up for more, undefined for one without a known limit. */
+export const hostFileLimit = (adapter = ""): number | undefined => HOST_FILE_LIMITS.get(adapter);
 
 /** The site's own `astro.config` `i18n` block. A locale is a bare code or a `{ path, codes }` pair, whose `path` entry ids are built from. */
 type AstroI18n = Pick<NonNullable<AstroConfig["i18n"]>, "locales" | "defaultLocale">;
@@ -140,14 +123,13 @@ function assertDistinctSlugs(collections: CollectionManifest): void {
 
 export function resolveClientConfig(
   config: ParsedCmsConfig,
-  astro: { i18n?: AstroI18n; site?: string; base?: string },
+  astro: { i18n?: AstroI18n; site?: string; base?: string; adapter?: { name: string } },
   dev: boolean,
   {
     collections,
     components,
     sidebar,
   }: Pick<CmsClientConfig, "collections" | "components" | "sidebar">,
-  platform: ResolvedPlatform,
 ): CmsClientConfig {
   assertDistinctSlugs(collections);
 
@@ -159,7 +141,7 @@ export function resolveClientConfig(
   const deployed = (url?: string) => (url ? (config.storage.type === "local" ? home : url) : null);
 
   return {
-    media: withHostLimits(resolveClientMedia(config.media, dev), platform),
+    media: resolveClientMedia(config.media, dev, hostFileLimit(astro.adapter?.name)),
     contact: config.contact ?? null,
     locale: resolveLocale(config.locale, astro.i18n),
     contentI18n: resolveContentI18n(config, astro.i18n),
@@ -173,31 +155,28 @@ export function resolveClientConfig(
   };
 }
 
-/** What every library resolves alike. */
-function resolveLibrary(library: ParsedMedia["repo"] | ParsedS3): ClientLibrary {
+/** What every library resolves alike, taking files of up to `maxFileSize` unless it sets its own limit. */
+function resolveLibrary(
+  library: ParsedMedia["repo"] | ParsedS3,
+  maxFileSize = DEFAULT_MAX_FILE_SIZE,
+): ClientLibrary {
   return {
     label: library.label ?? null,
     extensions: library.allowedExtensions ?? null,
     minFileSize: library.minFileSize ?? null,
-    maxFileSize: library.maxFileSize,
+    maxFileSize: library.maxFileSize ?? maxFileSize,
     imageOptimization: library.optimizeImages || null,
   };
 }
 
-/** The repository library held to the host's limits, which its uploads and deployed files cannot escape. An object store is subject to neither. */
-function withHostLimits(media: ClientMediaConfig, platform: ResolvedPlatform): ClientMediaConfig {
-  const hostLimit = Math.min(...Object.values(platform).filter((limit) => limit !== null));
-
+/** Enough for the admin to address a file, and nothing an object store could be reached with. `hostLimit` is the {@link hostFileLimit}. */
+export function resolveClientMedia(
+  { repo, s3 }: ParsedMedia,
+  dev: boolean,
+  hostLimit?: number,
+): ClientMediaConfig {
   return {
-    ...media,
-    repo: { ...media.repo, maxFileSize: Math.min(media.repo.maxFileSize, hostLimit) },
-  };
-}
-
-/** Enough for the admin to address a file, and nothing an object store could be reached with. */
-export function resolveClientMedia({ repo, s3 }: ParsedMedia, dev: boolean): ClientMediaConfig {
-  return {
-    repo: { ...resolveLibrary(repo), directory: repo.directory },
+    repo: { ...resolveLibrary(repo, hostLimit), directory: repo.directory },
     s3: s3
       ? {
           ...resolveLibrary(s3),

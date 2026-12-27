@@ -2,11 +2,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "pathe";
 import { build, resolveConfig } from "vite";
 import { expect, it } from "vitest";
-import {
-  resolveClientConfig,
-  resolvePlatform,
-  resolveServerConfig,
-} from "@/integration/resolve-config";
+import { resolveClientConfig, resolveServerConfig } from "@/integration/resolve-config";
 import { cmsVitePlugin, type CmsVitePluginOptions } from "@/integration/vite-plugin";
 import { loadConfigs } from "@/integration/load-config";
 import { cmsConfigSchema, type CmsConfig } from "@/integration/config-schema";
@@ -38,7 +34,6 @@ const plugin = (
       {},
       false,
       siteManifest(collections),
-      resolvePlatform({}),
     ),
     serverConfig: resolveServerConfig(
       cmsConfigSchema.parse({}),

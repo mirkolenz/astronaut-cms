@@ -84,7 +84,7 @@ const de: TranslationShape<typeof en> = {
     libraries: { repo: "Medien", s3: "Cloud-Medien" },
     tryLibrary: "Laden Sie sie stattdessen in „{{library}}“ hoch.",
     tooLargeForSite:
-      "„{{name}}“ ist größer als die {{size}}, die diese Website annehmen kann. Senden Sie die Datei an {{contact}}, damit sie hinzugefügt werden kann.",
+      "„{{name}}“ ist mit {{size}} zu groß für diese Website. Senden Sie die Datei an {{contact}}, damit sie hinzugefügt werden kann.",
     siteAdmin: "die Person, die diese Website betreut",
     noFiles: "Keine Mediendateien",
     page: "Seite {{page}} von {{pages}}",

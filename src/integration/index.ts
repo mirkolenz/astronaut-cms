@@ -31,10 +31,10 @@ import { THUMBNAILS_PATH, type ClientMediaConfig } from "@/shared/media";
 import type { CollectionManifest } from "@/shared/types";
 import { unexposable } from "@/shared/tools/exposable";
 import {
+  hostFileLimit,
   mediaRemotePattern,
   resolveClientConfig,
   resolveContentI18n,
-  resolvePlatform,
   resolveServerConfig,
 } from "@/integration/resolve-config";
 import { fetchLfsObjects } from "@/integration/lfs-objects";
@@ -46,7 +46,6 @@ export type {
   AiLimits,
   CmsConfig,
   ImageOptimizationConfig,
-  PlatformConfig,
   DeploymentsConfig,
   SessionConfig,
   StorageConfig,
@@ -262,8 +261,14 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           if (fetched > 0) logger.info(`Fetched ${fetched} Git LFS files the checkout lacked`);
         }
 
-        // Dev holds uploads to the same limits, so what it accepts also deploys.
-        const platform = resolvePlatform(options, astroConfig.adapter?.name);
+        const adapter = astroConfig.adapter?.name;
+        const hostLimit = hostFileLimit(adapter);
+
+        if (shipped && hostLimit && repo.maxFileSize && repo.maxFileSize > hostLimit) {
+          logger.warn(
+            `media.repo.maxFileSize allows ${repo.maxFileSize} bytes, but the host of ${adapter} only takes ${hostLimit} by default. It refuses larger uploads unless it is set up for them.`,
+          );
+        }
 
         // `parseConfig` has checked that a configured file exists.
         const userConfigPath = options.config
@@ -328,7 +333,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         for (const path of watched) addWatchFile(path);
 
         // What the admin and the rest of this hook both read.
-        const clientConfig = resolveClientConfig(options, astroConfig, dev, manifest, platform);
+        const clientConfig = resolveClientConfig(options, astroConfig, dev, manifest);
 
         if (clientConfig.contentI18n) {
           const { locales, defaultLocale } = clientConfig.contentI18n;

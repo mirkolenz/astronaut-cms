@@ -133,22 +133,6 @@ const deploymentsSchema = z
  */
 export type DeploymentsConfig = z.input<typeof deploymentsSchema>;
 
-const platformSchema = z.strictObject({
-  /** Largest request body the host passes to the server, in bytes. */
-  maxRequestSize: positiveInt.nullable().optional(),
-  /** Largest single file the host deploys, in bytes. */
-  maxAssetSize: positiveInt.nullable().optional(),
-});
-
-/**
- * Limits of the host the site deploys to, which bound what the repository
- * library takes. Detected from the adapter: Vercel and Netlify pass request
- * bodies of up to 4.5 MB to a function, Cloudflare up to 100 MB on its Free and
- * Pro plans and deploys no file over 25 MiB. Set one for a host the adapter
- * does not tell apart (e.g. a Cloudflare Business plan), `null` lifts it.
- */
-export type PlatformConfig = z.input<typeof platformSchema>;
-
 const webmcpSchema = z.strictObject({
   /** Expose the tools to agents in the browser (default: false). */
   enabled: z.boolean().optional(),
@@ -401,7 +385,7 @@ const libraryShape = {
    */
   minFileSize: z.int().nonnegative().optional(),
   /** Largest file the library accepts, in bytes, checked like `minFileSize` (default: 25 MiB). */
-  maxFileSize: positiveInt.default(DEFAULT_MAX_FILE_SIZE),
+  maxFileSize: positiveInt.optional(),
 };
 
 const repoMediaSchema = z.strictObject({
@@ -418,8 +402,9 @@ const repoMediaSchema = z.strictObject({
  * The repository library. Uploads join the pending changeset and publish with
  * it, and astro's asset pipeline optimizes and bundles what content references.
  *
- * Its uploads stream through the CMS route, so `maxFileSize` never exceeds the
- * host's request limit, nor the size of a file it deploys (see {@link PlatformConfig}).
+ * Its uploads stream through the CMS route and deploy with the site, so `maxFileSize`
+ * defaults to what the adapter's host takes: 4.5 MB on Vercel and Netlify, else 25 MiB.
+ * A larger value only helps where the host is set up for it.
  * A media file on a path `.gitattributes` routes through Git LFS is stored there, as `git lfs` would.
  */
 export type RepoMediaConfig = z.input<typeof repoMediaSchema>;
@@ -555,8 +540,6 @@ export const cmsConfigSchema = z.strictObject({
    * file larger than the host accepts, and whom a failure of the server names: an email address or a URL.
    */
   contact: z.string().optional(),
-  /** The host's limits, detected from the adapter. See {@link PlatformConfig}. */
-  platform: platformSchema.optional(),
   /** The access proxy protecting admin pages and the API. See {@link AccessConfig}. */
   access: accessSchema.optional(),
   /** How long a sign-in lasts and how often it is confirmed. See {@link SessionConfig}. */

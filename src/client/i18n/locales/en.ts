@@ -80,7 +80,7 @@ const en = {
     libraries: { repo: "Media", s3: "Cloud Media" },
     tryLibrary: 'Upload it to "{{library}}" instead.',
     tooLargeForSite:
-      '"{{name}}" is larger than the {{size}} this site can take. Send it to {{contact}} so they can add it for you.',
+      '"{{name}}" is {{size}}, which is more than this site can take. Send it to {{contact}} so they can add it for you.',
     siteAdmin: "whoever runs this site",
     noFiles: "No media files",
     page: "Page {{page}} of {{pages}}",
