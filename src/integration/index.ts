@@ -466,7 +466,8 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
               }),
               // A deployed admin distributes the packages it bundles, so their notices travel with it.
               licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
-              publicThumbnails && thumbnailsPlugin(cacheDir, new Set(thumbnails.values()), mountPoint),
+              publicThumbnails &&
+                thumbnailsPlugin(cacheDir, new Set(thumbnails.values()), mountPoint),
               ...(devApi
                 ? [
                     cmsDevPlugin(serverConfig.root, rootDir, clientConfig, {

@@ -263,7 +263,7 @@ The library in the repository. Its uploads are commits on the draft branch, publ
 | Property               | Type      | Default        | Description                                                                     |
 | ---------------------- | --------- | -------------- | ------------------------------------------------------------------------------- |
 | `directory`            | `string`  | `"src/assets"` | Media directory relative to the project root                                    |
-| `publicThumbnails`     | `boolean` | `true`         | Publish previews of all library images, including unused ones, with the admin    |
+| `publicThumbnails`     | `boolean` | `true`         | Publish previews of all library images, including unused ones, with the admin   |
 | `failOnOriginalImages` | `boolean` | `false`        | Fail the build if a public output file matches a repository image byte for byte |
 
 Its `maxFileSize` defaults to what the host of the adapter takes, 4.5 MB on Vercel and Netlify and 25 MiB elsewhere, see [Host limits](../../guides/media-library/#host-limits).

@@ -18,6 +18,8 @@ it("detects renamed originals by content, ignoring equal sizes, thumbnails and n
     checkImageOutput(media, join(root, output), join(root, output, "cms/thumbnails"));
 
   await check("good");
-  await expect(checkImageOutput(media, join(root, "good"))).rejects.toThrow("cms/thumbnails/a.webp");
+  await expect(checkImageOutput(media, join(root, "good"))).rejects.toThrow(
+    "cms/thumbnails/a.webp",
+  );
   await expect(check("bad")).rejects.toThrow("photos/a.JPG -> assets/changed-name.jpg");
 });
