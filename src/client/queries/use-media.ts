@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
   queryOptions,
   useMutation,
@@ -153,31 +152,15 @@ export function useTrashUnused() {
   });
 }
 
-const SETTLE_DELAY = 400;
-
-/** Waits for typing to stop, since every distinct value would load a new image. */
-function useSettled<T>(value: T): T {
-  const [settled, setSettled] = useState(value);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), SETTLE_DELAY);
-
-    return () => clearTimeout(timer);
-  }, [value]);
-
-  return settled;
-}
-
 /**
  * The file an asset reference as content stores it names, resolved against the entry it is written in,
- * as validation and the site do. It settles first, as typing would load an image per keystroke.
+ * as validation and the site do.
  */
 export function useAsset(
   ref: string | undefined,
 ): { library: MediaLibraryId; file: MediaFile } | undefined {
   const entryFile = useEntryContext();
-  const settled = useSettled(ref);
-  const location = settled ? mediaPath(settled, config.media, entryFile) : null;
+  const location = ref ? mediaPath(ref, config.media, entryFile) : null;
   const { data: files } = useQuery({
     ...mediaQuery(location?.library ?? "repo"),
     enabled: location != null,
