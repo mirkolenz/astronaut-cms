@@ -183,6 +183,12 @@ export function describeMediaRef(media: MediaRefConfig): string {
   return media.s3 ? `${repo} or a URL under "${media.s3.publicUrl}/"` : repo;
 }
 
+/** Below the CMS root, what holds the thumbnails a build made. */
+export const THUMBNAILS_PATH = "/thumbnails";
+
+/** Where the thumbnail called `name` is served below the CMS root. */
+export const thumbnailPath = (name: string): string => `${THUMBNAILS_PATH}/${name}.webp`;
+
 /** The string content stores for a library file. Inverse of {@link mediaPath}. */
 export function mediaRef({ library, path }: MediaLocation, media: MediaRefConfig): string {
   if (library === "s3") return remoteMediaUrl(path, s3Library(media).publicUrl);

@@ -27,7 +27,7 @@ import {
   writeModules,
 } from "@/integration/codegen";
 import type { ComponentSchemaMap } from "@/shared/field-schema";
-import type { ClientMediaConfig } from "@/shared/media";
+import { THUMBNAILS_PATH, type ClientMediaConfig } from "@/shared/media";
 import type { CollectionManifest } from "@/shared/types";
 import { unexposable } from "@/shared/tools/exposable";
 import {
@@ -38,6 +38,7 @@ import {
   resolveServerConfig,
 } from "@/integration/resolve-config";
 import { fetchLfsObjects } from "@/integration/lfs-objects";
+import { createThumbnails, thumbnailsPlugin } from "@/integration/thumbnails";
 import { LFS_TOKEN_ENV } from "@/server/lfs";
 
 export type {
@@ -186,7 +187,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
   let watched: string[] = [];
   // Written once the config is set up, injected once astro allows it.
   let injectedTypes: { filename: string; content: string }[] = [];
-  let imageDirectory: string | undefined;
+  let checkImages: ((output: string) => Promise<void>) | undefined;
   let standaloneRoutes: string[] | undefined;
 
   return {
@@ -204,6 +205,8 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
       }) => {
         const rootDir = fileURLToPath(astroConfig.root);
         const srcDir = fileURLToPath(astroConfig.srcDir);
+        // What a host keeps between builds.
+        const cacheDir = fileURLToPath(new URL("astronaut-cms/", astroConfig.cacheDir));
 
         // `astro dev` edits the working tree rather than the configured backends, so
         // running the admin needs neither OAuth credentials nor the production bucket.
@@ -218,7 +221,16 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         const shipped = build && routesEnabled;
         const served = dev || shipped;
         const { repo, s3 } = options.media;
-        imageDirectory = repo.failOnOriginalImages ? join(rootDir, repo.directory) : undefined;
+        const publicThumbnails = shipped && repo.publicThumbnails;
+
+        checkImages = repo.failOnOriginalImages
+          ? (output) =>
+              checkImageOutput(
+                join(rootDir, repo.directory),
+                output,
+                publicThumbnails ? join(output, options.mountPoint, THUMBNAILS_PATH) : undefined,
+              )
+          : undefined;
 
         // Local storage has no sign-in and runs in Node only, so no build ships its admin.
         if (shipped && options.storage.type === "local") {
@@ -343,6 +355,10 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           ? resolveServerConfig(options, rootDir, astroConfig, dev)
           : null;
 
+        const thumbnails = publicThumbnails
+          ? await createThumbnails(rootDir, clientConfig.media.repo, cacheDir, logger)
+          : new Map<string, string>();
+
         // Route patterns are relative to `base`, the CMS's own URLs include it.
         const { mountPoint } = options;
         const routes = [
@@ -435,9 +451,11 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
                 collectionsEntry: join(codegenDir, "routes/collections.js"),
                 rootDir,
                 referenced,
+                thumbnails,
               }),
               // A deployed admin distributes the packages it bundles, so their notices travel with it.
               licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
+              publicThumbnails && thumbnailsPlugin(cacheDir, new Set(thumbnails.values()), mountPoint),
               ...(devApi
                 ? [
                     cmsDevPlugin(serverConfig.root, rootDir, clientConfig, {
@@ -504,7 +522,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
       },
 
       "astro:build:done": async ({ dir }) => {
-        if (imageDirectory) await checkImageOutput(imageDirectory, fileURLToPath(dir));
+        await checkImages?.(fileURLToPath(dir));
       },
 
       // Some may lie outside the site's root, so the dev server has to be told to watch them.

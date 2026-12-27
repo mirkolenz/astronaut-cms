@@ -32,6 +32,8 @@ export const server: CmsServerConfig = {
   },
 };
 
+export const thumbnails: ReadonlyMap<string, string> = new Map([["deployed", "thumbnail"]]);
+
 export const loadSiteMediaHook = async () => undefined;
 
 export const loadCollections = async () => ({ collections: { posts: {} } });

@@ -6,7 +6,8 @@ import type { NodeKey } from "lexical";
 import { $isImageNode } from "@/client/editor/nodes/image-node";
 import { $isRawNode } from "@/client/editor/nodes/raw-node";
 import { useNodeValue } from "@/client/editor/use-editor-value";
-import { useAssetUrl } from "@/client/queries/use-media";
+import { useAsset } from "@/client/queries/use-media";
+import { mediaUrl } from "@/client/lib/media";
 import { decodedUrl } from "@/shared/markdown-images";
 
 /**
@@ -18,13 +19,13 @@ export function ImageView({ nodeKey }: { nodeKey: NodeKey }) {
   const image = useNodeValue(editor, nodeKey, (node) =>
     $isImageNode(node) ? node.getImage() : undefined,
   );
-  const url = useAssetUrl(image && decodedUrl(image.src));
+  const asset = useAsset(image && decodedUrl(image.src));
 
   if (!image) return null;
 
-  return url ? (
+  return asset ? (
     <img
-      src={url}
+      src={mediaUrl(asset.library, asset.file)}
       alt={image.alt || image.src}
       title={image.title}
       className="max-h-96 rounded-xl"

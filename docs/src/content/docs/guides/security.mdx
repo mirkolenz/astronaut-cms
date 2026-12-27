@@ -347,6 +347,11 @@ Active types (SVG and friends) get `Content-Disposition: attachment` signed in a
 
 ### Reading
 
+By default, the admin publishes [thumbnails](../media-library/#thumbnails) of all repository library images, including unused ones, as static files under `/cms/thumbnails/`.
+Anyone with a thumbnail URL can view it unless an access proxy protects the static files.
+Set `media.repo.publicThumbnails` to `false` to keep previews behind CMS authentication.
+When disabling public thumbnails, remove previously published copies from the deployment and any CDN caches.
+
 An object-store library never sends its bytes through the CMS server.
 It is addressed at its public base directly, so a page of thumbnails costs no function invocations and leaks nothing the base does not already serve.
 A bucket that must stay closed sits behind a CDN holding the credential, which is the public base as far as the CMS is concerned, and the credential never leaves the server or the CDN.

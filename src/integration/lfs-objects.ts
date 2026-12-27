@@ -25,6 +25,10 @@ import { found } from "@/server/storage/types";
 import { errorMessage } from "@/shared/errors";
 import { parseRepo } from "@/shared/repo";
 
+/** Whether the project's `.gitattributes` routes a path through LFS, null when nothing is routed. */
+export const lfsTracked = async (rootDir: string) =>
+  lfsMatcher((await found(readFile(join(rootDir, ".gitattributes"), "utf8"))) ?? "");
+
 /** Every pointer file below `rootDir`, outside `outDir`, on a path `tracked` takes, with the object it names. */
 function findPointers(
   rootDir: string,
@@ -35,7 +39,6 @@ function findPointers(
   // and the build output only copies of it.
   const files = globFiles(
     rootDir,
-    "**/*",
     (entry) =>
       entry.name === "node_modules" ||
       entry.name.startsWith(".") ||
@@ -68,9 +71,7 @@ export async function fetchLfsObjects(
   storage: ParsedCmsConfig["storage"],
   token: string | undefined,
 ): Promise<number> {
-  const tracked = lfsMatcher(
-    (await found(readFile(join(rootDir, ".gitattributes"), "utf8"))) ?? "",
-  );
+  const tracked = await lfsTracked(rootDir);
 
   // Without a rule routing anything through LFS, there is nothing to walk the project for.
   if (!tracked) return 0;

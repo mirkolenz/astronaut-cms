@@ -1,5 +1,3 @@
-import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
 import { basename, dirname } from "pathe";
 import { z } from "astro/zod";
 import type { ChangeKind, CommitCheck, FileChange, MediaFile, ReviewFile } from "@/shared/types";
@@ -35,6 +33,7 @@ import {
   versioned,
 } from "@/server/storage/types";
 import { ApiClient, Base64Content, graphqlError, graphqlErrors } from "@/server/storage/api";
+import { blobSha } from "@/server/digest";
 import { lfsRemote, MAX_POINTER_SIZE, parsePointer, type LfsRemote } from "@/server/lfs";
 import { BoundedCache } from "@/shared/coalesce";
 import { memoized } from "@/shared/memo";
@@ -157,14 +156,6 @@ type TreeObject = TreeListing["tree"][number];
 
 /** Tree listings by commit or tree. */
 const listings = new BoundedCache<TreeListing | undefined>(8);
-
-/** The id git gives a blob of `content`. */
-export function blobSha(content: string): string {
-  return createHash("sha1")
-    .update(`blob ${Buffer.byteLength(content)}\0`)
-    .update(content)
-    .digest("hex");
-}
 
 /** A batch of aliased blob lookups, `text` being null for a binary file. */
 const blobTextsSchema = z.object({

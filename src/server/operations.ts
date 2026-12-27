@@ -3,7 +3,7 @@
  * provider parameter. The typed client and the assistant's tools are projections of this registry.
  */
 import { z } from "astro/zod";
-import { client, loadSiteMediaHook } from "virtual:astronaut-cms/server";
+import { client, loadSiteMediaHook, thumbnails } from "virtual:astronaut-cms/server";
 import { componentEntries } from "@/shared/component-lookup";
 import { referencedCollections, referenceSchema } from "@/shared/entry-references";
 import { collectionEnum } from "@/shared/collection-schema";
@@ -14,6 +14,7 @@ import {
   entryTitle,
   orderEntries,
   sortKey,
+  type MediaFile,
 } from "@/shared/types";
 import {
   ContentValidationError,
@@ -464,7 +465,13 @@ export const operations = {
   // --- Media ---------------------------------------------------------------
 
   listMedia: op(z.object({ library }), async (ctx, input) =>
-    (await ctx.media(input.library).listMedia()).toSorted((a, b) => a.path.localeCompare(b.path)),
+    (await ctx.media(input.library).listMedia())
+      .map((file): MediaFile => {
+        const thumbnail = file.version && thumbnails.get(file.version);
+
+        return thumbnail ? { ...file, thumbnail } : file;
+      })
+      .toSorted((a, b) => a.path.localeCompare(b.path)),
   ),
 
   /** The sizes a listing left out, by path, none from a library that lists them all. */

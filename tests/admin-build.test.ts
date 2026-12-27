@@ -18,6 +18,7 @@ async function inspectBuild(
 ) {
   const root = project({
     "src/pages/index.astro": "<p>Site</p>",
+    "src/assets/unused.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>',
     "public/site.txt": "Site",
     "src/content.config.ts":
       'export const collections = { posts: { loader: { __cmsPattern: "**/*.md" } } };',
@@ -30,6 +31,7 @@ async function inspectBuild(
     {},
     {
       root,
+      cacheDir: "./.cache/",
       logLevel: "silent",
       redirects,
       integrations: [cms(config)],
@@ -50,27 +52,35 @@ async function inspectBuild(
   );
   const vite = await resolve({ command, mode: "test" });
   const publicFiles = !!vite.publicDir && existsSync(join(vite.publicDir, "site.txt"));
+  const thumbnails = existsSync(join(root, ".cache/astronaut-cms/thumbnails"));
 
   const { collections } = await loadConfigs(root, { content, cms: null }, null, () => {});
 
   expect(collections).toHaveProperty("posts");
 
-  return { patterns: patterns.sort(), publicFiles };
+  return { patterns: patterns.sort(), publicFiles, thumbnails };
 }
 
 it("keeps collections in every mode while isolating standalone routes and public files", async () => {
   const admin = ["/cms/[...path]", "/cms/api/[...path]"];
-  const site = { patterns: ["/"], publicFiles: true };
-  const both = { patterns: ["/", ...admin], publicFiles: true };
+  const site = { patterns: ["/"], publicFiles: true, thumbnails: false };
+  const both = { patterns: ["/", ...admin], publicFiles: true, thumbnails: false };
+  const media = { repo: { publicThumbnails: false } };
 
   expect(await inspectBuild({})).toEqual(site);
-  expect(await inspectBuild({ storage: git })).toEqual(both);
+  expect(await inspectBuild({ storage: git })).toEqual({ ...both, thumbnails: true });
+  expect(await inspectBuild({ storage: git, media })).toEqual(both);
   expect(await inspectBuild({ storage: git, admin: "disabled" })).toEqual(site);
   expect(await inspectBuild({ admin: "disabled" }, "serve")).toEqual(both);
-  expect(await inspectBuild(standalone)).toEqual({ patterns: admin, publicFiles: false });
+  expect(await inspectBuild(standalone)).toEqual({
+    patterns: admin,
+    publicFiles: false,
+    thumbnails: true,
+  });
   expect(await inspectBuild({ ...standalone, mountPoint: "/" })).toEqual({
     patterns: ["/[...path]", "/api/[...path]"],
     publicFiles: false,
+    thumbnails: true,
   });
   expect(await inspectBuild(standalone, "serve")).toEqual(both);
 });

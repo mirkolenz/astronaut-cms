@@ -32,6 +32,8 @@ export interface CmsVitePluginOptions {
   rootDir: string;
   /** The library files a build bundles, null to glob every one, as dev does. */
   referenced: ContentCheck["referenced"] | null;
+  /** The thumbnails of the repository images by version. */
+  thumbnails: ReadonlyMap<string, string>;
 }
 
 /** What a module generated per load is told: whether it runs in the dev API, and how to watch a file. */
@@ -59,6 +61,7 @@ export const loadSiteMediaHook = ${
           ? `async () => (await import(${JSON.stringify(options.siteMediaPath)})).hooks.isSiteMedia`
           : "() => Promise.resolve(undefined)"
       };
+export const thumbnails = new Map(${JSON.stringify([...options.thumbnails])});
 export const handlers = ${lazyImports(handlers)};`,
     }),
     // The filesystem backend is Node-only, so it is linked in exactly where it runs:

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { Folder } from "lucide-react";
+import { ChevronLeft, ChevronRight, Folder } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { basename, join } from "pathe";
 import { cn } from "cn";
@@ -16,7 +16,7 @@ import { Skeleton } from "@/client/components/ui/skeleton";
 import { ButtonBreadcrumbs } from "@/client/components/button-breadcrumbs";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { useRetained } from "@/client/hooks/use-retained";
-import { LabelTooltip } from "@/client/components/icon-button";
+import { IconButton, LabelTooltip } from "@/client/components/icon-button";
 import { MediaThumbnail } from "@/client/components/media-thumbnail";
 import { PathDialog } from "@/client/components/path-dialog";
 
@@ -151,6 +151,45 @@ export function MediaTileSkeleton({ className }: { className?: string }) {
     <div className="space-y-2">
       <Skeleton className={cn("h-36 rounded-3xl", className)} />
       <Skeleton className="mx-2 h-4 w-2/3" />
+    </div>
+  );
+}
+
+/** Steps through the pages of a grid, nothing where there is only one. */
+export function Pager({
+  page,
+  pages,
+  onPage,
+}: {
+  page: number;
+  pages: number;
+  onPage: (page: number) => void;
+}) {
+  const { t } = useTranslation();
+
+  if (pages === 1) return null;
+
+  return (
+    <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+      <IconButton
+        label={t(($) => $.media.previousPage)}
+        size="icon-sm"
+        disabled={page === 0}
+        focusableWhenDisabled
+        onClick={() => onPage(page - 1)}
+      >
+        <ChevronLeft />
+      </IconButton>
+      <span aria-live="polite">{t(($) => $.media.page, { page: page + 1, pages })}</span>
+      <IconButton
+        label={t(($) => $.media.nextPage)}
+        size="icon-sm"
+        disabled={page === pages - 1}
+        focusableWhenDisabled
+        onClick={() => onPage(page + 1)}
+      >
+        <ChevronRight />
+      </IconButton>
     </div>
   );
 }

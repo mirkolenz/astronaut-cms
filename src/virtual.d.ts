@@ -11,6 +11,8 @@ declare module "virtual:astronaut-cms/server" {
   export const server: CmsServerConfig;
   export const loadCollections: () => Promise<{ collections: Record<string, RawCollection> }>;
   export const loadSiteMediaHook: () => Promise<HooksOptions["isSiteMedia"]>;
+  /** The thumbnails this build made of the repository images, by the versions of these. */
+  export const thumbnails: ReadonlyMap<string, string>;
   /** The `handler` module of each page of `sidebar` that has one, by key, imported on first use. */
   export const handlers: Record<string, PageHandlerModule>;
 }

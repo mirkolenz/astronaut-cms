@@ -8,6 +8,7 @@ import { extname, join } from "pathe";
 import type Sharp from "sharp";
 import type { ResolvedImageOptimization } from "@/integration/types";
 import type { ImageOutputFormat } from "@/integration/config-schema";
+import { loadSharp } from "@/integration/load-sharp";
 import {
   OPTIMIZABLE_FORMATS,
   encodingPlan,
@@ -22,15 +23,6 @@ export interface OptimizedImage {
   path: string;
   before: number;
   after: number;
-}
-
-/** sharp, an optional peer dependency that only this command needs, and astro installs by default. */
-async function loadSharp(): Promise<typeof Sharp> {
-  try {
-    return (await import("sharp")).default;
-  } catch (cause) {
-    throw new Error("media optimize needs sharp, add it to the project's dependencies.", { cause });
-  }
 }
 
 /** The format an image is re-encoded in, by its extension, none for a file that is not optimized. */

@@ -1,13 +1,4 @@
-import {
-  Fragment,
-  memo,
-  useDeferredValue,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-} from "react";
+import { Fragment, useMemo, useRef, useState, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { basename } from "pathe";
@@ -70,9 +61,11 @@ import {
   MediaTileSkeleton,
   NewFolderButton,
   OverwriteDialog,
+  Pager,
   UploadButton,
 } from "@/client/components/media-browser";
 import { useMediaUpload } from "@/client/hooks/use-media-upload";
+import { usePages } from "@/client/hooks/use-pages";
 import { SearchInput } from "@/client/components/search-input";
 import { Button } from "@/client/components/ui/button";
 import {
@@ -130,8 +123,7 @@ function MediaRoute() {
 
 const MiddleDot = () => <span aria-hidden="true"> · </span>;
 
-/** Memoized, since a library may hold hundreds, so each prop stays the same while its file does. */
-const LibraryTile = memo(function LibraryTile({
+function LibraryTile({
   library,
   file,
   size,
@@ -219,7 +211,7 @@ const LibraryTile = memo(function LibraryTile({
       </span>
     </MediaTile>
   );
-});
+}
 
 function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const { t } = useTranslation();
@@ -246,9 +238,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   const ownDrag = useRef(false);
   const carriesFiles = ({ dataTransfer }: DragEvent) =>
     !ownDrag.current && dataTransfer.types.includes("Files");
-  // The toggle answers at once, the tiles follow.
-  const hidesUsed = useDeferredValue(unusedOnly);
-  const query = useDeferredValue(filter.trim());
+  const query = filter.trim();
 
   const setDir = (next: string): void => {
     void navigate({ search: next ? { dir: next } : {} });
@@ -294,19 +284,16 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
   );
 
   const currentFiles = useMemo(
-    () => (hidesUsed && complete ? dirFiles.filter((file) => !used.has(file.path)) : dirFiles),
-    [dirFiles, hidesUsed, complete, used],
+    () => (unusedOnly && complete ? dirFiles.filter((file) => !used.has(file.path)) : dirFiles),
+    [dirFiles, unusedOnly, complete, used],
   );
 
-  const sizes = useMediaSizes(library, files ?? [], currentFiles);
-
-  // Stays the same function, which the tiles are memoized by.
-  const replace = useRef(upload.replace);
-  const [onReplace] = useState(() => (path: string) => void replace.current(path));
-
-  useLayoutEffect(() => {
-    replace.current = upload.replace;
-  });
+  const { items: pageFiles, ...pager } = usePages(
+    currentFiles,
+    JSON.stringify([dir, query, unusedOnly]),
+  );
+  const grid = useRef<HTMLDivElement>(null);
+  const sizes = useMediaSizes(library, files ?? [], pageFiles);
 
   const handleDelete = (target: MediaLocation, revisions: Record<string, string>) => {
     void run(
@@ -504,18 +491,19 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
               <ImageOff />
             </EmptyMedia>
             <EmptyTitle>
-              {hidesUsed && complete ? t(($) => $.media.noUnused) : t(($) => $.media.noFiles)}
+              {unusedOnly && complete ? t(($) => $.media.noUnused) : t(($) => $.media.noFiles)}
             </EmptyTitle>
           </EmptyHeader>
         </Empty>
       )}
 
-      <div className={GRID}>
-        {folders.map(({ name, path }) => (
-          <FolderTile key={path} name={name} onOpen={() => setDir(path)} />
-        ))}
+      <div ref={grid} tabIndex={-1} className={cn(GRID, "outline-none")}>
+        {pager.page === 0 &&
+          folders.map(({ name, path }) => (
+            <FolderTile key={path} name={name} onOpen={() => setDir(path)} />
+          ))}
 
-        {currentFiles.map((file) => (
+        {pageFiles.map((file) => (
           <LibraryTile
             key={file.path}
             library={library}
@@ -528,10 +516,22 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
             editable={!used.get(file.path)?.site}
             onPreview={setLightboxFile}
             onRename={setRenameTarget}
-            onReplace={onReplace}
+            onReplace={(path) => void upload.replace(path)}
             onDelete={setDeleteTarget}
           />
         ))}
+      </div>
+
+      <div className="mt-6 empty:hidden">
+        <Pager
+          {...pager}
+          onPage={(page) => {
+            pager.onPage(page);
+            grid.current?.scrollIntoView();
+            // The next Tab goes on from the top of the page shown, not from below it.
+            grid.current?.focus({ preventScroll: true });
+          }}
+        />
       </div>
 
       {live && <TrashPanel library={library} />}

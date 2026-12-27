@@ -13,9 +13,11 @@ import {
   MediaTileSkeleton,
   NewFolderButton,
   OverwriteDialog,
+  Pager,
   UploadButton,
 } from "@/client/components/media-browser";
 import { useMediaUpload } from "@/client/hooks/use-media-upload";
+import { usePages } from "@/client/hooks/use-pages";
 import { config } from "@/client/lib/config";
 import { libraryLabel, searchMedia, uploadAccept } from "@/client/lib/media";
 import {
@@ -84,6 +86,7 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
         : listDirectory(pickable, dir, (file) => file.path),
     [pickable, dir, query],
   );
+  const { items: pageFiles, ...pager } = usePages(files, JSON.stringify([library, dir, query]));
 
   return (
     <>
@@ -138,12 +141,17 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
       {error && !data ? (
         <ErrorBanner>{t(($) => $.media.failedLoad, { message: error.message })}</ErrorBanner>
       ) : (
-        <div className="grid max-h-[60vh] grid-cols-2 gap-4 overflow-y-auto sm:grid-cols-4">
+        // Keyed by the page, so each starts at its top.
+        <div
+          key={pager.page}
+          className="grid max-h-[60vh] grid-cols-2 gap-4 overflow-y-auto sm:grid-cols-4"
+        >
           {isLoading && [1, 2, 3, 4].map((i) => <MediaTileSkeleton key={i} className="h-24" />)}
-          {folders.map(({ name, path }) => (
-            <FolderTile key={path} name={name} onOpen={() => setDir(path)} className="h-24" />
-          ))}
-          {files.map((file) => (
+          {pager.page === 0 &&
+            folders.map(({ name, path }) => (
+              <FolderTile key={path} name={name} onOpen={() => setDir(path)} className="h-24" />
+            ))}
+          {pageFiles.map((file) => (
             <MediaTile
               key={file.path}
               library={library}
@@ -165,6 +173,8 @@ function MediaPicker({ kind, repoOnly, onSelect, onCancel }: Omit<MediaPickerDia
           )}
         </div>
       )}
+
+      <Pager {...pager} />
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel}>

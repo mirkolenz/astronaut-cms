@@ -63,6 +63,19 @@ describe("dispatch", () => {
     });
   });
 
+  it("marks the listed files whose version the build made a thumbnail of", async () => {
+    const listMedia = async () => [
+      { path: "b.png", version: "new" },
+      { path: "a.png", version: "deployed" },
+    ];
+    const ctx = context({ media: () => backend<Media>({ listMedia }) });
+
+    await expect(calling(ctx)("listMedia", { library: "repo" })).resolves.toEqual([
+      { path: "a.png", version: "deployed", thumbnail: "thumbnail" },
+      { path: "b.png", version: "new" },
+    ]);
+  });
+
   it("keeps available titles without reading files", async () => {
     const listed: EntryMeta[] = [
       { id: "hello", collection: "posts", path: "posts/hello.md", format: "md", title: "Hello" },

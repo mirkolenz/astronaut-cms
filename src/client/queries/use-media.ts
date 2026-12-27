@@ -26,7 +26,7 @@ import {
 import { toolContext } from "@/client/lib/tool-context";
 import { call } from "@/client/lib/api";
 import { cmsKeys, invalidateMedia } from "@/client/lib/query-keys";
-import { mediaUrl, uploadMedia } from "@/client/lib/media";
+import { uploadMedia } from "@/client/lib/media";
 import { useEntryContext } from "@/client/lib/entry-context";
 import type { MediaFile } from "@/shared/types";
 
@@ -169,10 +169,12 @@ function useSettled<T>(value: T): T {
 }
 
 /**
- * The URL for an asset reference as content stores it, resolved against the entry it is written in,
+ * The file an asset reference as content stores it names, resolved against the entry it is written in,
  * as validation and the site do. It settles first, as typing would load an image per keystroke.
  */
-export function useAssetUrl(ref: string | undefined): string | undefined {
+export function useAsset(
+  ref: string | undefined,
+): { library: MediaLibraryId; file: MediaFile } | undefined {
   const entryFile = useEntryContext();
   const settled = useSettled(ref);
   const location = settled ? mediaPath(settled, config.media, entryFile) : null;
@@ -183,7 +185,7 @@ export function useAssetUrl(ref: string | undefined): string | undefined {
 
   const file = location && files && byPath(files).get(location.path);
 
-  return file ? mediaUrl(location.library, file) : undefined;
+  return file ? { library: location.library, file } : undefined;
 }
 
 /** Each listing by path, built once per fetched listing however many references look it up. */

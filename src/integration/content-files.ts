@@ -44,7 +44,7 @@ function loadedFiles(rootDir: string, collection: CollectionManifestEntry): Glob
     .flatMap(({ path, file }) =>
       file
         ? [path].filter((literal) => existsSync(join(rootDir, literal)))
-        : globFiles(join(rootDir, path), "**/*").map((found) => relative(rootDir, found)),
+        : globFiles(join(rootDir, path)).map((found) => relative(rootDir, found)),
     )
     .flatMap((path) => globEntry(collection, path) ?? []);
 }

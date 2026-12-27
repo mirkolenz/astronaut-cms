@@ -1,6 +1,15 @@
+import { Buffer } from "node:buffer";
 import { createHash, hash } from "node:crypto";
 import type { LfsObject } from "@/server/lfs";
 import type { FileChange } from "@/shared/types";
+
+/** The id git gives a blob of `content`. */
+export function blobSha(content: string | Uint8Array): string {
+  return createHash("sha1")
+    .update(`blob ${Buffer.byteLength(content)}\0`)
+    .update(content)
+    .digest("hex");
+}
 
 /** Names the changeset as reviewed so publishing can refuse a draft that changed. */
 export function changesetDigest(

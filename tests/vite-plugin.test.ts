@@ -54,6 +54,7 @@ const plugin = (
     configPath,
     rootDir: root,
     referenced,
+    thumbnails: new Map(),
   });
 
 function emittedCode(result: Awaited<ReturnType<typeof build>>) {

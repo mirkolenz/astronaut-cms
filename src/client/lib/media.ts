@@ -20,6 +20,7 @@ import {
   mediaLibraries,
   mediaLibrary,
   remoteMediaUrl,
+  thumbnailPath,
   type MediaKind,
   type MediaLibraryId,
   type MediaLocation,
@@ -35,7 +36,7 @@ import { hooks } from "virtual:astronaut-cms/ui";
 import { call, cmsFetch, ok } from "@/client/lib/api";
 import { dirSegments } from "@/client/lib/entry-tree";
 import { contactName, isTransient, PlatformError } from "@/client/lib/errors";
-import { apiUrl } from "@/client/lib/routes";
+import { apiUrl, fileUrl } from "@/client/lib/routes";
 import { CmsError, errorCode } from "@/shared/errors";
 import { sleep } from "@/shared/parallel";
 
@@ -62,6 +63,12 @@ export function mediaUrl(
 
   return version ? `${url}?v=${encodeURIComponent(version)}` : url;
 }
+
+/** Where the admin loads a small preview of a file from: its thumbnail, where the build made one, then the file itself. */
+export const previewUrls = (library: MediaLibraryId, file: MediaFile): string[] => [
+  ...(file.thumbnail ? [fileUrl(thumbnailPath(file.thumbnail))] : []),
+  mediaUrl(library, file),
+];
 
 /** The paths of a library that are already a file or a folder holding files. */
 export const takenPaths = (files: readonly MediaFile[]): Set<string> =>

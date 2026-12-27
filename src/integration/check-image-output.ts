@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { relative } from "pathe";
+import { join, relative } from "pathe";
 import { globFiles } from "@/integration/glob-files";
 import { inParallel } from "@/shared/parallel";
 import { hashFile } from "@/server/storage/files";
@@ -9,10 +9,14 @@ const size = (path: string) => statSync(path).size;
 const hashed = (path: string) =>
   hashFile(path, "md5").then((digest): [string, string] => [digest, path]);
 
-/** Match by bytes even when Vite renamed a file. Only hash files with a possible match by size. */
-export async function checkImageOutput(library: string, output: string) {
-  const sources = Map.groupBy(globFiles(library, "**/*").filter(isImagePath), size);
-  const sized = globFiles(output, "**/*").map((file): [string, number] => [file, size(file)]);
+/**
+ * Match by bytes even when Vite renamed a file. Only hash files with a possible match by size.
+ * One of the `thumbnails` directory may equal an original that was made from the same image.
+ */
+export async function checkImageOutput(library: string, output: string, thumbnails?: string) {
+  const sources = Map.groupBy(globFiles(library).filter(isImagePath), size);
+  const files = globFiles(output, ({ parentPath, name }) => join(parentPath, name) === thumbnails);
+  const sized = files.map((file): [string, number] => [file, size(file)]);
   const matching = sized.filter(([, bytes]) => sources.has(bytes));
   const outputs = matching.map(([file]) => file);
   const sizes = new Set(matching.map(([, bytes]) => bytes));

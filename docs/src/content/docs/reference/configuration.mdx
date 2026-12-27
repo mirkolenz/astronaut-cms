@@ -286,13 +286,16 @@ The library in the repository. Its uploads are commits on the draft branch, publ
 | Property               | Type      | Default        | Description                                                                     |
 | ---------------------- | --------- | -------------- | ------------------------------------------------------------------------------- |
 | `directory`            | `string`  | `"src/assets"` | Media directory relative to the project root                                    |
+| `publicThumbnails`     | `boolean` | `true`         | Publish previews of all library images, including unused ones, with the admin    |
 | `failOnOriginalImages` | `boolean` | `false`        | Fail the build if a public output file matches a repository image byte for byte |
 
 Its uploads stream through the CMS route, so its `maxFileSize` never exceeds the host's limits (see [`platform`](#platform)).
 Every library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys.
 A media file on a path `.gitattributes` routes through Git LFS is stored there, see [Large files with Git LFS](../../guides/media-library/#large-files-with-git-lfs).
 
-A build bundles only the library files content references, see [Asset Handling](../../guides/asset-handling/#what-a-build-bundles).
+By default, anyone with a [thumbnail URL](../../guides/media-library/#thumbnails) can open it without signing in.
+Set `media.repo.publicThumbnails` to `false` to load previews through the authenticated media route.
+For the files the site itself bundles, see [Asset Handling](../../guides/asset-handling/#what-a-build-bundles).
 
 ## `S3MediaConfig`
 

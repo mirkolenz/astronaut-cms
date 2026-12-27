@@ -303,6 +303,8 @@ An imported image that never gets rendered can also leave an original in the out
 
 Set `media.repo.failOnOriginalImages` to `true` to fail a build when a public output file matches a repository image byte for byte, even under a different name.
 This includes unchanged SVGs and images offered as downloads.
+When the admin publishes [public thumbnails](/astronaut-cms/guides/media-library/#thumbnails), the check skips its thumbnail directory.
+Set `media.repo.publicThumbnails` to `false` to skip publishing previews and check the entire output.
 The check is off by default and never deletes files.
 
 ### Files your own code uses

@@ -411,6 +411,8 @@ export interface MediaFile {
   size?: number;
   /** The content version for cache revalidation and conditional deletion when supported. */
   version?: string;
+  /** The name of this version's thumbnail where the build made one, see `thumbnailPath`. */
+  thumbnail?: string;
   /** When an object-store file was written, in milliseconds since the epoch, which cleanup's grace period counts from. */
   modified?: number;
 }

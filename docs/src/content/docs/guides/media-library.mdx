@@ -7,7 +7,7 @@ import { Aside, Steps, TabItem, Tabs } from "@astrojs/starlight/components";
 
 The admin panel includes a media library for uploading, renaming, replacing, and deleting media files.
 It holds any kind of file, in folders nested as deeply as you like, on every backend.
-Images and videos get thumbnails, and images, videos and audio files play in the preview.
+Images and videos get [thumbnails](#thumbnails), and images, videos and audio files play in the preview.
 
 ## Configuration
 
@@ -47,8 +47,7 @@ Every library takes these:
 | `maxFileSize`       | `number`                           | see below  | Largest upload in bytes, refused by the admin and again by the server         |
 | `optimizeImages`    | `ImageOptimizationConfig \| false` | enabled    | How an image is reshaped in the browser before it is uploaded to this library |
 
-The repository library (`media.repo`) adds `directory` (default `"src/assets"`) and [`failOnOriginalImages`](/astronaut-cms/guides/asset-handling/#what-a-build-bundles) (default `false`).
-A build bundles only the files of it that content references, see [What a build bundles](/astronaut-cms/guides/asset-handling/#what-a-build-bundles).
+The repository library (`media.repo`) adds `directory` (default `"src/assets"`), [`publicThumbnails`](#thumbnails) (default `true`) and [`failOnOriginalImages`](/astronaut-cms/guides/asset-handling/#what-a-build-bundles) (default `false`).
 Every library's `maxFileSize` defaults to 25 MiB, the largest static asset Cloudflare deploys.
 The object store (`media.s3`) is described in [Where files are stored](#where-files-are-stored).
 
@@ -127,6 +126,25 @@ It rewrites each image under its own name and in its own format, so no reference
 Hidden files, files the library does not list and animations stay as they are.
 An object store is left alone, since its keys are written once.
 With Git LFS, every rewritten image is a new object, and the old ones stay in the history and count toward the storage quota.
+
+### Thumbnails
+
+By default, a build that deploys the admin publishes a small WebP thumbnail of every repository library image, including images the site never uses.
+Anyone with the URL can view the thumbnail without signing in.
+The admin loads these files from the deployment, saving requests to GitHub or GitLab.
+An image uploaded or changed since that build is loaded from the repository until the next one, as are videos, and the preview always shows the original.
+
+Set `media.repo.publicThumbnails` to `false` to skip thumbnail generation and publication.
+The admin then loads originals through the authenticated media route, which can increase provider requests and bandwidth.
+This setting leaves images published by the site itself unchanged.
+
+The thumbnails are the same on every host, whatever image service the adapter uses.
+They need sharp, which astro installs by default, and are kept in Astro's [`cacheDir`](https://docs.astro.build/en/reference/configuration-reference/#cachedir), so a host that keeps it between builds creates each one only once.
+An image that cannot be read is named in a warning and does not fail the build.
+Where a thumbnail is missing or fails to load, the admin shows the original instead.
+See [Security Model](/astronaut-cms/guides/security/#reading) for who can open them.
+
+The media page and the picker show 48 files at a time.
 
 ## Where files are stored
 
