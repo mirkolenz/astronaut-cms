@@ -1270,7 +1270,8 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
   protected abstract get defaultBranch(): string;
   /** Squash-merges the draft through a change request pinned to `revision`, then deletes the branch. */
   protected abstract mergeIntoDefault(revision: Revision): Promise<void>;
-  protected abstract deleteBranch(): Promise<void>;
+  /** Deletes the draft branch, refused by the provider with `false` where a save moved it past `head`. */
+  protected abstract deleteBranch(head: Revision): Promise<boolean>;
   /** One commit on the draft putting `paths` back as they are at `ref`, removing those it lacks. */
   protected abstract restoreFiles(
     paths: readonly string[],
@@ -1557,10 +1558,11 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
     const draft = { head, reviewed, ...comparison };
 
     // A branch whose deletion failed after its publication only holds what is live already.
+    // Where a rule keeps it, the editor can still update it.
     if ((await this.isBehind(draft)) && (await this.isPublished(head.sha))) {
-      await this.invalidating(() => this.deleteBranch());
+      const isGone = await this.invalidating(() => this.dropBranch(head));
 
-      return null;
+      return isGone ? null : { ...draft, changes: [] };
     }
 
     return draft;
@@ -1581,6 +1583,17 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
 
       return commit.sha;
     });
+  }
+
+  /** Deletes a draft branch that holds nothing to publish, where a rule may keep it. */
+  protected async dropBranch(head: Revision): Promise<boolean> {
+    try {
+      return await this.deleteBranch(head);
+    } catch (error) {
+      console.warn("[astronaut-cms] The draft branch was not deleted:", error);
+
+      return false;
+    }
   }
 
   /** Why the provider declined to merge the draft by the state it reports, the revision's checks telling a held back one apart. */
@@ -1657,14 +1670,18 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
   async getChanges(): Promise<Draft> {
     const draft = await this.currentDraft();
 
-    if (!draft?.changes.length) return { changes: [], digest: "", behind: false };
+    if (!draft) return { changes: [], digest: "", behind: false };
+
+    const behind = await this.isBehind(draft);
+
+    if (!draft.changes.length) return { changes: [], digest: "", behind };
 
     return {
       changes: draft.changes,
       digest: changesetDigest(draft.changes, draft.reviewed, draft.base),
       revision: draft.head.sha,
       branch: this.branch,
-      behind: await this.isBehind(draft),
+      behind,
     };
   }
 
@@ -1700,15 +1717,17 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
   }
 
   async discard(digest: string, path?: string): Promise<void> {
-    const { base, changes } = await this.reviewedDraft(digest, true);
+    const { head, base, changes } = await this.reviewedDraft(digest, true);
     const change = path === undefined ? undefined : changeAt(changes, path);
 
-    // A draft branch exists only while it holds changes, so the last one takes it along.
-    await this.invalidating(() =>
-      change && changes.length > 1
-        ? this.restoreFiles(changedPaths(change), base, `Discard changes to ${change.path}`)
-        : this.deleteBranch(),
-    );
+    await this.invalidating(async () => {
+      if (change && changes.length > 1) {
+        await this.restoreFiles(changedPaths(change), base, `Discard changes to ${change.path}`);
+      } else if (!(await this.deleteBranch(head))) {
+        // A draft branch exists only while it holds changes, so the last one takes it along.
+        throw changedAfterReview();
+      }
+    });
   }
 
   async getChangeDetail(path: string, digest: string): Promise<ChangeDetail> {

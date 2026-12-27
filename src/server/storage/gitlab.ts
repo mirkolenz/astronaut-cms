@@ -720,14 +720,34 @@ export class GitLabStorage extends BranchedStorage<GitLabCommit> {
     );
   }
 
-  // The open change request goes too, so a later draft never inherits it or its approvals.
-  protected async deleteBranch(): Promise<void> {
+  protected async deleteBranch({ sha, date }: Revision): Promise<boolean> {
+    // GitLab compares the date of the commit the branch stands at, which a save within its second shares.
+    // So any such save has landed before the branch is read again. The margin is for clocks that differ.
+    await sleep(Math.min(Math.max(date + 2000 - Date.now(), 0), 2000));
+
+    // Listed before the deletion, after which a new draft may have opened its own.
     const requests = await this.api.json(z.array(mergeRequest.pick({ iid: true })), {
       path: `${this.project}/merge_requests`,
       query: { ...this.branchPair(), state: "opened" },
     });
 
-    await Promise.all(
+    const { draft } = await this.readHeads();
+
+    if (draft && draft.sha !== sha) return false;
+
+    // A branch gone already is no failure.
+    const { status } = await this.api.send({
+      path: this.branchPath(this.branch),
+      method: "DELETE",
+      headers: { "if-unmodified-since": new Date(date).toUTCString() },
+      allow: [404, 412],
+    });
+
+    if (status === 412) return false;
+
+    // The open change request goes too, so a later draft never inherits it or its approvals.
+    // The draft is gone by now, so failing to close it is no failure.
+    await Promise.allSettled(
       requests.map(({ iid }) =>
         this.api.run({
           path: `${this.project}/merge_requests/${iid}`,
@@ -737,11 +757,7 @@ export class GitLabStorage extends BranchedStorage<GitLabCommit> {
       ),
     );
 
-    try {
-      await this.api.run({ path: this.branchPath(this.branch), method: "DELETE" });
-    } catch (err) {
-      if (getErrorStatus(err) !== 404) throw err;
-    }
+    return true;
   }
 
   // A leading `^` makes the search a prefix match.

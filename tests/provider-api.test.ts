@@ -107,7 +107,7 @@ const githubObjects = <T>(...objects: T[]) => ({
 const githubHeads = (draft: string | null, base = "main", message = "Update", parent?: string) =>
   githubObjects(githubCommit(draft, message, parent), githubCommit(base, "Update"));
 const gitlabHeads = (draft: string | null, base = "main", message = "Update") => {
-  const commit = (sha: string) => ({ sha, message, committedDate: "" });
+  const commit = (sha: string) => ({ sha, message, committedDate: "2026-01-01T01:00:00+01:00" });
   const repository = { draft: draft && commit(draft), base: commit(base) };
 
   return { body: { data: { project: { repository } } } };
@@ -117,6 +117,17 @@ const trackedChange = {
   status: "added",
   patch: "+a",
   sha: "a",
+};
+/** What GitHub answers to the deletion of the draft branch, or to one it declines. */
+const githubDeletion = (declined?: string) => [
+  { body: { data: { repository: { id: "R_1" } } } },
+  { body: { data: { updateRefs: null }, ...(declined && { errors: [{ message: declined }] }) } },
+];
+const draftDeletion = {
+  repositoryId: "R_1",
+  refUpdates: [
+    { name: "refs/heads/cms/alice", beforeOid: "head", afterOid: "0".repeat(40), force: true },
+  ],
 };
 const draftComparison = {
   body: { behind_by: 0, merge_base_commit: { sha: "base" }, files: [trackedChange] },
@@ -491,14 +502,21 @@ describe("GitHub requests", () => {
       "head",
       "base",
     );
-    stubFetch([githubHeads("head"), draftComparison, { body: {} }]);
+    // A save that lands before the deletion is kept.
+    stubFetch([
+      githubHeads("head"),
+      draftComparison,
+      ...githubDeletion("Reference was updated"),
+      githubHeads("newer"),
+    ]);
+
+    await expect(storage().discard(digest)).rejects.toMatchObject({ code: "staleChangeset" });
+
+    stubFetch([githubHeads("head"), draftComparison, ...githubDeletion()]);
 
     await storage().discard(digest);
 
-    expect(calls.at(-1)).toMatchObject({
-      method: "DELETE",
-      url: "https://api.github.com/repos/acme/site/git/refs/heads/cms/alice",
-    });
+    expect(JSON.parse(calls.at(-1)?.body ?? "").variables.input).toEqual(draftDeletion);
   });
 
   it("discards one change by committing the published blobs back", async () => {
@@ -959,8 +977,7 @@ describe("GitHub requests", () => {
       { body: [] },
       { body: { number: 7 } },
       { body: {} },
-      githubHeads("head"),
-      { status: 422, body: { message: "Reference does not exist" } },
+      ...githubDeletion("Reference does not exist"),
       githubHeads(null),
     ]);
 
@@ -976,7 +993,7 @@ describe("GitHub requests", () => {
       "POST",
       "PUT",
       "POST",
-      "DELETE",
+      "POST",
       "POST",
     ]);
     expect(JSON.parse(calls[3]?.body ?? "")).toMatchObject({ head: "cms/alice", base: "main" });
@@ -986,23 +1003,38 @@ describe("GitHub requests", () => {
       commit_message: "Published with Astronaut CMS.",
       sha: "head",
     });
-    expect(calls[6]?.url).toBe("https://api.github.com/repos/acme/site/git/refs/heads/cms/alice");
+    expect(JSON.parse(calls[6]?.body ?? "").variables.input).toEqual(draftDeletion);
   });
 
   // A branch whose deletion failed after its publication holds nothing new.
-  it("removes a draft branch that was published already", async () => {
-    stubFetch([
+  it("removes a draft branch that was published already, or offers to update one that a rule keeps", async () => {
+    const published = [
       githubHeads("head"),
       { body: { ...draftComparison.body, behind_by: 1 } },
       { body: [{ merged_at: "2026-01-01T00:00:00Z", head: { sha: "head" } }] },
-      { body: {} },
+    ];
+
+    stubFetch([...published, ...githubDeletion()]);
+    await expect(storage().getChanges()).resolves.toMatchObject({ changes: [], behind: false });
+    expect(JSON.parse(calls.at(-1)?.body ?? "").variables.input).toEqual(draftDeletion);
+
+    stubFetch([
+      ...published,
+      ...githubDeletion("Cannot delete this protected ref."),
+      githubHeads("head"),
+    ]);
+    await expect(storage().getChanges()).resolves.toMatchObject({ changes: [], behind: true });
+  });
+
+  it("keeps a draft branch without changes and offers to update it", async () => {
+    stubFetch([
+      githubHeads("head"),
+      { body: { ...draftComparison.body, behind_by: 1, files: [] } },
+      { body: [] },
     ]);
 
-    await expect(storage().getChanges()).resolves.toMatchObject({ changes: [] });
-    expect(calls.at(-1)).toMatchObject({
-      method: "DELETE",
-      url: "https://api.github.com/repos/acme/site/git/refs/heads/cms/alice",
-    });
+    await expect(storage().getChanges()).resolves.toMatchObject({ changes: [], behind: true });
+    expect(calls.at(-1)?.method).toBe("GET");
   });
 
   it("keeps a review across repeated build commits", async () => {
@@ -1399,12 +1431,41 @@ describe("GitLab requests", () => {
     expect([queries, single]).toEqual([13, 1]);
   });
 
+  it("discards the draft unless a save moved its branch past the reviewed commit", async () => {
+    const digest = changesetDigest([{ path, kind: "added" }], "head", "main");
+    const draft = [
+      gitlabHeads("head"),
+      { body: { id: "main" } },
+      { body: { diffs: [{ new_path: path, new_file: true }] } },
+      { body: [{ iid: 3 }] },
+    ];
+
+    // The date GitLab compares is no help within its second.
+    stubFetch([...draft, gitlabHeads("newer")]);
+    await expect(storage().discard(digest)).rejects.toMatchObject({ code: "staleChangeset" });
+
+    stubFetch([...draft, gitlabHeads("head"), { status: 412, body: { message: "Failed" } }]);
+    await expect(storage().discard(digest)).rejects.toMatchObject({ code: "staleChangeset" });
+    // The merge request stays with the branch.
+    expect(calls.at(-1)).toMatchObject({
+      method: "DELETE",
+      headers: { "if-unmodified-since": "Thu, 01 Jan 2026 00:00:00 GMT" },
+    });
+
+    // The draft is gone by then, whatever becomes of the request.
+    for (const closed of [{}, { status: 400, body: { message: "Failed" } }]) {
+      stubFetch([...draft, gitlabHeads("head"), {}, closed]);
+      await expect(storage().discard(digest)).resolves.toBeUndefined();
+      expect(calls.at(-1)).toMatchObject({ method: "PUT", body: '{"state_event":"close"}' });
+    }
+  });
+
   // GitLab merges two branches only through a merge request, whose rebase brings the draft up to date.
   it("updates the draft by rebasing its merge request", async () => {
     stubFetch([
       gitlabHeads("head", "newer"),
       { body: { id: "base" } },
-      { body: { diffs: [] } },
+      { body: { diffs: [{ new_path: path }] } },
       { body: [] },
       { body: [] },
       { body: { iid: 3 } },

@@ -641,20 +641,38 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
     );
   }
 
-  protected async deleteBranch(): Promise<void> {
-    try {
-      await this.api.run({
-        path: `${this.repo}/git/refs/heads/${encodeKeyPath(this.branch)}`,
-        method: "DELETE",
-      });
-    } catch (err) {
-      // Gone already, as a repository that deletes merged branches does itself. A rule refusing the deletion keeps it.
-      if (getErrorStatus(err) === 404) return;
+  // Only GraphQL deletes a ref on the condition of where it points.
+  protected async deleteBranch({ sha }: Revision): Promise<boolean> {
+    const { owner, repo } = this.config;
+    const { repository } = await this.api.graphql(
+      z.object({ repository: z.object({ id: z.string() }) }),
+      "query ($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { id } }",
+      { owner, repo },
+    );
+    const update = {
+      name: `refs/heads/${this.branch}`,
+      beforeOid: sha,
+      afterOid: "0".repeat(40),
+      force: true,
+    };
 
-      if (getErrorStatus(err) !== 422 || (await this.readHeads()).draft) {
-        throw err;
-      }
+    try {
+      await this.api.graphql(
+        z.unknown(),
+        "mutation ($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }",
+        { input: { repositoryId: repository.id, refUpdates: [update] } },
+      );
+    } catch (error) {
+      const { draft } = await this.readHeads();
+
+      // A rule may refuse the deletion.
+      if (draft?.sha === sha) throw error;
+
+      // Gone already, as a repository that deletes merged branches does itself.
+      return !draft;
     }
+
+    return true;
   }
 
   protected async listBranches(prefix: string): Promise<string[]> {
@@ -815,11 +833,7 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
 
     // Published already, so a branch left behind is no failure of the editor's. One that moved
     // since holds a later commit and stays a draft, a leftover being removed on its next read.
-    try {
-      if ((await this.readHeads()).draft?.sha === revision.sha) await this.deleteBranch();
-    } catch (error) {
-      console.warn("[astronaut-cms] The published draft branch was not deleted:", error);
-    }
+    await this.dropBranch(revision);
   }
 
   private async createRef(sha: string): Promise<void> {
