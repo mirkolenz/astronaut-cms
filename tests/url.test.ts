@@ -14,6 +14,9 @@ it.each([
   ["/", "ignore", "/api/callback"],
   ["/blog/cms", "always", "/blog/cms/api/callback/"],
   ["/blog/cms/", "never", "/blog/cms/api/callback"],
-] as const)("resolves the callback under %s with trailingSlash %s", (root, trailingSlash, expected) => {
-  expect(cmsPath({ root, trailingSlash }, API_CALLBACK)).toBe(expected);
-});
+] as const)(
+  "resolves the callback under %s with trailingSlash %s",
+  (root, trailingSlash, expected) => {
+    expect(cmsPath({ root, trailingSlash }, API_CALLBACK)).toBe(expected);
+  },
+);

@@ -79,7 +79,11 @@ describe("access proxy", () => {
       expect(denied?.status).toBe(403);
       expect(denied?.headers.get("cache-control")).toBe("private, no-store");
       expect(await denied?.text()).toContain(message);
-      expect(warn).toHaveBeenLastCalledWith({ source: "astronaut-cms", event: "forbidden", reason });
+      expect(warn).toHaveBeenLastCalledWith({
+        source: "astronaut-cms",
+        event: "forbidden",
+        reason,
+      });
     }
   });
 
