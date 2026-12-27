@@ -1,5 +1,5 @@
 import { z } from "astro/zod";
-import { contentDate } from "@/shared/validation";
+import { isDateText } from "@/shared/validation";
 import { isRecord, nonEmpty, type FieldSchema } from "@/shared/field-schema";
 import {
   allowedLinks,
@@ -110,7 +110,7 @@ function base(field: FieldSchema): z.ZodType {
     case "date":
       return z
         .string()
-        .refine((value) => !!contentDate(value), "Expected a date.")
+        .refine(isDateText, "Expected a date.")
         .describe('ISO date, e.g. "2026-01-31".');
 
     case "enum": {

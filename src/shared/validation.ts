@@ -185,3 +185,8 @@ export function contentDate(value: string, allowTime = false): TomlDate | undefi
   // Date rolls impossible days into the next month.
   return date.isValid() && date.toISOString().startsWith(text.slice(0, 10)) ? date : undefined;
 }
+
+/** Whether astro reads a text as a date, in any spelling `Date` takes, though an ISO one has to name a real day. */
+export const isDateText = (value: string): boolean =>
+  !!contentDate(value) ||
+  (!/^\s*\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value)));

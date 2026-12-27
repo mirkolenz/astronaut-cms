@@ -116,6 +116,19 @@ it.each(["2026-01-03 04:05:06 +02:00", "2026-01-03T04:05:06+0200", "2026-01-03 0
   },
 );
 
+it("shows the day of a date in another spelling than ISO", () => {
+  expect(dateInput("Jul 08 2022")).toMatchObject({ type: "date", value: "2022-07-08" });
+  expect(dateInput("next week").value).toBe("");
+});
+
+it("keeps the instant of a timestamp in another spelling than ISO", () => {
+  const value = "Jul 08 2022 23:15:32 +0200";
+  const input = dateInput(value);
+
+  expect(input.type).toBe("datetime-local");
+  expect(new Date(input.read(input.value))).toEqual(new Date(value));
+});
+
 it("asks to set a required value its control cannot show as missing", () => {
   expect(render({ type: "boolean" }, undefined)).toContain("Set value");
   expect(render({ type: "array", element: { type: "string" } }, undefined)).toContain("Set value");

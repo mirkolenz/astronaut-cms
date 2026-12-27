@@ -76,7 +76,7 @@ import { commitMessage, markPreReviewed, type Touched } from "@/server/storage/a
 import { chunked, inParallel } from "@/shared/parallel";
 import { errorMessage } from "@/shared/errors";
 import type { ByteRange } from "@/shared/http";
-import { ContentValidationError, diagnostic, type DiagnosticPath } from "@/shared/diagnostics";
+import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
 import { assertLibraryPath, assertSize, mediaStream } from "@/server/library-path";
 import {
   formatPointer,
@@ -144,25 +144,19 @@ function childSchema(
   }
 }
 
-/** Restores the dates lost in the JSON API, which YAML and TOML write as dates and as strings only what is no date. */
+/** Restores the dates lost in the JSON API, YAML and TOML writing as strings only what is no date. */
 function restoreDates(
   value: unknown,
   previous: unknown,
   schema: FieldSchema | null | undefined,
-  path: DiagnosticPath = [],
 ): unknown {
   const field = schema?.type === "union" ? activeVariant(schema, value) : (schema ?? undefined);
   const restore = (item: unknown, old: unknown, key: string | number): unknown =>
-    restoreDates(item, old, childSchema(field, key), [...path, key]);
+    restoreDates(item, old, childSchema(field, key));
 
-  if (typeof value === "string" && (previous instanceof Date || field?.type === "date")) {
-    const date = contentDate(value, field?.type !== "date");
-
-    if (date) return date;
-    if (field?.type !== "date") return value;
-
-    throw new ContentValidationError([diagnostic("Expected a date.", path)]);
-  }
+  // A date in another spelling stays as written, since `Date` reads it in the time zone of the build.
+  if (typeof value === "string" && (previous instanceof Date || field?.type === "date"))
+    return contentDate(value, field?.type !== "date") ?? value;
 
   if (Array.isArray(value)) {
     const old = Array.isArray(previous) ? previous : [];

@@ -59,6 +59,15 @@ describe("validateAgainstSchema", () => {
     expect(diagnostics[0]).toMatchObject({ path: ["publishDate"] });
   });
 
+  it("accepts any spelling of a date astro reads, but no impossible day", () => {
+    const check = (publishDate: string) =>
+      validateAgainstSchema(posts, { title: "Hello", publishDate });
+
+    for (const date of ["Jul 08 2022", "2024/01/05", "2024-1-5"]) expect(check(date)).toEqual([]);
+
+    expect(check("2024-02-31")).toHaveLength(1);
+  });
+
   it("accepts a real date read back as a Date (TOML) and an ISO timestamp", () => {
     expect(
       validateAgainstSchema(posts, { title: "Hello", publishDate: new Date("2026-01-01") }),

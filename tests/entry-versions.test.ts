@@ -419,6 +419,27 @@ it("keeps untyped TOML dates and quoted date-looking text distinct", async () =>
   expect(store.content(path)).toContain('published = "not-a-date"\n');
 });
 
+it("keeps a date in another spelling when another field changes", async () => {
+  const posts = globCollection("**/*.md", "src/content/blog", {
+    schema: { type: "object", shape: { title: { type: "string" }, date: { type: "date" } } },
+  });
+  const store = new MemoryStorage(storageOptions({ posts }));
+  const path = "src/content/blog/a.md";
+  const source = "---\ntitle: A\ndate: Jul 08 2022\n---\n\nBody\n";
+
+  store.seed(path, source);
+
+  const { data } = await store.getEntry("posts", "a");
+
+  await store.saveEntry("posts", "a", {
+    data: { ...overJson(data), title: "B" },
+    body: "Body",
+    format: "md",
+  });
+
+  expect(store.content(path)).toBe(source.replace("title: A", "title: B"));
+});
+
 it("restores dates in an untyped TOML file collection", async () => {
   const store = new ContainerStorage(storageOptions(tomlFileCollections));
 

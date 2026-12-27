@@ -2,7 +2,7 @@ import i18n from "i18next";
 import type { z } from "astro/zod";
 import { diagnosticPath, formatPath } from "@/shared/diagnostics";
 import { isRecord, isRequired, type FieldSchema } from "@/shared/field-schema";
-import { contentDate } from "@/shared/validation";
+import { contentDate, isDateText } from "@/shared/validation";
 import { activeVariant, fieldSchemaToZod } from "@/shared/field-to-zod";
 import { weakMemo } from "@/shared/memo";
 import { collectResolvableLeaves } from "@/shared/resolvable-leaves";
@@ -50,7 +50,7 @@ export function emptyValue(field: FieldSchema, item = false): unknown {
 export function fitsType(field: FieldSchema, value: unknown): boolean {
   switch (field.type) {
     case "date":
-      return typeof value === "string" && !!contentDate(value);
+      return typeof value === "string" && isDateText(value);
     case "string":
     case "image":
     case "file":
@@ -116,9 +116,20 @@ const required = weakMemo((field: FieldSchema): FieldSchema => ({
 /** The value a field that may do without one gets once it is set, as if it had to have one. */
 export const seedValue = (field: FieldSchema): unknown => getDefaultValue(required(field));
 
+/** A date in another spelling than ISO as an ISO one in the local time zone, in which `Date` reads it. */
+function localDate(value: string): string {
+  if (!isDateText(value)) return "";
+
+  const date = new Date(value).toTemporalInstant().toZonedDateTimeISO(Temporal.Now.timeZoneId());
+
+  return value.includes(":")
+    ? date.toString({ timeZoneName: "never" })
+    : date.toPlainDate().toString();
+}
+
 /** A date input edits only the date or the wall time up to minutes. */
 export function dateInput(value: string) {
-  const date = contentDate(value);
+  const date = contentDate(value) ?? contentDate(localDate(value));
 
   if (!date?.isDateTime()) {
     return { type: "date", value: date?.toISOString() ?? "", read: (next: string) => next };
