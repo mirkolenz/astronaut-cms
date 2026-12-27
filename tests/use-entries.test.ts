@@ -23,6 +23,17 @@ const listed = (): StoredEntryMeta[] =>
     blob: id === "b" ? server.second : "a1",
   }));
 
+it("reads an entry without a blob again once the draft moved", async () => {
+  const [entry] = listed();
+  const linked = [{ ...entry!, blob: undefined }];
+
+  await queryClient.fetchQuery(fieldsQuery("links", linked, "first"));
+  await queryClient.fetchQuery({ ...fieldsQuery("links", linked, "first"), staleTime: Infinity });
+  await queryClient.fetchQuery({ ...fieldsQuery("links", linked, "second"), staleTime: Infinity });
+
+  expect(server.asked.splice(0)).toEqual([["a"], ["a"]]);
+});
+
 it("reads only the entries that changed since their fields were read", async () => {
   await queryClient.fetchQuery(fieldsQuery("posts", listed()));
   server.second = "b2";

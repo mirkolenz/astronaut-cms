@@ -89,9 +89,9 @@ describe("dispatch", () => {
       }),
     });
 
-    await expect(dispatch(ctx, "listEntries", { collection: "posts" })).resolves.toEqual(
-      listed.map((entry) => ({ ...entry, blob: "private" })),
-    );
+    await expect(dispatch(ctx, "listEntries", { collection: "posts" })).resolves.toEqual({
+      entries: listed.map((entry) => ({ ...entry, blob: "private" })),
+    });
     expect(readEntries).not.toHaveBeenCalled();
   });
 
@@ -124,7 +124,7 @@ describe("dispatch", () => {
       return ids.map((id) => ({ id, title: `T${id}`, blob: undefined, key: -Number(id) }));
     };
 
-    const titled = await titledEntries(call, col, entries);
+    const titled = await titledEntries(call, col, { entries });
 
     expect(batches).toEqual([25, 25, 10]);
     expect(titled[0]).toMatchObject({ id: "59", title: "T59" });

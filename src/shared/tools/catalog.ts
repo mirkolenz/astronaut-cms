@@ -439,16 +439,16 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
       annotations: { readOnly: true, untrustedOutput: true },
       execute: async ({ collection: name, ...range }) => {
         const col = config.collections[name];
-        const entries = await call("listEntries", { collection: name });
+        const listing = await call("listEntries", { collection: name });
 
         // Only an order by field takes every entry's fields, else a page titles its own.
         if (col?.sort.by === "field") {
-          return paginate(await titledEntries(call, col, entries), range);
+          return paginate(await titledEntries(call, col, listing), range);
         }
 
-        const { items, ...rest } = paginate(entries, range);
+        const { items: entries, ...rest } = paginate(listing.entries, range);
 
-        return { ...rest, items: await titledEntries(call, col, items) };
+        return { ...rest, items: await titledEntries(call, col, { ...listing, entries }) };
       },
     }),
 

@@ -15,8 +15,8 @@ import { failureBodySchema, readFailure } from "@/client/lib/failure";
 import { CmsError, type Failure } from "@/shared/errors";
 import { ASSISTANT_HEADER, WRITE_HEADER } from "@/shared/http";
 import { isWriteOperation } from "@/shared/operations";
-import { limiter } from "@/shared/parallel";
-import { contactName, PlatformError } from "@/client/lib/errors";
+import { limiter, retrying } from "@/shared/parallel";
+import { contactName, PlatformError, retryDelayOf } from "@/client/lib/errors";
 import { invalidate, keysFor } from "@/client/lib/query-keys";
 import { announceSignedOut, waitForSignIn } from "@/client/lib/reauth";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
@@ -33,15 +33,22 @@ const batchResponse = z.array(
 );
 
 /** A refusal as the error the caller catches, the same for a whole request and for one operation of a batch. */
-function toError(failure: Failure, retryAfter?: number): Error {
+function toError(failure: Failure): Error {
   // A refusal the content caused keeps its findings, so the caller learns what to fix.
   if (failure.validation?.length) return new ContentValidationError(failure.validation);
 
-  if (failure.code !== "internal") return new CmsError(failure, retryAfter);
+  // The provider's own words name its API rather than what the editor can do.
+  if (failure.code === "rateLimited" && failure.retryAfter !== undefined) {
+    const count = Math.max(Math.ceil(failure.retryAfter / 60), 1);
+
+    return new CmsError({ ...failure, message: i18n.t(($) => $.errors.rateLimited, { count }) });
+  }
+
+  if (failure.code !== "internal") return new CmsError(failure);
 
   const contact = i18n.t(($) => $.errors.askContact, { contact: contactName() });
 
-  return new CmsError({ ...failure, message: `${failure.message} ${contact}` }, retryAfter);
+  return new CmsError({ ...failure, message: `${failure.message} ${contact}` });
 }
 
 /**
@@ -76,10 +83,11 @@ export async function cmsFetch<T>(
   }
 
   const { status, headers } = response;
-  const retryAfter = Number(headers.get("retry-after")) || undefined;
 
   // Every CMS answer carries the header. A host refusing a body's size is told apart by its status.
   if (!headers.has(ANSWER_HEADER) && status !== 413) {
+    const retryAfter = Number(headers.get("retry-after")) || undefined;
+
     throw new PlatformError(status, write, { retryAfter });
   }
 
@@ -88,7 +96,7 @@ export async function cmsFetch<T>(
     message: `Request failed (${status})`,
   };
 
-  throw toError(failure, retryAfter);
+  throw toError(failure);
 }
 
 /** One call waiting for the batch it will travel in. */
@@ -210,7 +218,14 @@ export function call<K extends OperationName>(
   };
 
   if (SENT_ALONE.has(op)) {
-    void alone(() => send([queued]));
+    const attempt = () =>
+      new Promise<unknown>((resolve, reject) => void send([{ ...queued, resolve, reject }]));
+
+    // Kept back in its place while a limit lasts, so a scan of many batches goes on where it was refused.
+    void alone(() => retrying(attempt, (error) => retryDelayOf(error) || undefined)).then(
+      queued.resolve,
+      reject,
+    );
   } else if (assistant) {
     // Alone too, as their header marks the whole request.
     void send([queued]);

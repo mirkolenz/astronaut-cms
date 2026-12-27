@@ -38,10 +38,10 @@ export const Route = createFileRoute("/collections_/$collection/$")({
 
     if (isNew || errorCode(error) !== "notFound") return;
 
-    const entries = queryClient.getQueryData(entriesQuery(collection).queryKey);
+    const listing = queryClient.getQueryData(entriesQuery(collection).queryKey);
 
     // A path cut back to a folder of entries lists that folder.
-    if (entries?.some(({ id }) => id.startsWith(`${entry}/`))) {
+    if (listing?.entries.some(({ id }) => id.startsWith(`${entry}/`))) {
       throw redirect({
         to: "/collections/$collection",
         params: { collection },

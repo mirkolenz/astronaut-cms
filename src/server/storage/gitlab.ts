@@ -11,7 +11,7 @@ import {
   PUBLISH_TITLE,
   type ReviewObject,
   type BatchedBlob,
-  type BranchHead,
+  type Heads,
   type Revision,
   type DraftComparison,
   type BranchOptions,
@@ -23,7 +23,7 @@ import {
 import { touchedByWrites, type Touched } from "@/server/storage/authorship";
 import type { MediaContent, VersionedContent } from "@/server/storage/types";
 import { MergeConflictError, StaleWriteError, found, getErrorStatus } from "@/server/storage/types";
-import { ApiClient, Base64Content, graphqlError, graphqlErrors } from "@/server/storage/api";
+import { ApiClient, Base64Content } from "@/server/storage/api";
 import { ApiError, HttpError } from "@/server/errors";
 import { errorMessage } from "@/shared/errors";
 import { chunked, inParallel, sleep } from "@/shared/parallel";
@@ -43,11 +43,17 @@ interface GitLabConfig extends BranchOptions {
 }
 
 /** The GitLab API of one instance, with the caller's token attached. */
-export function gitlabClient(instanceUrl: string, token: string, api = "api/v4"): ApiClient {
-  return new ApiClient(joinUrl(instanceUrl, api), {
-    authorization: `Bearer ${token}`,
-  });
+export function gitlabClient(instanceUrl: string, token: string): ApiClient {
+  return new ApiClient(
+    joinUrl(instanceUrl, "api/v4"),
+    { authorization: `Bearer ${token}` },
+    joinUrl(instanceUrl, "api/graphql"),
+  );
 }
+
+/** What a null project means, as a query finds none under a former path, unlike the REST API. */
+export const unknownProject = (project: string): string =>
+  `GitLab shows this account no project "${project}". Check its access, and that \`storage.project\` is the current path if the project was renamed or moved.`;
 
 /** An item of the repository tree API. */
 const treeItem = z.object({
@@ -78,41 +84,64 @@ function blobsQuery(fields: string, versions: number): string {
 }`;
 }
 
-const blobsSchema = z.object({
-  data: z
-    .object({
-      project: z
-        .object({
-          repository: z
-            .object({
-              // Null with errors where GitLab refuses the batch, such as one of more than 20 MB of text.
-              blobs: z
-                .object({
-                  nodes: z.array(
-                    z.object({
-                      path: z.string(),
-                      size: z.coerce.number(),
-                      rawSize: z.coerce.number().nullish(),
-                      rawTextBlob: z.string().nullish(),
-                    }),
-                  ),
-                })
-                .nullable(),
-            })
-            // The last commits, see `blobsQuery`.
-            .catchall(z.object({ sha: z.string() }).nullish()),
-        })
-        .nullable(),
-    })
-    .nullish(),
-  errors: graphqlErrors,
-});
+const blobsSchema = z
+  .object({
+    // Null with errors where GitLab refuses the batch, such as one of more than 20 MB of text.
+    blobs: z
+      .object({
+        nodes: z.array(
+          z.object({
+            path: z.string(),
+            size: z.coerce.number(),
+            rawSize: z.coerce.number().nullish(),
+            rawTextBlob: z.string().nullish(),
+          }),
+        ),
+      })
+      .nullable(),
+  })
+  // The last commits, see `blobsQuery`.
+  .catchall(z.object({ sha: z.string() }).nullish());
+
+/** The heads of the draft and the default branch, read together since GitLab counts every request alike. */
+const HEADS_QUERY = `query ($project: ID!, $draft: String!, $base: String!) {
+  project(fullPath: $project) {
+    repository {
+      draft: commit(ref: $draft) { sha message committedDate }
+      base: commit(ref: $base) { sha message committedDate }
+    }
+  }
+}`;
+
+const headCommit = z
+  .object({ sha: z.string().min(1), message: z.string(), committedDate: z.string() })
+  .transform(({ sha, message, committedDate }) => ({
+    sha,
+    message,
+    date: Date.parse(committedDate),
+  }))
+  .nullable();
+
+const headsSchema = z.object({ draft: headCommit, base: headCommit });
 
 /** A file's content as a commit action carries it. */
 const payload = (content?: string | Base64Content): Pick<CommitAction, "content" | "encoding"> => ({
   content,
   ...(content instanceof Base64Content && { encoding: "base64" }),
 });
+
+/** The bytes of a raw file, streamed on rather than held. */
+function rawContent({ headers, body }: Response): string | Base64Content {
+  const size = Number(headers.get("x-gitlab-size") ?? Number.NaN);
+
+  if (size === 0) return "";
+
+  if (!body || !Number.isSafeInteger(size)) {
+    throw new ApiError(502, "GitLab answered a file without its size.");
+  }
+
+  return new Base64Content(() => body, size);
+}
 
 /** One action of a commit, in the shape GitLab's commits API takes. */
 interface CommitAction {
@@ -126,10 +155,10 @@ interface CommitAction {
 }
 
 const commitId = z.object({ id: z.string().min(1) });
-const gitlabCommit = commitId.extend({
+const gitlabCommit = z.object({
   message: z.string(),
   committed_date: z.string(),
-  parent_ids: z.array(z.string()).optional(),
+  parent_ids: z.array(z.string()),
 });
 
 const comparison = z.object({
@@ -201,17 +230,20 @@ const FINISHED: Record<string, CommitCheck["state"]> = {
   canceled: "failure",
 };
 
-export class GitLabStorage extends BranchedStorage {
+/** A commit, with its parents once it was read by its id, which the heads query cannot name. */
+interface GitLabCommit extends Commit {
+  parents?: string[];
+}
+
+export class GitLabStorage extends BranchedStorage<GitLabCommit> {
   private readonly config: GitLabConfig;
   private readonly api: ApiClient;
-  private readonly graphql: ApiClient;
   protected readonly lfsRemote: LfsRemote;
 
   constructor(config: GitLabConfig, options: StorageOptions, token: string) {
     super(options, config);
     this.config = config;
     this.api = gitlabClient(config.instanceUrl, token);
-    this.graphql = gitlabClient(config.instanceUrl, token, "api/graphql");
     this.lfsRemote = lfsRemote({ ...config, type: "gitlab" }, token);
   }
 
@@ -305,38 +337,46 @@ export class GitLabStorage extends BranchedStorage {
     return (await this.blobSizes(repoPaths)).keys();
   }
 
-  /** One query of at most a batch of blobs, with their last commits where `versioned`. */
-  private async queryBlobs(fields: string, paths: readonly string[], versioned = false) {
-    const ref = await this.readRef();
-    const versions = versioned ? paths : [];
-
-    return this.graphql.json(blobsSchema, {
-      path: "",
-      method: "POST",
-      body: {
-        query: blobsQuery(fields, versions.length),
-        variables: {
-          project: this.config.project,
-          ref,
-          paths,
-          ...Object.fromEntries(versions.map((path, index) => [`p${index}`, path])),
-        },
-      },
-    });
-  }
-
-  /** The repository as {@link queryBlobs} answers for it, refused where it does not. */
-  private async queryRepository(fields: string, paths: readonly string[], versioned = false) {
-    const { data, errors } = await this.queryBlobs(fields, paths, versioned);
-
-    if (errors?.length) throw graphqlError("GitLab", errors);
+  /** What `query` reads off the repository. */
+  private async queryRepository<T>(
+    repository: z.ZodType<T>,
+    query: string,
+    variables: Record<string, unknown>,
+    partial = false,
+  ): Promise<T> {
+    const { project } = await this.api.graphql(
+      z.object({ project: z.object({ repository }).nullable() }),
+      query,
+      { project: this.config.project, ...variables },
+      partial,
+    );
 
     // Null for a project the token cannot read, which is not one without files.
-    if (!data?.project) {
-      throw new Error(`GitLab: project "${this.config.project}" is not readable with this token.`);
+    if (!project) {
+      throw new Error(unknownProject(this.config.project));
     }
 
-    return data.project.repository;
+    return project.repository;
+  }
+
+  /** One query of at most a batch of blobs, with their last commits where `versioned`. */
+  private async queryBlobs(
+    fields: string,
+    paths: readonly string[],
+    { versioned = false, partial = false } = {},
+  ) {
+    const versions = versioned ? paths : [];
+
+    return this.queryRepository(
+      blobsSchema,
+      blobsQuery(fields, versions.length),
+      {
+        ref: await this.readRef(),
+        paths,
+        ...Object.fromEntries(versions.map((path, index) => [`p${index}`, path])),
+      },
+      partial,
+    );
   }
 
   /** The size of each blob at `paths`, batched, since a size is what an upload limit is checked against. */
@@ -344,9 +384,9 @@ export class GitLabStorage extends BranchedStorage {
     const batches = await Promise.all(
       chunked(paths, DETAIL_BATCH).map(async (batch) => {
         // `rawSize` is the file itself for an LFS pointer.
-        const repository = await this.queryRepository("rawSize", batch);
+        const { blobs } = await this.queryBlobs("rawSize", batch);
 
-        return repository.blobs?.nodes ?? [];
+        return blobs?.nodes ?? [];
       }),
     );
 
@@ -370,10 +410,12 @@ export class GitLabStorage extends BranchedStorage {
   // refused on its own is left to a single read, which reports any real failure.
   // The last commit of a path is the `last_commit_id` a single read names as its version.
   private async readBlobs(paths: readonly string[], versioned: boolean): Promise<BatchedBlob[]> {
-    const { data } = await this.queryBlobs("rawTextBlob", paths, versioned);
-    const repository = data?.project?.repository;
+    const { blobs, ...rest } = await this.queryBlobs("rawTextBlob", paths, {
+      versioned,
+      partial: true,
+    });
 
-    if (repository?.blobs === null && paths.length > 1) {
+    if (!blobs && paths.length > 1) {
       const half = Math.ceil(paths.length / 2);
       const halves = await Promise.all(
         [paths.slice(0, half), paths.slice(half)].map((batch) => this.readBlobs(batch, versioned)),
@@ -382,9 +424,9 @@ export class GitLabStorage extends BranchedStorage {
       return halves.flat();
     }
 
-    const commits = new Map(paths.map((path, index) => [path, repository?.[`c${index}`]?.sha]));
+    const commits = new Map(paths.map((path, index) => [path, rest[`c${index}`]?.sha]));
 
-    return (repository?.blobs?.nodes ?? []).map(({ path, size, rawTextBlob }) => ({
+    return (blobs?.nodes ?? []).map(({ path, size, rawTextBlob }) => ({
       path,
       text: rawTextBlob,
       size,
@@ -482,8 +524,7 @@ export class GitLabStorage extends BranchedStorage {
         return {
           action: current === undefined ? "create" : "update",
           ...target,
-          content: (await source.bytes()).toBase64(),
-          encoding: "base64",
+          ...payload(rawContent(source)),
         };
       }),
     );
@@ -714,54 +755,51 @@ export class GitLabStorage extends BranchedStorage {
     return branches.filter((name) => name.startsWith(prefix));
   }
 
-  // An empty commit needs GitLab 18.8, which added `allow_empty`.
-  protected async readHead(branch: string): Promise<BranchHead> {
-    const { commit } = await this.api.json(z.object({ commit: gitlabCommit }), {
-      path: this.branchPath(branch),
+  protected readHeads(): Promise<Heads<GitLabCommit>> {
+    // Named in full, since a tag may share a branch's name.
+    return this.queryRepository(headsSchema, HEADS_QUERY, {
+      draft: `refs/heads/${this.branch}`,
+      base: `refs/heads/${this.defaultBranch}`,
     });
-
-    return {
-      ...this.commitOf(commit),
-      commitEmpty: async (message) => {
-        const { id, parent_ids } = await this.api.json(
-          commitId.extend({ parent_ids: z.array(z.string()) }),
-          {
-            path: `${this.project}/repository/commits`,
-            method: "POST",
-            body: { branch, commit_message: message, actions: [], allow_empty: true },
-          },
-        );
-
-        if (parent_ids.length !== 1 || parent_ids[0] !== commit.id) throw changedAfterReview();
-
-        return id;
-      },
-    };
   }
 
-  private commitOf(commit: z.infer<typeof gitlabCommit>): Commit {
-    const parent = commit.parent_ids?.length === 1 ? commit.parent_ids[0] : undefined;
+  private async commitAt(sha: string): Promise<Required<GitLabCommit>> {
+    const { message, committed_date, parent_ids } = await this.api.json(gitlabCommit, {
+      path: `${this.project}/repository/commits/${sha}`,
+    });
 
-    return {
-      sha: commit.id,
-      message: commit.message,
-      date: Date.parse(commit.committed_date),
-      repeated: async () => {
-        if (!parent) return undefined;
+    return { sha, message, date: Date.parse(committed_date), parents: parent_ids };
+  }
 
-        const diff = await this.api.json(z.array(z.unknown()), {
-          path: `${this.project}/repository/commits/${commit.id}/diff`,
-        });
+  protected async repeated(commit: GitLabCommit): Promise<GitLabCommit | undefined> {
+    const { sha } = commit;
+    const [parents, diff] = await Promise.all([
+      commit.parents ?? this.commitAt(sha).then(({ parents }) => parents),
+      this.api.json(z.array(z.unknown()), {
+        path: `${this.project}/repository/commits/${sha}/diff`,
+      }),
+    ]);
+    const [parent, ...others] = parents;
 
-        return diff.length === 0
-          ? this.commitOf(
-              await this.api.json(gitlabCommit, {
-                path: `${this.project}/repository/commits/${parent}`,
-              }),
-            )
-          : undefined;
+    if (parent === undefined || others.length > 0 || diff.length > 0) return undefined;
+
+    return this.commitAt(parent);
+  }
+
+  // An empty commit needs GitLab 18.8, which added `allow_empty`.
+  protected async commitEmpty(head: Commit, message: string): Promise<string> {
+    const { id, parent_ids } = await this.api.json(
+      commitId.extend({ parent_ids: z.array(z.string()) }),
+      {
+        path: `${this.project}/repository/commits`,
+        method: "POST",
+        body: { branch: this.branch, commit_message: message, actions: [], allow_empty: true },
       },
-    };
+    );
+
+    if (parent_ids.length !== 1 || parent_ids[0] !== head.sha) throw changedAfterReview();
+
+    return id;
   }
 
   protected async readChecks(revision: string, branch: string): Promise<CommitCheck[]> {
@@ -787,7 +825,7 @@ export class GitLabStorage extends BranchedStorage {
     message: string,
     retry = true,
   ): Promise<string | undefined> {
-    const head = await this.writeHead();
+    const head = await this.draftHead();
     // A streamed file is spent with the request, so only whoever holds it can send it again.
     const streamed = actions.some((action) => action.content instanceof Base64Content);
 
@@ -815,7 +853,7 @@ export class GitLabStorage extends BranchedStorage {
       if (refusal) throw refusal;
 
       // A concurrent save may have created or moved the draft branch since the head was read.
-      if (streamed && (await this.writeHead()) !== head) {
+      if (streamed && (await this.draftHead())?.sha !== head?.sha) {
         throw new HttpError("The draft changed while the file was sent. Try again.", "upstream", {
           cause: err,
           retryAfter: 1,
@@ -833,10 +871,10 @@ export class GitLabStorage extends BranchedStorage {
   /** The last commit of each of `paths` that holds a file, read a batch at a time. */
   private async lastCommitsOf(paths: readonly string[]): Promise<Map<string, string>> {
     const batches = await inParallel(chunked(paths, VERSIONED_BATCH), async (batch) => {
-      const repository = await this.queryRepository("", batch, true);
+      const { blobs, ...rest } = await this.queryBlobs("", batch, { versioned: true });
 
-      return (repository.blobs?.nodes ?? []).map(
-        ({ path }) => [path, repository[`c${batch.indexOf(path)}`]?.sha ?? ""] as const,
+      return (blobs?.nodes ?? []).map(
+        ({ path }) => [path, rest[`c${batch.indexOf(path)}`]?.sha ?? ""] as const,
       );
     });
 

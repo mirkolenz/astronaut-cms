@@ -1,6 +1,31 @@
 export const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+const ATTEMPTS = 5;
+/** Longer waits are for whoever asked to hear of. */
+const MAX_RETRY_WAIT = 60_000;
+
+/** Runs `task` again, a few times at most, after the milliseconds `waitOf` names for a failure that may pass. */
+export async function retrying<T>(
+  task: () => Promise<T>,
+  waitOf: (error: unknown, attempt: number) => number | undefined,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await task();
+    } catch (error) {
+      const wait = attempt < ATTEMPTS ? waitOf(error, attempt) : undefined;
+
+      if (wait === undefined || wait > MAX_RETRY_WAIT) throw error;
+
+      await sleep(wait);
+    }
+  }
+}
+
+/** A growing pause for a failure that names no wait. */
+export const backoff = (attempt: number): number => 1000 * 2 ** (attempt - 1);
+
 /** Runs at most `limit` of the tasks given to it at once, the others waiting their turn. */
 export function limiter(limit: number) {
   let free = limit;

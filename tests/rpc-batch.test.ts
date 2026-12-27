@@ -99,6 +99,20 @@ describe("batched calls", () => {
   });
 });
 
+// The wait pauses polling, and the provider's own words would name its API to the editor.
+it("passes on how long a rate limit lasts", async () => {
+  stubFetch(() => ({
+    body: [{ ok: false, error: { code: "rateLimited", message: "API limit", retryAfter: 90 } }],
+  }));
+
+  const { call } = await import("@/client/lib/api");
+  const { retryDelayOf } = await import("@/client/lib/errors");
+  const error = await call("getChanges", {}).catch((reason: unknown) => reason);
+
+  expect(retryDelayOf(error)).toBe(90_000);
+  expect(error).not.toMatchObject({ message: "API limit" });
+});
+
 it("sends source and data entries unchanged in the same batch", async () => {
   stubFetch((ops) => ({ body: ops.map(() => ({ ok: true, data: { ok: true } })) }));
 
@@ -128,6 +142,34 @@ it("sends each batched provider read as a request of its own", async () => {
     call("getMediaSizes", { library: "repo", paths: ["a.png"] }),
   ]);
   expect(requests).toHaveLength(3);
+});
+
+it("sends a batched read again once the limit it ran into is over", async () => {
+  vi.useFakeTimers();
+  let limited = true;
+  stubFetch(() => {
+    const refused = limited;
+    limited = false;
+
+    return {
+      body: [
+        refused
+          ? { ok: false, error: { code: "rateLimited", message: "API limit", retryAfter: 40 } }
+          : { ok: true, data: [] },
+      ],
+    };
+  });
+
+  const { call } = await import("@/client/lib/api");
+  const fields = call("getEntryFields", { collection: "posts", ids: ["a"] });
+
+  await vi.advanceTimersByTimeAsync(39_000);
+  expect(requests).toHaveLength(1);
+
+  await vi.advanceTimersByTimeAsync(1000);
+  await expect(fields).resolves.toEqual([]);
+  expect(requests).toHaveLength(2);
+  vi.useRealTimers();
 });
 
 // An answer without the CMS's header is the host's, such as for a worker it killed.

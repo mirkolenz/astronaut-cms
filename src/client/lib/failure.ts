@@ -7,6 +7,7 @@ export const failureBodySchema = z.object({
     code: z.enum(ERROR_CODES),
     message: z.string(),
     validation: z.array(diagnosticSchema).optional(),
+    retryAfter: z.number().optional(),
   }),
 });
 

@@ -35,10 +35,10 @@ import {
 import { hooks } from "virtual:astronaut-cms/ui";
 import { call, cmsFetch, ok } from "@/client/lib/api";
 import { dirSegments } from "@/client/lib/entry-tree";
-import { contactName, isTransient, PlatformError } from "@/client/lib/errors";
+import { contactName, isTransient, retryDelayOf } from "@/client/lib/errors";
 import { apiUrl, fileUrl } from "@/client/lib/routes";
 import { CmsError, errorCode } from "@/shared/errors";
-import { sleep } from "@/shared/parallel";
+import { backoff, retrying } from "@/shared/parallel";
 
 /** What the admin calls a library: the configured label, or the translated default. */
 export function libraryLabel(library: MediaLibraryId): string {
@@ -135,11 +135,6 @@ export function formatSize(bytes: number): string {
     maximumFractionDigits: 1,
   }).format(value);
 }
-
-const UPLOAD_ATTEMPTS = 5;
-const RETRY_BACKOFF = 1000;
-/** A server asking to wait longer is answered to the editor instead. */
-const MAX_RETRY_WAIT = 60_000;
 
 type UploadInfo = Pick<File, "name" | "size">;
 
@@ -300,28 +295,21 @@ async function putThroughServer(
   });
   const url = apiUrl(`${API_UPLOAD}?${query}`);
 
-  // The server streams the file on and keeps none of it, so only the browser can send it again.
-  for (let attempt = 1; ; attempt++) {
-    try {
-      // A refusal sent before the whole file arrived can reach the browser as a network failure.
-      await cmsFetch(ok, url, { method: "PUT", body: file }, { write: true });
-
-      return;
-    } catch (error) {
-      const code = errorCode(error);
-
-      if (code === "tooLarge") throw new Error(contactRefusal(file), { cause: error });
-
-      const asked =
-        error instanceof CmsError || error instanceof PlatformError ? error.retryAfter : 0;
-      const wait = Math.max((asked ?? 0) * 1000, RETRY_BACKOFF * 2 ** (attempt - 1));
+  try {
+    // The server streams the file on and keeps none of it, so only the browser can send it again.
+    // A refusal sent before the whole file arrived can reach the browser as a network failure.
+    await retrying(
+      () => cmsFetch(ok, url, { method: "PUT", body: file }, { write: true }),
       // Failures that may pass: too many requests at once, or one that failed or did not answer.
-      const passing = isTransient(error) || code === "rateLimited";
+      (error, attempt) =>
+        isTransient(error) || errorCode(error) === "rateLimited"
+          ? Math.max(retryDelayOf(error), backoff(attempt))
+          : undefined,
+    );
+  } catch (error) {
+    if (errorCode(error) === "tooLarge") throw new Error(contactRefusal(file), { cause: error });
 
-      if (!passing || attempt === UPLOAD_ATTEMPTS || wait > MAX_RETRY_WAIT) throw error;
-
-      await sleep(wait);
-    }
+    throw error;
   }
 }
 

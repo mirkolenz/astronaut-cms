@@ -8,7 +8,8 @@ import type { Session } from "@/server/session";
 
 /**
  * The backend for one request, constructed per request so no editor's token outlives it.
- * `published` reads the default branch, `login` another editor's draft, both only ever read.
+ * `published` reads the default branch, `login` another editor's draft, `revision` one commit of
+ * either, all only ever read.
  */
 export function createStorage(
   session: Session,
@@ -16,10 +17,12 @@ export function createStorage(
     published = false,
     login = session.login,
     byAssistant = false,
+    revision,
   }: {
     published?: boolean;
     login?: string;
     byAssistant?: boolean;
+    revision?: string;
   } = {},
 ): StorageBase {
   const { storage } = serverConfig;
@@ -31,6 +34,7 @@ export function createStorage(
     login,
     published,
     byAssistant,
+    revision,
   };
 
   switch (storage.type) {

@@ -1,28 +1,22 @@
 /** A REST client for one Git provider over `fetch` alone, since the SDKs are too heavy for Workers. */
 import { z } from "astro/zod";
 import { hasLinkRelation, withLength } from "@/shared/http";
-import { ApiError, apiError, rateLimitWait } from "@/server/errors";
+import { ApiError, apiError, passingError, retryWait } from "@/server/errors";
 import { upstreamFetch } from "@/server/upstream";
 import { joinUrl } from "@/shared/url";
+import { BoundedCache } from "@/shared/coalesce";
 import { sleep } from "@/shared/parallel";
 
-/** The longest rate limit wait a request sits out rather than failing. */
+/** The longest wait a request sits out rather than failing. */
 const MAX_RETRY_WAIT = 10_000;
 
-/** The `errors` of a GraphQL answer, which arrives with a 200. */
-export const graphqlErrors = z.array(z.object({ message: z.string() })).optional();
-
-/** The failure of a GraphQL query of `provider`, by its errors or for answering without its data. */
-export function graphqlError(provider: string, errors: z.output<typeof graphqlErrors>): ApiError {
-  const message = errors?.map((error) => error.message).join(", ") || "unreadable";
-
-  return new ApiError(502, `${provider}: ${message}`);
-}
+/** When the rate limit a token ran into ends, by token and API, so nothing is asked in vain until then. */
+const limits = new BoundedCache<number>(1000);
 
 /** A file a JSON body carries as a base64 string, encoded as it streams, so it is sent once. */
 export class Base64Content {
   /** Opens the file's bytes, only once the body is sent. */
-  readonly open: () => ReadableStream<Uint8Array> | Promise<ReadableStream<Uint8Array>>;
+  readonly open: () => ReadableStream<Uint8Array>;
   /** Their exact count, which the length of the body follows from. */
   readonly size: number;
 
@@ -62,7 +56,7 @@ function base64Stream(head = "", tail = ""): TransformStream<Uint8Array, Uint8Ar
 type Payload = { body: string } | ReturnType<typeof withLength>;
 
 /** The request body of `value`. One holding a file is streamed as the file arrives, at a length known up front. */
-async function jsonPayload(value: unknown): Promise<Payload> {
+function jsonPayload(value: unknown): Payload {
   const files: Base64Content[] = [];
   const placeholder = crypto.randomUUID();
   const json = JSON.stringify(value, (_key, item: unknown) => {
@@ -81,7 +75,7 @@ async function jsonPayload(value: unknown): Promise<Payload> {
   const [head = "", tail = ""] = json.split(placeholder);
   const length = new TextEncoder().encode(head + tail).length + 4 * Math.ceil(file.size / 3);
 
-  return withLength((await file.open()).pipeThrough(base64Stream(head, tail)), length);
+  return withLength(file.open().pipeThrough(base64Stream(head, tail)), length);
 }
 
 interface ApiRequest {
@@ -99,8 +93,9 @@ interface ApiRequest {
   upload?: boolean;
 }
 
-async function readJson<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
-  const result = schema.safeParse(await response.json().catch(() => undefined));
+/** `value` as the provider was asked for it. */
+function checked<T>(value: unknown, schema: z.ZodType<T>): T {
+  const result = schema.safeParse(value);
 
   // The cause names the fields for the server log, without their values.
   if (!result.success) {
@@ -110,25 +105,30 @@ async function readJson<T>(response: Response, schema: z.ZodType<T>): Promise<T>
   return result.data;
 }
 
+const readJson = async <T>(response: Response, schema: z.ZodType<T>): Promise<T> =>
+  checked(await response.json().catch(() => undefined), schema);
+
+const graphqlAnswer = z.object({
+  data: z.unknown().optional(),
+  errors: z.array(z.object({ message: z.string() })).optional(),
+});
+
 export class ApiClient {
   private readonly baseUrl: string;
   private readonly headers: Record<string, string>;
+  private readonly graphqlUrl: string;
 
-  constructor(baseUrl: string, headers: Record<string, string>) {
+  constructor(baseUrl: string, headers: Record<string, string>, graphqlUrl = "") {
     this.baseUrl = baseUrl;
     this.headers = headers;
+    this.graphqlUrl = graphqlUrl;
   }
 
-  async send({
-    path,
-    method = "GET",
-    query,
-    body,
-    accept,
-    headers,
-    allow,
-    upload = false,
-  }: ApiRequest): Promise<Response> {
+  send(request: ApiRequest): Promise<Response> {
+    return this.request(this.urlOf(request), request);
+  }
+
+  private urlOf({ path, query }: ApiRequest): string {
     const url = new URL(joinUrl(this.baseUrl, path));
 
     for (const [key, value] of Object.entries(query ?? {})) {
@@ -139,8 +139,17 @@ export class ApiClient {
       }
     }
 
-    const sent = body === undefined ? undefined : await jsonPayload(body);
-    const attempt = () => {
+    return url.href;
+  }
+
+  private async request(
+    url: string,
+    { method = "GET", body, accept, headers, allow, upload = false }: Omit<ApiRequest, "path">,
+  ): Promise<Response> {
+    for (let retried = false; ; retried = true) {
+      await this.untilAllowed(url);
+
+      const sent = body === undefined ? undefined : jsonPayload(body);
       const init = {
         ...sent,
         method,
@@ -152,31 +161,97 @@ export class ApiClient {
           ...(sent && "headers" in sent && sent.headers),
         },
       };
+      const response = await upstreamFetch(url, init, { slow: upload });
 
-      return upstreamFetch(url, init, { slow: upload });
-    };
-    let response = await attempt();
-    const wait = rateLimitWait(response);
+      if (response.ok || allow?.includes(response.status)) return response;
 
-    // A rate limit refuses a request before it takes effect, so a short one is sat out once, a write included.
-    // A streamed file is spent though, so whoever holds it sends it again.
-    const spent = sent && typeof sent.body !== "string";
+      const error = await apiError(response);
+      const wait = (error.retryAfter ?? Infinity) * 1000;
 
-    if (!spent && wait !== undefined && wait <= MAX_RETRY_WAIT) {
-      await response.body?.cancel();
+      if (error.status === 429) this.hold(url, response, wait);
+
+      // A rate limit refuses a request before it takes effect, so a short one is sat out once, a write included.
+      // An overload may strike midway, so only a read is sent again then.
+      // A streamed file is spent, so whoever holds it sends it again.
+      const repeatable =
+        (method === "GET" || error.status === 429) &&
+        (sent === undefined || typeof sent.body === "string");
+
+      if (!repeatable || retried || wait > MAX_RETRY_WAIT) throw error;
+
       await sleep(wait);
-      response = await attempt();
+    }
+  }
+
+  /** What a limit of this token is kept under, GitHub counting GraphQL apart. */
+  private limitKey(graphql: boolean): string {
+    return [this.baseUrl, this.headers.authorization, graphql].join("\0");
+  }
+
+  /**
+   * Holds back every request of the token until its limit is over, since GitHub bans who keeps asking.
+   * A limit of one endpoint names no quota and holds back nothing else.
+   */
+  private hold(url: string, { headers }: Response, wait: number): void {
+    if (!headers.has("x-ratelimit-limit") && !headers.has("ratelimit-limit")) return;
+
+    // Only a spent quota is that of one API.
+    const spent = headers.get("x-ratelimit-remaining") === "0";
+
+    for (const graphql of spent ? [url === this.graphqlUrl] : [false, true]) {
+      const key = this.limitKey(graphql);
+
+      // A shorter limit does not end a longer one.
+      limits.set(key, Math.max(limits.get(key) ?? 0, Date.now() + wait));
+    }
+  }
+
+  /** Sits out what is left of a short limit, and fails at once for a longer one. */
+  private async untilAllowed(url: string): Promise<void> {
+    const wait = (limits.get(this.limitKey(url === this.graphqlUrl)) ?? 0) - Date.now();
+
+    if (wait <= 0) return;
+
+    if (wait > MAX_RETRY_WAIT) {
+      throw passingError(429, "The Git provider's rate limit is reached.", wait);
     }
 
-    if (!response.ok && !allow?.includes(response.status)) {
-      throw await apiError(response);
-    }
-
-    return response;
+    await sleep(wait);
   }
 
   async json<T>(schema: z.ZodType<T>, request: ApiRequest): Promise<T> {
     return readJson(await this.send(request), schema);
+  }
+
+  /** The data of a GraphQL query, whose errors arrive with a 200. `partial` accepts what came beside them. */
+  async graphql<T>(
+    schema: z.ZodType<T>,
+    query: string,
+    variables: Record<string, unknown>,
+    partial = false,
+  ): Promise<T> {
+    const response = await this.request(this.graphqlUrl, {
+      method: "POST",
+      body: { query, variables },
+    });
+    const { data, errors } = await readJson(response, graphqlAnswer);
+    const message = errors?.map((error) => error.message).join(", ");
+
+    if (message) {
+      const wait = retryWait(response, message);
+
+      if (wait !== undefined) {
+        this.hold(this.graphqlUrl, response, wait);
+
+        throw passingError(429, message, wait);
+      }
+
+      if (!partial || data == null) {
+        throw new ApiError(502, `The Git provider refused a query: ${message}`);
+      }
+    }
+
+    return checked(data, schema);
   }
 
   /** Follow pagination without sending credentials to an upstream-provided URL. */
@@ -195,12 +270,11 @@ export class ApiClient {
       all.push(...items(await readJson(response, schema)));
 
       // GitHub links the next page, GitLab numbers it.
-      if (
-        !hasLinkRelation(response.headers.get("link"), "next") &&
-        !response.headers.get("x-next-page")
-      ) {
-        return all;
-      }
+      const more =
+        hasLinkRelation(response.headers.get("link"), "next") ||
+        response.headers.get("x-next-page");
+
+      if (!more) return all;
     }
   }
 

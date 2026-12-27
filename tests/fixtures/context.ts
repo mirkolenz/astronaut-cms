@@ -38,7 +38,6 @@ export function context(overrides: Partial<RequestContext> = {}): RequestContext
     media: () => backend<Media>({}),
     published: unreachable,
     draft: unreachable,
-    drafts: unreachable,
     ...overrides,
   };
 }

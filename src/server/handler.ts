@@ -560,7 +560,7 @@ async function route(
     }
 
     // Reads run at once, a batch carrying a write in order, and each operation fails on its own.
-    const reads = calls.every(({ op }) => typeof op === "string" && !isWriteOperation(op));
+    const reads = calls.every(({ op }) => !isWriteOperation(op));
     const results = await (reads
       ? Promise.all(calls.map((call) => runOne(ctx, call)))
       : Array.fromAsync(calls, (call) => runOne(ctx, call)));
@@ -859,17 +859,11 @@ function adminPage(value: string | null, url: URL): string | undefined {
 }
 
 /** Operations of a batch, before anything has been checked about each one. */
-const batchSchema = z
-  .array(z.object({ op: z.unknown().optional(), input: z.unknown().optional() }))
-  .min(1);
+const batchSchema = z.array(z.object({ op: z.string(), input: z.unknown().optional() })).min(1);
 
 type BatchCall = z.infer<typeof batchSchema>[number];
 
 async function runOne(ctx: RequestContext, { op, input }: BatchCall): Promise<OperationResult> {
-  if (typeof op !== "string") {
-    return { ok: false, error: { code: "invalid", message: "An operation name is required." } };
-  }
-
   try {
     return { ok: true, data: await dispatch(ctx, op, input ?? {}) };
   } catch (err) {
@@ -892,8 +886,8 @@ function failureOf(err: unknown): Failure {
 }
 
 function classify(err: unknown): Failure {
-  if (err instanceof HttpError || err instanceof ApiError) {
-    return { code: err.code, message: err.message };
+  if (err instanceof HttpError) {
+    return { code: err.code, message: err.message, retryAfter: err.retryAfter };
   }
 
   if (err instanceof StaleWriteError) return { code: "staleVersion", message: err.message };
@@ -926,8 +920,8 @@ function toResponse(err: unknown): Response {
 
   if (failure.code === "signedOut") response.headers.set(ANSWER_HEADER, SIGNED_OUT);
 
-  if ((err instanceof HttpError || err instanceof ApiError) && err.retryAfter !== undefined) {
-    response.headers.set("retry-after", String(err.retryAfter));
+  if (failure.retryAfter !== undefined) {
+    response.headers.set("retry-after", String(failure.retryAfter));
   }
 
   return response;

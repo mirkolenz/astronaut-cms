@@ -69,7 +69,9 @@ it("refuses alternate hosts before issuing a login cookie or handling a callback
 });
 
 it.each(["github", "gitlab"] as const)("rejects malformed %s permissions", async (provider) => {
-  vi.stubGlobal("fetch", async (url: URL) => {
+  vi.stubGlobal("fetch", async (input: string) => {
+    const url = new URL(input);
+
     if (url.pathname.endsWith("/user")) {
       return Response.json({ id: 21, login: "alice", username: "alice" });
     }

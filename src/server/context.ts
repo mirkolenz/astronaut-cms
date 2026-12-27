@@ -16,12 +16,10 @@ export interface RequestContext {
   storage: StorageBase;
   /** One media library, resolved on first use since most requests never touch an object store. */
   media: (library: MediaLibraryId) => MediaBackend;
-  /** The default branch's entries, which the live site is built from, opened on first use. */
-  published: () => EntryReader;
-  /** Another editor's draft, whether or not they still have one. */
-  draft: (login: string) => EntryReader;
-  /** Every other editor's draft, which a change outside the changeset may break as well. */
-  drafts: () => Promise<{ login: string; reader: EntryReader }[]>;
+  /** The default branch's entries, which the live site is built from, opened on first use, or as they are at `revision`. */
+  published: (revision?: string) => EntryReader;
+  /** An editor's draft, whether or not they still have one, or as it is at `revision`. */
+  draft: (login: string, revision?: string) => EntryReader;
 }
 
 /** The bucket in a build, and in a dev run the store's dev directory. */
@@ -55,15 +53,15 @@ export function createContext(session: Session, byAssistant = false): RequestCon
   storage.useMediaLibraries(media);
 
   let published: EntryReader | null = null;
-  const draft = (login: string): EntryReader => createStorage(session, { login });
 
   return {
     session,
     storage,
     media,
-    published: () => (published ??= createStorage(session, { published: true })),
-    draft,
-    drafts: async () =>
-      (await storage.otherDrafts()).map((login) => ({ login, reader: draft(login) })),
+    published: (revision) =>
+      revision === undefined
+        ? (published ??= createStorage(session, { published: true }))
+        : createStorage(session, { published: true, revision }),
+    draft: (login, revision) => createStorage(session, { login, revision }),
   };
 }

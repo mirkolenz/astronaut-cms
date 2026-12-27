@@ -89,7 +89,7 @@ A GitHub App issues a token limited to the installation that expires in hours an
 
 ## GitLab Storage
 
-The GitLab backend uses the GitLab API and supports self-hosted instances of GitLab 17 or later.
+The GitLab backend uses the GitLab API and supports self-hosted instances of GitLab 18.1 or later.
 
 ```ts title="astro.config.ts"
 cms({
@@ -105,13 +105,13 @@ cms({
 
 ### Configuration
 
-| Option        | Type       | Default                | Description                                   |
-| ------------- | ---------- | ---------------------- | --------------------------------------------- |
-| `project`     | `string`   | required               | GitLab project in `group/project` format      |
-| `branch`      | `string`   | `"main"`               | Target branch                                 |
-| `clientId`    | `string`   | admin only             | GitLab application ID                         |
-| `instanceUrl` | `string`   | `"https://gitlab.com"` | GitLab instance URL for self-hosted instances |
-| `scopes`      | `string[]` | `["api"]`              | OAuth scopes                                  |
+| Option        | Type       | Default                | Description                                    |
+| ------------- | ---------- | ---------------------- | ---------------------------------------------- |
+| `project`     | `string`   | required               | Current `group/project` path, former ones fail |
+| `branch`      | `string`   | `"main"`               | Target branch                                  |
+| `clientId`    | `string`   | admin only             | GitLab application ID                          |
+| `instanceUrl` | `string`   | `"https://gitlab.com"` | GitLab instance URL for self-hosted instances  |
+| `scopes`      | `string[]` | `["api"]`              | OAuth scopes                                   |
 
 ### Setting up the GitLab application
 
@@ -180,6 +180,44 @@ The CMS waits for required checks by itself.
 When an approval is missing, the draft has to be brought up to date first, or another rule declines the merge, the editor is told in plain words and pointed to [`contact`](/astronaut-cms/reference/configuration/#cmsconfig), and the reason is logged on the server.
 Allow squash merging on GitHub, and squashing on GitLab.
 Merge queues on GitHub and merge trains on GitLab are not supported, since they merge on their own schedule.
+
+## Rate limits
+
+The CMS calls the provider with each editor's own token, so the provider's limits apply per editor and include whatever else that account does.
+
+| Provider                                                                                       | Per editor and hour                          | Per editor and minute             |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------- |
+| [GitHub](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)      | 5,000 REST requests and 5,000 GraphQL points | 900 REST and 2,000 GraphQL points |
+| [GitLab.com Free](https://docs.gitlab.com/user/gitlab_com/rate_limits/)                        | 5,000 requests                               | 100 requests                      |
+| [Self-hosted GitLab](https://docs.gitlab.com/administration/settings/user_and_ip_rate_limits/) | Set by the administrator                     | Set by the administrator          |
+
+GitLab.com has also announced higher limits for its paid plans and a limit that all members of a top-level group share.
+Its page says which of them are in effect.
+
+The CMS stays below these limits as follows:
+
+- File listings, commits and comparisons are kept in the server's memory by their Git hash, which never changes what it names.
+- The draft and the default branch are looked up on every request, both in one query, so no editor sees stale content.
+- Entries are read in batches, and the browser keeps what it has read for as long as the file is unchanged.
+- When a limit is reached, the CMS sends nothing more with that token until the provider allows it again. It sits out a wait of a few seconds, and otherwise tells the editor how long it takes.
+- Titles, file sizes and reference scans are read in many batches, and each batch refused by a limit is sent again once the limit is over, up to a minute later. On GitLab.com Free, a scan of thousands of entries therefore takes minutes rather than failing.
+- By default, the build publishes [thumbnails](../media-library/#thumbnails) that the admin can display without contacting the provider.
+
+Each original image or video takes a provider request the first time a browser shows it.
+This includes images in the grid when `media.repo.publicThumbnails` is `false`.
+On GitLab.com Free, paging quickly through many of them can therefore reach the limit per minute, and they fill in once the limit allows it.
+Keep a library with many videos in an [object store](../media-library/#where-files-are-stored), which the browser reads without the provider.
+
+## Host plans
+
+The free plans of some hosts are too small for a large site:
+
+- **Cloudflare Workers Free** allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. Listing about 1,000 entries for the first time can already take longer, and the admin then reports a platform error. Use Workers Paid from that size on.
+- **Cloudflare Workers Free** deploys at most [20,000 files](https://developers.cloudflare.com/workers/platform/limits/#static-assets), Workers Paid 100,000.
+  With [public thumbnails](../media-library/#thumbnails) enabled, each distinct repository image adds a file alongside the optimized images of the site, so a library of about 10,000 images can reach the free limit.
+  An object store adds none.
+- **Netlify** ends a [response after 20 MB or 60 seconds](https://docs.netlify.com/build/functions/api/#streaming-responses), so the admin cannot play or show a larger file of the repository library. Such a file can only arrive through Git, since uploads end at 4.5 MB. Keep large videos in an [object store](../media-library/#where-files-are-stored), which the browser reads directly.
+- **Netlify Free** has [300 credits a month](https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/how-credits-work/), and each production deploy takes 15. Every publication deploys the site, which leaves about 20 a month. Previews of drafts take none.
 
 ## Access proxies
 

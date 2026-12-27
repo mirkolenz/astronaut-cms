@@ -19,11 +19,12 @@ vi.mock("virtual:astronaut-cms/server", async (importOriginal) => {
 });
 
 const COUNT = 2 * DETAIL_BATCH + 1;
+const [FIRST, MOVED] = ["1", "2"].map((digit) => digit.repeat(40)) as [string, string];
 
 /** `COUNT` entries, the last of which shows `used.png`, at a revision a write would move. */
 function site() {
   const state = {
-    revision: "r1",
+    revision: FIRST,
     drafts: new Array<string>(),
     reads: new Array<number>(),
     writes: 0,
@@ -33,6 +34,7 @@ function site() {
     path.endsWith(`/${COUNT - 1}.md`) ? "![a](https://cdn.example.com/used.png)" : "Text";
   const storage = backend<Storage>({
     revision: async () => state.revision,
+    otherDrafts: async () => state.drafts,
     listEntries: async (collection: string) =>
       collection === "posts"
         ? Array.from({ length: COUNT }, (_, index) => ({
@@ -60,7 +62,6 @@ function site() {
     media: () => media,
     published: () => storage,
     draft: () => storage,
-    drafts: async () => state.drafts.map((login) => ({ login, reader: storage })),
   });
   return { state, call: calling(ctx) };
 }
@@ -78,7 +79,7 @@ it("refuses a rename whose referrers the draft has moved past", async () => {
   const from = { library: "repo" as const, path: "cover.png" };
   const scan = await referrersOf(scanContext(call), from);
 
-  state.revision = "r2";
+  state.revision = MOVED;
 
   await expect(
     call("renameMedia", { library: "repo", from: from.path, to: "new.png", ...scan }),
@@ -95,7 +96,7 @@ it("refuses a deletion once a source moved since its scan", async () => {
   const fileRevisions = await assertUnreferenced(context, file);
   const stale = { code: "staleReferences" };
 
-  state.revision = "r2";
+  state.revision = MOVED;
 
   await expect(call("deleteEntry", { ...entry, revisions: entryRevisions })).rejects.toMatchObject(
     stale,
@@ -120,7 +121,7 @@ it("refuses a deletion once a source moved since its scan", async () => {
 it("never trashes a mentioned file, nor anything once content moved", async () => {
   const { state, call } = site();
   const moving: CmsCall = (op, input) => {
-    if (op === "trashUnusedMedia") state.revision = "r2";
+    if (op === "trashUnusedMedia") state.revision = MOVED;
 
     return call(op, input);
   };

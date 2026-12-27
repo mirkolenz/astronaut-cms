@@ -1,6 +1,7 @@
 /**
- * Everything the CMS can do. No operation accepts an arbitrary repository path, ref or
- * provider parameter. The typed client and the assistant's tools are projections of this registry.
+ * Everything the CMS can do. No operation accepts an arbitrary repository path, branch or
+ * provider parameter, and only reads of the configured content name a commit, which the editor's
+ * own token has to reach. The typed client and the assistant's tools are projections of this registry.
  */
 import { z } from "astro/zod";
 import { client, loadSiteMediaHook, thumbnails } from "virtual:astronaut-cms/server";
@@ -33,12 +34,14 @@ import {
 } from "@/shared/references";
 import { listAll, scanTexts, sourceFiles } from "@/server/references";
 import { renamed, rewriteEntry } from "@/server/rewrite";
+import { fieldBatches } from "@/shared/entry-listing";
 import { inParallel } from "@/shared/parallel";
 import { DETAIL_BATCH, FIELD_BATCH, TRASH_BATCH, UNUSED_GRACE_MS } from "@/shared/operations";
 import { reviewChange } from "@/server/change-review";
 import { validateReorder } from "@/server/validation";
 import type { RequestContext } from "@/server/context";
 import { HttpError } from "@/server/errors";
+import { GIT_SHA } from "@/shared/repo";
 import { BoundedCache, contentKey } from "@/shared/coalesce";
 import {
   type EntryEdit,
@@ -124,8 +127,18 @@ const mediaFile = z.object({ library, path: mediaPathSchema });
 /** The own draft, the published content or another editor's draft, by a branch name without dot segments. */
 const scanSource = z.string().regex(/^(published|draft:[\w-][\w.-]*(\/[\w-][\w.-]*)*)?$/);
 
+/**
+ * The commit the first batch of a listing was read at, which the others name, so they agree with it
+ * and none looks its branch up again. Local storage has a single state and reads that.
+ */
+const listedRevision = z.string().regex(GIT_SHA).optional();
+
 /** One batch of one source of a scan. */
-const scanBatch = z.object({ source: scanSource, offset: z.number().int().nonnegative() });
+const scanBatch = z.object({
+  source: scanSource,
+  offset: z.number().int().nonnegative(),
+  revision: listedRevision,
+});
 
 /** Whether any library writes outside the changeset, which is what the published scan is for. */
 const hasLiveLibrary = mediaLibraries(client.media).some((id) => !isTransactionalMedia(id));
@@ -148,57 +161,47 @@ const changedSinceScan = (): HttpError =>
     "staleReferences",
   );
 
-/** Every source a scan can read, by name. */
-async function scanReaders(ctx: RequestContext): Promise<Map<string, EntryReader>> {
-  const drafts = await ctx.drafts();
+/** The published content and every other editor's draft, which a change outside the changeset may break as well. */
+const liveSources = async (ctx: RequestContext): Promise<string[]> => [
+  PUBLISHED,
+  ...(await ctx.storage.otherDrafts()).map(draftSource),
+];
 
-  return new Map<string, EntryReader>([
-    [OWN_DRAFT, ctx.storage],
-    [PUBLISHED, ctx.published()],
-    ...drafts.map(({ login, reader }) => [draftSource(login), reader] as const),
-  ]);
+/** One source as it was at `revision`, or as it is where none is given. Local storage always reads its working tree. */
+function scanReader(ctx: RequestContext, source: string, revision?: string): EntryReader {
+  if (source === OWN_DRAFT) {
+    return revision === undefined ? ctx.storage : ctx.draft(ctx.session.login, revision);
+  }
+
+  if (source === PUBLISHED) return ctx.published(revision);
+
+  return ctx.draft(source.slice(draftSource("").length), revision);
 }
 
-/** A draft published or discarded since the scan began reads as another revision, which the scan refuses. */
-function scanReader(ctx: RequestContext, source: string): EntryReader {
-  if (source === OWN_DRAFT) return ctx.storage;
-
-  if (source === PUBLISHED) return ctx.published();
-
-  return ctx.draft(source.slice(draftSource("").length));
-}
-
-/** Refuses where a source moved since a scan read it, `live` covering the published content and every other draft. */
+/** Refuses where a source moved since a scan read it, `live` covering the {@link liveSources} too. */
 async function assertUnmoved(
   ctx: RequestContext,
   seen: z.output<typeof revisions>,
   live: boolean,
 ): Promise<void> {
-  const readers: Iterable<[string, EntryReader]> = live
-    ? await scanReaders(ctx)
-    : [[OWN_DRAFT, ctx.storage]];
+  const sources = [OWN_DRAFT, ...(live ? await liveSources(ctx) : [])];
 
-  await inParallel([...readers], async ([source, reader]) => {
-    if ((await reader.revision()) !== seen[source]) throw changedSinceScan();
+  await inParallel(sources, async (source) => {
+    if ((await scanReader(ctx, source).revision()) !== seen[source]) throw changedSinceScan();
   });
 }
 
-/**
- * The entries of one batch of a source, the source files coming with the first. A change outside
- * the changeset is scanned for in the published content and every other draft too.
- */
+/** The entries of one batch of a source, the source files coming with the first, `live` scanning the {@link liveSources} too. */
 async function sourceBatch(
   ctx: RequestContext,
-  { source, offset }: z.output<typeof scanBatch>,
+  { source, offset, revision: pinned }: z.output<typeof scanBatch>,
   live: boolean,
 ) {
-  const reader = scanReader(ctx, source);
+  const reader = scanReader(ctx, source, pinned);
   const [listed, revision, sources] = await Promise.all([
     listAll(reader),
     reader.revision(),
-    live && source === OWN_DRAFT && offset === 0
-      ? scanReaders(ctx).then((readers) => [...readers.keys()].filter((key) => key !== OWN_DRAFT))
-      : [],
+    live && source === OWN_DRAFT && offset === 0 ? liveSources(ctx) : [],
   ]);
 
   const entries = listed.slice(offset, offset + DETAIL_BATCH);
@@ -311,8 +314,14 @@ async function listedFields(storage: EntryReader, entries: readonly StoredEntryM
   return fields;
 }
 
+/** A listing, and the revision to read its entries' fields at, where it takes that and the storage has several. */
+export interface EntryListing {
+  revision?: string;
+  entries: StoredEntryMeta[];
+}
+
 /** A collection's entries in its order, but for what only reading each file tells, see `titledEntries`. */
-async function listInOrder(ctx: RequestContext, collection: string): Promise<StoredEntryMeta[]> {
+async function listInOrder(ctx: RequestContext, collection: string): Promise<EntryListing> {
   const entries = await ctx.storage.listEntries(collection);
   const col = client.collections[collection];
   const sort = col?.sort ?? DEFAULT_SORT;
@@ -324,12 +333,17 @@ async function listInOrder(ctx: RequestContext, collection: string): Promise<Sto
   const values = new Map(entries.map(({ id }, index) => [id, fields[index]?.value]));
 
   // Each entry's blob tells the caller which changed since it last read its fields.
-  return orderEntries(
+  const ordered = orderEntries(
     entries,
     sort,
     (entry) => values.get(entry.id),
     entries.map((entry) => entry.id),
   );
+
+  // The listing looked the branch up already, so naming its commit costs no request.
+  const revision = fieldBatches(col, ordered).length > 0 ? await ctx.storage.pinned() : undefined;
+
+  return { revision, entries: ordered };
 }
 
 export const operations = {
@@ -337,13 +351,16 @@ export const operations = {
 
   /** The titles and sort keys of a batch of entries. */
   getEntryFields: op(
-    z.object({ collection, ids: z.array(z.string()).max(FIELD_BATCH) }),
-    async (ctx, { collection, ids }) => {
+    z.object({
+      collection,
+      ids: z.array(z.string()).max(FIELD_BATCH),
+      revision: listedRevision,
+    }),
+    async (ctx, { collection, ids, revision }) => {
+      const reader = scanReader(ctx, OWN_DRAFT, revision);
       const wanted = new Set(ids);
-      const entries = (await ctx.storage.listEntries(collection)).filter(({ id }) =>
-        wanted.has(id),
-      );
-      const fields = await listedFields(ctx.storage, entries);
+      const entries = (await reader.listEntries(collection)).filter(({ id }) => wanted.has(id));
+      const fields = await listedFields(reader, entries);
 
       return entries.map(({ id, blob }, index) => ({
         id,

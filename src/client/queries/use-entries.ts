@@ -10,6 +10,7 @@ import { call } from "@/client/lib/api";
 import { arrangeEntries, fieldBatches, type EntryFields } from "@/shared/entry-listing";
 import type { StoredEntryMeta } from "@/server/storage/types";
 import { cmsKeys } from "@/client/lib/query-keys";
+import { retryDelayOf } from "@/client/lib/errors";
 import { queryClient } from "@/client/lib/query-client";
 import { config } from "@/client/lib/config";
 import { buildPreviewUrl } from "@/client/lib/preview-url";
@@ -41,9 +42,17 @@ const readFields = (collection: string): EntryFields[] =>
     .flatMap(([, data]) => data ?? []);
 
 /** The fields of one batch of a listing, asking only for entries whose contents none was read from yet. */
-export const fieldsQuery = (collection: string, batch: readonly StoredEntryMeta[]) =>
+export const fieldsQuery = (
+  collection: string,
+  batch: readonly StoredEntryMeta[],
+  revision?: string,
+) =>
   queryOptions({
-    queryKey: cmsKeys.entryFields(collection, batch),
+    // An entry the listing names no blob of is only known by the revision it is read at.
+    queryKey: cmsKeys.entryFields(
+      collection,
+      batch.map(({ id, blob = revision }) => ({ id, blob })),
+    ),
     queryFn: async () => {
       const held = new Map(
         readFields(collection).flatMap((field) =>
@@ -53,7 +62,8 @@ export const fieldsQuery = (collection: string, batch: readonly StoredEntryMeta[
       const kept = batch.flatMap(({ id, blob }) => held.get(`${id}\0${blob}`) ?? []);
       const known = new Set(kept.map(({ id }) => id));
       const ids = batch.flatMap(({ id }) => (known.has(id) ? [] : [id]));
-      const read = ids.length > 0 ? await call("getEntryFields", { collection, ids }) : [];
+      const read =
+        ids.length > 0 ? await call("getEntryFields", { collection, ids, revision }) : [];
 
       return [...kept, ...read];
     },
@@ -81,9 +91,10 @@ export const sourceQuery = (collection: string) =>
 export function useEntries(collection: string) {
   const listing = useQuery({ ...entriesQuery(collection), enabled: !!collection });
   const col = config.collections[collection];
-  const batches = fieldBatches(col, listing.data ?? []);
+  const { revision, entries } = listing.data ?? {};
+  const batches = fieldBatches(col, entries ?? []);
   const fields = useQueries({
-    queries: batches.map((batch) => fieldsQuery(collection, batch)),
+    queries: batches.map((batch) => fieldsQuery(collection, batch, revision)),
     combine: useCallback(
       (results: UseQueryResult<EntryFields[]>[]) => ({
         // Over what was read before, so a title stays while its entry is read again.
@@ -97,9 +108,8 @@ export function useEntries(collection: string) {
   });
   const titled = batches.length > 0;
   const data = useMemo(
-    () =>
-      col && titled && listing.data ? arrangeEntries(col, listing.data, fields.read) : listing.data,
-    [col, titled, listing.data, fields.read],
+    () => (col && titled && entries ? arrangeEntries(col, entries, fields.read) : entries),
+    [col, titled, entries, fields.read],
   );
 
   return {
@@ -176,7 +186,7 @@ export function useSaveSource(collection: string) {
 
 /** The container's layout and version, which moves with every write to the file and is what the next reorder is based on. */
 export function useFileLayout(collection: string) {
-  return useQuery({ ...fileLayoutQuery(collection), enabled: !!collection });
+  return useQuery(fileLayoutQuery(collection));
 }
 
 // Changes can also arrive from another tab or another editor.
@@ -189,7 +199,12 @@ export const changesQuery = queryOptions({
 });
 
 export function useChanges(poll = false) {
-  return useQuery({ ...changesQuery, refetchInterval: poll ? CHANGESET_STALE_TIME : false });
+  return useQuery({
+    ...changesQuery,
+    // Paused while a rate limit lasts.
+    refetchInterval: ({ state }) =>
+      poll && Math.max(CHANGESET_STALE_TIME, retryDelayOf(state.error)),
+  });
 }
 
 const POLL: Partial<Record<Deployment["state"], number>> = { pending: 10_000, queued: 15_000 };
@@ -208,7 +223,11 @@ export function useDeployment(target: DeploymentTarget) {
     queryKey: cmsKeys.deployment(target, draft ? revision : undefined),
     queryFn: () => call("getDeployment", { target }),
     enabled: !!url,
-    refetchInterval: ({ state }) => (state.data && POLL[state.data.state]) || false,
+    refetchInterval: ({ state }) => {
+      const interval = state.data && POLL[state.data.state];
+
+      return interval ? Math.max(interval, retryDelayOf(state.error)) : false;
+    },
   });
   const current = !draft || (revision != null && query.data?.revision === revision);
   const deployment = current ? query.data : undefined;

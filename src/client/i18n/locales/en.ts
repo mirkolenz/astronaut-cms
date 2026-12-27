@@ -284,6 +284,10 @@ const en = {
     unreachable:
       "The server could not be reached. Your changes are still in this tab. Check your connection and try again.",
     maybeSaved: "It may already be saved, check in a new tab.",
+    rateLimited_one:
+      "Too many requests. Your changes are still in this tab. Try again in a minute.",
+    rateLimited_other:
+      "Too many requests. Your changes are still in this tab. Try again in {{count}} minutes.",
     askContact: "If it keeps failing, ask {{contact}}.",
     somethingWentWrong: "Something went wrong",
     tryAgain: "Try again",

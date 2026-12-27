@@ -50,7 +50,7 @@ export interface Referrers {
 
 /** Every batch of the own draft and, unless `ownOnly`, of the further sources, each read at one revision. */
 async function everyBatch<B extends Batch>(
-  read: (source: string, offset: number) => Promise<B>,
+  read: (source: string, offset: number, revision?: string) => Promise<B>,
   {
     ownOnly,
     onProgress,
@@ -82,9 +82,9 @@ async function everyBatch<B extends Batch>(
   );
   const tails = await Promise.all(
     rest.map(async ({ source, offset, revision }) => {
-      const batch = await read(source, offset);
+      const batch = await read(source, offset, revision);
 
-      // Offsets into a listing that moved could skip an entry.
+      // Local storage reads its one state, where offsets into a listing that moved could skip an entry.
       if (batch.revision !== revision) {
         throw new CmsError({
           code: "staleReferences",
@@ -107,8 +107,13 @@ async function everyBatch<B extends Batch>(
 /** One batch of a source, its texts parsed into what they reference. */
 const readBatch =
   ({ call, config }: ScanContext, targets?: Target[]) =>
-  async (source: string, offset: number) => {
-    const { files, ...batch } = await call("scanReferences", { source, offset, targets });
+  async (source: string, offset: number, revision?: string) => {
+    const { files, ...batch } = await call("scanReferences", {
+      source,
+      offset,
+      revision,
+      targets,
+    });
     const { scanEntries } = await import("@/shared/mentions");
     const entries: ScannedEntry[] = await scanEntries(config, files, targets);
 
@@ -212,8 +217,8 @@ export async function trashUnused(
   library: MediaLibraryId,
   paths: readonly string[],
 ): Promise<number> {
-  const { batches, revisions } = await everyBatch(async (source, offset) => {
-    const { files, ...batch } = await call("scanReferences", { source, offset });
+  const { batches, revisions } = await everyBatch(async (source, offset, revision) => {
+    const { files, ...batch } = await call("scanReferences", { source, offset, revision });
     const { mentionedPaths } = await import("@/shared/mentions");
 
     return { ...batch, used: await mentionedPaths(config, files, library, paths) };

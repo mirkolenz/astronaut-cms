@@ -39,7 +39,7 @@ const SHA256 = "0123456789abcdef".repeat(4);
 const COVER = "cover.0123456789abcdef.png";
 
 /** Content whose one entry shows `path` from the bucket. */
-function showing(path: string, writes: unknown[][] = []): Storage {
+function showing(path: string, writes: unknown[][] = [], drafts: string[] = []): Storage {
   const entry = {
     id: "first",
     path: "src/content/blog/first.md",
@@ -50,6 +50,7 @@ function showing(path: string, writes: unknown[][] = []): Storage {
 
   return backend<Storage>({
     revision: async () => path,
+    otherDrafts: async () => drafts,
     listEntries: async (collection: string) =>
       collection === "references"
         ? []
@@ -95,7 +96,6 @@ it("renames by copying under the file's own content hash and rewriting the draft
     storage: showing(COVER, writes),
     media: () => media,
     published: () => showing(COVER),
-    drafts: async () => [],
   });
   const scan = await referrersOf(scanContext(calling(ctx)), { library: "s3", path: COVER });
 
@@ -126,7 +126,6 @@ it("parses content whose escapes hide a name, rather than keeping every file", a
     storage,
     media: () => media,
     published: () => storage,
-    drafts: async () => [],
   });
 
   await trashUnused(scanContext(calling(ctx)), "s3", ["my_cover.png", "unused.png"]);
@@ -149,11 +148,10 @@ it("trashes only old files that neither content, a source file, the site nor a d
     deleteMedia: async (path: string) => void trashed.push(path),
   });
   const ctx = context({
-    storage: showing(COVER),
+    storage: showing(COVER, [], ["ada"]),
     media: () => media,
     published: (): EntryReader => showing("live.png"),
     draft: () => showing("drafted.png"),
-    drafts: async () => [{ login: "ada", reader: showing("drafted.png") }],
   });
 
   await expect(trashUnused(scanContext(calling(ctx)), "s3", files)).resolves.toBe(1);

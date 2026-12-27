@@ -292,6 +292,10 @@ const de: TranslationShape<typeof en> = {
     unreachable:
       "Der Server ist nicht erreichbar. Ihre Änderungen sind in diesem Tab noch vorhanden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
     maybeSaved: "Möglicherweise ist es bereits gespeichert, prüfen Sie das in einem neuen Tab.",
+    rateLimited_one:
+      "Zu viele Anfragen. Ihre Änderungen sind in diesem Tab noch vorhanden. Versuchen Sie es in einer Minute erneut.",
+    rateLimited_other:
+      "Zu viele Anfragen. Ihre Änderungen sind in diesem Tab noch vorhanden. Versuchen Sie es in {{count}} Minuten erneut.",
     askContact: "Wenn es weiterhin fehlschlägt, wenden Sie sich an {{contact}}.",
     somethingWentWrong: "Etwas ist schiefgelaufen",
     tryAgain: "Erneut versuchen",

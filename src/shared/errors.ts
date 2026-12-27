@@ -48,6 +48,8 @@ export interface Failure {
   message: string;
   /** What the content itself got wrong, for a refusal it caused. */
   validation?: Diagnostic[];
+  /** Seconds after which asking again may succeed. */
+  retryAfter?: number;
 }
 
 /** A refusal as an error, keeping the code the UI reacts to. */
@@ -56,7 +58,7 @@ export class CmsError extends Error {
   /** Seconds after which the CMS says asking again may succeed. */
   readonly retryAfter?: number;
 
-  constructor({ code, message }: Failure, retryAfter?: number) {
+  constructor({ code, message, retryAfter }: Failure) {
     super(message);
     this.name = "CmsError";
     this.code = code;

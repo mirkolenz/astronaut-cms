@@ -39,6 +39,10 @@ export class PlatformError extends Error {
   }
 }
 
+/** How long a failure asks to wait before asking again in milliseconds, none for most. */
+export const retryDelayOf = (error: unknown): number =>
+  error instanceof CmsError || error instanceof PlatformError ? (error.retryAfter ?? 0) * 1000 : 0;
+
 /** Whether asking again could succeed: a network, platform or upstream failure, never a refusal. */
 export const isTransient = (error: unknown): boolean =>
   error instanceof PlatformError || (error instanceof CmsError && error.code === "upstream");

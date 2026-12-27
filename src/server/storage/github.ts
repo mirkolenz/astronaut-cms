@@ -5,12 +5,11 @@ import {
   BranchedStorage,
   changedAfterReview,
   incompleteComparison,
-  type Commit,
+  type Heads,
   compareReviewTrees,
   MAX_REVIEW_BYTES,
   fromBase64,
   type BatchedBlob,
-  type BranchHead,
   type DraftComparison,
   type Revision,
   type BranchOptions,
@@ -32,7 +31,7 @@ import {
   satisfies,
   versioned,
 } from "@/server/storage/types";
-import { ApiClient, Base64Content, graphqlError, graphqlErrors } from "@/server/storage/api";
+import { ApiClient, Base64Content } from "@/server/storage/api";
 import { blobSha } from "@/server/digest";
 import { lfsRemote, MAX_POINTER_SIZE, parsePointer, type LfsRemote } from "@/server/lfs";
 import { BoundedCache } from "@/shared/coalesce";
@@ -46,6 +45,8 @@ import type { ByteRange } from "@/shared/http";
 
 const GITHUB_API = "https://api.github.com";
 
+export const GITHUB_API_VERSION = "2026-03-10";
+
 interface GitHubConfig extends BranchOptions {
   owner: string;
   repo: string;
@@ -54,13 +55,17 @@ interface GitHubConfig extends BranchOptions {
 
 /** The GitHub API as the CMS addresses it, with the caller's token attached. */
 export function githubClient(token: string): ApiClient {
-  return new ApiClient(GITHUB_API, {
-    authorization: `Bearer ${token}`,
-    accept: "application/vnd.github+json",
-    "x-github-api-version": "2022-11-28",
-    // Required by the API, and a browser's own is accepted too.
-    "user-agent": "astronaut-cms",
-  });
+  return new ApiClient(
+    GITHUB_API,
+    {
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "x-github-api-version": GITHUB_API_VERSION,
+      // Required by the API, and a browser's own is accepted too.
+      "user-agent": "astronaut-cms",
+    },
+    `${GITHUB_API}/graphql`,
+  );
 }
 
 /** One entry of a commit's tree, a blob by its hash or its content. A null `sha` deletes the path. */
@@ -157,26 +162,32 @@ type TreeObject = TreeListing["tree"][number];
 /** Tree listings by commit or tree. */
 const listings = new BoundedCache<TreeListing | undefined>(8);
 
-/** A batch of aliased blob lookups, `text` being null for a binary file. */
-const blobTextsSchema = z.object({
-  data: z
-    .object({
-      repository: z
-        .record(
-          z.string(),
-          z
-            .object({
-              oid: z.string().optional(),
-              text: z.string().nullish(),
-              byteSize: z.number().optional(),
-            })
-            .nullable(),
-        )
-        .nullable(),
-    })
-    .nullish(),
-  errors: graphqlErrors,
+/** A blob as a query selects it, `text` being null for a binary file. */
+const blobObject = z.object({
+  oid: z.string().optional(),
+  text: z.string().nullish(),
+  byteSize: z.number().optional(),
 });
+
+const COMMIT_FIELDS =
+  "... on Commit { oid message committedDate tree { oid } parents(first: 2) { nodes { oid } } }";
+
+const commitObject = z
+  .object({
+    oid: z.string(),
+    message: z.string(),
+    committedDate: z.string(),
+    tree: z.object({ oid: z.string() }),
+    parents: z.object({ nodes: z.array(z.object({ oid: z.string() })) }),
+  })
+  .transform(({ oid, message, committedDate, tree, parents }) => ({
+    sha: oid,
+    message,
+    date: Date.parse(committedDate),
+    tree: tree.oid,
+    parents: parents.nodes.map((parent) => parent.oid),
+  }));
+type GitHubCommit = z.infer<typeof commitObject>;
 
 /** The compare API lists at most this many files, and stops there without saying so. */
 const COMPARE_FILE_LIMIT = 300;
@@ -192,14 +203,6 @@ const repoFile = gitObject.extend({
   size: z.number().optional(),
 });
 
-const parents = z.array(gitObject).optional();
-const commitData = z.object({
-  message: z.string(),
-  tree: gitObject,
-  committer: z.object({ date: z.string() }),
-});
-const commitWithParents = commitData.extend({ parents });
-const branchHead = z.object({ commit: gitObject.extend({ parents, commit: commitData }) });
 const repository = z.object({ id: z.int() });
 const pullNumber = z.object({ number: z.int().positive() });
 const openPull = pullNumber.extend({
@@ -208,12 +211,10 @@ const openPull = pullNumber.extend({
 });
 const closedPull = z.object({ merged_at: z.string().nullable(), head: gitObject });
 
-export class GitHubStorage extends BranchedStorage {
+export class GitHubStorage extends BranchedStorage<GitHubCommit> {
   private readonly config: GitHubConfig;
   private readonly api: ApiClient;
   protected readonly lfsRemote: LfsRemote;
-  /** The tree of each commit read as a branch head, which the next commit builds on. */
-  private readonly treeShas = new Map<string, string>();
   /** The listings this request reads by ref, path and depth. */
   private readonly treeListings = new Map<string, Promise<TreeListing | undefined>>();
   /** The symlinks the listings found, which only the contents API follows. */
@@ -388,38 +389,40 @@ export class GitHubStorage extends BranchedStorage {
     return (await this.listTree(this.mediaDirectory)).map((file) => file.path);
   }
 
-  /** What stands at each of `paths` on `ref`, read in one query selecting `fields` of each. */
-  private async queryObjects(ref: string, paths: readonly string[], fields: string) {
-    const declarations = paths.map((_, index) => `$f${index}: String!`).join(", ");
-    const objects = paths
-      .map((_, index) => `f${index}: object(expression: $f${index}) { ${fields} }`)
-      .join("\n");
-    const { data, errors } = await this.api.json(blobTextsSchema, {
-      path: "graphql",
-      method: "POST",
-      body: {
-        query: `query ($owner: String!, $repo: String!, ${declarations}) {
-          repository(owner: $owner, name: $repo) { ${objects} }
-        }`,
-        variables: {
-          owner: this.config.owner,
-          repo: this.config.repo,
-          ...Object.fromEntries(paths.map((path, index) => [`f${index}`, `${ref}:${path}`])),
-        },
+  /** The object each of `expressions` names, read in one query selecting `fields` of each. */
+  private async queryObjects<T>(
+    object: z.ZodType<T>,
+    expressions: readonly string[],
+    fields: string,
+  ): Promise<(T | null)[]> {
+    const names = expressions.map((_, index) => `f${index}`);
+    const { repository } = await this.api.graphql(
+      z.object({ repository: z.record(z.string(), object.nullable()) }),
+      `query ($owner: String!, $repo: String!, ${names.map((name) => `$${name}: String!`).join(", ")}) {
+        repository(owner: $owner, name: $repo) {
+          ${names.map((name) => `${name}: object(expression: $${name}) { ${fields} }`).join("\n")}
+        }
+      }`,
+      {
+        owner: this.config.owner,
+        repo: this.config.repo,
+        ...Object.fromEntries(expressions.map((expression, index) => [names[index], expression])),
       },
-    });
-    const repository = data?.repository;
+    );
 
-    if (errors?.length || !repository) {
-      throw graphqlError("GitHub", errors);
-    }
+    return names.map((name) => repository[name] ?? null);
+  }
 
-    return paths.map((_, index) => repository[`f${index}`]);
+  private queryBlobs(ref: string, paths: readonly string[], fields: string) {
+    return this.queryObjects(
+      blobObject,
+      paths.map((path) => `${ref}:${path}`),
+      `... on Blob { ${fields} }`,
+    );
   }
 
   protected override async readBatch(paths: readonly string[]): Promise<BatchedBlob[]> {
-    const fields = "... on Blob { oid text byteSize }";
-    const blobs = await this.queryObjects(await this.readRef(), paths, fields);
+    const blobs = await this.queryBlobs(await this.readRef(), paths, "oid text byteSize");
 
     return paths.flatMap((path, index) => {
       const blob = blobs[index];
@@ -445,19 +448,13 @@ export class GitHubStorage extends BranchedStorage {
     { precondition, copyOf }: CommitOptions = {},
   ): Promise<string> {
     // Text comes inline with the tree, only a file's bytes take a blob of their own.
-    const [blob, parent] = await Promise.all([
-      content instanceof Base64Content
-        ? this.createBlob(content).then((sha) => ({ sha }))
-        : { content },
-      this.parent(),
-    ]);
-    const sha = "sha" in blob ? blob.sha : blobSha(blob.content);
+    const inline = typeof content === "string";
+    const sha = inline ? blobSha(content) : await this.createBlob(content);
 
     await this.commitTree(
-      [treeEntry(path, blob)],
+      [treeEntry(path, inline ? { content } : { sha })],
       [{ path, from: copyOf }],
       message,
-      parent,
       preconditionsFor(path, precondition),
     );
 
@@ -473,7 +470,6 @@ export class GitHubStorage extends BranchedStorage {
       [treeEntry(path, { sha: null })],
       [{ path }],
       message,
-      undefined,
       preconditionsFor(path, versioned(expectedVersion)),
     );
   }
@@ -526,7 +522,6 @@ export class GitHubStorage extends BranchedStorage {
       planned.map(({ entry }) => entry),
       paths.map((path) => ({ path })),
       message,
-      undefined,
       planned.flatMap(({ preconditions }) => preconditions),
     );
   }
@@ -538,7 +533,6 @@ export class GitHubStorage extends BranchedStorage {
       planned.flatMap(({ entries }) => entries),
       touchedByWrites(writes),
       message,
-      undefined,
       planned.flatMap(({ preconditions }) => preconditions),
     );
   }
@@ -657,13 +651,10 @@ export class GitHubStorage extends BranchedStorage {
       // Gone already, as a repository that deletes merged branches does itself. A rule refusing the deletion keeps it.
       if (getErrorStatus(err) === 404) return;
 
-      if (getErrorStatus(err) !== 422 || (await this.branchSha()) !== undefined) throw err;
+      if (getErrorStatus(err) !== 422 || (await this.readHeads()).draft) {
+        throw err;
+      }
     }
-  }
-
-  /** The draft branch's head as it is now, a 422 being both a moved branch and a rule refusing the write. */
-  private async branchSha(): Promise<string | undefined> {
-    return (await found(this.readHead(this.branch)))?.sha;
   }
 
   protected async listBranches(prefix: string): Promise<string[]> {
@@ -678,66 +669,39 @@ export class GitHubStorage extends BranchedStorage {
     );
   }
 
-  // The branch rather than its commit, which would list the commit's files and patches.
-  protected async readHead(branch: string): Promise<BranchHead> {
-    const { commit } = await this.api.json(branchHead, {
-      path: `${this.repo}/branches/${encodeKeyPath(branch)}`,
-    });
-    const tree = commit.commit.tree.sha;
-    this.treeShas.set(commit.sha, tree);
+  protected async readHeads(): Promise<Heads<GitHubCommit>> {
+    // Named in full, since a tag may share a branch's name.
+    const [draft = null, base = null] = await this.queryObjects(
+      commitObject,
+      [`refs/heads/${this.branch}`, `refs/heads/${this.defaultBranch}`],
+      COMMIT_FIELDS,
+    );
 
-    return {
-      ...this.commitOf(commit.sha, commit.commit, commit.parents),
-      commitEmpty: async (message) => {
-        const sha = await this.commitOnTree(message, tree, commit.sha);
-
-        await this.advanceBranch(sha).catch(async (error: unknown) => {
-          // Not a fast-forward, so the branch moved since it was read.
-          const moved = getErrorStatus(error) === 422 && (await this.branchSha()) !== commit.sha;
-
-          throw moved ? changedAfterReview() : error;
-        });
-
-        return sha;
-      },
-    };
+    return { draft, base };
   }
 
-  private commitOf(
-    sha: string,
-    commit: z.infer<typeof commitData>,
-    parents?: Array<{ sha: string }>,
-  ): Commit {
-    const parent = parents?.length === 1 ? parents[0]?.sha : undefined;
+  protected async repeated({ tree, parents }: GitHubCommit): Promise<GitHubCommit | undefined> {
+    if (parents.length !== 1) return undefined;
 
-    return {
-      sha,
-      message: commit.message,
-      date: Date.parse(commit.committer.date),
-      repeated: async () => {
-        if (!parent) return undefined;
+    const [below] = await this.queryObjects(commitObject, parents, COMMIT_FIELDS);
 
-        const below = await this.api.json(commitWithParents, {
-          path: `${this.repo}/git/commits/${parent}`,
-        });
-
-        return below.tree.sha === commit.tree.sha
-          ? this.commitOf(parent, below, below.parents)
-          : undefined;
-      },
-    };
+    return below?.tree === tree ? below : undefined;
   }
 
-  private async commitTreeSha(sha: string): Promise<string> {
-    const known = this.treeShas.get(sha);
+  protected async commitEmpty(head: GitHubCommit, message: string): Promise<string> {
+    const sha = await this.commitOnTree(message, head.tree, head.sha);
 
-    if (known) return known;
+    try {
+      await this.advanceBranch(sha);
+    } catch (error) {
+      // Not a fast-forward, so the branch moved since it was read.
+      const moved =
+        getErrorStatus(error) === 422 && (await this.readHeads()).draft?.sha !== head.sha;
 
-    const { tree } = await this.api.json(z.object({ tree: gitObject }), {
-      path: `${this.repo}/git/commits/${sha}`,
-    });
+      throw moved ? changedAfterReview() : error;
+    }
 
-    return tree.sha;
+    return sha;
   }
 
   private async commitOnTree(message: string, tree: string, parent: string): Promise<string> {
@@ -852,8 +816,7 @@ export class GitHubStorage extends BranchedStorage {
     // Published already, so a branch left behind is no failure of the editor's. One that moved
     // since holds a later commit and stays a draft, a leftover being removed on its next read.
     try {
-      if ((await found(this.readHead(this.branch)))?.sha === revision.sha)
-        await this.deleteBranch();
+      if ((await this.readHeads()).draft?.sha === revision.sha) await this.deleteBranch();
     } catch (error) {
       console.warn("[astronaut-cms] The published draft branch was not deleted:", error);
     }
@@ -878,33 +841,25 @@ export class GitHubStorage extends BranchedStorage {
     return sha;
   }
 
-  /** The commit the next one builds on: the draft branch's tip, or the default branch's. */
-  private async parent() {
-    const sha = await this.writeHead();
-
-    return sha ? { sha, create: false } : { sha: await this.defaultHead(), create: true };
-  }
-
   /** Preconditions are checked on the parent and the ref moves without `force`, so a moved branch is rebuilt. */
   private async commitTree(
     treeEntries: TreeEntry[],
     touched: readonly Touched[],
     message: string,
-    knownParent?: { sha: string; create: boolean },
-    preconditions: PathPrecondition[] = [],
+    preconditions: PathPrecondition[],
   ): Promise<void> {
     for (let attempt = 1; ; attempt++) {
-      const parent = attempt === 1 && knownParent ? knownParent : await this.parent();
+      const draft = await this.draftHead();
       const sha = await this.createCommit(
         treeEntries,
         this.draftMessage(message, touched),
-        parent.sha,
+        draft ?? (await this.defaultHead()),
         preconditions,
       );
 
       try {
-        if (parent.create) await this.createRef(sha);
-        else await this.advanceBranch(sha);
+        if (draft) await this.advanceBranch(sha);
+        else await this.createRef(sha);
 
         return;
       } catch (err) {
@@ -913,7 +868,7 @@ export class GitHubStorage extends BranchedStorage {
         this.invalidate();
 
         // A branch that stands where it was read refused the write by a rule of the repository.
-        if ((await this.writeHead()) === (parent.create ? undefined : parent.sha)) throw err;
+        if ((await this.draftHead())?.sha === draft?.sha) throw err;
 
         // A branch that keeps moving under the write is one to read again.
         if (attempt >= COMMIT_ATTEMPTS) throw new StaleWriteError(this.branch);
@@ -927,7 +882,7 @@ export class GitHubStorage extends BranchedStorage {
     ref: string,
   ): Promise<PathPrecondition | undefined> {
     const batches = await inParallel(chunked(preconditions, DETAIL_BATCH), (batch) =>
-      this.queryObjects(
+      this.queryBlobs(
         ref,
         batch.map(({ path }) => path),
         "oid",
@@ -947,27 +902,24 @@ export class GitHubStorage extends BranchedStorage {
     return undefined;
   }
 
-  /** A commit of `treeEntries` on top of `parentSha`, made only where the preconditions hold there. */
+  /** A commit of `treeEntries` on top of `parent`, made only where the preconditions hold there. */
   private async createCommit(
     treeEntries: TreeEntry[],
     message: string,
-    parentSha: string,
+    parent: GitHubCommit,
     preconditions: PathPrecondition[],
   ): Promise<string> {
-    const [failed, parentTree] = await Promise.all([
-      this.unmetPrecondition(preconditions, parentSha),
-      this.commitTreeSha(parentSha),
-    ]);
+    const failed = await this.unmetPrecondition(preconditions, parent.sha);
 
     if (failed) throw failedPrecondition(failed.path, failed.precondition);
 
     const tree = await this.api.json(gitObject, {
       path: `${this.repo}/git/trees`,
       method: "POST",
-      body: { base_tree: parentTree, tree: treeEntries },
+      body: { base_tree: parent.tree, tree: treeEntries },
     });
 
-    return this.commitOnTree(message, tree.sha, parentSha);
+    return this.commitOnTree(message, tree.sha, parent.sha);
   }
 }
 

@@ -107,18 +107,16 @@ export interface Commit {
   message: string;
   /** When the commit was made, in milliseconds since the epoch. */
   date: number;
-  /** The single commit below, where this one changes nothing against it. */
-  repeated(): Promise<Commit | undefined>;
 }
 
-/** The head of a branch, and how to commit nothing on top of it. */
-export interface BranchHead extends Commit {
-  /** Commits nothing on top of the head, so the host builds what the branch holds. */
-  commitEmpty(message: string): Promise<string>;
+/** The heads of the draft and the default branch, none where there is no such branch. */
+export interface Heads<Head> {
+  draft: Head | null;
+  base: Head | null;
 }
 
 /** A commit the draft is merged at, dated to tell whether checks could have reported on it yet. */
-export type Revision = Pick<BranchHead, "sha" | "date">;
+export type Revision = Pick<Commit, "sha" | "date">;
 
 const entryNotFound = (collection: string, id: string): HttpError =>
   new HttpError(`Entry not found: ${collection}/${id}`, "notFound");
@@ -256,6 +254,7 @@ const CHECKED_STATES = new Set(["blocked", "ci_must_pass", "status_checks_must_p
 
 // What object ids name never changes, so these are shared across requests.
 const comparisons = new BoundedCache<ReviewedComparison>(32);
+const reviews = new BoundedCache<string>(32);
 const lfsMatchers = new BoundedCache<((path: string) => boolean) | null>(16);
 
 /** One blob of a repository tree, reduced to what a listing needs. */
@@ -328,6 +327,8 @@ export interface StorageOptions {
   published?: boolean;
   /** Whether the request writes for the assistant, which a Git backend records in its commits. */
   byAssistant?: boolean;
+  /** The commit a Git backend reads at rather than the branch's head, a listing's further batches naming it. Never written. */
+  revision?: string;
 }
 
 /** How a Git backend's draft branch is published and built. */
@@ -351,8 +352,7 @@ const foldedRoots = weakMemo((collections: CollectionManifest): string[] => {
 });
 
 /** Whether hosts and CI skip the commit, see {@link BranchedStorage.draftMessage}. */
-const isMarked = (head: Pick<BranchHead, "message">): boolean =>
-  head.message.startsWith(SKIP_BUILD);
+const isMarked = (head: Pick<Commit, "message">): boolean => head.message.startsWith(SKIP_BUILD);
 
 /** The checks of a head as one state: failed when any failed, building while any runs. Without a report, it is queued for a window. */
 export function deploymentOf(
@@ -1218,12 +1218,13 @@ export interface DraftComparison {
 type ReviewedComparison = Omit<DraftComparison, "messages">;
 
 /** `reviewed` is the commit a review names, see {@link BranchedStorage.reviewedSha}. */
-export type RemoteDraft = ReviewedComparison & { head: BranchHead; reviewed: string };
+type RemoteDraft<Head> = ReviewedComparison & { head: Head; reviewed: string };
 
 /** One draft per editor. All reads within a request share its immutable revision. */
-export abstract class BranchedStorage extends StorageBase {
-  private readonly heads = new Map<string, Promise<BranchHead | undefined>>();
-  private draft?: Promise<RemoteDraft | null>;
+export abstract class BranchedStorage<Head extends Commit = Commit> extends StorageBase {
+  /** What this request read of the branches, each under a single key, as a failure must not outlast its caller. */
+  private readonly heads = new Map<string, Promise<Heads<Head>>>();
+  private readonly drafts = new Map<string, Promise<RemoteDraft<Head> | null>>();
   private readonly builds: BuildMode;
   private readonly deploymentChecks: readonly string[];
   protected readonly branch: string;
@@ -1250,6 +1251,10 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   override revision(): Promise<string> {
+    return this.readRef();
+  }
+
+  override pinned(): Promise<string> {
     return this.readRef();
   }
 
@@ -1282,7 +1287,12 @@ export abstract class BranchedStorage extends StorageBase {
   /** The draft at `ref` against the default branch at `head`. */
   protected abstract compareDraft(head: string, ref: string): Promise<DraftComparison>;
   protected abstract changeFile(path: string, ref: string): Promise<ReviewFile>;
-  protected abstract readHead(branch: string): Promise<BranchHead>;
+  /** The heads as they are now, in one request. */
+  protected abstract readHeads(): Promise<Heads<Head>>;
+  /** The single commit below `commit`, where that one changes nothing against it. */
+  protected abstract repeated(commit: Head): Promise<Head | undefined>;
+  /** Commits nothing on top of the draft's `head`, so the host builds what the branch holds. */
+  protected abstract commitEmpty(head: Head, message: string): Promise<string>;
   /** The names of the branches starting with `prefix`. */
   protected abstract listBranches(prefix: string): Promise<string[]>;
   protected abstract readChecks(revision: string, branch: string): Promise<CommitCheck[]>;
@@ -1348,7 +1358,7 @@ export abstract class BranchedStorage extends StorageBase {
     super.invalidate();
     this.trees.clear();
     this.heads.clear();
-    this.draft = undefined;
+    this.drafts.clear();
   }
 
   override async existingMedia(paths: readonly string[]): Promise<Set<string>> {
@@ -1507,28 +1517,28 @@ export abstract class BranchedStorage extends StorageBase {
     }
   }
 
-  /** A branch's head, read once between writes, so a publish mid-request cannot mix revisions. */
-  private headOf(branch: string): Promise<BranchHead | undefined> {
-    return memoized(this.heads, branch, () => found(this.readHead(branch)));
+  /** Read once between writes, so a publish mid-request cannot mix revisions. */
+  private currentHeads(): Promise<Heads<Head>> {
+    return memoized(this.heads, this.branch, () => this.readHeads());
   }
 
-  /** The draft branch exists exactly while there is a draft. */
-  private draftHead(): Promise<BranchHead | undefined> {
-    return this.headOf(this.branch);
+  /** The commit the next draft commit builds on, none where the draft starts from the default branch. */
+  protected async draftHead(): Promise<Head | null> {
+    return (await this.currentHeads()).draft;
   }
 
-  protected async defaultHead(): Promise<string> {
-    const head = await this.headOf(this.defaultBranch);
+  protected async defaultHead(): Promise<Head> {
+    const { base } = await this.currentHeads();
 
-    if (!head) {
+    if (!base) {
       throw new HttpError(`The branch "${this.defaultBranch}" does not exist.`, "notFound");
     }
 
-    return head.sha;
+    return base;
   }
 
   private async comparison(ref: string): Promise<ReviewedComparison> {
-    const head = await this.defaultHead();
+    const { sha: head } = await this.defaultHead();
 
     return this.acrossRequests(comparisons, [head, ref], "", async () => {
       const { messages, changes, ...comparison } = await this.compareDraft(head, ref);
@@ -1538,15 +1548,13 @@ export abstract class BranchedStorage extends StorageBase {
     });
   }
 
-  private async readDraft(fresh = false): Promise<RemoteDraft | null> {
+  private async readDraft(fresh = false): Promise<RemoteDraft<Head> | null> {
     // A write is checked against the branches as they stand, not as this request first read them.
     if (fresh) this.invalidate();
 
     const head = await this.draftHead();
 
     if (!head) return null;
-
-    if (!head.sha) throw incompleteComparison();
 
     const [reviewed, comparison] = await Promise.all([
       this.reviewedSha(head),
@@ -1565,18 +1573,20 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   /** The commit a review names. Build commits change nothing, so they stand for the commit below, and starting a build keeps the review. */
-  private async reviewedSha(head: Commit): Promise<string> {
-    let commit = head;
+  private reviewedSha(head: Head): Promise<string> {
+    return this.acrossRequests(reviews, [head.sha], "", async () => {
+      let commit = head;
 
-    while (commit.message === BUILD_MESSAGE) {
-      const below = await commit.repeated();
+      while (commit.message === BUILD_MESSAGE) {
+        const below = await this.repeated(commit);
 
-      if (!below) break;
+        if (!below) break;
 
-      commit = below;
-    }
+        commit = below;
+      }
 
-    return commit.sha;
+      return commit.sha;
+    });
   }
 
   /** Why the provider declined to merge the draft by the state it reports, the revision's checks telling a held back one apart. */
@@ -1624,23 +1634,20 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   private currentDraft() {
-    return (this.draft ??= this.readDraft());
+    return memoized(this.drafts, this.branch, () => this.readDraft());
   }
 
   // The head's commit rather than the branch name, so every read of one request sees one revision.
   protected async readRef(): Promise<string> {
-    if (this.options.published) return this.defaultHead();
+    if (this.options.revision !== undefined) return this.options.revision;
 
-    return (await this.draftHead())?.sha ?? this.defaultHead();
+    const draft = this.options.published ? null : await this.draftHead();
+
+    return (draft ?? (await this.defaultHead())).sha;
   }
 
-  /** The commit the next draft commit builds on, none where the draft starts from the default branch. */
-  protected async writeHead(): Promise<string | undefined> {
-    return (await this.draftHead())?.sha;
-  }
-
-  private async isBehind(draft: RemoteDraft): Promise<boolean> {
-    return draft.behind ?? draft.base !== (await this.defaultHead());
+  private async isBehind(draft: RemoteDraft<Head>): Promise<boolean> {
+    return draft.behind ?? draft.base !== (await this.defaultHead()).sha;
   }
 
   async update(): Promise<void> {
@@ -1668,7 +1675,7 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   /** Recheck the provider before a write, even if this request already read the draft. */
-  private async reviewedDraft(digest: string, write: boolean): Promise<RemoteDraft> {
+  private async reviewedDraft(digest: string, write: boolean): Promise<RemoteDraft<Head>> {
     const draft = await (write ? this.readDraft(true) : this.currentDraft());
 
     if (
@@ -1691,7 +1698,7 @@ export abstract class BranchedStorage extends StorageBase {
         // Required checks never run on a head marked to skip builds, so only their refusal starts one.
         if (!isMarked(head) || !isHeldForChecks(error)) throw error;
 
-        const sha = await head.commitEmpty(BUILD_MESSAGE);
+        const sha = await this.commitEmpty(head, BUILD_MESSAGE);
 
         await this.mergeIntoDefault({ sha, date: Date.now() });
       }
@@ -1721,7 +1728,7 @@ export abstract class BranchedStorage extends StorageBase {
     );
   }
 
-  private async deployment(branch: string, head: BranchHead): Promise<Deployment> {
+  private async deployment(branch: string, head: Commit): Promise<Deployment> {
     // Hosts and CI skip a marked draft, so nothing reports on it.
     if (branch === this.branch && isMarked(head)) return { state: "idle", revision: head.sha };
 
@@ -1731,10 +1738,10 @@ export abstract class BranchedStorage extends StorageBase {
   }
 
   async getDeployment(target: DeploymentTarget): Promise<Deployment | null> {
-    const branch = target === "preview" ? this.branch : this.defaultBranch;
-    const head = await this.headOf(branch);
+    const { draft, base } = await this.currentHeads();
+    const [branch, head] = target === "preview" ? [this.branch, draft] : [this.defaultBranch, base];
 
-    return head ? this.deployment(branch, head) : null;
+    return head && this.deployment(branch, head);
   }
 
   async buildBranch(retry = false): Promise<void> {
@@ -1748,6 +1755,6 @@ export abstract class BranchedStorage extends StorageBase {
       if (state !== "failure" && state !== "unknown") return;
     } else if (!isMarked(head)) return;
 
-    await this.invalidating(() => head.commitEmpty(BUILD_MESSAGE));
+    await this.invalidating(() => this.commitEmpty(head, BUILD_MESSAGE));
   }
 }
