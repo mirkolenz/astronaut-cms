@@ -129,12 +129,11 @@ export function lfsMatcher(gitattributes: string): ((path: string) => boolean) |
 /** Picomatch reduced to git's wildmatch, which knows no braces, extglobs or leading `!`. */
 const WILDMATCH = { dot: true, nobrace: true, noextglob: true, nonegate: true };
 
-/** A git wildmatch pattern, anchored at the root if it has a slash before its end. */
+/** A git wildmatch pattern, anchored at the root if it has a slash. */
 function gitPattern(pattern: string): (path: string) => boolean {
-  const name = pattern.endsWith("/") ? pattern.slice(0, -1) : pattern;
-  const anchored = name.startsWith("/") ? name.slice(1) : name;
+  const anchored = pattern.startsWith("/") ? pattern.slice(1) : pattern;
 
-  return picomatch(name.includes("/") ? anchored : `**/${name}`, WILDMATCH);
+  return picomatch(pattern.includes("/") ? anchored : `**/${pattern}`, WILDMATCH);
 }
 
 /** Where a repository's objects live, and the credential that reaches them. */

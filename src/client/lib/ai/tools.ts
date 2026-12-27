@@ -13,26 +13,13 @@ import { sdkSchema } from "@/client/lib/ai/schema";
 /** The most of one result the model reads, about 8k tokens, while the chat keeps all of it. */
 const MAX_RESULT_CHARS = 32_000;
 
-// Every later step sends each result again, so each is turned to text once.
-const resultTexts = new WeakMap<object, string>();
-
-function resultText(output: unknown): string {
-  const key = typeof output === "object" && output !== null ? output : undefined;
-  const cached = key && resultTexts.get(key);
-
-  if (cached !== undefined) return cached;
-
-  const text = truncate(
+const resultText = (output: unknown): string =>
+  truncate(
     // `undefined` has no JSON form.
     JSON.stringify(output) ?? "null",
     MAX_RESULT_CHARS,
     "Ask for less at once, such as a smaller page.",
   );
-
-  if (key) resultTexts.set(key, text);
-
-  return text;
-}
 
 export const cmsTools: ToolSet = Object.fromEntries(
   Object.entries(cmsToolCatalog).map(([name, cmsTool]) => [

@@ -7,7 +7,6 @@
 import type {
   MediaBackend,
   MediaContent,
-  MediaTrash,
   UploadIntent,
   UploadTicket,
 } from "@/server/storage/types";
@@ -53,7 +52,7 @@ function parseTrashId(id: string): { path: string; deletedAt: number } | null {
   return issued ? { deletedAt, path } : null;
 }
 
-export class ObjectStoreLibrary implements MediaBackend, MediaTrash {
+export class ObjectStoreLibrary implements MediaBackend {
   private readonly store: MediaStore;
   private readonly config: Pick<MediaServerConfig, "publicUrl" | "prefix">;
   protected readonly library: ClientLibrary;

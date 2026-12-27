@@ -59,13 +59,7 @@ export function PublishBar() {
             </span>
           )}
         </div>
-        <ChangeActions
-          signOut={{
-            label: t(($) => $.common.signOut),
-            onSelect: () => setConfirming(true),
-            disabled: signingOut,
-          }}
-        />
+        <ChangeActions signingOut={signingOut} onSignOut={() => setConfirming(true)} />
       </div>
       <ConfirmDialog
         open={confirming}

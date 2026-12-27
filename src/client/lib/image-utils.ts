@@ -32,28 +32,17 @@ function sourceFormat(file: File): OptimizableExtension | undefined {
   return isOptimizableExtension(ext) ? ext : undefined;
 }
 
-/** Encodes a pixel, with a context since Chrome refuses to encode a canvas without one. */
-function probeEncoding(type: string): Promise<boolean> {
+/** Whether this browser's canvas encodes `type`, which Safari does for neither WebP nor AVIF. */
+function canEncode(type: string): Promise<boolean> {
   const canvas = new OffscreenCanvas(1, 1);
 
+  // Chrome refuses to encode a canvas without a context.
   canvas.getContext("2d");
 
   return canvas.convertToBlob({ type }).then(
     (blob) => blob.type === type,
     () => false,
   );
-}
-
-/** Whether a type's encoding was probed, and with what result. */
-const encodable = new Map<string, Promise<boolean>>();
-
-/** Whether this browser's canvas encodes `type`, which Safari does for neither WebP nor AVIF. */
-function canEncode(type: string): Promise<boolean> {
-  const probe = encodable.get(type) ?? probeEncoding(type);
-
-  encodable.set(type, probe);
-
-  return probe;
 }
 
 /** Whether an image has several frames, of which a canvas would keep the first. False where the browser cannot tell. */

@@ -1,17 +1,6 @@
 import type { ByteRange, PartialContent } from "@/shared/http";
-import type {
-  EntryMeta,
-  EntryContent,
-  ChangeDetail,
-  FileChange,
-  FileCollectionInfo,
-  Deployment,
-  DeploymentTarget,
-  MediaFile,
-  SaveEntryRequest,
-  SourceContent,
-  TrashedFile,
-} from "@/shared/types";
+import type { EntryMeta, EntryContent, FileChange, MediaFile } from "@/shared/types";
+import type { StorageBase } from "@/server/storage/base";
 import type { PresignedUpload } from "@/media/s3-store";
 import { ApiError } from "@/server/errors";
 import { occupied } from "@/server/library-path";
@@ -56,8 +45,8 @@ export class StaleWriteError extends Error {
 }
 
 export class MergeConflictError extends Error {
-  constructor(message?: string) {
-    super(message ?? "Merge conflict");
+  constructor() {
+    super("Merge conflict");
     this.name = "MergeConflictError";
   }
 }
@@ -118,74 +107,14 @@ export type MediaContent = {
 /** An entry as a listing names it, with the hash of its file's contents where the backend has one. */
 export type StoredEntryMeta = EntryMeta & { blob?: string };
 
-/** What a reference scan reads, from the draft branch or the published one alike. */
-export type EntryReader = Pick<StorageBackend, "listEntries" | "readTexts" | "revision">;
+/** What listings and reference scans read, from the draft branch or the published one alike. */
+export type EntryReader = Pick<
+  StorageBase,
+  "listEntries" | "readEntries" | "readTexts" | "revision"
+>;
 
 /** An entry rewritten by a rename of something it references. */
 export type EntryEdit = EntryContent & { collection: string };
-
-/** Content storage, as the operation registry addresses it. An object store's media library is declared apart, see `server/media.ts`. */
-export interface StorageBackend {
-  /** Names the content the reads see, which changes with every write, empty where nothing does. */
-  revision(): Promise<string>;
-  listEntries(collection: string): Promise<StoredEntryMeta[]>;
-  getEntry(collection: string, id: string): Promise<EntryContent>;
-  /**
-   * The entries a listing reported, read in bulk where the backend can, undefined for one that does not parse.
-   * `versioned` for entries to be written, which a bulk read may not name a version of.
-   */
-  readEntries(
-    metas: readonly EntryMeta[],
-    versioned?: boolean,
-  ): Promise<(EntryContent | undefined)[]>;
-  /** The texts of files listings reported, read in bulk where the backend can, undefined for a missing one. */
-  readTexts(paths: readonly string[]): Promise<(string | undefined)[]>;
-  /** Answers with the entry's new version, absent for a backend that names none. */
-  saveEntry(collection: string, id: string, data: SaveEntryRequest): Promise<string | undefined>;
-  /** Takes the {@link VersionedContent} version its caller read, so a write cannot discard one that landed in between. Absent means whatever is there. */
-  deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void>;
-  /** Moves the entry, writing `edits`, the entries referencing it, in the same commit. */
-  renameEntry(
-    collection: string,
-    oldId: string,
-    newId: string,
-    expectedVersion?: string,
-    edits?: readonly EntryEdit[],
-  ): Promise<void>;
-  /**
-   * Writes `edits` in one commit. Where the renamed file is in the repository
-   * library, `media` names it, and it moves in that commit too.
-   */
-  updateReferences(
-    edits: readonly EntryEdit[],
-    message: string,
-    media?: { from: string; to: string },
-  ): Promise<void>;
-  duplicateEntry(collection: string, sourceId: string, targetId: string): Promise<void>;
-  reorderEntries(collection: string, ids: string[], expectedVersion?: string): Promise<void>;
-  getFileLayout(collection: string): Promise<FileCollectionInfo>;
-  /** The file of a source collection as text, empty where it does not exist yet. */
-  getSource(collection: string): Promise<SourceContent>;
-  /** Writes the whole file of a source collection, refused where it is no longer at `expectedVersion`. */
-  saveSource(
-    collection: string,
-    content: string,
-    expectedVersion?: string,
-  ): Promise<string | undefined>;
-
-  /** Publishes the changeset `digest` names, and nothing written after the editor reviewed it. */
-  publish(digest: string): Promise<void>;
-  update(): Promise<void>;
-  /** Takes back the change at `path`, or without one the whole changeset `digest` names. */
-  discard(digest: string, path?: string): Promise<void>;
-  /** Where the deployment of the target's branch stands, null without that branch. */
-  getDeployment(target: DeploymentTarget): Promise<Deployment | null>;
-  /** Starts a build of an unbuilt draft or retries a failed or unreported build. */
-  buildBranch(retry?: boolean): Promise<void>;
-  /** Everything pending since the last publish, as one reviewable unit. */
-  getChanges(): Promise<Draft>;
-  getChangeDetail(path: string, digest: string): Promise<ChangeDetail>;
-}
 
 /** Where an object-store upload's bytes go: straight to the store, or through the route into its dev stand-in. */
 export type UploadTicket = ({ direct: true } & PresignedUpload) | { direct: false };
@@ -227,13 +156,3 @@ export interface MediaBackend {
    */
   readMedia(path: string, range?: ByteRange, version?: string): Promise<MediaContent>;
 }
-
-/** The deletions of an object store that can still be undone, where a repository keeps them in git. */
-export interface MediaTrash {
-  listTrash(): Promise<TrashedFile[]>;
-  restoreMedia(id: string): Promise<void>;
-  purgeTrash(id: string): Promise<void>;
-}
-
-export const keepsTrash = (media: MediaBackend): media is MediaBackend & MediaTrash =>
-  "listTrash" in media;

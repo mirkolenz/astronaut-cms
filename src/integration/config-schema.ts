@@ -256,7 +256,7 @@ const aiSchema = z.strictObject({
    * The first is the default, and the relay rejects any model not listed.
    */
   models: z.array(modelSchema).min(1, "Expected at least one model"),
-  /** Maximum model/tool round-trips per turn, a positive integer (default: 24). */
+  /** Maximum model/tool round-trips per turn, a positive integer (default: 64). */
   maxSteps: positiveInt.default(DEFAULT_AI_MAX_STEPS),
   /** Abuse controls applied by the relay. See {@link AiLimits}. */
   limits: aiLimitsSchema.prefault({}),

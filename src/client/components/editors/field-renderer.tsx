@@ -252,7 +252,14 @@ export function FieldRenderer({
 
   switch (schema.type) {
     case "image":
-      return <ImageField {...common} value={asString(resolved)} repoOnly={schema.repoOnly} />;
+      return (
+        <AssetField
+          {...common}
+          value={asString(resolved)}
+          assetType="image"
+          repoOnly={schema.repoOnly}
+        />
+      );
 
     case "file":
       return <AssetField {...common} value={asString(resolved)} assetType="file" />;
@@ -772,18 +779,13 @@ function EnumField({
   );
 }
 
-interface AssetFieldProps extends FieldProps<string> {
-  repoOnly?: boolean;
-}
-
 function AssetField({
   value,
   onChange,
   assetType,
   repoOnly,
-  children,
   ...shell
-}: AssetFieldProps & { assetType: "image" | "file"; children?: ReactNode }) {
+}: FieldProps<string> & { assetType: "image" | "file"; repoOnly?: boolean }) {
   const { t } = useTranslation();
   const kind = assetType === "image" ? t(($) => $.editors.image) : t(($) => $.editors.file);
   const [showPicker, setShowPicker] = useState(false);
@@ -822,7 +824,12 @@ function AssetField({
               {t(($) => $.editors.browse)}
             </Button>
           </div>
-          {children}
+          {assetType === "image" && (
+            <AssetThumbnail
+              src={value || undefined}
+              className="size-24 rounded-2xl border border-border"
+            />
+          )}
           <MediaPickerDialog
             open={showPicker}
             kind={assetType === "image" ? "image" : undefined}
@@ -833,17 +840,6 @@ function AssetField({
         </>
       )}
     </FieldShell>
-  );
-}
-
-function ImageField(props: AssetFieldProps) {
-  return (
-    <AssetField {...props} assetType="image">
-      <AssetThumbnail
-        src={props.value || undefined}
-        className="size-24 rounded-2xl border border-border"
-      />
-    </AssetField>
   );
 }
 

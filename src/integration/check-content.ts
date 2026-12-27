@@ -53,18 +53,12 @@ export async function checkContent(
     referenced.map(({ location }) => location),
     media,
   );
-  const statted = new Map<string, boolean>();
   const exists = (location: MediaLocation): boolean => {
     const directory = mediaLibrary(media, location.library).directory;
 
     if (directory == null) return remote.has(location.path);
 
-    const path = join(rootDir, directory, location.path);
-    const found = statted.get(path) ?? isRegularFile(path);
-
-    statted.set(path, found);
-
-    return found;
+    return isRegularFile(join(rootDir, directory, location.path));
   };
   const problems = checked.flatMap(({ entry: { file, scope, body }, diagnostics, assets }) => {
     // A file collection holds many entries in one file, so its findings name the entry.

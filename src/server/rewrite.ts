@@ -60,25 +60,11 @@ export function rebased(from: string, to: string): LeafVisitor {
 }
 
 /** Serialize only the destination, keeping the original label, title and surrounding Markdown. */
-function destination(url: string): string {
-  return toMarkdown(
-    { type: "image", url },
-    {
-      unsafe: [{ character: "|" }],
-      handlers: {
-        image(_, __, state) {
-          const literal = /\s/u.test(url);
-          const exit = state.enter(literal ? "destinationLiteral" : "destinationRaw");
-          const safe = state.safe(url, { before: literal ? "<" : "(", after: literal ? ">" : ")" });
-
-          exit();
-
-          return literal ? `<${safe}>` : safe;
-        },
-      },
-    },
-  ).trimEnd();
-}
+const destination = (url: string): string =>
+  toMarkdown({ type: "image", url }, { unsafe: [{ character: "|" }] }).slice(
+    "![](".length,
+    -")\n".length,
+  );
 
 /** `body` with every image, definition and component prop `visit` replaces respelled in place. A body that does not parse is left as it is. */
 function rewriteBody(entry: EntryContent, visit: LeafVisitor): string {

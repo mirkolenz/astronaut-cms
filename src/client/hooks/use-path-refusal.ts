@@ -17,26 +17,9 @@ export function usePathRefusal() {
   const { t } = useTranslation();
 
   const message = (issue: PathIssue | null, value: string, taken?: Taken): string | null => {
-    switch (issue) {
-      case "empty":
-        return t(($) => $.validation.empty);
-      case "characters":
-        return t(($) => $.validation.characters);
-      case "nestedCharacters":
-        return t(($) => $.validation.nestedCharacters);
-      case "absolute":
-        return t(($) => $.validation.absolute);
-      case "segments":
-        return t(($) => $.validation.segments);
-      case "length":
-        return t(($) => $.validation.length);
-      case "type":
-        return t(($) => $.validation.type);
-      case "assetName":
-        return t(($) => $.validation.mediaFilename);
-      case null:
-        return taken?.(value) ? t(($) => $.validation.exists, { name: value }) : null;
-    }
+    if (issue) return t(($) => $.validation[issue]);
+
+    return taken?.(value) ? t(($) => $.validation.exists, { name: value }) : null;
   };
 
   return {

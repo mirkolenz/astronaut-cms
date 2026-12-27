@@ -183,14 +183,9 @@ export function closeForm(id: string): void {
   setBase(id, undefined);
 }
 
-/** Forgets the history, such as once the changes have been discarded. */
-export function clearHistory(): void {
-  clearPageHistory();
-}
-
 /** Starts the page over, with no forms and no history. */
 export function resetForms(): void {
-  clearHistory();
+  clearPageHistory();
   usePageStore.setState({ forms: {}, bodyDirty: false, creating: undefined });
   baseUpdate(formsEditor, () => $setState($getRoot(), formsState, {}));
 }

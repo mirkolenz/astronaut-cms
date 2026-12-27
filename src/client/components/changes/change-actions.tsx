@@ -23,13 +23,13 @@ const subscribe = (notify: () => void) =>
 
 type Decision = { action: "publish" | "discard"; digest: string };
 
-interface BarAction {
-  label: string;
-  onSelect: () => void;
-  disabled?: boolean;
-}
-
-export function ChangeActions({ signOut }: { signOut: BarAction }) {
+export function ChangeActions({
+  signingOut,
+  onSignOut,
+}: {
+  signingOut: boolean;
+  onSignOut: () => void;
+}) {
   const { t } = useTranslation();
   const reviewing = useMatch({ from: "/changes", shouldThrow: false });
   // Only a review has to hear of changes made elsewhere while it is open.
@@ -84,21 +84,6 @@ export function ChangeActions({ signOut }: { signOut: BarAction }) {
         messages: { loading: t(($) => $.publish.updating), success: t(($) => $.publish.updated) },
       },
     );
-  const menu: BarAction[] = [
-    ...(reviewing && behind
-      ? [{ label: t(($) => $.publish.update), onSelect: updateDraft, disabled: blocked }]
-      : []),
-    ...(reviewing && count
-      ? [
-          {
-            label: t(($) => $.changes.discardAll),
-            onSelect: () => setDialog({ action: "discard", digest }),
-            disabled: !canDiscard,
-          },
-        ]
-      : []),
-    signOut,
-  ];
 
   // A dialog left open when the review was left would be there again on coming back.
   if (!reviewing && dialog) setDialog(undefined);
@@ -149,11 +134,22 @@ export function ChangeActions({ signOut }: { signOut: BarAction }) {
         </Button>
       )}
       <ActionsMenu size="icon-sm">
-        {menu.map(({ label, onSelect, disabled }) => (
-          <DropdownMenuItem key={label} onClick={onSelect} disabled={disabled}>
-            {label}
+        {reviewing && behind && (
+          <DropdownMenuItem onClick={updateDraft} disabled={blocked}>
+            {t(($) => $.publish.update)}
           </DropdownMenuItem>
-        ))}
+        )}
+        {reviewing && count > 0 && (
+          <DropdownMenuItem
+            onClick={() => setDialog({ action: "discard", digest })}
+            disabled={!canDiscard}
+          >
+            {t(($) => $.changes.discardAll)}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onClick={onSignOut} disabled={signingOut}>
+          {t(($) => $.common.signOut)}
+        </DropdownMenuItem>
       </ActionsMenu>
       <ConfirmDialog
         open={!!dialog}

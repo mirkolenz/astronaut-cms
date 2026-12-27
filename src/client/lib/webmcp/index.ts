@@ -24,7 +24,6 @@ import { z } from "astro/zod";
 import { config } from "@/client/lib/config";
 import { abortable } from "@/client/lib/abort";
 import { cmsToolCatalog, runTool } from "@/client/lib/tools";
-import { TOOL_NAME_PATTERN } from "@/shared/tools/exposable";
 import { INTERRUPTED, type AnyCmsTool, type ToolAnnotations } from "@/shared/tools/types";
 import type {
   WebmcpModelContext,
@@ -83,8 +82,6 @@ async function register(
   signal: AbortSignal,
 ): Promise<void> {
   try {
-    if (!TOOL_NAME_PATTERN.test(name)) throw new Error("not a usable tool name");
-
     await context.registerTool(
       {
         name,

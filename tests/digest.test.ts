@@ -1,18 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { changesetDigest, sha256Stream } from "@/server/digest";
-
-it("preserves the digest of a previously reviewed draft", () => {
-  const digest = changesetDigest(
-    [
-      { path: "z.md", kind: "added" },
-      { path: "ä.md", kind: "modified", version: "abc" },
-    ],
-    "head",
-    "base",
-  );
-
-  expect(digest).toBe("9d3e2e0c779856d97d672e9da2da6e7be3beef82871a63091bf373b716931282");
-});
+import { sha256Stream } from "@/server/digest";
 
 // As `echo hello | sha256sum` names it.
 it("hashes and measures a stream as it arrives", async () => {

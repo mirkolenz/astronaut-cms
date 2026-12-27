@@ -143,7 +143,7 @@ export function refusalOf(library: MediaLibraryId, { name, size }: UploadInfo): 
 
   switch (repoIssue ?? libraryIssue(limits, name, size)) {
     case "assetName":
-      return i18n.t(($) => $.validation.mediaFilename);
+      return i18n.t(($) => $.validation.assetName);
     case "length":
       return i18n.t(($) => $.validation.length);
     case "type":

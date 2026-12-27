@@ -221,24 +221,9 @@ export const fieldSchemaToZod = weakMemo((field: FieldSchema): z.ZodType => {
 
 type UnionField = Extract<FieldSchema, { type: "union" }>;
 
-// The variants of a discriminated union by the literal values of their tag.
-const variantIndex = weakMemo(({ discriminator, variants }: UnionField) => {
-  const index = new Map<unknown, FieldSchema>();
-
-  for (const variant of variants) {
-    const tag =
-      discriminator && variant.type === "object" ? variant.shape[discriminator] : undefined;
-    const values = tag?.type === "literal" ? [tag.value] : tag?.type === "enum" ? tag.options : [];
-
-    for (const value of values) if (!index.has(value)) index.set(value, variant);
-  }
-
-  return index;
-});
-
 /**
  * The variant of `schema` that `value` belongs to.
- * A discriminated union is resolved by its tag alone, looked up by its value,
+ * A discriminated union is resolved by its tag alone,
  * a plain union by the first variant that validates.
  */
 export function activeVariant(schema: UnionField, value: unknown): FieldSchema | undefined {
@@ -247,16 +232,11 @@ export function activeVariant(schema: UnionField, value: unknown): FieldSchema |
   if (discriminator) {
     if (!isRecord(value)) return undefined;
 
-    const tag = value[discriminator];
+    return variants.find((variant) => {
+      const tag = variant.type === "object" ? variant.shape[discriminator] : undefined;
 
-    return (
-      variantIndex(schema).get(tag) ??
-      variants.find((variant) => {
-        const field = variant.type === "object" ? variant.shape[discriminator] : undefined;
-
-        return field !== undefined && fieldSchemaToZod(field).safeParse(tag).success;
-      })
-    );
+      return tag !== undefined && fieldSchemaToZod(tag).safeParse(value[discriminator]).success;
+    });
   }
 
   return variants.find((variant) => fieldSchemaToZod(variant).safeParse(value).success);

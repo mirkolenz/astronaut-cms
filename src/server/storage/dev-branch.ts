@@ -19,7 +19,6 @@ import type { ClientMediaConfig } from "@/shared/media";
 import { isWithinDir, stripMediaPrefix } from "@/shared/paths";
 import { libraryPathIssue } from "@/shared/validation";
 import { limiter } from "@/shared/parallel";
-import { memoized } from "@/shared/memo";
 import { slugify } from "@/shared/url";
 import { found } from "@/server/storage/types";
 import type { BranchOptions } from "@/server/storage/base";
@@ -60,7 +59,6 @@ export class DevBranch {
   private readonly builds: BranchOptions["builds"];
   /** The blob of each published file. */
   private files = new Map<string, string>();
-  private readonly comparisons = new Map<string, Promise<FileChange[]>>();
   /** A snapshot waiting for its turn. */
   private queued?: Promise<string>;
   /** One use of the index at a time. */
@@ -248,15 +246,10 @@ export class DevBranch {
         return [line.slice(space + 1), line.slice(0, space)];
       }),
     );
-    this.comparisons.clear();
   }
 
   /** What `tree` changes of the published files. */
-  compare(tree: string): Promise<FileChange[]> {
-    return memoized(this.comparisons, tree, () => this.diff(tree));
-  }
-
-  private async diff(tree: string): Promise<FileChange[]> {
+  async compare(tree: string): Promise<FileChange[]> {
     const output = await this.records([
       "diff-tree",
       "-r",

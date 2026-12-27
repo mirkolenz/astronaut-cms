@@ -6,14 +6,14 @@ import { join } from "pathe";
 import { ObjectStoreLibrary } from "@/server/media";
 import { HttpError } from "@/server/errors";
 import { createStorage } from "@/server/storage";
-import type { EntryReader, MediaBackend, StorageBackend } from "@/server/storage/types";
+import type { EntryReader, MediaBackend } from "@/server/storage/types";
 import type { StorageBase } from "@/server/storage/base";
 import type { Session } from "@/server/session";
 import type { MediaLibraryId } from "@/shared/media";
 
 export interface RequestContext {
   session: Session;
-  storage: StorageBackend;
+  storage: StorageBase;
   /** One media library, resolved on first use since most requests never touch an object store. */
   media: (library: MediaLibraryId) => MediaBackend;
   /** The default branch's entries, which the live site is built from, opened on first use. */
@@ -47,7 +47,7 @@ function openObjectStore(): MediaBackend {
 }
 
 export function createContext(session: Session, byAssistant = false): RequestContext {
-  const storage: StorageBase = createStorage(session, { byAssistant });
+  const storage = createStorage(session, { byAssistant });
   let objectStore: MediaBackend | null = null;
   const media = (library: MediaLibraryId): MediaBackend =>
     library === "repo" ? storage : (objectStore ??= openObjectStore());

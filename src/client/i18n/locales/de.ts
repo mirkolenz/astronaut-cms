@@ -261,7 +261,7 @@ const de: TranslationShape<typeof en> = {
     length: "Dieser Name ist zu lang.",
     type: "Verwenden Sie einen sichtbaren Dateinamen mit einer Endung, die zu dieser Datei passt.",
     slug: "Verwenden Sie „{{id}}“ als Adresse.",
-    mediaFilename: "Entfernen Sie # und ? aus dem Datei- oder Ordnernamen.",
+    assetName: "Entfernen Sie # und ? aus dem Datei- oder Ordnernamen.",
     exists: "„{{name}}“ existiert bereits.",
   },
   session: {
@@ -454,8 +454,7 @@ const de: TranslationShape<typeof en> = {
       "Diese Runde ist auch ohne die frühere Unterhaltung zu groß für das Modell. Kürzen Sie die Nachricht oder hängen Sie weniger an.",
     savedMedia: "In der Medienbibliothek gespeichert: {{refs}}",
     thinking: "Denkt nach...",
-    thoughtBriefly: "Hat einige Sekunden nachgedacht",
-    thoughtFor: "Hat {{seconds}}s nachgedacht",
+    thought: "Hat nachgedacht",
     working: "Arbeitet...",
     send: "Senden",
     stop: "Stoppen",

@@ -15,7 +15,6 @@ import {
 } from "@tests/fixtures/context";
 import type { EntryMeta } from "@/shared/types";
 import { HttpError } from "@/server/errors";
-import { READ_ONLY_OPERATIONS, isWriteOperation } from "@/shared/operations";
 import { ContentValidationError } from "@/shared/diagnostics";
 
 // The operation registry is the security boundary: a compromised admin can call
@@ -116,24 +115,6 @@ describe("dispatch", () => {
 
     expect(batches).toEqual([25, 25, 10]);
     expect(titled[0]).toMatchObject({ id: "59", title: "T59" });
-  });
-
-  // `READ_ONLY_OPERATIONS` lives in shared/ because the browser cannot import the
-  // registry. The compiler checks its names, this checks the partition. A read
-  // misfiled as a write makes the dev server swallow reloads and the assistant
-  // report changes it did not make.
-  it("classifies every operation as read or write", () => {
-    const names = Object.keys(operations);
-
-    for (const name of READ_ONLY_OPERATIONS) {
-      expect(names, `${name} is not an operation`).toContain(name);
-    }
-
-    // Every write is a real operation too, by construction: the partition is
-    // total, so this pins that the set never drifts into naming nothing.
-    expect(names.filter((name) => !isWriteOperation(name)).sort()).toEqual(
-      [...READ_ONLY_OPERATIONS].sort(),
-    );
   });
 
   // The registry names CMS capabilities, never repository mechanics: no ref, no

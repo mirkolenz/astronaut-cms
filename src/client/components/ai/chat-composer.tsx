@@ -158,7 +158,6 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
   const fileInputRef = useRef<HTMLInputElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const chatRevision = useRef(0);
-  const submitting = useRef(false);
   const busy = status === "submitted" || status === "streaming";
 
   const chosen = modelConfig(model);
@@ -223,9 +222,8 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
     const prompt = text.trim();
     const revision = chatRevision.current;
 
-    if (submitting.current || busy || (!prompt && attachments.length === 0)) return;
+    if (preparing || busy || (!prompt && attachments.length === 0)) return;
 
-    submitting.current = true;
     setPreparing(true);
 
     let prepared;
@@ -236,7 +234,6 @@ export function ChatComposer({ chat, className }: { chat: CmsChat; className?: s
 
       return;
     } finally {
-      submitting.current = false;
       setPreparing(false);
     }
 

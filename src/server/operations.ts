@@ -40,12 +40,9 @@ import type { RequestContext } from "@/server/context";
 import { HttpError } from "@/server/errors";
 import { BoundedCache, contentKey } from "@/shared/coalesce";
 import {
-  keepsTrash,
   type EntryEdit,
   type EntryReader,
   type MediaBackend,
-  type MediaTrash,
-  type StorageBackend,
   type StoredEntryMeta,
 } from "@/server/storage/types";
 import type { Failure } from "@/shared/errors";
@@ -248,8 +245,9 @@ function refuse(message: string): never {
   throw new ContentValidationError([diagnostic(message)]);
 }
 
-function trashOf(media: MediaBackend): MediaTrash {
-  if (!keepsTrash(media)) {
+/** Only an object store keeps a trash, a repository keeping deleted files in git. */
+function trashOf(media: MediaBackend): ObjectStoreLibrary {
+  if (!(media instanceof ObjectStoreLibrary)) {
     refuse(
       "This library keeps no trash. Discard the pending changes to bring a deleted file back.",
     );
@@ -291,7 +289,7 @@ const knownFields = new BoundedCache<{ title: string | undefined; value: unknown
  * What a listing reads off each entry's data, which is its frontmatter alone, no body being parsed.
  * One that does not parse keeps its listed title and sorts last, rather than hiding the collection.
  */
-async function listedFields(storage: StorageBackend, entries: readonly StoredEntryMeta[]) {
+async function listedFields(storage: EntryReader, entries: readonly StoredEntryMeta[]) {
   const keys = entries.map(contentKey);
   const fields = keys.map((key) => (key ? knownFields.get(key) : undefined));
   const unread = entries.flatMap((entry, index) => (fields[index] ? [] : [{ entry, index }]));
@@ -601,7 +599,7 @@ export const operations = {
   listTrash: op(z.object({ library }), async (ctx, input) => {
     const media = ctx.media(input.library);
 
-    return keepsTrash(media) ? media.listTrash() : [];
+    return media instanceof ObjectStoreLibrary ? media.listTrash() : [];
   }),
 
   restoreMedia: op(z.object({ library, id: z.string() }), async (ctx, { library, id }) => {

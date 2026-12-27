@@ -9,7 +9,8 @@ import { BlockDragProvider } from "@/client/editor/drag";
 import { Body, type BodyHandle } from "@/client/components/editors/body-editor";
 import { InspectorPanel } from "@/client/components/editors/component-inspector";
 import { HistoryControls } from "@/client/components/editors/history-controls";
-import { clearHistory, resetForms } from "@/client/stores/form-store";
+import { clearPageHistory } from "@/client/lib/page-history";
+import { resetForms } from "@/client/stores/form-store";
 import { usePageStore, useUnsavedChanges } from "@/client/stores/page-store";
 import {
   UnsavedChangesDialog,
@@ -127,7 +128,7 @@ export function EntryEditor({
   // Starts the edit over from `stored`, with a history of its own.
   const restore = (stored: StoredEntry) => {
     // Cleared first, so loading has no history to rebase.
-    clearHistory();
+    clearPageHistory();
     setDropSession((session) => session + 1);
     load(stored);
   };

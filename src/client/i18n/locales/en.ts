@@ -254,7 +254,7 @@ const en = {
     length: "This name is too long.",
     type: "Use a visible file name with an extension that suits this file.",
     slug: 'Use "{{id}}" as the address.',
-    mediaFilename: "Remove # and ? from the file or folder name.",
+    assetName: "Remove # and ? from the file or folder name.",
     exists: '"{{name}}" already exists.',
   },
   session: {
@@ -443,8 +443,7 @@ const en = {
       "This turn is too large for the model, even without the earlier conversation. Shorten the message or attach less.",
     savedMedia: "Saved to the media library: {{refs}}",
     thinking: "Thinking...",
-    thoughtBriefly: "Thought for a few seconds",
-    thoughtFor: "Thought for {{seconds}}s",
+    thought: "Thought",
     working: "Working...",
     send: "Send",
     stop: "Stop",

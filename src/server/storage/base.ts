@@ -9,7 +9,6 @@ import type {
   MediaUpload,
   BuildMode,
   EntryEdit,
-  StorageBackend,
   StoredEntryMeta,
 } from "@/server/storage/types";
 import {
@@ -494,7 +493,7 @@ export function compareReviewTrees(
  * A Git storage backend is also the repository media library, committed to the same draft branch as content.
  * One instance serves one request, and only what object ids name is cached beyond it.
  */
-export abstract class StorageBase implements StorageBackend, MediaBackend {
+export abstract class StorageBase implements MediaBackend {
   protected readonly options: StorageOptions;
   protected readonly schemas: CollectionManifest;
   protected readonly mediaDirectory: string;
@@ -527,8 +526,14 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     this.libraryOf = libraryOf;
   }
 
+  /** Names the content the reads see, which changes with every write, empty where nothing does. */
   revision(): Promise<string> {
     return Promise.resolve("");
+  }
+
+  /** The commit the reads see, for later ones to name, undefined for a storage of a single state. */
+  pinned(): Promise<string | undefined> {
+    return Promise.resolve(undefined);
   }
 
   listEntries(collection: string): Promise<StoredEntryMeta[]> {
@@ -657,15 +662,23 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     expectedVersion?: string,
   ): Promise<void>;
 
+  /** Publishes the changeset `digest` names, and nothing written after the editor reviewed it. */
   abstract publish(digest: string): Promise<void>;
   abstract update(): Promise<void>;
+  /** Takes back the change at `path`, or without one the whole changeset `digest` names. */
   abstract discard(digest: string, path?: string): Promise<void>;
+  /** Where the deployment of the target's branch stands, null without that branch. */
   abstract getDeployment(target: DeploymentTarget): Promise<Deployment | null>;
+  /** Starts a build of an unbuilt draft or retries a failed or unreported build. */
   abstract buildBranch(retry?: boolean): Promise<void>;
+  /** Everything pending since the last publish, as one reviewable unit. */
   abstract getChanges(): Promise<Draft>;
   abstract getChangeDetail(path: string, digest: string): Promise<ChangeDetail>;
 
-  /** The single funnel for content writes, where content validity is enforced so an invalid entry never reaches storage. */
+  /**
+   * The single funnel for content writes, where content validity is enforced so an invalid entry never reaches storage.
+   * Answers with the entry's new version, absent for a backend that names none.
+   */
   async saveEntry(
     collection: string,
     id: string,
@@ -734,6 +747,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     });
   }
 
+  /** Takes the {@link VersionedContent} version its caller read, so a write cannot discard one that landed in between. Absent means whatever is there. */
   async deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void> {
     const message = `Delete ${collection}/${id}`;
 
@@ -803,12 +817,17 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return this.readEntry(stored);
   }
 
+  /** The texts of files listings reported, read in bulk where the backend can, undefined for a missing one. */
   async readTexts(paths: readonly string[]): Promise<(string | undefined)[]> {
     await this.prefetch(paths);
 
     return inParallel(paths, async (path) => (await found(this.readFile(path, false)))?.content);
   }
 
+  /**
+   * The entries a listing reported, read in bulk where the backend can, undefined for one that does not parse.
+   * `versioned` for entries to be written, which a bulk read may not name a version of.
+   */
   async readEntries(
     metas: readonly EntryMeta[],
     versioned = false,
@@ -852,7 +871,10 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     await this.saveEntry(collection, targetId, { data, body, format, createOnly: true }, entry);
   }
 
-  /** A glob entry's file moves atomically. A file collection rewrites its one container, keeping the entry's position. */
+  /**
+   * A glob entry's file moves atomically. A file collection rewrites its one container, keeping the entry's position.
+   * `edits`, the entries referencing it, are written in the same commit.
+   */
   async renameEntry(
     collection: string,
     oldId: string,
@@ -914,6 +936,10 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     });
   }
 
+  /**
+   * Writes `edits` in one commit. Where the renamed file is in the repository
+   * library, `media` names it, and it moves in that commit too.
+   */
   async updateReferences(
     edits: readonly EntryEdit[],
     message: string,
@@ -1106,6 +1132,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return col.loaderFileName;
   }
 
+  /** The file of a source collection as text, empty where it does not exist yet. */
   async getSource(collection: string): Promise<SourceContent> {
     const path = this.sourcePath(collection);
     const file = await found(this.readFile(path));
@@ -1113,6 +1140,7 @@ export abstract class StorageBase implements StorageBackend, MediaBackend {
     return { path, content: file?.content ?? "", ...(file?.version && { version: file.version }) };
   }
 
+  /** Writes the whole file of a source collection, refused where it is no longer at `expectedVersion`. */
   async saveSource(
     collection: string,
     content: string,
