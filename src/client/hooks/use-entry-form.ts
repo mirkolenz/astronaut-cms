@@ -5,6 +5,7 @@ import { useSaveEntry } from "@/client/queries/use-entries";
 import { sameJson } from "@/shared/json";
 import { config } from "@/client/lib/config";
 import { getForm, markSaved, openForm, setField, showErrors } from "@/client/stores/form-store";
+import type { FormValues } from "@/client/stores/page-store";
 import { schemaDefaults } from "@/shared/collection-schema";
 import type { FieldSchema } from "@/shared/field-schema";
 import type { EntryContent, EntryFormat } from "@/shared/types";
@@ -25,6 +26,8 @@ interface EntryFormOptions {
   newFormat?: EntryFormat;
   /** The title the draft starts with, in the collection's title field. */
   newTitle?: string;
+  /** What else the draft starts with. */
+  newData?: FormValues;
   /** Whether there are edits, which the stored entry then does not replace. */
   dirty: boolean;
   /** Whether other entries share the version, as in a file collection. */
@@ -42,6 +45,7 @@ export function useEntryForm({
   entry,
   newFormat,
   newTitle,
+  newData,
   dirty,
   shared = false,
   onLoad,
@@ -64,13 +68,13 @@ export function useEntryForm({
   useLayoutEffect(() => {
     if (!draft) return;
 
-    openForm(form, { values: schemaDefaults(fields), shape: fields });
+    openForm(form, { values: { ...newData, ...schemaDefaults(fields) }, shape: fields });
     const { titleField, titleLocale } = config.collections[collection] ?? {};
 
     // A localized title starts out in the default language.
     if (newTitle && titleField)
       setField(form, titleField, titleLocale ? { [titleLocale]: newTitle } : newTitle);
-  }, [form, draft, fields, collection, newTitle]);
+  }, [form, draft, fields, collection, newTitle, newData]);
 
   useLayoutEffect(() => {
     if (!entry) return;

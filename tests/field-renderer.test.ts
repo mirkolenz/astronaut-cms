@@ -15,6 +15,7 @@ import {
   getDefaultValue,
   isInvalid,
   newItem,
+  newRecord,
   setAt,
   switchVariant,
 } from "@/client/lib/field-values";
@@ -127,6 +128,14 @@ it("keeps the instant of a timestamp in another spelling than ISO", () => {
 
   expect(input.type).toBe("datetime-local");
   expect(new Date(input.read(input.value))).toEqual(new Date(value));
+});
+
+it("starts a record of a list with the id its schema asks for", () => {
+  const shape = { id: { type: "string" }, name: { type: "string" } } as const;
+
+  expect(newRecord(shape, "zoe", "array")).toEqual({ id: "zoe" });
+  expect(newRecord({ name: shape.name }, "zoe", "array")).toEqual({});
+  expect(newRecord(shape, "zoe", "object")).toEqual({});
 });
 
 it("asks to set a required value its control cannot show as missing", () => {

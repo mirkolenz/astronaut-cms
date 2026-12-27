@@ -11,7 +11,13 @@ import { EntryFields } from "@/client/components/editors/entry-fields";
 import { InspectorPanel } from "@/client/components/editors/component-inspector";
 import { HistoryControls } from "@/client/components/editors/history-controls";
 import { closeForm, getForm, resetForms } from "@/client/stores/form-store";
-import { useFormDirty, usePageStore, useUnsavedChanges } from "@/client/stores/page-store";
+import {
+  useFormDirty,
+  usePageStore,
+  useUnsavedChanges,
+  type FormValues,
+} from "@/client/stores/page-store";
+import { newRecord } from "@/client/lib/field-values";
 import { objectShape, type FieldSchema } from "@/shared/field-schema";
 import { dataFormatOf, type EntryFormat, type EntryMeta } from "@/shared/types";
 import type { EntryReference } from "@/shared/entry-references";
@@ -80,9 +86,12 @@ export function FileCollectionEditor({
   const deleteCheck = useReferenceCheck(deleteTarget, "delete");
   // A new entry is held here until its first save creates it, so an abandoned
   // one never lands in the file as an empty (schema-invalid) record.
-  const [draft, setDraft] = useState<{ id: string; title?: string; expanded: boolean } | null>(
-    null,
-  );
+  const [draft, setDraft] = useState<{
+    id: string;
+    title?: string;
+    data: FormValues;
+    expanded: boolean;
+  } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // Leaving the page drops the history, so unsaved changes are confirmed first.
   const blocker = useUnsavedChangesBlocker(useUnsavedChanges());
@@ -232,6 +241,7 @@ export function FileCollectionEditor({
                 shape={shape}
                 newFormat={format}
                 newTitle={draft.title}
+                newData={draft.data}
                 expanded={draft.expanded}
                 onToggle={() => setDraft({ ...draft, expanded: !draft.expanded })}
                 onDelete={() => discardDraft()}
@@ -249,7 +259,7 @@ export function FileCollectionEditor({
             existingIds={entries.map((entry) => entry.id)}
             onSubmit={(id, _format, title) => {
               setShowAddDialog(false);
-              setDraft({ id, title, expanded: true });
+              setDraft({ id, title, data: newRecord(shape, id, file?.layout), expanded: true });
             }}
             onCancel={() => setShowAddDialog(false)}
           />
@@ -287,6 +297,7 @@ function FileEntryCard({
   shape,
   newFormat,
   newTitle,
+  newData,
   expanded,
   handle,
   onToggle,
@@ -302,6 +313,8 @@ function FileEntryCard({
   newFormat?: EntryFormat;
   /** The title a draft starts with. */
   newTitle?: string;
+  /** What else a draft starts with. */
+  newData?: FormValues;
   expanded: boolean;
   /** The drag handle, for a collection in file order. */
   handle?: ReactNode;
@@ -327,6 +340,7 @@ function FileEntryCard({
     entry,
     newFormat,
     newTitle,
+    newData,
     dirty: isDirty,
     shared: true,
   });

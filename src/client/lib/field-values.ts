@@ -3,6 +3,8 @@ import type { z } from "astro/zod";
 import { diagnosticPath, formatPath } from "@/shared/diagnostics";
 import { isRecord, isRequired, type FieldSchema } from "@/shared/field-schema";
 import { contentDate, isDateText } from "@/shared/validation";
+import type { FileEntryLayout } from "@/shared/types";
+import type { FormValues } from "@/client/stores/page-store";
 import { activeVariant, fieldSchemaToZod } from "@/shared/field-to-zod";
 import { weakMemo } from "@/shared/memo";
 import { collectResolvableLeaves } from "@/shared/resolvable-leaves";
@@ -115,6 +117,13 @@ const required = weakMemo((field: FieldSchema): FieldSchema => ({
 
 /** The value a field that may do without one gets once it is set, as if it had to have one. */
 export const seedValue = (field: FieldSchema): unknown => getDefaultValue(required(field));
+
+/** What a new record of a file starts with. One in a list holds its id itself, which its schema may ask for. */
+export const newRecord = (
+  shape: Record<string, FieldSchema>,
+  id: string,
+  layout: FileEntryLayout | undefined,
+): FormValues => (layout === "array" && shape.id?.type === "string" ? { id } : {});
 
 /** A date in another spelling than ISO as an ISO one in the local time zone, in which `Date` reads it. */
 function localDate(value: string): string {
