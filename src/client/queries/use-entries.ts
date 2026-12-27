@@ -14,12 +14,13 @@ import { retryDelayOf } from "@/client/lib/errors";
 import { queryClient } from "@/client/lib/query-client";
 import { config } from "@/client/lib/config";
 import { buildPreviewUrl } from "@/client/lib/preview-url";
-import type {
-  Deployment,
-  DeploymentTarget,
-  EntryContent,
-  SaveEntryRequest,
-  SourceContent,
+import {
+  entryFilePath,
+  type Deployment,
+  type DeploymentTarget,
+  type EntryContent,
+  type SaveEntryRequest,
+  type SourceContent,
 } from "@/shared/types";
 
 // None of these mutations invalidates anything: what a write ages is stated once
@@ -133,18 +134,23 @@ export function useSaveEntry(collection: string, id: string) {
     mutationFn: (entry: SaveEntryRequest) => call("saveEntry", { collection, id, entry }),
     // The refetch the save triggered is still in flight, so the editor is given
     // the version its next save has to carry directly. Without it a second save
-    // inside that window would look stale and be refused.
-    onSuccess: ({ version }, saved) => {
+    // inside that window would look stale and be refused. A new file is cached
+    // too, or its page would wait for it and drop what is typed meanwhile, but
+    // not a record, which the server may give its id.
+    onSuccess: ({ version }, { data, body, format }) => {
+      const col = config.collections[collection];
+
       queryClient.setQueryData(
         cmsKeys.entry(collection, id),
-        (current: EntryContent | undefined) =>
-          current && {
-            ...current,
-            data: saved.data,
-            body: saved.body,
-            format: saved.format,
-            ...(version && { version }),
-          },
+        (current: EntryContent | undefined) => {
+          const path =
+            current?.path ??
+            (col?.loaderType === "glob" ? entryFilePath(col, id, format) : undefined);
+
+          return path === undefined
+            ? undefined
+            : { ...current, id, path, data, body, format, ...(version && { version }) };
+        },
       );
     },
   });

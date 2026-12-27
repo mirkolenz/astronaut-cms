@@ -1,13 +1,21 @@
+import "@tests/fixtures/client";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
+import { config } from "@/client/lib/config";
 import { queryClient } from "@/client/lib/query-client";
-import { fieldsQuery } from "@/client/queries/use-entries";
+import { entryQuery, fieldsQuery, useSaveEntry } from "@/client/queries/use-entries";
 import type { OperationInput } from "@/server/operations";
 import type { StoredEntryMeta } from "@/server/storage/types";
+import { authorsCollection } from "@tests/fixtures/collections";
 
 const server = vi.hoisted(() => ({ second: "b1", asked: new Array<string[]>() }));
 
 vi.mock("@/client/lib/api", () => ({
-  call: async (_: string, { ids }: OperationInput<"getEntryFields">) => {
+  call: async (operation: string, { ids }: OperationInput<"getEntryFields">) => {
+    if (operation === "saveEntry") return { version: "v1" };
+
     server.asked.push(ids);
 
     return ids.map((id) => ({ id, blob: id === "b" ? server.second : "a1", title: `T${id}` }));
@@ -22,6 +30,37 @@ const listed = (): StoredEntryMeta[] =>
     format: "md",
     blob: id === "b" ? server.second : "a1",
   }));
+
+// Its page then opens at once, and keeps what was typed during the save.
+// A record of a file is left to the server, which may give it an id.
+it("caches a new entry as it was saved, unless it is a record of a file", async () => {
+  const entry = { data: { title: "New" }, body: "Text", format: "md" } as const;
+  const saves: (() => Promise<unknown>)[] = [];
+
+  config.collections.team = authorsCollection;
+
+  function Page() {
+    const post = useSaveEntry("posts", "new");
+    const record = useSaveEntry("team", "new");
+
+    saves.push(() => post.mutateAsync(entry));
+    saves.push(() => record.mutateAsync({ ...entry, format: "json" }));
+
+    return null;
+  }
+
+  renderToStaticMarkup(
+    createElement(QueryClientProvider, { client: queryClient }, createElement(Page)),
+  );
+  await Promise.all(saves.map((save) => save()));
+
+  expect(queryClient.getQueryData(entryQuery("team", "new").queryKey)).toBeUndefined();
+  expect(queryClient.getQueryData(entryQuery("posts", "new").queryKey)).toMatchObject({
+    ...entry,
+    id: "new",
+    version: "v1",
+  });
+});
 
 it("reads an entry without a blob again once the draft moved", async () => {
   const [entry] = listed();
