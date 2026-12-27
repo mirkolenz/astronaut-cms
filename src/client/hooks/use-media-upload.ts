@@ -158,8 +158,8 @@ export function useMediaUpload(
         taken.add(path);
       }
 
-      // Empty where both are kept, since every path is free then.
-      setConflicts(queued);
+      // Another pick may still wait for its confirmation.
+      setConflicts((queue) => [...queue, ...queued]);
       send(free, false, onSent);
     } catch (error) {
       toastError(errorMessage(error));
