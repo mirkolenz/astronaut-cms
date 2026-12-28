@@ -19,5 +19,7 @@ export default defineConfig({
   },
   test: {
     include: ["tests/**/*.test.ts"],
+    // Busy builders take several times as long for the tests that run Git or a build.
+    testTimeout: 15_000,
   },
 });

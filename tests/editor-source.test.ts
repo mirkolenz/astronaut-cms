@@ -323,34 +323,34 @@ it.each([
 });
 
 // Markdown reads a block by what is around it, so any two have to stay what they are side by side.
-it("reads the same content once reopened, whichever blocks an edit brings together", () => {
-  const blocks = [
-    "text [1] and *it*",
-    "# Title",
-    "- a\n- b",
-    "- a\n\n  - b\n\n  c",
-    "1. a\n2. b",
-    "1. a\n\n   - b\n\n   c",
-    "> - a\n> - b",
-    "```js\na\n```",
-    "---",
-    "[a]: /one",
-    "[a]: /two",
-    "<Note>\n  a\n</Note>",
-  ];
+const blocks = [
+  "text [1] and *it*",
+  "# Title",
+  "- a\n- b",
+  "- a\n\n  - b\n\n  c",
+  "1. a\n2. b",
+  "1. a\n\n   - b\n\n   c",
+  "> - a\n> - b",
+  "```js\na\n```",
+  "---",
+  "[a]: /one",
+  "[a]: /two",
+  "<Note>\n  a\n</Note>",
+];
+
+it.each(blocks)("reads the same content once reopened, whichever block follows %j", (first) => {
   const contentOf = ({ editor }: TestEditor) =>
     JSON.stringify(editor.read($convertToMdast), (key, value: unknown) =>
       key === "position" || key === "data" ? undefined : value,
     );
 
-  for (const first of blocks)
-    for (const second of blocks)
-      for (const index of [0, 1]) {
-        const opened = openEditor([first, "gone", second, "[x][a]"].join("\n\n"));
+  for (const second of blocks)
+    for (const index of [0, 1]) {
+      const opened = openEditor([first, "gone", second, "[x][a]"].join("\n\n"));
 
-        opened.editor.update(() => $getRoot().getChildAtIndex(index)?.remove(), { discrete: true });
+      opened.editor.update(() => $getRoot().getChildAtIndex(index)?.remove(), { discrete: true });
 
-        for (const markdown of new Set([opened.read(), opened.print()]))
-          expect(contentOf(openEditor(markdown)), markdown).toBe(contentOf(opened));
-      }
+      for (const markdown of new Set([opened.read(), opened.print()]))
+        expect(contentOf(openEditor(markdown)), markdown).toBe(contentOf(opened));
+    }
 });
