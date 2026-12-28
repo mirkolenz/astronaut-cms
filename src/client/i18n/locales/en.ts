@@ -195,8 +195,7 @@ const en = {
     title: "Changes",
     pending_one: "One saved change",
     pending_other: "{{count}} saved changes",
-    none: "No pending changes",
-    empty: "There are no saved changes to review.",
+    none: "No saved changes",
     added: "Added",
     modified: "Edited",
     deleted: "Deleted",
@@ -227,7 +226,6 @@ const en = {
       "This restores the published version and deletes a new file. This cannot be undone.",
     discarded: "Changes discarded",
     failedLoad: "Could not load the changes.",
-    unavailable: "Changes unavailable",
   },
   i18n: {
     language: "Language",

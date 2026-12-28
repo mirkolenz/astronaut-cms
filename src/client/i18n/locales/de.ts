@@ -202,8 +202,7 @@ const de: TranslationShape<typeof en> = {
     title: "Änderungen",
     pending_one: "Eine Änderung",
     pending_other: "{{count}} Änderungen",
-    none: "Keine offenen Änderungen",
-    empty: "Es gibt keine Änderungen zu prüfen.",
+    none: "Keine Änderungen",
     added: "Neu",
     modified: "Bearbeitet",
     deleted: "Gelöscht",
@@ -234,7 +233,6 @@ const de: TranslationShape<typeof en> = {
       "Der veröffentlichte Stand wird wiederhergestellt, eine neue Datei wird gelöscht. Dies kann nicht rückgängig gemacht werden.",
     discarded: "Änderungen verworfen",
     failedLoad: "Änderungen konnten nicht geladen werden.",
-    unavailable: "Änderungen nicht verfügbar",
   },
   i18n: {
     language: "Sprache",

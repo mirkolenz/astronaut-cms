@@ -8,15 +8,10 @@ import { toLabel } from "@/shared/labels";
 import { dirSegments, parentDir } from "@/client/lib/entry-tree";
 import { joinLocale, splitLocale } from "@/shared/i18n";
 import { collectionI18n } from "@/client/lib/content-i18n";
-import { Scale } from "lucide-react";
-import { fileUrl } from "@/client/lib/routes";
 import { libraryLabel } from "@/client/lib/media";
 import { sitePages } from "@/client/lib/site-pages";
-import { LICENSES_PATH } from "@/shared/auth";
-import { UiLocaleMenu } from "@/client/components/layout/ui-locale-menu";
+import { UserMenu } from "@/client/components/layout/user-menu";
 import { LabelTooltip } from "@/client/components/icon-button";
-import { buttonVariants } from "@/client/components/ui/button";
-import { ExternalLink } from "@/client/components/external-link";
 import { SidebarTrigger } from "@/client/components/ui/sidebar";
 import {
   Breadcrumb,
@@ -132,18 +127,7 @@ export function Header() {
           ))}
         </BreadcrumbList>
       </Breadcrumb>
-      <div className="ml-auto flex items-center gap-1">
-        <LabelTooltip label={t(($) => $.layout.licenses)}>
-          <ExternalLink
-            href={fileUrl(LICENSES_PATH)}
-            aria-label={t(($) => $.layout.licenses)}
-            className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
-          >
-            <Scale />
-          </ExternalLink>
-        </LabelTooltip>
-        <UiLocaleMenu />
-      </div>
+      <UserMenu />
     </header>
   );
 }

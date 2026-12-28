@@ -5,6 +5,7 @@
  */
 import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { $getNodeByKey, type LexicalEditor, type LexicalNode, type NodeKey } from "lexical";
@@ -349,11 +350,7 @@ function CollectionLink({ name }: { name: string }) {
     <Link
       to="/collections/$collection"
       params={{ collection: name }}
-      className={buttonVariants({
-        variant: "outline",
-        size: "sm",
-        className: "w-full justify-start",
-      })}
+      className={cn(buttonVariants({ variant: "outline", size: "sm" }), "w-full justify-start")}
     >
       <Icon />
       {t(($) => $.editors.editCollection, { collection: collectionLabel(name) })}

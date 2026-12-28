@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { formatSize } from "@/client/lib/media";
 import { queryClient } from "@/client/lib/query-client";
 import { cmsKeys } from "@/client/lib/query-keys";
-import { call } from "@/client/lib/api";
 import { toLabel } from "@/shared/labels";
 import type { ChangeDetail, FileChange, ReviewFile } from "@/shared/types";
 import { describeChange } from "@/client/lib/changes";
@@ -24,13 +23,8 @@ import { Button } from "@/client/components/ui/button";
 import { ExternalLink } from "@/client/components/external-link";
 import { EntryLink, EntryPreviewLink } from "@/client/components/changes/entry-link";
 import { DiscardChange } from "@/client/components/changes/discard-change";
-import { useDeployment } from "@/client/queries/use-entries";
+import { comparisonQuery, useDeployment, useReviewed } from "@/client/queries/use-entries";
 import { errorCode } from "@/shared/errors";
-
-interface Comparison {
-  change: FileChange;
-  digest: string;
-}
 
 const SIDES = ["before", "after"] as const;
 
@@ -99,15 +93,15 @@ function Versions(detail: ChangeDetail) {
 /** Long or multi-line texts read better as a diff than side by side. */
 const isLong = (text = "") => text.length > 200 || text.includes("\n");
 
-function ComparisonDetails({ change: { path, previousPath }, digest }: Comparison) {
+function ComparisonDetails({
+  change: { path, previousPath },
+  digest,
+}: {
+  change: FileChange;
+  digest: string;
+}) {
   const { t } = useTranslation();
-  const { data, error, refetch } = useQuery({
-    queryKey: [...cmsKeys.comparisons(digest), path],
-    queryFn: () => call("getChangeDetail", { path, digest }),
-    staleTime: Infinity,
-    // The review gate counts these results, so they outlive the row that is closed.
-    gcTime: Infinity,
-  });
+  const { data, error, refetch } = useQuery(comparisonQuery(digest, path));
 
   if (error) {
     const stale = errorCode(error) === "staleChangeset";
@@ -208,8 +202,16 @@ function ChangeRow({
   changes,
   digest,
   preview,
+  reviewed,
   first,
-}: Comparison & { changes: FileChange[]; preview?: string; first: boolean }) {
+}: {
+  change: FileChange;
+  changes: FileChange[];
+  digest: string;
+  preview?: string;
+  reviewed: boolean;
+  first: boolean;
+}) {
   const { t } = useTranslation();
   const { label, collection, entryId, kind } = describeChange(change);
   const [open, setOpen] = useState(first);
@@ -226,7 +228,7 @@ function ChangeRow({
           <Badge variant={kind === "deleted" ? "destructive" : "secondary"}>
             {t(($) => $.changes[kind])}
           </Badge>
-          {change.preReviewed && (
+          {reviewed && (
             <Badge variant="outline">
               <Check />
               {t(($) => $.changes.reviewed)}
@@ -249,18 +251,20 @@ function ChangeRow({
 export function ChangeList({ changes, digest }: { changes: FileChange[]; digest: string }) {
   const { t } = useTranslation();
   const { url, phase } = useDeployment("preview");
+  const reviewed = useReviewed(changes, digest);
 
-  if (!changes.length) return <p>{t(($) => $.changes.empty)}</p>;
+  if (!changes.length) return <p>{t(($) => $.changes.none)}</p>;
 
   // The first change still to review starts open.
-  const first = changes.find((change) => !change.preReviewed);
+  const first = reviewed.indexOf(false);
 
   return (
     <ItemGroup>
-      {changes.map((change) => (
+      {changes.map((change, index) => (
         <ChangeRow
           key={digest + change.path}
-          first={change === first}
+          first={index === first}
+          reviewed={!!reviewed[index]}
           change={change}
           changes={changes}
           digest={digest}

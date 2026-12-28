@@ -20,6 +20,7 @@ import {
   type Deployment,
   type DeploymentTarget,
   type EntryContent,
+  type FileChange,
   type SaveEntryRequest,
   type SourceContent,
 } from "@/shared/types";
@@ -239,6 +240,24 @@ export function useChanges(poll = false) {
     // Paused while a rate limit lasts.
     refetchInterval: ({ state }) =>
       poll && Math.max(CHANGESET_STALE_TIME, retryDelayOf(state.error)),
+  });
+}
+
+export const comparisonQuery = (digest: string, path: string) =>
+  queryOptions({
+    queryKey: [...cmsKeys.comparisons(digest), path],
+    queryFn: () => call("getChangeDetail", { path, digest }),
+    staleTime: Infinity,
+    // The review counts these results, so they outlive the page.
+    gcTime: Infinity,
+  });
+
+/** Which changes the editor has seen, by making them or by opening them, which loads the comparison. */
+export function useReviewed(changes: readonly FileChange[], digest: string): boolean[] {
+  return useQueries({
+    queries: changes.map(({ path }) => ({ ...comparisonQuery(digest, path), enabled: false })),
+    combine: (results) =>
+      changes.map(({ preReviewed = false }, index) => preReviewed || !!results[index]?.isSuccess),
   });
 }
 

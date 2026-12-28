@@ -210,7 +210,8 @@ For binary files, use the image preview or the links to open the corresponding v
 PNG, JPEG, GIF, WebP and AVIF images up to 1 MiB are previewed, also those stored with Git LFS.
 
 Changes only you made in the CMS are marked **Reviewed**, since you saw them while making them.
-**Publish** becomes available once every other change has been opened, and a later save starts the review over.
+Opening any other change marks it as well.
+**Publish** becomes available once every change is marked, and a later save starts the review over.
 Without the assistant and browser agents, there is usually nothing to open.
 A change needs opening when any of the following holds:
 
@@ -224,7 +225,7 @@ The review protects editors from changes they have not seen, not against themsel
 
 Choose **Publish** and confirm once after reviewing the whole draft.
 Publishing sends the reviewed version directly to the website.
-Use **Discard all** in the actions menu to abandon the entire draft, or the discard button of a row on the **Changes** page to take back that file alone.
+Use **Discard all** in the publish bar to abandon the entire draft, or the discard button of a row on the **Changes** page to take back that file alone.
 The confirmation lists what still references a file that the discard removes or renames back, and which restored references name a file the draft renamed or deleted.
 The server rejects each of these actions if the saved changes have changed since you opened the confirmation.
 This protects against stale edits.
