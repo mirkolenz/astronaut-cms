@@ -557,7 +557,7 @@ describe("source collections", () => {
     store.seed(BIB, "@article{a, title = {A}}");
 
     await expect(store.listEntries("publications")).resolves.toEqual([]);
-    await expect(store.fileLayout("publications")).rejects.toThrow("not a file collection");
+    await expect(store.fileState("publications")).rejects.toThrow("not a file collection");
     await expect(store.listEntries("posts")).resolves.toEqual([
       expect.objectContaining({ id: "hello", path: PATH }),
     ]);

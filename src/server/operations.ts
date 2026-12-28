@@ -265,6 +265,8 @@ export interface EntryListing {
   revision?: string;
   /** How a file collection stores its entries. */
   layout?: FileEntryLayout;
+  /** The version the entries of a file collection share, which a write to any of them is based on. */
+  version?: string;
   entries: StoredEntryMeta[];
 }
 
@@ -291,9 +293,9 @@ async function listInOrder(ctx: RequestContext, collection: string): Promise<Ent
   // The listing looked the branch up already, so naming its commit costs no request.
   const revision = fieldBatches(col, ordered).length > 0 ? await ctx.storage.pinned() : undefined;
 
-  const layout = col?.loaderType === "file" ? await ctx.storage.fileLayout(collection) : undefined;
+  const file = col?.loaderType === "file" ? await ctx.storage.fileState(collection) : undefined;
 
-  return { revision, layout, entries: ordered };
+  return { revision, ...file, entries: ordered };
 }
 
 export const operations = {

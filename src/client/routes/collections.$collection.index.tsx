@@ -81,7 +81,7 @@ function CollectionRoute() {
 function CollectionPage() {
   const { t } = useTranslation();
   const { collection } = Route.useParams();
-  const { data: entries, layout, error, refetch } = useEntries(collection);
+  const { data: entries, layout, version, error, refetch } = useEntries(collection);
   // A localized singleton opens the default language.
   const singleton = singletonEntry(config.collections[collection]);
 
@@ -125,6 +125,7 @@ function CollectionPage() {
           collection={collection}
           entries={entries}
           layout={layout}
+          version={version}
         />
       ) : (
         <GlobCollectionPage key={collection} collection={collection} entries={entries} />

@@ -30,7 +30,6 @@ import type {
   EntryContent,
   SaveEntryRequest,
   MediaFile,
-  FileEntryLayout,
   ChangeDetail,
   ReviewFile,
   FileChange,
@@ -1189,9 +1188,11 @@ export abstract class StorageBase implements MediaBackend {
       : { path, format, entries: new Map(), layout: "object" };
   }
 
-  /** How a file collection stores its entries, which decides whether a new one holds its id. */
-  async fileLayout(collection: string): Promise<FileEntryLayout> {
-    return (await this.readFileCollection(collection)).layout;
+  /** How a file collection stores its entries, which decides whether a new one holds its id, and the version they share. */
+  async fileState(collection: string): Promise<Pick<FileCollection, "layout" | "version">> {
+    const { layout, version } = await this.readFileCollection(collection);
+
+    return { layout, version };
   }
 
   private async listFileCollectionEntries(collection: string): Promise<StoredEntryMeta[]> {

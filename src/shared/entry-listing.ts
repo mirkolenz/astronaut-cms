@@ -23,7 +23,7 @@ export const fieldBatches = (
 function withTitles(
   entries: readonly StoredEntryMeta[],
   fields: readonly EntryFields[],
-): StoredEntryMeta[] {
+): EntryMeta[] {
   const titles = new Map(fields.map(({ id, title }) => [id, title]));
 
   return entries.map((entry) => ({ ...entry, title: titles.get(entry.id) ?? entry.title }));
@@ -34,7 +34,7 @@ export function arrangeEntries(
   col: CollectionManifestEntry,
   entries: readonly StoredEntryMeta[],
   fields: readonly EntryFields[],
-): StoredEntryMeta[] {
+): EntryMeta[] {
   const keys = new Map(fields.map(({ id, key }) => [id, key]));
 
   return orderEntries(withTitles(entries, fields), col.sort, (entry) => keys.get(entry.id));

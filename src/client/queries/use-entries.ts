@@ -93,7 +93,7 @@ export const sourceQuery = (collection: string) =>
 export function useEntries(collection: string, titled = true) {
   const listing = useQuery({ ...entriesQuery(collection), enabled: !!collection });
   const col = config.collections[collection];
-  const { revision, layout, entries } = listing.data ?? {};
+  const { revision, layout, version, entries } = listing.data ?? {};
   const batches = fieldBatches(col, entries ?? []);
   const fields = useQueries({
     queries: batches.map((batch) => ({
@@ -121,6 +121,7 @@ export function useEntries(collection: string, titled = true) {
   return {
     data,
     layout,
+    version,
     error: listing.error ?? (titled ? fields.error : null),
     isLoading: listing.isLoading || fields.isLoading,
     refetch: () => Promise.all([listing.refetch(), fields.retry()]),
@@ -177,13 +178,7 @@ export function useSaveEntry(collection: string, id: string) {
             const path = entryFilePath(col, id, format);
             const saved = { id, collection, format, path, title: entryTitle(data, col) };
 
-            // Every entry of the file shares its version.
-            const entries = [...listing.entries, saved].map((entry) => ({
-              ...entry,
-              blob: version,
-            }));
-
-            return { ...listing, entries };
+            return { ...listing, version, entries: [...listing.entries, saved] };
           },
           { updatedAt: 0 },
         );

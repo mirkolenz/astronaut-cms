@@ -440,12 +440,9 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
         const { items: entries, ...rest } = paginate(listing.entries, range);
         const col = config.collections[name];
 
-        // Entries that share a file share its version, which a reorder is based on.
-        const version = listing.layout && listing.entries[0]?.blob;
-
         return {
           ...rest,
-          ...(version && { version }),
+          version: listing.version,
           items: await titledEntries(call, col, { ...listing, entries }),
         };
       },

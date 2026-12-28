@@ -19,8 +19,12 @@ import {
 } from "@/client/stores/page-store";
 import { newRecord } from "@/client/lib/field-values";
 import { objectShape, type FieldSchema } from "@/shared/field-schema";
-import { dataFormatOf, type EntryFormat, type FileEntryLayout } from "@/shared/types";
-import type { StoredEntryMeta } from "@/server/storage/types";
+import {
+  dataFormatOf,
+  type EntryFormat,
+  type EntryMeta,
+  type FileEntryLayout,
+} from "@/shared/types";
 import type { EntryReference } from "@/shared/entry-references";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { useReferenceCheck } from "@/client/hooks/use-reference-check";
@@ -63,17 +67,18 @@ export function FileCollectionEditor({
   collection,
   entries,
   layout,
+  version,
 }: {
   collection: string;
-  entries: StoredEntryMeta[];
+  entries: EntryMeta[];
   layout?: FileEntryLayout;
+  /** The version of the file as it is shown, which every entry of it shares. */
+  version?: string;
 }) {
   const { t } = useTranslation();
   const run = useRunMutation("entry");
   const meta = config.collections[collection];
   const shape = objectShape(meta?.schema) ?? NO_FIELDS;
-  // The version of the file as it is shown, which every entry of it shares.
-  const version = entries[0]?.blob;
   // Every entry of a file collection lives in the same file, so a relative asset
   // reference in any of them resolves against that one path.
   const contentFilePath = meta?.loaderFileName ?? undefined;

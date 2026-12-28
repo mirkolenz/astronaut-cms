@@ -290,11 +290,10 @@ it("reorders a listed collection only at the version it was listed at", async ()
     collection: "authors",
     format: "json",
     path: "authors.json",
-    blob: "v1",
   } as const;
   const { call } = fakeServer({
     listEntries: async () => ({
-      layout: "object",
+      version: "v1",
       entries: ["a", "b"].map((id) => ({ ...listed, id })),
     }),
     reorderEntries: async ({ expectedVersion }) => {
