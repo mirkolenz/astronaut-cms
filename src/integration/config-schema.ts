@@ -186,8 +186,8 @@ const gatewaySchema = z.discriminatedUnion(
  * - `netlify` / `vercel`: the platform injects both the base URL and the key, so
  *   a bare `{ type }` is enough on those hosts.
  * - `cloudflare`: provide `accountId` (and optionally `gatewayId`). A Cloudflare
- *   API token with AI Gateway permission comes from the `CLOUDFLARE_API_TOKEN`
- *   environment variable.
+ *   API token with AI Gateway permission comes from the
+ *   `ASTRONAUT_CMS_AI_API_KEY` environment variable.
  * - `custom`: any OpenAI-compatible gateway via `baseUrl`. The key, optional
  *   since a local model server needs none, comes from the
  *   `ASTRONAUT_CMS_AI_API_KEY` environment variable.

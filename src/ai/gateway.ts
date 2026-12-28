@@ -8,6 +8,9 @@ import { joinUrl } from "@/shared/url";
 /** A server variable, or a header the platform adds to every request. */
 export type Source = { env: string } | { header: string };
 
+/** The key of a gateway whose platform injects none. Not `CLOUDFLARE_API_TOKEN`, which Wrangler deploys with. */
+const AI_API_KEY_ENV = "ASTRONAUT_CMS_AI_API_KEY";
+
 interface GatewaySpec {
   /** Base URL, or the variable holding it and the path below it. */
   base: string | { env: string; path: string };
@@ -19,13 +22,12 @@ interface GatewaySpec {
 
 function spec(gateway: ResolvedGateway): GatewaySpec {
   switch (gateway.type) {
-    // Netlify injects both variables or, once a site sets either, neither, so
-    // its key only ever goes to the endpoint it was issued with.
+    // Always injected, unlike `OPENAI_BASE_URL` and `OPENAI_API_KEY`, which a site may set for its own use.
     case "netlify":
       return {
-        base: { env: "OPENAI_BASE_URL", path: "v1" },
+        base: { env: "NETLIFY_AI_GATEWAY_URL", path: "v1" },
         headers: {},
-        keys: [{ env: "OPENAI_API_KEY" }],
+        keys: [{ env: "NETLIFY_AI_GATEWAY_KEY" }],
       };
     case "vercel":
       return {
@@ -42,10 +44,10 @@ function spec(gateway: ResolvedGateway): GatewaySpec {
       return {
         base: `https://api.cloudflare.com/client/v4/accounts/${gateway.accountId}/ai/v1`,
         headers: { "cf-aig-gateway-id": gateway.gatewayId ?? "default" },
-        keys: [{ env: "CLOUDFLARE_API_TOKEN" }],
+        keys: [{ env: AI_API_KEY_ENV }],
       };
     case "custom":
-      return { base: gateway.baseUrl, headers: {}, keys: [{ env: "ASTRONAUT_CMS_AI_API_KEY" }] };
+      return { base: gateway.baseUrl, headers: {}, keys: [{ env: AI_API_KEY_ENV }] };
   }
 }
 

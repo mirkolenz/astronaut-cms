@@ -125,7 +125,7 @@ Only such a model shows the effort selector, and its `Default` option sends none
           ai: {
             enabled: true,
             // A Cloudflare API token with AI Gateway permission comes from the
-            // CLOUDFLARE_API_TOKEN environment variable.
+            // ASTRONAUT_CMS_AI_API_KEY environment variable.
             gateway: { type: "cloudflare", accountId: process.env.CLOUDFLARE_ACCOUNT_ID },
             models: [
               { id: "anthropic/claude-haiku-5.5" },
@@ -161,16 +161,17 @@ Only such a model shows the effort selector, and its `Default` option sends none
 
 <Aside type="note">
   With `netlify` and `vercel`, credentials come from the platform, so no secret appears in your
-  config or environment. Netlify injects `OPENAI_BASE_URL` and `OPENAI_API_KEY`, which the CMS reads
-  only as a pair, so a site that sets its own has to set both. Vercel sends each function a fresh
-  OIDC token, and `AI_GATEWAY_API_KEY` takes precedence when set. Configure unified billing on the
-  platform so all model usage lands on a single invoice.
+  config or environment. Netlify injects `NETLIFY_AI_GATEWAY_URL` and `NETLIFY_AI_GATEWAY_KEY`, so a
+  site can set `OPENAI_API_KEY` for its own use. Vercel sends each function a fresh OIDC token, and
+  `AI_GATEWAY_API_KEY` takes precedence when set. Configure unified billing on the platform so all
+  model usage lands on a single invoice.
 </Aside>
 
 <Aside type="note">
   The gateway config holds no secrets, so an API key can never be committed. Credentials come only
-  from the environment: `CLOUDFLARE_API_TOKEN` for Cloudflare, `ASTRONAUT_CMS_AI_API_KEY` for a
-  custom gateway, and automatic injection for Netlify and Vercel.
+  from the environment: `ASTRONAUT_CMS_AI_API_KEY` for Cloudflare and a custom gateway, and
+  automatic injection for Netlify and Vercel. On Cloudflare, use a token of its own rather than the
+  `CLOUDFLARE_API_TOKEN` that Wrangler deploys with, so the running site never holds deploy rights.
 </Aside>
 
 | Property       | Type        | Default   | Description                                                                 |
