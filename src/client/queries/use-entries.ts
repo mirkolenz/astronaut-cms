@@ -238,6 +238,27 @@ export function useChanges(poll = false) {
 
 const POLL: Partial<Record<Deployment["state"], number>> = { pending: 10_000, queued: 15_000 };
 
+export const deploymentQuery = (target: DeploymentTarget, revision?: string) =>
+  queryOptions({
+    queryKey: cmsKeys.deployment(target, revision),
+    queryFn: async () => {
+      const deployment = await call("getDeployment", { target });
+
+      // The draft moved elsewhere, such as in another tab, and only its changes name the new revision.
+      if (revision && deployment?.revision !== revision) {
+        // A slow read goes on, since each poll would otherwise start it over.
+        void queryClient.invalidateQueries({ queryKey: cmsKeys.changes }, { cancelRefetch: false });
+      }
+
+      return deployment;
+    },
+    refetchInterval: ({ state }) => {
+      const interval = state.data && POLL[state.data.state];
+
+      return interval ? Math.max(interval, retryDelayOf(state.error)) : false;
+    },
+  });
+
 /** A preview link belongs only to a successful build of the current draft. */
 export function useDeployment(target: DeploymentTarget) {
   const changes = useChanges();
@@ -249,14 +270,8 @@ export function useDeployment(target: DeploymentTarget) {
   if (draft) url = preview && branch && revision ? buildPreviewUrl(preview, branch) : undefined;
 
   const query = useQuery({
-    queryKey: cmsKeys.deployment(target, draft ? revision : undefined),
-    queryFn: () => call("getDeployment", { target }),
+    ...deploymentQuery(target, draft ? revision : undefined),
     enabled: !!url,
-    refetchInterval: ({ state }) => {
-      const interval = state.data && POLL[state.data.state];
-
-      return interval ? Math.max(interval, retryDelayOf(state.error)) : false;
-    },
   });
   const current = !draft || (revision != null && query.data?.revision === revision);
   const deployment = current ? query.data : undefined;

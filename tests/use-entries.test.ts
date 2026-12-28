@@ -1,13 +1,20 @@
 import "@tests/fixtures/client";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 import { config } from "@/client/lib/config";
 import { queryClient } from "@/client/lib/query-client";
-import { entriesQuery, entryQuery, fieldsQuery, useSaveEntry } from "@/client/queries/use-entries";
+import {
+  changesQuery,
+  deploymentQuery,
+  entriesQuery,
+  entryQuery,
+  fieldsQuery,
+  useSaveEntry,
+} from "@/client/queries/use-entries";
 import type { OperationInput } from "@/server/operations";
-import type { StoredEntryMeta } from "@/server/storage/types";
+import type { Draft, StoredEntryMeta } from "@/server/storage/types";
 import { authorsCollection } from "@tests/fixtures/collections";
 
 const server = vi.hoisted(() => ({
@@ -15,11 +22,15 @@ const server = vi.hoisted(() => ({
   asked: new Array<string[]>(),
   listing: new Array<string>(),
   isDown: false,
+  revision: "first",
 }));
 
 vi.mock("@/client/lib/api", () => ({
   call: async (operation: string, { ids }: OperationInput<"getEntryFields">) => {
     if (operation === "saveEntry") return { version: "v1" };
+
+    if (operation === "getChanges" || operation === "getDeployment")
+      return { revision: server.revision, state: "success" };
 
     if (operation !== "getEntryFields") {
       if (server.isDown) throw new Error("Down");
@@ -119,4 +130,34 @@ it("reads only the entries that changed since their fields were read", async () 
 
   expect(server.asked).toEqual([["a", "b"], ["b"]]);
   expect(fields.map(({ id }) => id)).toEqual(["a", "b"]);
+});
+
+it("reads the changes again once the build is of a draft saved elsewhere", async () => {
+  await queryClient.fetchQuery(changesQuery);
+  server.revision = "second";
+  await queryClient.fetchQuery(deploymentQuery("preview", "first"));
+
+  expect(queryClient.getQueryState(changesQuery.queryKey)?.isInvalidated).toBe(true);
+
+  await queryClient.fetchQuery(changesQuery);
+  await queryClient.fetchQuery(deploymentQuery("preview", "second"));
+
+  expect(queryClient.getQueryState(changesQuery.queryKey)?.isInvalidated).toBe(false);
+});
+
+it("lets a slow read of the changes go on while the build is polled", async () => {
+  const { promise, resolve } = Promise.withResolvers<Draft>();
+  const queryFn = vi.fn<() => Promise<Draft>>(() => promise);
+  const draft: Draft = { changes: [], digest: "", revision: "first", behind: false };
+
+  queryClient.setQueryData(changesQuery.queryKey, draft, { updatedAt: 0 });
+
+  const changes = new QueryObserver(queryClient, { ...changesQuery, queryFn });
+  const unsubscribe = changes.subscribe(() => {});
+
+  await queryClient.fetchQuery({ ...deploymentQuery("preview", "first"), staleTime: 0 });
+  expect(queryFn).toHaveBeenCalledTimes(1);
+
+  resolve(draft);
+  unsubscribe();
 });
