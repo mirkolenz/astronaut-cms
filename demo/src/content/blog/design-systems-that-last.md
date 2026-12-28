@@ -1,6 +1,6 @@
 ---
-title: "Building a design system that lasts"
-excerpt: "Most design systems rot within a year. The ones that survive share a few unglamorous habits."
+title: Building a design system that lasts
+excerpt: Most design systems rot within a year. The ones that survive share a few unglamorous habits.
 publishDate: 2026-04-02
 author: marcus
 cover: /src/assets/cover-design-system.svg

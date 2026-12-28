@@ -1,6 +1,6 @@
 ---
-title: "Notes from our first year"
-excerpt: "Twelve months, nine projects, and a short list of things we would tell the studio we were on day one."
+title: Notes from our first year
+excerpt: Twelve months, nine projects, and a short list of things we would tell the studio we were on day one.
 publishDate: 2026-01-20
 author: priya
 cover: /src/assets/cover-first-year.svg
