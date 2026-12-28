@@ -35,7 +35,8 @@ const isCms = (value: unknown): value is CmsIntegration =>
   value.name === "astronaut-cms" &&
   "config" in value;
 
-async function loadCmsConfig(root: string): Promise<CmsIntegration["config"]> {
+/** The media config, parsed as for a build. No backend is reached, so its credentials need not be set. */
+async function loadMedia(root: string): Promise<ParsedCmsConfig["media"]> {
   const file = findConfig(root, "astro.config");
 
   if (!file) throw new Error(`No astro.config found in ${root}.`);
@@ -49,12 +50,7 @@ async function loadCmsConfig(root: string): Promise<CmsIntegration["config"]> {
 
   if (!cms) throw new Error(`${file} does not use the astronaut-cms integration.`);
 
-  return cms.config;
-}
-
-/** The media config, parsed as for a build. No backend is reached, so its credentials need not be set. */
-async function loadMedia(root: string): Promise<ParsedCmsConfig["media"]> {
-  const { media } = parseConfig(await loadCmsConfig(root), {
+  const { media } = parseConfig(cms.config, {
     rootDir: root,
     site: undefined,
     dev: false,
@@ -62,6 +58,15 @@ async function loadMedia(root: string): Promise<ParsedCmsConfig["media"]> {
   });
 
   return media;
+}
+
+/** Ends the report of a command, and returns its exit code. */
+function finish(failures: readonly string[], dryRun: boolean): number {
+  if (dryRun) console.log("Dry run, nothing changed.");
+
+  for (const failure of failures) console.error(`failed: ${failure}`);
+
+  return failures.length ? 1 : 0;
 }
 
 async function optimizeCommand(root: string, dryRun: boolean): Promise<number> {
@@ -90,11 +95,7 @@ async function optimizeCommand(root: string, dryRun: boolean): Promise<number> {
       : "Every image is optimized already.",
   );
 
-  if (dryRun) console.log("Dry run, nothing changed.");
-
-  for (const failure of failures) console.error(`failed: ${failure}`);
-
-  return failures.length ? 1 : 0;
+  return finish(failures, dryRun);
 }
 
 async function syncCommand(
@@ -129,11 +130,7 @@ async function syncCommand(
 
   if (plan.renamed.length) console.log("Update references to renamed files in content by hand.");
 
-  if (options.dryRun) console.log("Dry run, nothing changed.");
-
-  for (const failure of failures) console.error(`failed: ${failure}`);
-
-  return failures.length ? 1 : 0;
+  return finish(failures, options.dryRun);
 }
 
 const ACTIONS = ["pull", "push", "optimize"] as const;

@@ -35,11 +35,23 @@ export interface ContentEntry {
 }
 
 /**
- * The files a glob collection's loader loads in a format the CMS reads, exactly
+ * The files a collection's loader loads in a format the CMS reads, exactly
  * the ones the storage listing reports. Only the static prefix of each pattern
  * is walked, and no dot directory.
  */
-function loadedFiles(rootDir: string, collection: CollectionManifestEntry): GlobEntry[] {
+function collectionFiles(rootDir: string, collection: CollectionManifestEntry): GlobEntry[] {
+  const { loaderType, loaderFileName: path } = collection;
+
+  // The file of a source collection is the site's parser's to read and check.
+  if (loaderType === "source") return [];
+
+  // A file collection names a literal path, which may contain glob characters.
+  if (loaderType === "file") {
+    const format = path && asEntryFormat(getFileExtension(path));
+
+    return format && existsSync(join(rootDir, path)) ? [{ id: path, format, path }] : [];
+  }
+
   return globRoots(collection)
     .flatMap(({ path, file }) =>
       file
@@ -64,21 +76,9 @@ export function contentEntries(
   const unreadable: string[] = [];
 
   for (const collection of Object.values(collections)) {
-    // The file of a source collection is the site's parser's to read and check.
-    if (collection.loaderType === "source") continue;
+    const files = collectionFiles(rootDir, collection);
 
-    // A file collection names a literal path, which may contain glob characters.
-    const isFile = collection.loaderType === "file";
-    const loaded = isFile ? [] : loadedFiles(rootDir, collection);
-    const files = isFile
-      ? (collection.loaderFileName ? [collection.loaderFileName] : []).flatMap((path) => {
-          const format = asEntryFormat(getFileExtension(path));
-
-          return format && existsSync(join(rootDir, path)) ? [{ format, path }] : [];
-        })
-      : loaded;
-
-    problems.push(...duplicateIdProblems(collection.name, loaded));
+    problems.push(...duplicateIdProblems(collection.name, files));
 
     for (const { path: file, format } of files) {
       try {
