@@ -236,7 +236,7 @@ The one amplification left is reading an entry whose format the caller did not n
 ## Concurrent edits
 
 Every write carries the version of the file it was based on, saving, deleting, renaming and reordering alike, so a write cannot silently discard one that landed while the editor was open.
-It cannot be left out by mistake either: a request that does not state it is refused, and one that states there was none creates the entry or file, which must not exist yet.
+It cannot be left out by mistake either: a request without it is refused, and a save that states there was none creates the entry or file, which must not exist yet.
 The version is opaque, the server compares it and never dereferences it, so it stays a token the caller echoes back rather than the repository ref the operation registry exists to keep out of a caller's hands.
 
 Each backend lowers it to a precondition the provider enforces: `last_commit_id` on GitLab's commit API, a blob-hash check against the very commit the write will name as its parent on GitHub (where the branch is then advanced without `force`, so a branch that moved in between fails as a non-fast-forward), and a content digest against the working tree in development.
@@ -254,7 +254,8 @@ In a glob collection the entry's file moves, so the version guards that file, an
 
 The assistant's partial-edit tools carry the version of the read they derived the edit from, so a human saving the same entry mid-run refuses the agent's write rather than losing their own.
 A full overwrite carries that version too, and creates the entry without one.
-Its tools to delete, rename and reorder name entries by id without having read them, so they state that and act on whatever is there.
+A reorder carries the version its listing came with.
+Its tools to delete and rename take an entry by id alone and state that they did not read it, so they act on whatever is there, unless the draft moves while its references are checked.
 Duplicating carries none either: the copy lands at an id nothing has read, so there is no version a caller could honestly name, and what a duplicate has to be safe against is an occupied destination, which the backend checks.
 
 ## What a session entitles you to

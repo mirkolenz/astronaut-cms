@@ -86,11 +86,14 @@ const collection = collectionEnum(client.collections);
 
 const entryRef = z.object({ collection, id: z.string() });
 
+/** The version the caller read, echoed back so a write cannot silently discard one that landed in between. */
+const expectedVersion = z.string().min(1);
+
 /**
- * The version the caller read, echoed back so a write cannot silently discard one that landed in between.
- * Always stated, null meaning there was none for a save, and that nothing was read for any other write.
+ * As {@link expectedVersion}, null for a save of something new, refused where it exists,
+ * and for a deletion or rename of an entry the caller did not read.
  */
-const expectedVersion = z.string().nullable();
+const versionOrNull = expectedVersion.nullable();
 
 const rename = entryRef.extend({ newId: z.string() });
 
@@ -104,7 +107,7 @@ const saveRequest = z.object({
   data: z.record(z.string(), z.unknown()),
   body: z.string(),
   format: z.enum(ALL_FORMATS),
-  expectedVersion,
+  expectedVersion: versionOrNull,
 });
 
 const mediaPathSchema = z.string().min(1);
@@ -328,16 +331,19 @@ export const operations = {
   }),
 
   /** The caller checks that nothing references the entry, see `shared/reference-scan`. */
-  deleteEntry: op(entryRef.extend({ expectedVersion, revisions }), async (ctx, input) => {
-    await assertUnmoved(ctx, input.revisions, false);
-    await ctx.storage.deleteEntry(input.collection, input.id, input.expectedVersion);
+  deleteEntry: op(
+    entryRef.extend({ expectedVersion: versionOrNull, revisions }),
+    async (ctx, input) => {
+      await assertUnmoved(ctx, input.revisions, false);
+      await ctx.storage.deleteEntry(input.collection, input.id, input.expectedVersion);
 
-    return ok;
-  }),
+      return ok;
+    },
+  ),
 
   /** Updates every reference to the entry in the same commit. */
   renameEntry: op(
-    rename.extend({ expectedVersion, ...scanned.shape }),
+    rename.extend({ expectedVersion: versionOrNull, ...scanned.shape }),
     async (ctx, { collection, id, newId, expectedVersion, ...scan }) => {
       const edits = await renameEdits(ctx, { collection, id }, newId, scan);
 
@@ -374,7 +380,7 @@ export const operations = {
 
   /** Answers with the file's new version, as `saveEntry` does. */
   saveSource: op(
-    z.object({ collection, content: z.string(), expectedVersion }),
+    z.object({ collection, content: z.string(), expectedVersion: versionOrNull }),
     async (ctx, { collection, content, expectedVersion }) => {
       const version = await ctx.storage.saveSource(collection, content, expectedVersion);
 

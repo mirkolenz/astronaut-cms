@@ -53,7 +53,7 @@ import { Skeleton } from "@/client/components/ui/skeleton";
 import { ErrorBanner } from "@/client/components/error-banner";
 
 /** An entry to delete, with the version of the file it was read from. */
-type DeleteTarget = EntryReference & { title?: string; expectedVersion?: string | null };
+type DeleteTarget = EntryReference & { title?: string; expectedVersion?: string };
 
 const formId = (collection: string, id: string, draft: boolean) =>
   `${collection}/${draft ? "draft:" : ""}${id}`;
@@ -328,7 +328,7 @@ function FileEntryCard({
   handle?: ReactNode;
   onToggle: () => void;
   /** Deletes the entry, or discards the draft, which is also what cancelling a draft does. */
-  onDelete: (expectedVersion?: string | null) => void;
+  onDelete: (expectedVersion?: string) => void;
   onCreated?: () => void;
 }) {
   const { t } = useTranslation();
@@ -400,7 +400,7 @@ function FileEntryCard({
         <IconButton
           label={draft ? t(($) => $.common.discard) : t(($) => $.entry.deleteEntry)}
           className="text-muted-foreground hover:text-destructive"
-          onClick={() => onDelete(baselineVersion.current)}
+          onClick={() => onDelete(baselineVersion.current ?? undefined)}
         >
           <Trash2 />
         </IconButton>

@@ -56,7 +56,7 @@ const bodyEdit = textEdit
 const version = z
   .string()
   .describe(
-    "The `version` getEntry or the last write of this entry returned. A write is refused when the entry changed since.",
+    "The `version` getEntry or the last write of this entry returned, or listEntries where it answers with one. A write is refused when the entry changed since.",
   );
 
 const PAGE_SIZE = 100;
@@ -99,6 +99,9 @@ const refuseAs =
 
 const STALE =
   "The entry changed since you read it. Read it again with getEntry and retry with its current version.";
+
+const ORDER_STALE =
+  "The collection changed since you listed it. List it again with listEntries and retry with its current version.";
 
 const SOURCE_STALE =
   "The file changed since you read it. Read it again with readSource and retry with its current version.";
@@ -429,7 +432,7 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
     listEntries: defineTool({
       title: "List entries",
       description:
-        "List the entries of a collection, a page at a time, in the collection's order, or by id where a field of each file decides it. Ids are what every other entry tool takes.",
+        "List the entries of a collection, a page at a time, in the collection's order, or by id where a field of each file decides it. Ids are what every other entry tool takes. Where one file holds the whole collection, its `version` is that of every entry and moves with each write to any of them.",
       inputSchema: z.object({ collection, ...page }),
       annotations: { readOnly: true, untrustedOutput: true },
       execute: async ({ collection: name, ...range }) => {
@@ -437,7 +440,14 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
         const { items: entries, ...rest } = paginate(listing.entries, range);
         const col = config.collections[name];
 
-        return { ...rest, items: await titledEntries(call, col, { ...listing, entries }) };
+        // Entries that share a file share its version, which a reorder is based on.
+        const version = listing.layout && listing.entries[0]?.blob;
+
+        return {
+          ...rest,
+          ...(version && { version }),
+          items: await titledEntries(call, col, { ...listing, entries }),
+        };
       },
     }),
 
@@ -459,9 +469,16 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
         ids: z
           .array(entryId)
           .describe("Every id in the collection, in the order they should take."),
+        version: z
+          .string()
+          .describe(
+            "The `version` listEntries returned. Refused when the collection changed since.",
+          ),
       }),
-      execute: ({ collection: name, ids }) =>
-        call("reorderEntries", { collection: name, ids, expectedVersion: null }),
+      execute: ({ collection: name, ids, version: expectedVersion }) =>
+        call("reorderEntries", { collection: name, ids, expectedVersion }).catch(
+          refuseAs("staleVersion", ORDER_STALE),
+        ),
     }),
 
     renameEntry: defineTool({
@@ -473,6 +490,7 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
         id: entryId,
         newId: z.string().describe("Id to move the entry to, which must be free."),
       }),
+      // By id alone, since reading an entry only to move or delete it would cost its whole text.
       execute: ({ collection: name, id, newId }) =>
         renameEntry(context, { collection: name, id, newId, expectedVersion: null }),
     }),

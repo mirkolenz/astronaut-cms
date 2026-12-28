@@ -775,11 +775,7 @@ export abstract class StorageBase implements MediaBackend {
   }
 
   /** Only a file collection sorted by file order has an order to change, any other order being the site's. */
-  async reorderEntries(
-    collection: string,
-    ids: string[],
-    expectedVersion: string | null,
-  ): Promise<void> {
+  async reorderEntries(collection: string, ids: string[], expectedVersion: string): Promise<void> {
     if (!this.isFileCollection(collection) || this.schemas[collection]?.sort.by !== "file") {
       throw new Error(`Collection is not sorted by file order: ${collection}`);
     }
@@ -807,7 +803,7 @@ export abstract class StorageBase implements MediaBackend {
     );
 
     await this.persist(file.path, content, `reorder ${collection}`, {
-      precondition: versioned(expectedVersion),
+      precondition: { version: expectedVersion },
     });
   }
 

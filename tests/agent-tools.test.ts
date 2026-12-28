@@ -284,6 +284,38 @@ describe("entry writes", () => {
   });
 });
 
+// Entries sharing a file share its version, so listing them is all a reorder has to read.
+it("reorders a listed collection only at the version it was listed at", async () => {
+  const listed = {
+    collection: "authors",
+    format: "json",
+    path: "authors.json",
+    blob: "v1",
+  } as const;
+  const { call } = fakeServer({
+    listEntries: async () => ({
+      layout: "object",
+      entries: ["a", "b"].map((id) => ({ ...listed, id })),
+    }),
+    reorderEntries: async ({ expectedVersion }) => {
+      if (expectedVersion === "v1") return { ok: true };
+
+      throw Object.assign(new Error("Changed."), { code: "staleVersion" });
+    },
+  });
+  const { listEntries, reorderEntries } = catalog(call);
+  const order = { collection: "authors", ids: ["b", "a"] };
+
+  await expect(
+    listEntries!.execute({ collection: "authors", offset: 0, limit: 1 }),
+  ).resolves.toMatchObject({ version: "v1", nextOffset: 1 });
+  await expect(reorderEntries!.execute({ ...order, version: "v1" })).resolves.toEqual({ ok: true });
+  await expect(reorderEntries!.execute({ ...order, version: "v0" })).resolves.toHaveProperty(
+    "error",
+    expect.stringContaining("listEntries"),
+  );
+});
+
 it("lists media a page at a time, naming a library that could not be listed", async () => {
   const { call } = fakeServer({
     listMedia: async ({ library }) => {

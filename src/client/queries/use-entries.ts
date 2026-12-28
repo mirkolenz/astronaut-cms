@@ -195,7 +195,7 @@ export function useSaveEntry(collection: string, id: string) {
 /** Reorders a file collection, pending until the refetch it triggered has the new order and version. */
 export function useReorderEntries(collection: string) {
   return useMutation({
-    mutationFn: ({ ids, expectedVersion }: { ids: string[]; expectedVersion: string | null }) =>
+    mutationFn: ({ ids, expectedVersion }: { ids: string[]; expectedVersion: string }) =>
       call("reorderEntries", { collection, ids, expectedVersion }),
     onSuccess: () =>
       queryClient.refetchQueries(

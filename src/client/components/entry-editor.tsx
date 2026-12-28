@@ -173,7 +173,7 @@ export function EntryEditor({
   const handleDelete = (_: unknown, revisions: Record<string, string>) => {
     const expectedVersion = baselineVersion.current;
 
-    if (expectedVersion === undefined) return;
+    if (!expectedVersion) return;
 
     void run(
       deleteMutation,
@@ -205,7 +205,7 @@ export function EntryEditor({
     const { scan } = renameCheck;
     const expectedVersion = baselineVersion.current;
 
-    if (!scan || expectedVersion === undefined) return;
+    if (!scan || !expectedVersion) return;
 
     void run(
       renameMutation,
