@@ -1746,7 +1746,13 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
     // Hosts and CI skip a marked draft, so nothing reports on it, only on what was built before.
     if (branch === this.branch && isMarked(head)) {
       const { built } = await this.comparison(head.sha);
-      const earlier = built && (await this.deployment(branch, built)).state;
+      // Left out where it cannot be read, since starting a build does not depend on it.
+      const earlier =
+        built &&
+        (await this.deployment(branch, built).then(
+          ({ state }) => state,
+          () => undefined,
+        ));
 
       return { state: "idle", revision: head.sha, earlier };
     }

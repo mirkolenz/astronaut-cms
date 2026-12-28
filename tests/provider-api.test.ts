@@ -940,6 +940,13 @@ describe("GitHub requests", () => {
       earlier: "success",
     });
     expect(calls[2]?.url).toContain("/commits/c1/status");
+
+    // A build can be started all the same.
+    stubFetch([...draft("chore(cms): build preview", skipped), { status: 403 }]);
+    await expect(storage().getDeployment("preview")).resolves.toEqual({
+      state: "idle",
+      revision: "head",
+    });
   });
 
   it("takes a draft for published only by a merge of its own branch", async () => {
