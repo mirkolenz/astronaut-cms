@@ -170,6 +170,7 @@ Each editor's draft is a branch, for example `cms/alice`, created on the first s
 Reserve `cms/*` for these drafts and use the same pattern for [preview builds](/astronaut-cms/guides/branch-previews/).
 
 Publish opens a GitHub pull request or GitLab merge request, squash-merges exactly the reviewed revision and deletes the branch.
+The squashed commit follows [Conventional Commits](https://www.conventionalcommits.org/) as `chore(cms): publish changes`, which release tools derive no version from by default.
 A save that lands after the review makes the merge fail, so nothing unreviewed is published.
 **Discard all** deletes the branch.
 Discarding one change commits the published version of its file to the draft, and the last one deletes the branch too.

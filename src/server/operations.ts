@@ -532,7 +532,7 @@ export const operations = {
       if (isTransactionalMedia(library)) {
         const edits = await renameEdits(ctx, file, to, scan);
 
-        await ctx.storage.updateReferences(edits, `Rename ${from} to ${to}`, { from, to });
+        await ctx.storage.updateReferences(edits, `rename ${from} to ${to}`, { from, to });
 
         return { ...ok, path: to };
       }
@@ -545,7 +545,7 @@ export const operations = {
 
       await media.renameMedia(from, target);
 
-      await ctx.storage.updateReferences(edits, `Rename ${from} to ${target}`);
+      await ctx.storage.updateReferences(edits, `rename ${from} to ${target}`);
 
       return { ...ok, path: target };
     },
@@ -568,7 +568,7 @@ export const operations = {
 
       const edits = await renameEdits(ctx, file, to, scan);
 
-      await ctx.storage.updateReferences(edits, `Replace ${from} with ${to}`);
+      await ctx.storage.updateReferences(edits, `replace ${from} with ${to}`);
 
       return ok;
     },

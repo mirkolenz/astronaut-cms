@@ -91,7 +91,7 @@ export type AccessConfig = z.input<typeof accessSchema>;
 const buildModeSchema = z.enum(["on-demand", "every-save"]);
 
 /**
- * When the host builds the draft branch. `"on-demand"` starts every draft commit
+ * When the host builds the draft branch. `"on-demand"` marks every draft commit
  * with `[skip ci]`, which hosts and CI skip, and builds once an editor asks for
  * a preview or publishes. `"every-save"` builds each commit.
  */

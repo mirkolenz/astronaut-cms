@@ -110,7 +110,7 @@ it("renames by copying under the file's own content hash and rewriting the draft
           body: "![cover](https://cdn.example.com/hero.3fa405a8301ace34.png)",
         }),
       ],
-      `Rename ${COVER} to hero.3fa405a8301ace34.png`,
+      `rename ${COVER} to hero.3fa405a8301ace34.png`,
     ],
   ]);
 });

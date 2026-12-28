@@ -225,7 +225,7 @@ describe("media references", () => {
     expect(writes).toEqual([
       [
         [expect.objectContaining({ id: "first", body: "![cover](../../assets/moved.png)" })],
-        "Rename cover.png to moved.png",
+        "rename cover.png to moved.png",
         { from: "cover.png", to: "moved.png" },
       ],
     ]);

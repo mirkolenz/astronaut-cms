@@ -99,7 +99,7 @@ It needs `site` to be set, and follows the same `status`.
 ## On-demand builds
 
 By default, saves start no build.
-Each draft commit starts with `[skip ci]`, which hosts and CI skip, so a burst of saves costs no build minutes.
+The subject of each draft commit ends with `[skip ci]`, which hosts and CI skip, so a burst of saves costs no build minutes.
 An editor builds the branch with **Create preview**, which commits nothing on top of it under a message without the marker.
 The CMS reads no checks of a marked commit and offers **Create preview** for it, so a host has to skip it.
 Publishing a skipped draft starts a build only where the repository holds the merge back for checks or an approval, and waits up to ten minutes for the required checks.
@@ -107,14 +107,14 @@ The final merge has its own message without the skip marker.
 
 Set `deployments.builds` to `"every-save"` to build every commit instead.
 
-| Platform                  | Honors `[skip ci]`                                       |
-| ------------------------- | -------------------------------------------------------- |
-| GitHub Actions            | Yes, for `push` and `pull_request` workflows             |
-| GitLab CI                 | Yes                                                      |
-| Netlify                   | Yes                                                      |
-| Cloudflare Pages          | Yes, as the message's prefix, which the CMS writes it as |
-| Cloudflare Workers Builds | Yes, though not yet documented                           |
-| Vercel                    | Only through an [Ignored Build Step](#vercel)            |
+| Platform                  | Honors `[skip ci]`                                        |
+| ------------------------- | --------------------------------------------------------- |
+| GitHub Actions            | Yes, for `push` and `pull_request` workflows              |
+| GitLab CI                 | Yes                                                       |
+| Netlify                   | Yes                                                       |
+| Cloudflare Pages          | Documented as a prefix only, so check that no save builds |
+| Cloudflare Workers Builds | Yes, though not yet documented                            |
+| Vercel                    | Only through an [Ignored Build Step](#vercel)             |
 
 On GitLab, **Create preview** needs GitLab 18.8 or later, which added empty commits to its API.
 
@@ -124,7 +124,7 @@ Vercel builds every commit unless its **Ignored Build Step** says otherwise.
 Under **Settings > Git > Ignored Build Step**, run a command that skips marked commits, with exit code 0 meaning skip:
 
 ```sh
-[[ "$VERCEL_GIT_COMMIT_MESSAGE" == "[skip ci]"* ]] && exit 0 || exit 1
+[[ "$VERCEL_GIT_COMMIT_MESSAGE" == *"[skip ci]"* ]] && exit 0 || exit 1
 ```
 
 ## Verify the setup

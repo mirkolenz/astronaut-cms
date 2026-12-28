@@ -615,7 +615,7 @@ describe("GitHub requests", () => {
   // Hosts report a deployment as either kind, and a skipped run says nothing.
   it("reads the branch head's commit statuses and check runs", async () => {
     stubFetch([
-      githubHeads("abc", "main", "Build preview"),
+      githubHeads("abc", "main", "chore(cms): build preview"),
       {
         body: { statuses: [] },
         headers: { link: '<https://api.github.com/status?page=2>; rel="next"' },
@@ -661,7 +661,7 @@ describe("GitHub requests", () => {
   // Drafts are skipped, so a build needs a commit without the marker on top.
   it("starts a build with an empty commit on a skipped draft", async () => {
     stubFetch([
-      githubHeads("head", "main", "[skip ci] Update posts/a"),
+      githubHeads("head", "main", "chore(cms): update posts/a [skip ci]"),
       { body: { sha: "build" } },
       { body: {} },
     ]);
@@ -669,7 +669,7 @@ describe("GitHub requests", () => {
     await storage().buildBranch();
 
     expect(JSON.parse(calls[1]?.body ?? "")).toEqual({
-      message: "Build preview",
+      message: "chore(cms): build preview",
       tree: "head",
       parents: ["head"],
     });
@@ -677,7 +677,7 @@ describe("GitHub requests", () => {
   });
 
   it("adds no build commit on a head that builds already", async () => {
-    stubFetch([githubHeads("head", "main", "Build preview")]);
+    stubFetch([githubHeads("head", "main", "chore(cms): build preview")]);
 
     await storage().buildBranch();
 
@@ -698,7 +698,7 @@ describe("GitHub requests", () => {
       },
     });
 
-    stubFetch([githubHeads("head"), comparison(2, message, "Build preview")]);
+    stubFetch([githubHeads("head"), comparison(2, message, "chore(cms): build preview")]);
 
     await expect(storage().getChanges()).resolves.toMatchObject({
       changes: [{ path: trackedChange.filename, preReviewed: true }],
@@ -872,7 +872,10 @@ describe("GitHub requests", () => {
   });
 
   it("publishes a skipped draft as it is, building only when held for checks", async () => {
-    const read = [githubHeads("head", "main", "[skip ci] Update posts/a"), draftComparison];
+    const read = [
+      githubHeads("head", "main", "chore(cms): update posts/a [skip ci]"),
+      draftComparison,
+    ];
     const pull = { number: 7, head: { ref: "cms/alice", repo: { id: 1 } } };
     const pulls = { body: [{ ...pull, base: { ref: "main", repo: { id: 1 } } }] };
 
@@ -1001,6 +1004,7 @@ describe("GitHub requests", () => {
     expect(calls[4]?.url).toBe("https://api.github.com/repos/acme/site/pulls/7/merge");
     expect(JSON.parse(calls[4]?.body ?? "")).toMatchObject({
       merge_method: "squash",
+      commit_title: "chore(cms): publish changes (#7)",
       commit_message: "Published with Astronaut CMS.",
       sha: "head",
     });
@@ -1042,7 +1046,10 @@ describe("GitHub requests", () => {
     stubFetch([githubHeads("head"), draftComparison]);
     const { digest } = await storage().getChanges();
 
-    stubFetch([githubHeads("build2", "main", "Build preview", "head"), draftComparison]);
+    stubFetch([
+      githubHeads("build2", "main", "chore(cms): build preview", "head"),
+      draftComparison,
+    ]);
 
     await expect(storage().getChanges()).resolves.toMatchObject({ digest });
   });
@@ -1053,7 +1060,7 @@ describe("GitHub requests", () => {
     const ref = (name: string) => ({ ref: name, repo: { id: 1 } });
     calls.length = 0;
     stubFetch([
-      githubHeads("build", "main", "Build preview", "head"),
+      githubHeads("build", "main", "chore(cms): build preview", "head"),
       draftComparison,
       { body: [{ number: 7, head: ref("cms/alice"), base: ref("main") }] },
       { status: 405, body: { message: 'Required status check "build" is expected.' } },
@@ -1111,7 +1118,7 @@ describe("GitHub with Git LFS", () => {
     // Text goes inline with the tree, without a blob of its own.
     expect(JSON.parse(calls[5]?.body ?? "")).toMatchObject({ tree: [{ content: pointer }] });
     expect(JSON.parse(calls[6]?.body ?? "")).toMatchObject({
-      message: expect.stringMatching(/^\[skip ci\] /),
+      message: expect.stringMatching(/^chore\(cms\): upload \S+ \[skip ci\]\n\n/),
     });
   });
 
@@ -1583,7 +1590,7 @@ describe("GitLab requests", () => {
 
   it("starts a build with an empty commit on a skipped draft", async () => {
     stubFetch([
-      gitlabHeads("head", "main", "[skip ci] Update posts/a"),
+      gitlabHeads("head", "main", "chore(cms): update posts/a [skip ci]"),
       { body: { id: "build", parent_ids: ["head"] } },
     ]);
 
@@ -1591,7 +1598,7 @@ describe("GitLab requests", () => {
 
     expect(JSON.parse(calls[1]?.body ?? "")).toEqual({
       branch: "cms/alice",
-      commit_message: "Build preview",
+      commit_message: "chore(cms): build preview",
       actions: [],
       allow_empty: true,
     });

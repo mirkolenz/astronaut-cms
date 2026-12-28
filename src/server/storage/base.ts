@@ -89,15 +89,18 @@ import {
 import { Base64Content } from "@/server/storage/api";
 import { changesetDigest, sha256Stream } from "@/server/digest";
 
-// The marker leads the message, since Cloudflare Pages only reads it as a prefix.
-// GitHub Actions, GitLab CI, Netlify and Cloudflare Workers Builds read it anywhere.
+// The marker ends the subject, which has to start with its Conventional Commit type.
+// Hosts and CI read it anywhere in the message, though Cloudflare Pages documents it as a prefix.
 const SKIP_BUILD = "[skip ci]";
 
+/** Leads every subject as a Conventional Commit, of a type that release tools derive no version from. */
+const COMMIT_PREFIX = "chore(cms): ";
+
 /** The message of the empty commit that starts a build of the draft branch. */
-const BUILD_MESSAGE = "Build preview";
+const BUILD_MESSAGE = `${COMMIT_PREFIX}build preview`;
 
 /** The change request a publication goes through, and its squashed commit. */
-export const PUBLISH_TITLE = "Publish CMS changes";
+export const PUBLISH_TITLE = `${COMMIT_PREFIX}publish changes`;
 
 /** A host reports a new head within seconds, so one unreported for longer has none building it. */
 const UNREPORTED_WINDOW = 5 * 60_000;
@@ -345,7 +348,7 @@ const foldedRoots = weakMemo((collections: CollectionManifest): string[] => {
 });
 
 /** Whether hosts and CI skip the commit, see {@link BranchedStorage.draftMessage}. */
-const isMarked = (head: Pick<Commit, "message">): boolean => head.message.startsWith(SKIP_BUILD);
+const isMarked = (head: Pick<Commit, "message">): boolean => head.message.includes(SKIP_BUILD);
 
 /** The checks of a head as one state: failed when any failed, building while any runs. Without a report, it is queued for a window. */
 export function deploymentOf(
@@ -511,7 +514,7 @@ export abstract class StorageBase implements MediaBackend {
   protected draftMessage(message: string, touched: readonly Touched[]): string {
     const assistant = this.options.byAssistant ?? false;
 
-    return commitMessage(message, { assistant, touched: [...touched] });
+    return commitMessage(`${COMMIT_PREFIX}${message}`, { assistant, touched: [...touched] });
   }
 
   /** Only the listings are needed, so this never grants writes to a library it does not own. */
@@ -732,7 +735,7 @@ export abstract class StorageBase implements MediaBackend {
     const precondition: Precondition | undefined =
       version !== undefined ? { version } : data.createOnly ? { absent: true } : undefined;
 
-    const message = `Update ${collection}/${id}`;
+    const message = `update ${collection}/${id}`;
 
     return this.persist(path, content, message, {
       precondition,
@@ -742,7 +745,7 @@ export abstract class StorageBase implements MediaBackend {
 
   /** Takes the {@link VersionedContent} version its caller read, so a write cannot discard one that landed in between. Absent means whatever is there. */
   async deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void> {
-    const message = `Delete ${collection}/${id}`;
+    const message = `delete ${collection}/${id}`;
 
     assertEntryOptional(this.schema(collection), id);
 
@@ -797,7 +800,7 @@ export abstract class StorageBase implements MediaBackend {
       (entries) => new Map(order.map((id) => [id, entries.get(id)!])),
     );
 
-    await this.persist(file.path, content, `Reorder ${collection}`, {
+    await this.persist(file.path, content, `reorder ${collection}`, {
       precondition: versioned(expectedVersion),
     });
   }
@@ -899,7 +902,7 @@ export abstract class StorageBase implements MediaBackend {
       path: target,
     });
 
-    const message = `Rename ${collection}/${oldId} to ${newId}`;
+    const message = `rename ${collection}/${oldId} to ${newId}`;
 
     if (inContainer) {
       await this.commitEdits(edits, message, {
@@ -1053,13 +1056,13 @@ export abstract class StorageBase implements MediaBackend {
   }
 
   async renameMedia(from: string, to: string): Promise<void> {
-    await this.updateReferences([], `Rename ${from} to ${to}`, { from, to });
+    await this.updateReferences([], `rename ${from} to ${to}`, { from, to });
   }
 
   async deleteMedia(path: string): Promise<void> {
     const repoPath = this.mediaRepoPath(path);
 
-    await this.invalidating(() => this.removeFile(repoPath, `Delete ${repoPath}`));
+    await this.invalidating(() => this.removeFile(repoPath, `delete ${repoPath}`));
   }
 
   /** Checked here, so no backend's read can reach a path a write could not. */
@@ -1143,7 +1146,7 @@ export abstract class StorageBase implements MediaBackend {
 
     await assertSourceWritable(this.contentSource, collection, content);
 
-    return this.persist(path, content, `Update ${collection}`, {
+    return this.persist(path, content, `update ${collection}`, {
       precondition: versioned(expectedVersion),
     });
   }
@@ -1261,7 +1264,7 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
 
   /** On-demand builds mark the commit for hosts and CI to skip. */
   protected override draftMessage(message: string, touched: readonly Touched[]): string {
-    const subject = this.builds === "on-demand" ? `${SKIP_BUILD} ${message}` : message;
+    const subject = this.builds === "on-demand" ? `${message} ${SKIP_BUILD}` : message;
 
     return super.draftMessage(subject, touched);
   }
@@ -1481,7 +1484,7 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
   ): Promise<void> {
     // A stale listing must not turn a create into a replace.
     const commit = (content: string | Base64Content) =>
-      this.commitFile(repoPath, content, `Upload ${repoPath}`, {
+      this.commitFile(repoPath, content, `upload ${repoPath}`, {
         precondition: overwrite ? undefined : { absent: true },
       });
 
@@ -1644,7 +1647,7 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
 
     if (!draft || !(await this.isBehind(draft))) return;
 
-    const message = this.draftMessage(`Merge ${this.defaultBranch} into ${this.branch}`, []);
+    const message = this.draftMessage(`merge ${this.defaultBranch} into ${this.branch}`, []);
 
     await this.invalidating(() => this.doUpdate(message));
   }
@@ -1704,7 +1707,7 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
 
     await this.invalidating(async () => {
       if (change && changes.length > 1) {
-        await this.restoreFiles(changedPaths(change), base, `Discard changes to ${change.path}`);
+        await this.restoreFiles(changedPaths(change), base, `discard changes to ${change.path}`);
       } else if (!(await this.deleteBranch(head))) {
         // A draft branch exists only while it holds changes, so the last one takes it along.
         throw changedAfterReview();

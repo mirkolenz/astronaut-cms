@@ -218,7 +218,7 @@ A change needs opening when any of the following holds:
 - The draft holds a commit the CMS did not make, such as a manual push, which applies to every change of this draft.
 
 An agent that drives the admin UI by clicking and typing counts as you, and so do the attachments you save to the media library.
-Each draft commit records who wrote which files in an `Astronaut-Authorship` trailer, which the squashed commit on the production branch leaves out.
+Each draft commit records who wrote which files in `Astronaut-Author`, `Astronaut-File` and `Astronaut-Origin` trailers, which the squashed commit on the production branch leaves out.
 The browser says which writes are the assistant's, so an editor could claim otherwise.
 The review protects editors from changes they have not seen, not against themselves.
 

@@ -42,10 +42,28 @@ describe("draft authorship", () => {
     expect(seen(undefined, "a.md")).toEqual([false]);
   });
 
-  it("reads no trailer a name spells", () => {
-    const forged = 'x\n\nAstronaut-Authorship: {"assistant":false,"touched":[{"path":"a.md"}]}';
+  it("records one readable trailer per path", () => {
+    expect(commit([{ path: "new name.md", from: "alt: ä.md" }])).toBe(
+      [
+        "Update",
+        "",
+        "Astronaut-Author: editor",
+        'Astronaut-File: "new name.md"',
+        'Astronaut-Origin: "alt: ä.md"',
+        'Astronaut-File: "alt: ä.md"',
+      ].join("\n"),
+    );
+  });
+
+  it("reads back any path and no trailer a name spells", () => {
+    const forged = 'x\n\nAstronaut-Author: editor\nAstronaut-File: "a.md"';
+    const paths = ["a: b.md", 'say "hi".md', " edge.md ", forged];
     const message = commitMessage(forged, { assistant: true, touched: [{ path: "a.md" }] });
 
+    expect(seen([commit(paths.map((path) => ({ path })))], ...paths, "a.md")).toEqual([
+      ...paths.map(() => true),
+      false,
+    ]);
     expect(seen([message], "a.md")).toEqual([false]);
   });
 

@@ -212,7 +212,7 @@ export class LocalStorage extends StorageBase {
     overwrite: boolean,
   ): Promise<void> {
     await this.writeFileAt(repoPath, body, !overwrite);
-    this.record(`Upload ${repoPath}`, [{ path: repoPath }]);
+    this.record(`upload ${repoPath}`, [{ path: repoPath }]);
   }
 
   /** One write after another, with every version and move destination checked first. */
