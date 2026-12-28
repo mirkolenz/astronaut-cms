@@ -56,7 +56,11 @@ const listed = (): StoredEntryMeta[] =>
 // Its page then opens at once, and keeps what was typed during the save.
 // A record of a file is left to the server, which may give it an id.
 it("caches a new entry as it was saved, unless it is a record of a file", async () => {
-  const entry = { data: { title: "New" }, body: "Text", format: "md" } as const;
+  const entry = {
+    data: { title: "New" },
+    body: "Text",
+    format: "md",
+  } as const;
   const saves: (() => Promise<unknown>)[] = [];
 
   config.collections.team = authorsCollection;
@@ -65,8 +69,8 @@ it("caches a new entry as it was saved, unless it is a record of a file", async 
     const post = useSaveEntry("posts", "new");
     const record = useSaveEntry("team", "new");
 
-    saves.push(() => post.mutateAsync(entry));
-    saves.push(() => record.mutateAsync({ ...entry, format: "json" }));
+    saves.push(() => post.mutateAsync({ ...entry, expectedVersion: null }));
+    saves.push(() => record.mutateAsync({ ...entry, format: "json", expectedVersion: "v0" }));
 
     return null;
   }
@@ -97,7 +101,7 @@ it.each([false, true])("lists a new record once it is saved, the host down: %s",
   function Page() {
     const { mutateAsync } = useSaveEntry("team", "new");
 
-    save = () => mutateAsync({ data: {}, body: "", format: "json", createOnly: true });
+    save = () => mutateAsync({ data: {}, body: "", format: "json", expectedVersion: null });
 
     return null;
   }

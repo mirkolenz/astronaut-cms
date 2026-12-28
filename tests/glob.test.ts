@@ -177,7 +177,7 @@ describe("glob collections", () => {
 
   it("refuse writing an entry their loader would never load", async () => {
     const store = new TreeStorage(storageOptions({ posts: posts(["**/*.md", "!drafts/**"]) }));
-    const entry = { data: {}, body: "", format: "md" as const };
+    const entry = { data: {}, body: "", format: "md" as const, expectedVersion: null };
 
     await store.saveEntry("posts", "_draft", entry);
     expect(store.written).toEqual(["src/content/posts/_draft.md"]);
@@ -198,14 +198,12 @@ describe("glob collections", () => {
 
   it("keep an existing entry in the file astro names it by", async () => {
     const store = new TreeStorage(storageOptions({ posts: posts("**/*.md") }));
-    const entry = { data: {}, body: "", format: "md" as const };
+    const entry = { data: {}, body: "", format: "md" as const, expectedVersion: null };
 
     store.tree = ["src/content/posts/Über Uns.md"];
 
-    await store.saveEntry("posts", "über-uns", entry);
-    await expect(
-      store.saveEntry("posts", "über-uns", { ...entry, createOnly: true }),
-    ).rejects.toThrow();
+    await store.saveEntry("posts", "über-uns", { ...entry, expectedVersion: "v1" });
+    await expect(store.saveEntry("posts", "über-uns", entry)).rejects.toThrow();
     expect(store.written).toEqual(["src/content/posts/Über Uns.md"]);
   });
 });

@@ -15,6 +15,7 @@ import {
   entryTitle,
   orderEntries,
   sortKey,
+  type FileEntryLayout,
   type MediaFile,
 } from "@/shared/types";
 import {
@@ -85,8 +86,11 @@ const collection = collectionEnum(client.collections);
 
 const entryRef = z.object({ collection, id: z.string() });
 
-/** The version the caller read, echoed back so a write cannot silently discard one that landed in between. */
-const expectedVersion = z.string().optional();
+/**
+ * The version the caller read, echoed back so a write cannot silently discard one that landed in between.
+ * Always stated, null meaning there was none for a save, and that nothing was read for any other write.
+ */
+const expectedVersion = z.string().nullable();
 
 const rename = entryRef.extend({ newId: z.string() });
 
@@ -100,7 +104,6 @@ const saveRequest = z.object({
   data: z.record(z.string(), z.unknown()),
   body: z.string(),
   format: z.enum(ALL_FORMATS),
-  createOnly: z.boolean().optional(),
   expectedVersion,
 });
 
@@ -257,6 +260,8 @@ async function listedFields(storage: EntryReader, entries: readonly StoredEntryM
 /** A listing, and the revision to read its entries' fields at, where it takes that and the storage has several. */
 export interface EntryListing {
   revision?: string;
+  /** How a file collection stores its entries. */
+  layout?: FileEntryLayout;
   entries: StoredEntryMeta[];
 }
 
@@ -283,7 +288,9 @@ async function listInOrder(ctx: RequestContext, collection: string): Promise<Ent
   // The listing looked the branch up already, so naming its commit costs no request.
   const revision = fieldBatches(col, ordered).length > 0 ? await ctx.storage.pinned() : undefined;
 
-  return { revision, entries: ordered };
+  const layout = col?.loaderType === "file" ? await ctx.storage.fileLayout(collection) : undefined;
+
+  return { revision, layout, entries: ordered };
 }
 
 export const operations = {
@@ -317,7 +324,7 @@ export const operations = {
   saveEntry: op(entryRef.extend({ entry: saveRequest }), async (ctx, { collection, id, entry }) => {
     const version = await ctx.storage.saveEntry(collection, id, entry);
 
-    return { ...ok, ...(version && { version }) };
+    return { ...ok, version };
   }),
 
   /** The caller checks that nothing references the entry, see `shared/reference-scan`. */
@@ -360,10 +367,6 @@ export const operations = {
     },
   ),
 
-  getFileLayout: op(z.object({ collection }), (ctx, input) =>
-    ctx.storage.getFileLayout(input.collection),
-  ),
-
   // --- Source collections --------------------------------------------------
 
   /** The file of a source collection as text, refused for any other collection. */
@@ -375,7 +378,7 @@ export const operations = {
     async (ctx, { collection, content, expectedVersion }) => {
       const version = await ctx.storage.saveSource(collection, content, expectedVersion);
 
-      return { ...ok, ...(version && { version }) };
+      return { ...ok, version };
     },
   ),
 

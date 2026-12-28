@@ -209,11 +209,11 @@ function storage() {
   return store;
 }
 
-const entry = (version?: string) => ({
+const entry = (expectedVersion: string | null) => ({
   data: { title: "Hello" },
   body: "Edited",
   format: "md" as const,
-  ...(version && { expectedVersion: version }),
+  expectedVersion,
 });
 
 describe("entry versions", () => {
@@ -235,7 +235,7 @@ describe("entry versions", () => {
       "---\ntitle: Hello # greeting\nsize: 1.10\n---\n\n![Photo](../../../assets/hero.png)\n",
     );
 
-    await store.renameEntry("posts", "hello", "de/hello");
+    await store.renameEntry("posts", "hello", "de/hello", "v2");
 
     for (const id of ["de/copy", "de/hello"]) {
       expect((await store.getEntry("posts", id)).body).toContain("../../../assets/hero.png");
@@ -307,36 +307,15 @@ describe("entry versions", () => {
     expect(store.has(PATH)).toBe(false);
   });
 
-  // Nothing to compare against is not the same as a conflict: a new entry, and
-  // any caller that did not read first, still writes.
-  it("takes the last word when no version is offered", async () => {
-    const store = storage();
-
-    store.seed(PATH, "someone else wrote this");
-
-    await expect(store.saveEntry("posts", "hello", entry())).resolves.toBe("v3");
-  });
-
   it("atomically refuses to create an entry at an occupied path", async () => {
     const store = storage();
 
-    await expect(
-      store.saveEntry("posts", "hello", { ...entry(), createOnly: true }),
-    ).rejects.toMatchObject({ code: "occupied" });
+    await expect(store.saveEntry("posts", "hello", entry(null))).rejects.toMatchObject({
+      code: "occupied",
+    });
     await expect(store.getEntry("posts", "hello")).resolves.toMatchObject({
       body: "Body",
     });
-  });
-
-  // A write carries one precondition, so a create that also names a version is
-  // a claim on that version rather than on the path being free. The two used to
-  // be separate flags and each backend decided for itself which of them won.
-  it("prefers an offered version over absence when a create carries both", async () => {
-    const store = storage();
-
-    await expect(
-      store.saveEntry("posts", "hello", { ...entry(), createOnly: true, expectedVersion: "v1" }),
-    ).resolves.toBe("v2");
   });
 });
 
@@ -356,7 +335,7 @@ it("restores a new date declared by the collection schema", async () => {
     data: { published: "2026-02-03" },
     body: "",
     format: "toml",
-    createOnly: true,
+    expectedVersion: null,
   });
 
   expect(store.content(path)).toContain("published = 2026-02-03\n");
@@ -365,6 +344,7 @@ it("restores a new date declared by the collection schema", async () => {
     data: { published: "2026-01-03T04:05:06-0530" },
     body: "",
     format: "toml",
+    expectedVersion: "v1",
   });
 
   expect(store.content(path)).toContain("published = 2026-01-03T04:05:06.000-05:30\n");
@@ -374,6 +354,7 @@ it("restores a new date declared by the collection schema", async () => {
       data: { published: "not-a-date" },
       body: "",
       format: "toml",
+      expectedVersion: "v2",
     }),
   ).rejects.toBeInstanceOf(ContentValidationError);
 });
@@ -386,7 +367,7 @@ it("restores a new date inside a discriminated union", async () => {
     data: { event: { kind: "scheduled", at: "2026-02-03" } },
     body: "",
     format: "toml",
-    createOnly: true,
+    expectedVersion: null,
   });
 
   expect(store.content(path)).toContain("at = 2026-02-03\n");
@@ -404,7 +385,12 @@ it("keeps untyped TOML dates and quoted date-looking text distinct", async () =>
   const read = await store.getEntry("events", "launch");
   const data = overJson(read.data);
 
-  await store.saveEntry("events", "launch", { data, body: "", format: "toml" });
+  await store.saveEntry("events", "launch", {
+    data,
+    body: "",
+    format: "toml",
+    expectedVersion: "v1",
+  });
 
   expect(store.content(path)).toBe(
     'published = 2026-01-01\nupdated = 2026-01-01T10:00:00+02:00\nnote = "2026-01-01"\n',
@@ -414,6 +400,7 @@ it("keeps untyped TOML dates and quoted date-looking text distinct", async () =>
     data: { ...data, published: "not-a-date" },
     body: "",
     format: "toml",
+    expectedVersion: "v2",
   });
 
   expect(store.content(path)).toContain('published = "not-a-date"\n');
@@ -435,6 +422,7 @@ it("keeps a date in another spelling when another field changes", async () => {
     data: { ...overJson(data), title: "B" },
     body: "Body",
     format: "md",
+    expectedVersion: "v1",
   });
 
   expect(store.content(path)).toBe(source.replace("title: A", "title: B"));
@@ -448,7 +436,12 @@ it("restores dates in an untyped TOML file collection", async () => {
   const read = await store.getEntry("events", "launch");
   const data = overJson(read.data);
 
-  await store.saveEntry("events", "launch", { data, body: "", format: "toml" });
+  await store.saveEntry("events", "launch", {
+    data,
+    body: "",
+    format: "toml",
+    expectedVersion: "v1",
+  });
 
   expect(store.file.content).toContain("published = 2026-01-01\n");
 });
@@ -460,7 +453,7 @@ it("refuses a TOML order that puts a number-like id after another", async () => 
 
   store.file = { content, version: "v1" };
 
-  await expect(store.reorderEntries("events", ["launch", "1"])).rejects.toThrow("TOML lists");
+  await expect(store.reorderEntries("events", ["launch", "1"], "v1")).rejects.toThrow("TOML lists");
   expect(store.file.content).toBe(content);
 });
 
@@ -486,7 +479,7 @@ describe("file collections", () => {
   it("refuses to delete an entry the container does not hold", async () => {
     const store = new ContainerStorage(storageOptions(fileCollections));
 
-    await expect(store.deleteEntry("authors", "missing")).rejects.toMatchObject({
+    await expect(store.deleteEntry("authors", "missing", "v1")).rejects.toMatchObject({
       code: "notFound",
     });
     expect(Object.keys(JSON.parse(store.file.content))).toEqual(["first", "old", "last"]);
@@ -531,9 +524,13 @@ describe("source collections", () => {
   it("reads a missing file as empty and writes the file against the version read", async () => {
     const store = new MemoryStorage(storageOptions(sourceCollections));
 
-    await expect(store.getSource("publications")).resolves.toEqual({ path: BIB, content: "" });
+    await expect(store.getSource("publications")).resolves.toEqual({
+      path: BIB,
+      content: "",
+      version: null,
+    });
 
-    const version = await store.saveSource("publications", "@article{a}");
+    const version = await store.saveSource("publications", "@article{a}", null);
 
     await expect(store.getSource("publications")).resolves.toEqual({
       path: BIB,
@@ -543,9 +540,13 @@ describe("source collections", () => {
 
     store.seed(BIB, "someone else wrote this");
 
-    await expect(store.saveSource("publications", "@article{b}", version)).rejects.toBeInstanceOf(
-      StaleWriteError,
-    );
+    // Also refused to an editor who opened it before it existed.
+    for (const read of [version, null]) {
+      await expect(store.saveSource("publications", "@article{b}", read)).rejects.toBeInstanceOf(
+        StaleWriteError,
+      );
+    }
+
     await expect(store.getSource("posts")).rejects.toBeInstanceOf(ContentValidationError);
   });
 
@@ -556,12 +557,17 @@ describe("source collections", () => {
     store.seed(BIB, "@article{a, title = {A}}");
 
     await expect(store.listEntries("publications")).resolves.toEqual([]);
-    await expect(store.getFileLayout("publications")).rejects.toThrow("not a file collection");
+    await expect(store.fileLayout("publications")).rejects.toThrow("not a file collection");
     await expect(store.listEntries("posts")).resolves.toEqual([
       expect.objectContaining({ id: "hello", path: PATH }),
     ]);
     await expect(
-      store.saveEntry("publications", "a", { data: {}, body: "", format: "json" }),
+      store.saveEntry("publications", "a", {
+        data: {},
+        body: "",
+        format: "json",
+        expectedVersion: null,
+      }),
     ).rejects.toBeInstanceOf(ContentValidationError);
   });
 });

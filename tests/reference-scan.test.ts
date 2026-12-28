@@ -95,9 +95,9 @@ it("refuses a deletion once a source moved since its scan", async () => {
 
   state.revision = MOVED;
 
-  await expect(call("deleteEntry", { ...entry, revisions: entryRevisions })).rejects.toMatchObject(
-    stale,
-  );
+  await expect(
+    call("deleteEntry", { ...entry, expectedVersion: "v1", revisions: entryRevisions }),
+  ).rejects.toMatchObject(stale);
   await expect(call("deleteMedia", { ...file, revisions: fileRevisions })).rejects.toMatchObject(
     stale,
   );

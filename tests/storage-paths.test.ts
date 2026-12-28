@@ -203,7 +203,7 @@ describe("LocalStorage paths", () => {
     const other = await storage.getEntry("posts", "other");
     const ann = await storage.getEntry("authors", "ann");
 
-    await storage.renameEntry("posts", "hello", "goodbye", undefined, [
+    await storage.renameEntry("posts", "hello", "goodbye", null, [
       { ...other, collection: "posts", data: { related: "goodbye" } },
       { ...ann, collection: "authors", data: { post: "goodbye" } },
     ]);

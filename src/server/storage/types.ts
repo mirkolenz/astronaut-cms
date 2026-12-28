@@ -77,10 +77,13 @@ export async function found<T>(lookup: Promise<T>): Promise<T | undefined> {
 /** What a write requires of the path it claims: the state it was based on, or that there was none. */
 export type Precondition = { version: string } | { absent: true };
 
-/** The precondition an optional version stands for: none at all when it is absent. */
-export function versioned(version?: string): Precondition | undefined {
-  return version === undefined ? undefined : { version };
-}
+/** The precondition of a change to what exists, none where its caller did not read it. */
+export const versioned = (version?: string | null): Precondition | undefined =>
+  version == null ? undefined : { version };
+
+/** The precondition of a save, which without a version is of something new. */
+export const claimed = (version?: string | null): Precondition =>
+  versioned(version) ?? { absent: true };
 
 /** Whether the state a backend actually found satisfies the write's precondition. */
 export function satisfies(actual: string | undefined, precondition: Precondition): boolean {

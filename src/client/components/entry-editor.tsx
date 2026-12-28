@@ -171,9 +171,13 @@ export function EntryEditor({
   };
 
   const handleDelete = (_: unknown, revisions: Record<string, string>) => {
+    const expectedVersion = baselineVersion.current;
+
+    if (expectedVersion === undefined) return;
+
     void run(
       deleteMutation,
-      { collection, id: entryId, expectedVersion: baselineVersion.current, revisions },
+      { collection, id: entryId, expectedVersion, revisions },
       {
         messages: {
           loading: t(($) => $.common.deleting),
@@ -199,12 +203,13 @@ export function EntryEditor({
 
   const handleRename = (newId: string) => {
     const { scan } = renameCheck;
+    const expectedVersion = baselineVersion.current;
 
-    if (!scan) return;
+    if (!scan || expectedVersion === undefined) return;
 
     void run(
       renameMutation,
-      { collection, id: entryId, newId, expectedVersion: baselineVersion.current, ...scan },
+      { collection, id: entryId, newId, expectedVersion, ...scan },
       {
         messages: {
           loading: t(($) => $.common.renaming),

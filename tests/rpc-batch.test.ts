@@ -119,8 +119,8 @@ it("sends source and data entries unchanged in the same batch", async () => {
   const { call } = await import("@/client/lib/api");
   const body = "# A  B\n\n[Jump](#a--b)\n\n~~~js\nconst x=1\n~~~";
   const entries = [
-    { data: {}, body, format: "md" },
-    { data: {}, body: "", format: "json" },
+    { data: {}, body, format: "md", expectedVersion: "v1" },
+    { data: {}, body: "", format: "json", expectedVersion: "v1" },
   ] as const;
 
   await Promise.all(

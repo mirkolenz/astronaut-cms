@@ -359,7 +359,12 @@ describe("storage knows the content model", () => {
     const storage = createStorage({ id: 1, token: "", login: "test", signedInAt: 0, local });
 
     await expect(
-      storage.saveEntry("posts", "hello", { data: {}, body: "", format: "md" }),
+      storage.saveEntry("posts", "hello", {
+        data: {},
+        body: "",
+        format: "md",
+        expectedVersion: null,
+      }),
     ).rejects.toBeInstanceOf(ContentValidationError);
   });
 });

@@ -58,7 +58,7 @@ export function SourceCollectionEditor({ collection }: { collection: string }) {
           success: t(($) => $.entry.changesSaved),
         },
         onSuccess: ({ version }) => {
-          setBase({ path: base.path, content, ...(version && { version }) });
+          setBase({ path: base.path, content, version });
           afterSave?.();
         },
       },

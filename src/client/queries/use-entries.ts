@@ -83,12 +83,6 @@ export const entryQuery = (collection: string, id: string) =>
     queryFn: () => call("getEntry", { collection, id }),
   });
 
-export const fileLayoutQuery = (collection: string) =>
-  queryOptions({
-    queryKey: cmsKeys.fileLayout(collection),
-    queryFn: () => call("getFileLayout", { collection }),
-  });
-
 export const sourceQuery = (collection: string) =>
   queryOptions({
     queryKey: cmsKeys.source(collection),
@@ -99,7 +93,7 @@ export const sourceQuery = (collection: string) =>
 export function useEntries(collection: string, titled = true) {
   const listing = useQuery({ ...entriesQuery(collection), enabled: !!collection });
   const col = config.collections[collection];
-  const { revision, entries } = listing.data ?? {};
+  const { revision, layout, entries } = listing.data ?? {};
   const batches = fieldBatches(col, entries ?? []);
   const fields = useQueries({
     queries: batches.map((batch) => ({
@@ -126,6 +120,7 @@ export function useEntries(collection: string, titled = true) {
 
   return {
     data,
+    layout,
     error: listing.error ?? (titled ? fields.error : null),
     isLoading: listing.isLoading || fields.isLoading,
     refetch: () => Promise.all([listing.refetch(), fields.retry()]),
@@ -150,7 +145,7 @@ export function useSaveEntry(collection: string, id: string) {
     // inside that window would look stale and be refused. A new file is cached
     // too, or its page would wait for it and drop what is typed meanwhile, but
     // not a record, which the server may give its id.
-    onSuccess: async ({ version }, { data, body, format, createOnly }) => {
+    onSuccess: async ({ version }, { data, body, format, expectedVersion }) => {
       const col = config.collections[collection];
 
       queryClient.setQueryData(
@@ -162,12 +157,12 @@ export function useSaveEntry(collection: string, id: string) {
 
           return path === undefined
             ? undefined
-            : { ...current, id, path, data, body, format, ...(version && { version }) };
+            : { ...current, id, path, data, body, format, version };
         },
       );
 
       // The card of a new record stays until the listing has the one that takes its place.
-      if (createOnly && col?.loaderType === "file") {
+      if (expectedVersion === null && col?.loaderType === "file") {
         void queryClient.query(entryQuery(collection, id)).catch(noop);
         await queryClient.refetchQueries(
           { queryKey: cmsKeys.entries(collection) },
@@ -182,7 +177,13 @@ export function useSaveEntry(collection: string, id: string) {
             const path = entryFilePath(col, id, format);
             const saved = { id, collection, format, path, title: entryTitle(data, col) };
 
-            return { ...listing, entries: [...listing.entries, saved] };
+            // Every entry of the file shares its version.
+            const entries = [...listing.entries, saved].map((entry) => ({
+              ...entry,
+              blob: version,
+            }));
+
+            return { ...listing, entries };
           },
           { updatedAt: 0 },
         );
@@ -194,13 +195,12 @@ export function useSaveEntry(collection: string, id: string) {
 /** Reorders a file collection, pending until the refetch it triggered has the new order and version. */
 export function useReorderEntries(collection: string) {
   return useMutation({
-    mutationFn: ({ ids, expectedVersion }: { ids: string[]; expectedVersion?: string }) =>
+    mutationFn: ({ ids, expectedVersion }: { ids: string[]; expectedVersion: string | null }) =>
       call("reorderEntries", { collection, ids, expectedVersion }),
     onSuccess: () =>
-      Promise.all(
-        [cmsKeys.entries(collection), cmsKeys.fileLayout(collection)].map((queryKey) =>
-          queryClient.refetchQueries({ queryKey }, { cancelRefetch: false }),
-        ),
+      queryClient.refetchQueries(
+        { queryKey: cmsKeys.entries(collection) },
+        { cancelRefetch: false },
       ),
   });
 }
@@ -212,22 +212,21 @@ export function useSource(collection: string) {
 /** Saves the file of a source collection, which the editor then holds at its new version. */
 export function useSaveSource(collection: string) {
   return useMutation({
-    mutationFn: ({ content, expectedVersion }: { content: string; expectedVersion?: string }) =>
-      call("saveSource", { collection, content, expectedVersion }),
+    mutationFn: ({
+      content,
+      expectedVersion,
+    }: {
+      content: string;
+      expectedVersion: string | null;
+    }) => call("saveSource", { collection, content, expectedVersion }),
     // As with an entry, the refetch the save triggered is still in flight.
     onSuccess: ({ version }, { content }) => {
       queryClient.setQueryData(
         cmsKeys.source(collection),
-        (current: SourceContent | undefined) =>
-          current && { ...current, content, ...(version && { version }) },
+        (current: SourceContent | undefined) => current && { ...current, content, version },
       );
     },
   });
-}
-
-/** The container's layout and version, which moves with every write to the file and is what the next reorder is based on. */
-export function useFileLayout(collection: string) {
-  return useQuery(fileLayoutQuery(collection));
 }
 
 // Changes can also arrive from another tab or another editor.

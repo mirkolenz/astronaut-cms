@@ -426,7 +426,7 @@ export class GitLabStorage extends BranchedStorage<Commit> {
     content: string | Base64Content,
     message: string,
     { precondition, copyOf }: CommitOptions = {},
-  ): Promise<string | undefined> {
+  ): Promise<string> {
     // GitLab tells create from update, which a precondition answers on its own. Only a write without one probes.
     const version = precondition && "version" in precondition ? precondition.version : undefined;
     const present =
@@ -812,7 +812,7 @@ export class GitLabStorage extends BranchedStorage<Commit> {
     touched: readonly Touched[],
     message: string,
     retry = true,
-  ): Promise<string | undefined> {
+  ): Promise<string> {
     const head = await this.draftHead();
     // A streamed file is spent with the request, so only whoever holds it can send it again.
     const streamed = actions.some((action) => action.content instanceof Base64Content);

@@ -16,6 +16,8 @@ import {
   found,
   getErrorStatus,
   MergeConflictError,
+  StaleWriteError,
+  claimed,
   versioned,
   type Precondition,
   type VersionedContent,
@@ -28,7 +30,7 @@ import type {
   EntryContent,
   SaveEntryRequest,
   MediaFile,
-  FileCollectionInfo,
+  FileEntryLayout,
   ChangeDetail,
   ReviewFile,
   FileChange,
@@ -50,6 +52,7 @@ import {
 } from "@/shared/types";
 import { memoized, weakMemo } from "@/shared/memo";
 import { BoundedCache } from "@/shared/coalesce";
+import { errorCode } from "@/shared/errors";
 import {
   parseContent,
   parseMultiEntryFile,
@@ -592,7 +595,7 @@ export abstract class StorageBase implements MediaBackend {
     content: string,
     message: string,
     options?: CommitOptions,
-  ): Promise<string | undefined> {
+  ): Promise<string> {
     return this.invalidating(() => this.commitFile(path, content, message, options));
   }
 
@@ -652,7 +655,7 @@ export abstract class StorageBase implements MediaBackend {
     content: string,
     message: string,
     options?: CommitOptions,
-  ): Promise<string | undefined>;
+  ): Promise<string>;
   protected abstract removeFile(
     path: string,
     message: string,
@@ -674,22 +677,23 @@ export abstract class StorageBase implements MediaBackend {
 
   /**
    * The single funnel for content writes, where content validity is enforced so an invalid entry never reaches storage.
-   * Answers with the entry's new version, absent for a backend that names none.
+   * Answers with the entry's new version.
    */
   async saveEntry(
     collection: string,
     id: string,
     data: SaveEntryRequest,
     origin?: EntryContent,
-  ): Promise<string | undefined> {
+  ): Promise<string> {
     const col = this.schema(collection);
+    const isNew = data.expectedVersion === null;
     // An existing entry keeps its file, whose name astro may have slugged into
     // the id, so a new one also has to be absent from the listing.
     const container = this.isFileCollection(collection)
       ? await this.readFileCollection(collection)
       : undefined;
     const stored = container ? undefined : await this.storedEntry(collection, id);
-    const replace = stored && !data.createOnly;
+    const replace = stored && !isNew;
     const format = container?.format ?? data.format;
 
     if (replace && stored.format !== format) {
@@ -700,7 +704,7 @@ export abstract class StorageBase implements MediaBackend {
 
     const path = container?.path || (replace ? stored.path : entryFilePath(col, id, format));
 
-    if (data.createOnly && (container?.entries.has(id) || (stored && stored.path !== path))) {
+    if (isNew && (container?.entries.has(id) || (stored && stored.path !== path))) {
       throw entryExists(collection, id);
     }
 
@@ -730,22 +734,17 @@ export abstract class StorageBase implements MediaBackend {
         )
       : serializeContent(values, data.body, format, source);
 
-    // A new entry in a file collection claims the container's version, since the container may exist already.
-    // That version is only adopted for a new entry, and none means last-write-wins.
-    const version = data.expectedVersion ?? (data.createOnly ? container?.version : undefined);
-    const precondition: Precondition | undefined =
-      version !== undefined ? { version } : data.createOnly ? { absent: true } : undefined;
-
     const message = `update ${collection}/${id}`;
 
     return this.persist(path, content, message, {
-      precondition,
+      // A new entry of a file collection claims the container's version, since that may exist already.
+      precondition: claimed(data.expectedVersion ?? container?.version),
       copyOf: container ? undefined : origin?.path,
     });
   }
 
-  /** Takes the {@link VersionedContent} version its caller read, so a write cannot discard one that landed in between. Absent means whatever is there. */
-  async deleteEntry(collection: string, id: string, expectedVersion?: string): Promise<void> {
+  /** Takes the {@link VersionedContent} version its caller read, so a write cannot discard one that landed in between. Null means whatever is there. */
+  async deleteEntry(collection: string, id: string, expectedVersion: string | null): Promise<void> {
     const message = `delete ${collection}/${id}`;
 
     assertEntryOptional(this.schema(collection), id);
@@ -770,11 +769,17 @@ export abstract class StorageBase implements MediaBackend {
 
     if (!stored) throw entryNotFound(collection, id);
 
-    await this.invalidating(() => this.removeFile(stored.path, message, expectedVersion));
+    await this.invalidating(() =>
+      this.removeFile(stored.path, message, expectedVersion ?? undefined),
+    );
   }
 
   /** Only a file collection sorted by file order has an order to change, any other order being the site's. */
-  async reorderEntries(collection: string, ids: string[], expectedVersion?: string): Promise<void> {
+  async reorderEntries(
+    collection: string,
+    ids: string[],
+    expectedVersion: string | null,
+  ): Promise<void> {
     if (!this.isFileCollection(collection) || this.schemas[collection]?.sort.by !== "file") {
       throw new Error(`Collection is not sorted by file order: ${collection}`);
     }
@@ -865,7 +870,12 @@ export abstract class StorageBase implements MediaBackend {
     const target = entryFilePath(col, targetId, entry.format);
     const { data, body, format } = rewriteEntry(col, entry, rebased(entry.path, target)) ?? entry;
 
-    await this.saveEntry(collection, targetId, { data, body, format, createOnly: true }, entry);
+    await this.saveEntry(
+      collection,
+      targetId,
+      { data, body, format, expectedVersion: null },
+      entry,
+    );
   }
 
   /**
@@ -876,7 +886,7 @@ export abstract class StorageBase implements MediaBackend {
     collection: string,
     oldId: string,
     newId: string,
-    expectedVersion?: string,
+    expectedVersion: string | null,
     edits: readonly EntryEdit[] = [],
   ): Promise<void> {
     if (oldId === newId) return;
@@ -909,7 +919,7 @@ export abstract class StorageBase implements MediaBackend {
       await this.commitEdits(edits, message, {
         container: {
           collection,
-          version: expectedVersion,
+          version: expectedVersion ?? undefined,
           origin: { from: oldId, id: newId, isCopy: false },
           mutate: (entries) => {
             if (entries.has(newId)) throw entryExists(collection, newId);
@@ -929,7 +939,7 @@ export abstract class StorageBase implements MediaBackend {
     const changes = moved ? [...edits.filter((edit) => edit !== own), moved] : edits;
 
     await this.commitEdits(changes, message, {
-      move: { path: target, from: entry.path, version: expectedVersion },
+      move: { path: target, from: entry.path, version: expectedVersion ?? undefined },
     });
   }
 
@@ -1134,22 +1144,27 @@ export abstract class StorageBase implements MediaBackend {
     const path = this.sourcePath(collection);
     const file = await found(this.readFile(path));
 
-    return { path, content: file?.content ?? "", ...(file?.version && { version: file.version }) };
+    return { path, content: file?.content ?? "", version: file?.version ?? null };
   }
 
   /** Writes the whole file of a source collection, refused where it is no longer at `expectedVersion`. */
   async saveSource(
     collection: string,
     content: string,
-    expectedVersion?: string,
-  ): Promise<string | undefined> {
+    expectedVersion: string | null,
+  ): Promise<string> {
     const path = this.sourcePath(collection);
 
     await assertSourceWritable(this.contentSource, collection, content);
 
-    return this.persist(path, content, `update ${collection}`, {
-      precondition: versioned(expectedVersion),
-    });
+    try {
+      return await this.persist(path, content, `update ${collection}`, {
+        precondition: claimed(expectedVersion),
+      });
+    } catch (error) {
+      // A file created meanwhile is one to read again, no other path being an option.
+      throw errorCode(error) === "occupied" ? new StaleWriteError(path) : error;
+    }
   }
 
   // --- File collection helpers ---
@@ -1178,11 +1193,9 @@ export abstract class StorageBase implements MediaBackend {
       : { path, format, entries: new Map(), layout: "object" };
   }
 
-  /** How a file collection stores its entries, which decides whether they can be reordered, and the version a reorder is based on. */
-  async getFileLayout(collection: string): Promise<FileCollectionInfo> {
-    const { layout, version } = await this.readFileCollection(collection);
-
-    return { layout, ...(version && { version }) };
+  /** How a file collection stores its entries, which decides whether a new one holds its id. */
+  async fileLayout(collection: string): Promise<FileEntryLayout> {
+    return (await this.readFileCollection(collection)).layout;
   }
 
   private async listFileCollectionEntries(collection: string): Promise<StoredEntryMeta[]> {
@@ -1238,7 +1251,7 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
     content: string | Base64Content,
     message: string,
     options?: CommitOptions,
-  ): Promise<string | undefined>;
+  ): Promise<string>;
 
   constructor(options: StorageOptions, { builds, deploymentChecks }: BranchOptions) {
     super(options);

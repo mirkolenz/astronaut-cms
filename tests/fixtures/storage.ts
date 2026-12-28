@@ -58,8 +58,8 @@ export class StubStorage extends StorageBase {
     _content: string,
     _message: string,
     _options?: CommitOptions,
-  ): Promise<string | undefined> {
-    return Promise.resolve(undefined);
+  ): Promise<string> {
+    return Promise.resolve("v1");
   }
   protected removeFile(_path: string, _message: string, _expectedVersion?: string): Promise<void> {
     return Promise.resolve();
@@ -102,9 +102,9 @@ export class TreeStorage extends StubStorage {
       : Promise.reject(new ApiError(404, `Not found: ${path}`));
   }
 
-  protected override commitFile(path: string): Promise<undefined> {
+  protected override commitFile(path: string): Promise<string> {
     this.written.push(path);
 
-    return Promise.resolve(undefined);
+    return Promise.resolve("v1");
   }
 }

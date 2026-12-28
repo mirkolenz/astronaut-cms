@@ -363,13 +363,6 @@ export interface EntryMeta {
   path: string;
 }
 
-/** A file collection's container, as the admin needs to know it. */
-export interface FileCollectionInfo {
-  layout: FileEntryLayout;
-  /** The version shared by every entry of the container, which a reorder of the whole file is based on. */
-  version?: string;
-}
-
 export interface EntryContent {
   id: string;
   /** Project-relative path of the file holding the entry. */
@@ -385,13 +378,11 @@ export interface SaveEntryRequest {
   data: Record<string, unknown>;
   body: string;
   format: EntryFormat;
-  /** Refuse the write if the entry already exists. */
-  createOnly?: boolean;
   /**
    * The {@link EntryContent.version} this edit was made against, so a write cannot silently
-   * discard one that landed meanwhile. Opaque, and absent means "whatever is there now".
+   * discard one that landed meanwhile. Opaque, and null for a new entry, refused where one exists.
    */
-  expectedVersion?: string;
+  expectedVersion: string | null;
 }
 
 /** The file of a source collection, as text. */
@@ -400,8 +391,8 @@ export interface SourceContent {
   path: string;
   /** Empty for a file that does not exist yet. */
   content: string;
-  /** See {@link EntryContent.version}, absent for a file that does not exist yet. */
-  version?: string;
+  /** See {@link EntryContent.version}, null for a file that does not exist yet. */
+  version: string | null;
 }
 
 /** One file in the media library, addressed relative to the library root. */

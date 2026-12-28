@@ -5,7 +5,6 @@ import { Link, Navigate, createFileRoute, useNavigate } from "@tanstack/react-ro
 import {
   entriesQuery,
   entryQuery,
-  fileLayoutQuery,
   sourceQuery,
   useEntries,
   useEntry,
@@ -61,8 +60,6 @@ export const Route = createFileRoute("/collections/$collection/")({
 
     preload(entriesQuery(collection));
 
-    if (kind === "file") preload(fileLayoutQuery(collection));
-
     if (singleton) preload(entryQuery(collection, singleton.id));
   },
   component: CollectionRoute,
@@ -84,7 +81,7 @@ function CollectionRoute() {
 function CollectionPage() {
   const { t } = useTranslation();
   const { collection } = Route.useParams();
-  const { data: entries, error, refetch } = useEntries(collection);
+  const { data: entries, layout, error, refetch } = useEntries(collection);
   // A localized singleton opens the default language.
   const singleton = singletonEntry(config.collections[collection]);
 
@@ -123,7 +120,12 @@ function CollectionPage() {
     <>
       {failure}
       {collectionKind(collection) === "file" ? (
-        <FileCollectionEditor key={collection} collection={collection} entries={entries} />
+        <FileCollectionEditor
+          key={collection}
+          collection={collection}
+          entries={entries}
+          layout={layout}
+        />
       ) : (
         <GlobCollectionPage key={collection} collection={collection} entries={entries} />
       )}

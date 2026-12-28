@@ -5,7 +5,7 @@ import { FileText, Trash2 } from "lucide-react";
 import { ItemTitle } from "@/client/components/ui/item";
 import { CollapsibleItem } from "@/client/components/collapsible-item";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/ui/empty";
-import { useEntry, useReorderEntries, useFileLayout } from "@/client/queries/use-entries";
+import { useEntry, useReorderEntries } from "@/client/queries/use-entries";
 import { useOperation } from "@/client/hooks/use-operation";
 import { EntryFields } from "@/client/components/editors/entry-fields";
 import { InspectorPanel } from "@/client/components/editors/component-inspector";
@@ -19,7 +19,8 @@ import {
 } from "@/client/stores/page-store";
 import { newRecord } from "@/client/lib/field-values";
 import { objectShape, type FieldSchema } from "@/shared/field-schema";
-import { dataFormatOf, type EntryFormat, type EntryMeta } from "@/shared/types";
+import { dataFormatOf, type EntryFormat, type FileEntryLayout } from "@/shared/types";
+import type { StoredEntryMeta } from "@/server/storage/types";
 import type { EntryReference } from "@/shared/entry-references";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { useReferenceCheck } from "@/client/hooks/use-reference-check";
@@ -52,7 +53,7 @@ import { Skeleton } from "@/client/components/ui/skeleton";
 import { ErrorBanner } from "@/client/components/error-banner";
 
 /** An entry to delete, with the version of the file it was read from. */
-type DeleteTarget = EntryReference & { title?: string; expectedVersion?: string };
+type DeleteTarget = EntryReference & { title?: string; expectedVersion?: string | null };
 
 const formId = (collection: string, id: string, draft: boolean) =>
   `${collection}/${draft ? "draft:" : ""}${id}`;
@@ -61,15 +62,18 @@ const formId = (collection: string, id: string, draft: boolean) =>
 export function FileCollectionEditor({
   collection,
   entries,
+  layout,
 }: {
   collection: string;
-  entries: EntryMeta[];
+  entries: StoredEntryMeta[];
+  layout?: FileEntryLayout;
 }) {
   const { t } = useTranslation();
   const run = useRunMutation("entry");
   const meta = config.collections[collection];
   const shape = objectShape(meta?.schema) ?? NO_FIELDS;
-  const { data: file } = useFileLayout(collection);
+  // The version of the file as it is shown, which every entry of it shares.
+  const version = entries[0]?.blob;
   // Every entry of a file collection lives in the same file, so a relative asset
   // reference in any of them resolves against that one path.
   const contentFilePath = meta?.loaderFileName ?? undefined;
@@ -128,14 +132,18 @@ export function FileCollectionEditor({
       to,
     );
 
+    if (version === undefined) return;
+
     // A stale version refreshes the order and version the next move is based on.
-    await run(reorderMutation, { ids, expectedVersion: file?.version });
+    await run(reorderMutation, { ids, expectedVersion: version });
   };
 
   const handleDelete = (
-    { id, expectedVersion = file?.version }: DeleteTarget,
+    { id, expectedVersion = version }: DeleteTarget,
     revisions: Record<string, string>,
   ) => {
+    if (expectedVersion === undefined) return;
+
     void run(
       deleteMutation,
       { collection, id, expectedVersion, revisions },
@@ -259,7 +267,7 @@ export function FileCollectionEditor({
             existingIds={entries.map((entry) => entry.id)}
             onSubmit={(id, _format, title) => {
               setShowAddDialog(false);
-              setDraft({ id, title, data: newRecord(shape, id, file?.layout), expanded: true });
+              setDraft({ id, title, data: newRecord(shape, id, layout), expanded: true });
             }}
             onCancel={() => setShowAddDialog(false)}
           />
@@ -320,7 +328,7 @@ function FileEntryCard({
   handle?: ReactNode;
   onToggle: () => void;
   /** Deletes the entry, or discards the draft, which is also what cancelling a draft does. */
-  onDelete: (expectedVersion?: string) => void;
+  onDelete: (expectedVersion?: string | null) => void;
   onCreated?: () => void;
 }) {
   const { t } = useTranslation();

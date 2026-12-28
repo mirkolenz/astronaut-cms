@@ -180,7 +180,7 @@ function createSourceTools(call: CmsCall, names: string[]): CmsToolSet {
     .string()
     .optional()
     .describe(
-      "The `version` readSource or the last write of this file returned, omitted only where readSource returned none, for a file that does not exist yet. A write is refused when the file changed since.",
+      "The `version` readSource or the last write of this file returned, omitted only where readSource returned null, for a file that does not exist yet. A write is refused when the file changed since.",
     );
 
   /** The file rewritten from its current text, only where it is still at the version the agent read. */
@@ -191,12 +191,12 @@ function createSourceTools(call: CmsCall, names: string[]): CmsToolSet {
   ) => {
     const current = await call("getSource", { collection: name });
 
-    if (current.version !== expected) throw new RefusalError(SOURCE_STALE);
+    if (current.version !== (expected ?? null)) throw new RefusalError(SOURCE_STALE);
 
     return call("saveSource", {
       collection: name,
       content: rewrite(current.content),
-      expectedVersion: expected,
+      expectedVersion: current.version,
     }).catch(refuseAs("staleVersion", SOURCE_STALE));
   };
 
@@ -300,22 +300,17 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
       .describe("File extension. The path must match the collection's loader patterns.");
 
     // Without a version the entry has to be new. With one, the write lands only on the read it names.
-    const write = async (id: string, entry: SaveEntryRequest, expected: string | undefined) => {
-      if (expected === undefined) {
-        return call("saveEntry", {
-          collection: name,
-          id,
-          entry: { ...entry, createOnly: true },
-        }).catch(
-          refuseAs(
-            "occupied",
-            `An entry "${id}" already exists. Read it with getEntry and pass its version to overwrite it.`,
-          ),
-        );
-      }
-
-      return saveAt(name, id, { ...entry, expectedVersion: expected });
-    };
+    const write = (
+      id: string,
+      entry: Omit<SaveEntryRequest, "expectedVersion">,
+      expected: string | undefined,
+    ) =>
+      saveAt(name, id, { ...entry, expectedVersion: expected ?? null }).catch(
+        refuseAs(
+          "occupied",
+          `An entry "${id}" already exists. Read it with getEntry and pass its version to overwrite it.`,
+        ),
+      );
 
     if (!content) {
       return defineTool({
@@ -465,7 +460,8 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
           .array(entryId)
           .describe("Every id in the collection, in the order they should take."),
       }),
-      execute: ({ collection: name, ids }) => call("reorderEntries", { collection: name, ids }),
+      execute: ({ collection: name, ids }) =>
+        call("reorderEntries", { collection: name, ids, expectedVersion: null }),
     }),
 
     renameEntry: defineTool({
@@ -478,7 +474,7 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
         newId: z.string().describe("Id to move the entry to, which must be free."),
       }),
       execute: ({ collection: name, id, newId }) =>
-        renameEntry(context, { collection: name, id, newId }),
+        renameEntry(context, { collection: name, id, newId, expectedVersion: null }),
     }),
 
     duplicateEntry: defineTool({
@@ -503,7 +499,7 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
       execute: async ({ collection: name, id }) => {
         const revisions = await assertUnreferenced(context, { collection: name, id });
 
-        return call("deleteEntry", { collection: name, id, revisions });
+        return call("deleteEntry", { collection: name, id, expectedVersion: null, revisions });
       },
     }),
 

@@ -29,7 +29,6 @@ export const cmsKeys = {
   /** Without an id: every entry of the collection. */
   entry: (collection: string, id?: string) =>
     id === undefined ? [...root, "entry", collection] : [...root, "entry", collection, id],
-  fileLayout: (collection: string) => [...root, "file-layout", collection],
   source: (collection: string) => [...root, "source", collection],
   deployment: (target: DeploymentTarget, revision?: string) =>
     revision ? [...root, "deployment", target, revision] : [...root, "deployment", target],
@@ -73,8 +72,7 @@ const mediaWrite = ({ library }: { library: MediaLibraryId }): QueryKey[] => [
 /**
  * Everything a write to a collection ages: the listing, the entries (in a file
  * collection they share one container, so a write to any of them moves the
- * version the rest are holding), the container's own record, what content
- * references, and the changeset.
+ * version the rest are holding), what content references, and the changeset.
  *
  * A version is only worth carrying if it is never left behind, so the set is
  * deliberately one set. Choosing per operation is how the container version
@@ -83,7 +81,6 @@ const mediaWrite = ({ library }: { library: MediaLibraryId }): QueryKey[] => [
 const collectionWrite = ({ collection }: { collection: string }): QueryKey[] => [
   cmsKeys.entries(collection),
   cmsKeys.entry(collection),
-  cmsKeys.fileLayout(collection),
   // What content references is derived from entries, so it ages with them.
   cmsKeys.references,
   cmsKeys.changes,
@@ -96,7 +93,6 @@ const collectionWrite = ({ collection }: { collection: string }): QueryKey[] => 
 const RENAME: QueryKey[] = [
   [...root, "entries"],
   [...root, "entry"],
-  [...root, "file-layout"],
   cmsKeys.references,
   cmsKeys.changes,
 ];

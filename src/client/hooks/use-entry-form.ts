@@ -56,7 +56,8 @@ export function useEntryForm({
   const draft = newFormat !== undefined;
   const format = newFormat ?? entry?.format;
   const fields = shape ?? NO_FIELDS;
-  const baselineVersion = useRef<string | undefined>(undefined);
+  // Null for a draft, and unset until the entry is loaded.
+  const baselineVersion = useRef<string | null | undefined>(draft ? null : undefined);
 
   const load = (stored: StoredEntry) => {
     openForm(form, { values: stored.data, shape: fields });
@@ -98,13 +99,15 @@ export function useEntryForm({
     body?: string;
     onSuccess?: () => void;
   }) => {
-    if (!format) return;
+    const expectedVersion = baselineVersion.current;
+
+    if (!format || expectedVersion === undefined) return;
 
     const data = getForm(form)?.values ?? {};
 
     void run(
       mutation,
-      { data, body, format, createOnly: draft, expectedVersion: baselineVersion.current },
+      { data, body, format, expectedVersion },
       {
         messages: {
           loading: t(($) => $.common.saving),

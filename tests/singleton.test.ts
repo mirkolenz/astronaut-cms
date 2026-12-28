@@ -85,7 +85,12 @@ describe("fixed collections", () => {
 
   it("list, write and delete only their one entry", async () => {
     const store = new TreeStorage(storageOptions(collections));
-    const entry = { data: { name: "Wolf" }, body: "", format: "yml" as const };
+    const entry = {
+      data: { name: "Wolf" },
+      body: "",
+      format: "yml" as const,
+      expectedVersion: "v1",
+    };
 
     // The singleton's base holds other collections' files too.
     store.tree = ["src/content/firma.yml", "src/content/pages/home.mdx"];
@@ -101,7 +106,7 @@ describe("fixed collections", () => {
     await expect(store.saveEntry("firma", "firma", { ...entry, format: "json" })).rejects.toThrow(
       ContentValidationError,
     );
-    await expect(store.deleteEntry("firma", "firma")).rejects.toThrow(ContentValidationError);
+    await expect(store.deleteEntry("firma", "firma", "v1")).rejects.toThrow(ContentValidationError);
   });
 
   it("offer agents their one id, and say what they are for", () => {
@@ -127,13 +132,20 @@ describe("fixed collections", () => {
       fixedEntries: findFixedEntries(textsSource),
     };
     const store = new TreeStorage(storageOptions({ texts }));
-    const entry = { data: { name: "Wolf" }, body: "", format: "yaml" as const };
+    const entry = {
+      data: { name: "Wolf" },
+      body: "",
+      format: "yaml" as const,
+      expectedVersion: null,
+    };
 
     await store.saveEntry("texts", "en/site", entry);
     await expect(store.saveEntry("texts", "fr/site", entry)).rejects.toThrow(
       ContentValidationError,
     );
-    await expect(store.deleteEntry("texts", "de/site")).rejects.toThrow(ContentValidationError);
+    await expect(store.deleteEntry("texts", "de/site", "v1")).rejects.toThrow(
+      ContentValidationError,
+    );
     expect(missingFixedEntries({ texts }, [], [])).toEqual({
       required: ['src/content/texts/de/site.yaml: missing from collection "texts".'],
       translations: ['src/content/texts/en/site.yaml: missing from collection "texts".'],
@@ -150,7 +162,12 @@ describe("fixed collections", () => {
       fixedEntries: findFixedEntries(source),
     };
     const store = new TreeStorage(storageOptions({ legal }));
-    const entry = { data: { name: "Privacy" }, body: "", format: "md" as const };
+    const entry = {
+      data: { name: "Privacy" },
+      body: "",
+      format: "md" as const,
+      expectedVersion: null,
+    };
 
     expect(singletonEntry(legal)).toBeUndefined();
     expect(missingFixedEntries({ legal }, [], [])).toMatchObject({
@@ -163,7 +180,7 @@ describe("fixed collections", () => {
     await store.saveEntry("legal", "en/a", entry);
     expect(store.written).toEqual(["src/content/texts/en/a.md"]);
     await expect(store.saveEntry("legal", "en/b", entry)).rejects.toThrow(ContentValidationError);
-    await expect(store.renameEntry("legal", "de/a", "de/b")).rejects.toThrow(
+    await expect(store.renameEntry("legal", "de/a", "de/b", "v1")).rejects.toThrow(
       ContentValidationError,
     );
     await expect(store.duplicateEntry("legal", "de/a", "de/b")).rejects.toThrow(
@@ -172,7 +189,7 @@ describe("fixed collections", () => {
     await expect(store.duplicateEntry("legal", "de/a", "en/a")).rejects.toThrow(
       ContentValidationError,
     );
-    await expect(store.deleteEntry("legal", "en/a")).rejects.toThrow(ContentValidationError);
+    await expect(store.deleteEntry("legal", "en/a", "v1")).rejects.toThrow(ContentValidationError);
 
     const config = {
       media: client.media,

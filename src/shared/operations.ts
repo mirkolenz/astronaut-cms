@@ -13,7 +13,6 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<string> = new Set<OperationName>(
   "listEntries",
   "getEntryFields",
   "getEntry",
-  "getFileLayout",
   "getSource",
   "getDeployment",
   "getChanges",

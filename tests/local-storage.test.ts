@@ -44,11 +44,17 @@ async function dev() {
 it("compares the working tree with what was published, leaving git alone", async () => {
   const { at, open, state, before } = await dev();
 
-  await open().saveEntry("posts", "added", { data: { title: "A" }, body: "a", format: "md" });
+  await open().saveEntry("posts", "added", {
+    data: { title: "A" },
+    body: "a",
+    format: "md",
+    expectedVersion: null,
+  });
   await open({ byAssistant: true }).saveEntry("posts", "helped", {
     data: { title: "B" },
     body: "b",
     format: "md",
+    expectedVersion: null,
   });
   renameSync(at("src/content/moved.md"), at("src/content/renamed.md"));
 
@@ -78,7 +84,7 @@ it("compares the working tree with what was published, leaving git alone", async
 
 it("accepts only one concurrent save based on the same local version", async () => {
   const { open } = await dev();
-  const { version, body, format } = await open().getEntry("posts", "kept");
+  const { version = null, body, format } = await open().getEntry("posts", "kept");
   const save = (title: string) =>
     open().saveEntry("posts", "kept", { data: { title }, body, format, expectedVersion: version });
   const results = await Promise.allSettled([save("First"), save("Second")]);
@@ -111,7 +117,12 @@ it("discards back to what was published", async () => {
 it("discards one change, keeping the others and what they were reviewed as", async () => {
   const { at, open } = await dev();
 
-  await open().saveEntry("posts", "added", { data: { title: "A" }, body: "a", format: "md" });
+  await open().saveEntry("posts", "added", {
+    data: { title: "A" },
+    body: "a",
+    format: "md",
+    expectedVersion: null,
+  });
   renameSync(at("src/content/moved.md"), at("src/content/renamed.md"));
   const { digest } = await open().getChanges();
 
