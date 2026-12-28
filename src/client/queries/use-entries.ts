@@ -58,8 +58,9 @@ export const fieldsQuery = (
       collection,
       batch.map(({ id, blob = revision }) => ({ id, blob })),
     ),
-    // Kept while an entry is edited, so its collection is titled at once on the way back.
-    gcTime: Infinity,
+    // Kept while an entry is edited, so its collection is titled at once on the way back,
+    // but not for good, as every save of an entry makes another batch.
+    gcTime: 60 * 60_000,
     queryFn: async () => {
       const held = new Map(
         readFields(collection).flatMap((field) =>
