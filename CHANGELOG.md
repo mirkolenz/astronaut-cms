@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.4.1](https://github.com/mirkolenz/astronaut-cms/compare/v1.4.0...v1.4.1) (2026-12-28)
+
+### Bug Fixes
+
+* **admin:** link start page of earlier preview for new entries ([01e5385](https://github.com/mirkolenz/astronaut-cms/commit/01e5385be2fd44b143df5c84e2ff303b859cd45f))
+* **admin:** make sign-in page friendlier with logo and discreet legal notice ([14fde62](https://github.com/mirkolenz/astronaut-cms/commit/14fde629a5e62b16ca356c6d8ad23db5bb12639f))
+* **admin:** move account actions into user menu and keep publish bar to changeset ([905b420](https://github.com/mirkolenz/astronaut-cms/commit/905b4208a37a30bfafde118047766ab77aa1a193))
+* **admin:** offer earlier preview while draft has newer changes ([a1b1769](https://github.com/mirkolenz/astronaut-cms/commit/a1b17692e09517be6413d5bbe2c7416a15709967))
+* **admin:** open pages immediately with loading layouts ([8acfb06](https://github.com/mirkolenz/astronaut-cms/commit/8acfb063f57ce67ac77ffa1b8484fe85e3d9d4f2))
+* **admin:** release unused entry titles after one hour ([8f7323e](https://github.com/mirkolenz/astronaut-cms/commit/8f7323e925caf08e662a31ad84d8ed64541df497))
+* **admin:** use logo as favicon ([590bc26](https://github.com/mirkolenz/astronaut-cms/commit/590bc261b7b7a0d6d654a3f140addbc72a671a0f))
+* **ai:** separate gateway credentials from other uses ([41cc0ba](https://github.com/mirkolenz/astronaut-cms/commit/41cc0bae26639e724833006867f98ef3cb559496))
+* **storage:** keep published drafts of different editors apart ([4383bd2](https://github.com/mirkolenz/astronaut-cms/commit/4383bd2bb71ae4ba1dcbfd982be94a1a82e1ba17))
+* **storage:** offer preview build when earlier one is unreadable ([a0e999a](https://github.com/mirkolenz/astronaut-cms/commit/a0e999ac74a3aba6293d053e8f1c9db1b2631ac3))
+* **storage:** require version for every content write ([b13f1b3](https://github.com/mirkolenz/astronaut-cms/commit/b13f1b3af57684cbaf36a038a7cdbd2f725393e1))
+* **storage:** require version when assistant reorders entries ([1bb291d](https://github.com/mirkolenz/astronaut-cms/commit/1bb291ddff56abe1e87755e18961eaf8487aee08))
+* **storage:** write draft commits as Conventional Commits with git trailers ([bf81e59](https://github.com/mirkolenz/astronaut-cms/commit/bf81e59336dec7f480f46f8f1ee16f5b04b35495))
+
+### Performance Improvements
+
+* **storage:** save provider requests for titles, media sizes and reference scans ([78c960a](https://github.com/mirkolenz/astronaut-cms/commit/78c960aff7fb240ab0f225542a1403aff8f0ed77))
+
 ## [1.4.0](https://github.com/mirkolenz/astronaut-cms/compare/v1.3.0...v1.4.0) (2026-12-28)
 
 ### Features
