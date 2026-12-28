@@ -6,6 +6,7 @@ import {
   type LexicalNode,
 } from "lexical";
 import { buildEditorFromExtensions, getExtensionDependencyFromEditor } from "@lexical/extension";
+import { $convertToMarkdownString } from "@lexical/mdast";
 import { $dfs } from "@lexical/utils";
 import { bodyExtensions } from "@/client/editor/extensions";
 import { MarkdownSourceExtension, type MarkdownSource } from "@/client/editor/markdown-source";
@@ -21,6 +22,8 @@ export const newEditor = (): LexicalEditor =>
 /** A headless editor of Markdown, with its source and the way to find a node of it. */
 export interface TestEditor extends MarkdownSource {
   editor: LexicalEditor;
+  /** The Markdown of the content as if all of it was edited. */
+  print: () => string;
   key: (is: (node: LexicalNode) => boolean) => string;
 }
 
@@ -37,6 +40,7 @@ export function openEditor(
   return {
     ...markdown,
     editor,
+    print: () => editor.read("latest", $convertToMarkdownString),
     key: (is) =>
       editor.read(() => {
         const found = $dfs($getRoot()).find(({ node }) => is(node));

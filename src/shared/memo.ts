@@ -1,5 +1,7 @@
 /** Cache a derived value for as long as its key is reachable. */
-export function weakMemo<K extends object, V extends object>(derive: (key: K) => V): (key: K) => V {
+export function weakMemo<K extends object, V extends object | string>(
+  derive: (key: K) => V,
+): (key: K) => V {
   const cache = new WeakMap<K, V>();
 
   return (key) => {

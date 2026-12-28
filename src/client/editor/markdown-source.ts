@@ -1,4 +1,4 @@
-/** The original Markdown stays intact until a visual edit. */
+/** The original Markdown stays intact, but for the blocks of a visual edit. */
 import {
   $addUpdateTag,
   $getNodeByKey,
@@ -8,6 +8,7 @@ import {
   createState,
   defineExtension,
   mergeRegister,
+  type EditorState,
   type NodeKey,
   type UpdateListenerPayload,
   type LexicalEditor,
@@ -19,6 +20,7 @@ import {
 } from "@lexical/mdast";
 import { $isCodeNode } from "@lexical/code-core";
 import { $parseMarkdown } from "@/client/editor/markdown";
+import { $mergeEdits, type Origin } from "@/client/editor/source-edits";
 import {
   SAME_VALUE_TAG,
   baseUpdate,
@@ -29,6 +31,7 @@ import {
   revisionOf,
 } from "@/client/lib/page-history";
 import { errorMessage } from "@/shared/errors";
+import { weakMemo } from "@/shared/memo";
 import { trimBody } from "@/shared/text-edits";
 
 export interface MarkdownSource {
@@ -44,7 +47,7 @@ export interface MarkdownSource {
   load: (source: string) => string | undefined;
   /** Switches to visual editing or reports why the current source cannot be opened. */
   apply: () => string | undefined;
-  /** The Markdown of the content, which is the text it was read from until an edit. */
+  /** The Markdown of the content, which is the text it was read from but for the blocks edited since. */
   read: () => string;
   /** Calls `onChange` with the value of each edit that changes it, which loading does not. */
   registerChange: (onChange: (value: string) => void) => () => void;
@@ -56,6 +59,8 @@ const sourceState = createState("source", {
   parse: (value) => (typeof value === "string" ? value : undefined),
 });
 
+const originState = createState("origin", { parse: (): Origin | undefined => undefined });
+
 /** The text of the source view, which is the value of the editor, or nothing while it is closed. */
 export const $getSource = (): string | undefined => $getState($getRoot(), sourceState);
 
@@ -66,6 +71,11 @@ export const showSource = (editor: LexicalEditor, text: string | undefined): voi
 /** Takes what is typed into the source view. */
 export const typeSource = (editor: LexicalEditor, text: string): void =>
   historicUpdate(editor, () => $setState($getRoot(), sourceState, text), { mergeKey: ["source"] });
+
+/** Prints each state of an editor once, however many ask. */
+const printerOf = weakMemo((editor: LexicalEditor) =>
+  weakMemo((state: EditorState) => state.read($convertToMarkdownString, { editor })),
+);
 
 /** Whether an update left the content as it was, such as by highlighting code. */
 function isSameContent(
@@ -92,7 +102,9 @@ function isSameContent(
     dirtyElements.keys().every((key) => key === "root" || isSame(() => $code(key))) &&
     dirtyLeaves.values().every(isCodeChild);
 
-  return isHighlight || isSame($convertToMarkdownString);
+  const print = printerOf(editor);
+
+  return isHighlight || print(editorState) === print(prevEditorState);
 }
 
 /** The Markdown of an editor, as its output. */
@@ -110,21 +122,29 @@ export const MarkdownSourceExtension = defineExtension({
     onDirty: (_isDirty: boolean): void => {},
   },
   build(editor, { $validate, onDirty }): MarkdownSource {
-    // Only imports have original spelling. A save alone says nothing about the visual tree.
-    const imported = new WeakMap<object, string>();
     let current: string | undefined;
     let saved = revisionOf(editor);
     const isDirty = () => revisionOf(editor) !== saved;
+    const print = () => printerOf(editor)(editor.getEditorState());
     const visual = () =>
-      imported.get(revisionOf(editor)) ?? editor.read("latest", $convertToMarkdownString);
+      editor.read("latest", () => {
+        const origin = $getState($getRoot(), originState);
+
+        return origin ? $mergeEdits(origin, print()) : print();
+      });
     const read = () => editor.read("latest", $getSource) ?? visual();
     const take = (source: string, update: typeof baseUpdate): void => {
-      imported.set(revisionOf(editor), source);
+      const origin: Origin = { source };
+
+      // In the state, so an undo brings back the origin of the content as well.
       update(editor, () => {
         $addUpdateTag(SAME_VALUE_TAG);
         $setState($getRoot(), sourceState, undefined);
+        $setState($getRoot(), originState, origin);
         $convertFromMarkdownString(source);
       });
+      // Only now, since the transforms of the update can change it.
+      origin.print = print();
     };
 
     const check = (text: string): string | undefined => {

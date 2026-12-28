@@ -104,7 +104,7 @@ describe("body", () => {
     setProp(body.editor, body.key(named("Figure")), "alt", "new");
     setProp(body.editor, body.key(named("Figure")), "items", [{ a: 1 }]);
     addChild(body.editor, body.key(named("Gallery")), "Tile", components.Figure!);
-    expect(body.read()).toBe(`# _Title_
+    expect(body.print()).toBe(`# _Title_
 
 <Gallery>
   <Tile src="a.png" alt={label} {...rest} />
@@ -221,7 +221,7 @@ describe("body", () => {
 
     caretAfter(body, "suffix");
     type(body, "!");
-    expect(body.read()).toBe(`${source}\n\nsuffix!`);
+    expect(body.print()).toBe(`${source}\n\nsuffix!`);
   });
 
   it("marks emphasis with underscores, except within a word", () => {
@@ -229,7 +229,7 @@ describe("body", () => {
 
     caretAfter(body, "Haus");
     type(body, "en");
-    expect(body.read()).toBe("Hausen*tür* und _a_, _**b**_");
+    expect(body.print()).toBe("Hausen*tür* und _a_, _**b**_");
   });
 
   it.each(["[1] [[a]] ![[b]]\n\n> [!NOTE]\n\n<Badge a={1} />", "\\[a] b\n\n[a]: /a"])(
@@ -239,7 +239,7 @@ describe("body", () => {
 
       caretAfter(body, "end");
       type(body, "!");
-      expect(body.read()).toBe(`${source}\n\nend!`);
+      expect(body.print()).toBe(`${source}\n\nend!`);
     },
   );
 
@@ -254,7 +254,7 @@ describe("body", () => {
 
     caretAfter(body, "end");
     type(body, "!");
-    expect(body.read()).toBe(`${source}\n\nend!`.replace("→ *a*", "→ _a_"));
+    expect(body.print()).toBe(`${source}\n\nend!`.replace("→ *a*", "→ _a_"));
   });
 
   it("preserves Markdown marks around inline components and images", () => {
@@ -263,7 +263,7 @@ describe("body", () => {
 
     caretAfter(body, "suffix");
     type(body, "!");
-    expect(body.read()).toBe(`${source}\n\nsuffix!`);
+    expect(body.print()).toBe(`${source}\n\nsuffix!`);
   });
 
   it("keeps what the editor cannot represent", () => {
@@ -278,7 +278,7 @@ A {1 + 1} <>b</> [^1] <Unknown x={y}>c</Unknown>
 
     caretAfter(body, "A ");
     type(body, "new ");
-    expect(body.read()).toBe(source.replace("A ", "A new "));
+    expect(body.print()).toBe(source.replace("A ", "A new "));
   });
 
   it("reads tags as text in Markdown, and tells why MDX has no reading", () => {
@@ -286,7 +286,7 @@ A {1 + 1} <>b</> [^1] <Unknown x={y}>c</Unknown>
 
     caretAfter(body, "I <3 {x}");
     type(body, "!");
-    expect(body.read()).toBe("I <3 {x}!\n\n<!-- c -->");
+    expect(body.print()).toBe("I <3 {x}!\n\n<!-- c -->");
     expect(openEditor("kept").load("a <3")).toBeTypeOf("string");
   });
 
@@ -295,7 +295,7 @@ A {1 + 1} <>b</> [^1] <Unknown x={y}>c</Unknown>
 
     caretAfter(body, "end");
     type(body, "!");
-    expect(body.read()).toBe("Run `npm run build` now.\n\nend!");
+    expect(body.print()).toBe("Run `npm run build` now.\n\nend!");
   });
 
   it("opens a link it would drop as source, with the reason", () => {
@@ -319,7 +319,7 @@ A {1 + 1} <>b</> [^1] <Unknown x={y}>c</Unknown>
 
     caretAfter(body, "end");
     type(body, " *a*");
-    expect(body.read()).toBe("end \\*a\\*");
+    expect(body.print()).toBe("end \\*a\\*");
   });
 
   it("leaves empty lines out of the file", () => {
@@ -327,7 +327,7 @@ A {1 + 1} <>b</> [^1] <Unknown x={y}>c</Unknown>
 
     insertBlock(body.editor, () => $createTextBlock("paragraph"), body.key(text("a")));
     expect(body.editor.read(() => $getRoot().getChildrenSize())).toBe(3);
-    expect(body.read()).toBe("a\n\nb");
+    expect(body.print()).toBe("a\n\nb");
   });
 
   it("holds to the formats of Markdown", () => {
@@ -353,7 +353,7 @@ A {1 + 1} <>b</> [^1] <Unknown x={y}>c</Unknown>
           .insertAfter($createParagraphNode().append($createTextNode("d"))),
       { discrete: true },
     );
-    expect(body.read()).toBe("**a**\n\n| b   |\n| --- |\n| c d |");
+    expect(body.print()).toBe("**a**\n\n| b   |\n| --- |\n| c d |");
   });
 });
 
@@ -366,12 +366,12 @@ describe("components", () => {
 
     caretAfter(body, "end");
     type(body, "!");
-    expect(body.read()).toBe(`${source}!`);
+    expect(body.print()).toBe(`${source}!`);
 
     caretAfter(body, "text");
     body.editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND);
     type(body, "more");
-    expect(body.read()).toContain('<Note title="a">\n\nSome **text**\n\nmore\n\n</Note>');
+    expect(body.print()).toContain('<Note title="a">\n\nSome **text**\n\nmore\n\n</Note>');
   });
 
   it("restricts module placement by MDX node type", () => {
@@ -397,13 +397,13 @@ describe("components", () => {
 
     moveBlock(body.editor, body.key(named("Figure")), tile, "after");
     moveBlock(body.editor, tile, body.key(named("Figure")), "after");
-    expect(body.read()).toBe("a\n\n<Gallery>\n  <Tile />\n</Gallery>\n\n<Figure />");
+    expect(body.print()).toBe("a\n\n<Gallery>\n  <Tile />\n</Gallery>\n\n<Figure />");
 
     body.editor.update(
       () => $getNodeByKey(tile)?.insertAfter($createParagraphNode().append($createTextNode("b"))),
       { discrete: true },
     );
-    expect(body.read()).toBe("a\n\n<Gallery>\n  <Tile />\n</Gallery>\n\nb\n\n<Figure />");
+    expect(body.print()).toBe("a\n\n<Gallery>\n  <Tile />\n</Gallery>\n\nb\n\n<Figure />");
   });
 
   it("is not pasted where it may not go", () => {
@@ -429,7 +429,7 @@ describe("components", () => {
       },
       { discrete: true },
     );
-    expect(body.read()).toBe(source);
+    expect(body.print()).toBe(source);
   });
 
   it("is left with a second line break, and deleted only once it is selected", async () => {
@@ -439,7 +439,7 @@ describe("components", () => {
     body.editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
     body.editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
     type(body, "b");
-    expect(body.read()).toBe("<Note>\n\na\n\n</Note>\n\nb");
+    expect(body.print()).toBe("<Note>\n\na\n\n</Note>\n\nb");
 
     body.editor.update(() => $getRoot().getLastDescendant()?.selectStart(), { discrete: true });
     body.editor.dispatchCommand(
@@ -448,7 +448,7 @@ describe("components", () => {
     );
     await settle();
     expect(body.editor.read(() => $isNodeSelection($getSelection()))).toBe(true);
-    expect(body.read()).toBe("<Note>\n\na\n\n</Note>\n\nb");
+    expect(body.print()).toBe("<Note>\n\na\n\n</Note>\n\nb");
   });
 
   it("is pasted as a block of its own where it is copied as a whole", async () => {
@@ -462,7 +462,7 @@ describe("components", () => {
     caretAfter(body, "a");
     body.editor.dispatchCommand(PASTE_COMMAND, eventOf({ clipboardData }) as ClipboardEvent);
     await settle();
-    expect(body.read()).toBe("a\n\n## b\n\n## b");
+    expect(body.print()).toBe("a\n\n## b\n\n## b");
   });
 
   it("is pasted as ordinary content where the blocks on the clipboard are no JSON", async () => {
@@ -480,7 +480,7 @@ describe("components", () => {
     caretAfter(body, "a");
     body.editor.dispatchCommand(PASTE_COMMAND, eventOf({ clipboardData }) as ClipboardEvent);
     await settle();
-    expect(body.read()).toBe("a");
+    expect(body.print()).toBe("a");
     vi.unstubAllGlobals();
   });
 
@@ -505,9 +505,9 @@ describe("components", () => {
       );
 
     copy(1);
-    expect(body.read()).toBe("ba\n\n## b c");
+    expect(body.print()).toBe("ba\n\n## b c");
     copy(3);
-    expect(body.read()).toBe("## b cba\n\n## b c");
+    expect(body.print()).toBe("## b cba\n\n## b c");
   });
 
   it("is not pasted into Markdown, which has no components", async () => {
@@ -525,7 +525,7 @@ describe("components", () => {
 
     body.editor.dispatchCommand(PASTE_COMMAND, eventOf({ clipboardData }) as ClipboardEvent);
     await settle();
-    expect(body.read()).toBe("a");
+    expect(body.print()).toBe("a");
     expect(body.editor.getEditorState()).toBe(before);
   });
 
@@ -534,7 +534,7 @@ describe("components", () => {
 
     caretAfter(body, "a");
     insertBlock(body.editor, () => $createComponent("Badge", components.Badge!));
-    expect(body.read()).toBe("a<Badge />");
+    expect(body.print()).toBe("a<Badge />");
   });
 
   it("is followed by what is typed, in its line or below", async () => {
@@ -551,7 +551,7 @@ describe("components", () => {
     await typeKey("b");
     insertBlock(body.editor, () => $createImageNode({ src: "c" }));
     await typeKey("d");
-    expect(body.read()).toBe("a<Badge />b![](c)\n\nd");
+    expect(body.print()).toBe("a<Badge />b![](c)\n\nd");
   });
 });
 
@@ -584,7 +584,7 @@ describe("typing", () => {
       await settle();
     }
 
-    expect(body.read()).toBe("b\n\n![](a)\n\nc");
+    expect(body.print()).toBe("b\n\n![](a)\n\nc");
   });
 
   it("keeps a cell one line, and adds a row after the last", async () => {
@@ -595,7 +595,7 @@ describe("typing", () => {
     type(body, "c");
     body.editor.dispatchCommand(KEY_TAB_COMMAND, eventOf({ shiftKey: false }) as KeyboardEvent);
     await settle();
-    expect(body.read()).toBe("| a   |\n| --- |\n| b c |\n|     |");
+    expect(body.print()).toBe("| a   |\n| --- |\n| b c |\n|     |");
   });
 
   it("reads shortcuts next to what is no MDX", async () => {
@@ -604,7 +604,7 @@ describe("typing", () => {
     caretAfter(body, "a");
     for (const char of " <x> {*b*") type(body, char);
     await settle();
-    expect(body.read()).toBe("a \\<x> \\{_b_");
+    expect(body.print()).toBe("a \\<x> \\{_b_");
   });
 });
 
@@ -675,13 +675,13 @@ it("turns text blocks into others, but none that would lose content", () => {
   const [list = "", quote = ""] = body.editor.read(() => $getRoot().getChildrenKeys());
 
   turnInto(body.editor, "code", quote);
-  expect(body.read()).toBe("- a\n  - **b**\n\n> <Note />");
+  expect(body.print()).toBe("- a\n  - **b**\n\n> <Note />");
 
   turnInto(body.editor, "number", list);
-  expect(body.read()).toBe("1. a\n   1. **b**\n\n> <Note />");
+  expect(body.print()).toBe("1. a\n   1. **b**\n\n> <Note />");
 
   turnInto(body.editor, "h2", list);
-  expect(body.read()).toBe("## a\n\n## **b**\n\n> <Note />");
+  expect(body.print()).toBe("## a\n\n## **b**\n\n> <Note />");
 });
 
 it("outlines the blocks with the components in them, and describes only what changed again", () => {
@@ -757,7 +757,7 @@ describe("rich-text fields", () => {
       },
       { discrete: true },
     );
-    expect(field.read()).toBe("**a** [b](/c)\\\nd\\\ne");
+    expect(field.print()).toBe("**a** [b](/c)\\\nd\\\ne");
   });
 
   it("refuses what the field does not take", () => {

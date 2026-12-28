@@ -1,14 +1,18 @@
 import "@tests/fixtures/client";
 import { afterEach, expect, it } from "vitest";
 import {
+  $createParagraphNode,
   $createTextNode,
   $getNodeByKey,
+  $getNodeByKeyOrThrow,
   $getRoot,
   $isParagraphNode,
   $isTextNode,
   HISTORY_MERGE_TAG,
+  type LexicalNode,
 } from "lexical";
 import { buildEditorFromExtensions, getExtensionDependencyFromEditor } from "@lexical/extension";
+import { $convertToMdast } from "@lexical/mdast";
 import { bodyExtensions } from "@/client/editor/extensions";
 import { $dropMenuSlash, openInsertMenu } from "@/client/editor/insert-menu";
 import {
@@ -23,7 +27,7 @@ import { historicUpdate } from "@/client/lib/page-history";
 import { registerBodyEditor, select } from "@/client/stores/inspector-store";
 import { redo, resetForms, undo } from "@/client/stores/form-store";
 import { usePageStore } from "@/client/stores/page-store";
-import { openEditor } from "@tests/fixtures/editor";
+import { openEditor, type TestEditor } from "@tests/fixtures/editor";
 import { settle } from "@tests/fixtures/settle";
 
 afterEach(resetForms);
@@ -184,7 +188,7 @@ it("undoes the edits of the source view in order with those of the body", () => 
   const line = key($isParagraphNode);
 
   editor.update(() => $getNodeByKey(line)?.selectEnd().insertText("!"), { discrete: true });
-  expect(read()).toBe("First!\n\n* list");
+  expect(read()).toBe("First!\n\n* list\n");
 
   showSource(editor, read());
   typeSource(editor, "Typed\n\n* list\n");
@@ -194,7 +198,7 @@ it("undoes the edits of the source view in order with those of the body", () => 
   undo();
   expect(source()).toBe("Typed\n\n* list\n");
   undo();
-  expect(source()).toBe("First!\n\n* list");
+  expect(source()).toBe("First!\n\n* list\n");
   undo();
   expect([source(), read()]).toEqual([undefined, "First\n\n* list\n"]);
 
@@ -214,13 +218,87 @@ it("keeps what was typed in the source view until an edit, and goes back to it",
   const line = key((node) => $isParagraphNode(node) && node.getTextContent() === "b");
 
   editor.update(() => $getNodeByKey(line)?.selectEnd().insertText("!"), { discrete: true });
-  expect(read()).toBe("_a_\n\nb!");
+  expect(read()).toBe("*a*\n\n\nb!\n");
 
   undo();
   expect(read()).toBe("*a*\n\n\nb\n");
   undo();
   undo();
   expect([editor.read($getSource), read()]).toEqual(["*a*\n\nb\n", "*a*\n\nb\n"]);
+});
+
+it("changes nothing but what was edited, also within a component", () => {
+  const source = `Title
+=====
+*a*  and
+wrapped :::x[y]
+
+<Note columns={ 2 }>
+    <Note title='a'>
+      __one__
+    </Note>
+    <Note title='b'>
+      two
+    </Note>
+</Note>
+
+1) x
+2) __y__
+
+[a]: /a`;
+  const edits: [string, string, (node: LexicalNode) => void][] = [
+    ["two", source.replace("two", "two!"), (node) => node.selectEnd().insertText("!")],
+    ["x", source.replace(") x", ") x!"), (node) => node.selectEnd().insertText("!")],
+    [
+      "one",
+      source.replace(/ {4}<Note title='a'>[^]*?<\/Note>\n/, ""),
+      (node) => node.getParentOrThrow().getParentOrThrow().remove(),
+    ],
+    [
+      "Title",
+      source.replace("Title\n=====\n", "Title\n\n"),
+      (node) => node.getParentOrThrow().replace($createParagraphNode().append(node)),
+    ],
+    [
+      "Title",
+      source.replace("=====\n", "=====\n\nnew\n\n"),
+      (node) =>
+        node.getParentOrThrow().insertAfter($createParagraphNode().append($createTextNode("new"))),
+    ],
+  ];
+
+  for (const [text, expected, edit] of edits) {
+    const { editor, key, load, read } = openEditor(source);
+    const node = key((node) => $isTextNode(node) && node.getTextContent() === text);
+
+    editor.update(() => edit($getNodeByKeyOrThrow(node)), { discrete: true });
+    expect(read(), text).toBe(expected);
+    expect(load(expected)).toBeUndefined();
+
+    editor.update(() => $getRoot().clear(), { discrete: true });
+    expect(read()).toBe("");
+  }
+});
+
+it("reports edits alone, and none of a load, with the source of the rest", () => {
+  const { editor, key, load, registerChange } = openEditor("");
+  const values: string[] = [];
+  const unregister = registerChange((value) => values.push(value));
+
+  load("wrapped\ntitle\n===\n\n- __a__\n- b\n\n  c\n- d");
+
+  const last = key((node) => $isTextNode(node) && node.getTextContent() === "d");
+
+  editor.update(() => $getNodeByKey(last)?.selectEnd().insertText("!"), { discrete: true });
+  unregister();
+  expect(values).toEqual(["wrapped\ntitle\n===\n\n- __a__\n- b\n\n  c\n- d!"]);
+});
+
+it("keeps where references lead once the definition they take is gone", () => {
+  const { editor, read } = openEditor("[a]: /one\n\n[a]: /two\n\n[x][a]");
+
+  editor.update(() => $getRoot().getFirstChild()?.remove(), { discrete: true });
+  expect(read()).toBe("[a]: /two\n\n[x](/one)");
 });
 
 it.each([
@@ -242,4 +320,37 @@ it.each([
   );
   load(read());
   expect(editor.read(() => $getRoot().getChildren().filter($isListNode))).toHaveLength(2);
+});
+
+// Markdown reads a block by what is around it, so any two have to stay what they are side by side.
+it("reads the same content once reopened, whichever blocks an edit brings together", () => {
+  const blocks = [
+    "text [1] and *it*",
+    "# Title",
+    "- a\n- b",
+    "- a\n\n  - b\n\n  c",
+    "1. a\n2. b",
+    "1. a\n\n   - b\n\n   c",
+    "> - a\n> - b",
+    "```js\na\n```",
+    "---",
+    "[a]: /one",
+    "[a]: /two",
+    "<Note>\n  a\n</Note>",
+  ];
+  const contentOf = ({ editor }: TestEditor) =>
+    JSON.stringify(editor.read($convertToMdast), (key, value: unknown) =>
+      key === "position" || key === "data" ? undefined : value,
+    );
+
+  for (const first of blocks)
+    for (const second of blocks)
+      for (const index of [0, 1]) {
+        const opened = openEditor([first, "gone", second, "[x][a]"].join("\n\n"));
+
+        opened.editor.update(() => $getRoot().getChildAtIndex(index)?.remove(), { discrete: true });
+
+        for (const markdown of new Set([opened.read(), opened.print()]))
+          expect(contentOf(openEditor(markdown)), markdown).toBe(contentOf(opened));
+      }
 });

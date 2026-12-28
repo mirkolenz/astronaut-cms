@@ -348,8 +348,8 @@ File collections support:
 - **TOML** (`.toml`): objects
 
 Saving does not run a formatter.
-Visual edits serialize the body as Markdown.
-There, an MDX component tag over 100 characters gets one prop per line, and a longer list or object one item per line.
+A visual edit changes only the blocks it touches, also within a component, and the rest of the body stays as it is in the file.
+In an edited block, an MDX component tag over 100 characters gets one prop per line, and a longer list or object one item per line.
 Set `printWidth` to 100 if your formatter uses another width.
 Components within a line of text stay on one line.
 Markdown inside a component starts at the margin with blank lines around it, since formatters break it when it is indented.

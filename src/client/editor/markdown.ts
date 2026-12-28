@@ -138,15 +138,15 @@ const markersOf = (node: Emphasis): [string, string] =>
 /** The characters escaped for a link or an image alone, which most brackets are not. */
 const LINK_STARTS: ReadonlySet<string> = new Set(["[", "!"]);
 
-const $sameMarkdown = (a: string, b: string): boolean => {
-  const read = (source: string) =>
-    // The offsets differ, also those of an expression, whose text is compared.
-    JSON.stringify($parseMarkdown(source), (key, value: unknown) =>
-      key === "position" || key === "estree" ? undefined : value,
-    );
+/** What tells the content of a tree, without its offsets, which an expression has as well. */
+export const treeContent = (tree: object): string =>
+  JSON.stringify(tree, (key, value: unknown) =>
+    key === "position" || key === "estree" ? undefined : value,
+  );
 
+const $sameMarkdown = (a: string, b: string): boolean => {
   try {
-    return read(a) === read(b);
+    return treeContent($parseMarkdown(a)) === treeContent($parseMarkdown(b));
   } catch {
     return false;
   }
@@ -359,9 +359,13 @@ function separateLists(tree: Root): void {
 
     node.children = children.flatMap<RootContent>((child, index) => {
       const before = children[index - 1];
+      const start = child.position?.start;
 
-      return child.type === "list" && before?.type === "list" && child.ordered === before.ordered
-        ? [{ type: "paragraph", children: [] }, child]
+      return start &&
+        child.type === "list" &&
+        before?.type === "list" &&
+        child.ordered === before.ordered
+        ? [{ type: "paragraph", children: [], position: { start, end: start } }, child]
         : child;
     });
   }
