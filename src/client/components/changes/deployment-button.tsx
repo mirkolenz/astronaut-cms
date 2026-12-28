@@ -1,7 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { EntryPreviewLink } from "@/client/components/changes/entry-link";
-import { isBuilding, useDeployment } from "@/client/queries/use-entries";
+import { isBuilding, useChanges, useDeployment } from "@/client/queries/use-entries";
+import { describeChange } from "@/client/lib/changes";
 import { useOperation } from "@/client/hooks/use-operation";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { Spinner } from "@/client/components/ui/spinner";
@@ -16,6 +17,7 @@ export function DeploymentButton({ target }: { target: DeploymentTarget }) {
   const { t } = useTranslation();
   const entry = useEditedEntry();
   const { url, phase, earlier, details, retry } = useDeployment(target);
+  const { data } = useChanges();
   const build = useOperation("buildBranch");
   const run = useRunMutation();
   const draft = target === "preview";
@@ -23,11 +25,20 @@ export function DeploymentButton({ target }: { target: DeploymentTarget }) {
   // The publish bar links the website itself, so only a preview gets a link here.
   if (!url || (!draft && phase === "success")) return null;
 
+  // An earlier build may lack the page of an entry the draft added or renamed.
+  const isNew = data?.changes
+    .map(describeChange)
+    .some(
+      ({ kind, collection, entryId }) =>
+        (kind === "added" || kind === "renamed") &&
+        collection === entry?.collection &&
+        entryId === entry?.entry,
+    );
   const link = (label?: string) => (
     <EntryPreviewLink
       base={url}
       collection={entry?.collection}
-      entryId={entry?.entry}
+      entryId={label && isNew ? undefined : entry?.entry}
       fallback
       className={LINK_BUTTON}
       label={label}
