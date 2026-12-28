@@ -93,7 +93,7 @@ const githubCommit = (sha: string | null, message: string, parent?: string) =>
   sha && {
     oid: sha,
     message,
-    committedDate: "",
+    committedDate: "2026-01-01T00:00:00Z",
     // A build commit has the tree of the commit below it.
     tree: { oid: parent ?? sha },
     parents: { nodes: parent ? [{ oid: parent }] : [] },
@@ -839,23 +839,16 @@ describe("GitHub requests", () => {
     await expect(storage().listMedia()).resolves.toEqual([{ path: "a.png", size: 2000 }]);
   });
 
-  it("lists LFS media without reading its pointers, which are sized in one request", async () => {
-    const pointer = formatPointer({ oid: "a".repeat(64), size: 5000 });
-
+  it("lists a file that may be an LFS pointer without its size", async () => {
     stubFetch([
       githubHeads(null),
       { body: { tree: [{ type: "blob", path: "b.png", mode: "100644", sha: "p", size: 130 }] } },
-      { body: { content: btoa("*.png filter=lfs\n"), encoding: "base64", type: "file", sha: "g" } },
-      { body: { data: { repository: { f0: { oid: "p", text: pointer, byteSize: 130 } } } } },
     ]);
-    const store = storage();
 
-    await expect(store.listMedia()).resolves.toStrictEqual([
+    await expect(storage().listMedia()).resolves.toStrictEqual([
       { path: "b.png", size: undefined, version: "p" },
     ]);
-    expect(calls).toHaveLength(3);
-    await expect(store.mediaSizes(["b.png"])).resolves.toEqual({ "b.png": 5000 });
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(2);
   });
 
   it("reads media its URL names by blob, without resolving a ref", async () => {
@@ -1029,6 +1022,15 @@ describe("GitHub requests", () => {
       githubHeads("head"),
     ]);
     await expect(storage().getChanges()).resolves.toMatchObject({ changes: [], behind: true });
+  });
+
+  it("asks once whether a draft was published while no branch moves", async () => {
+    const heads = githubHeads("1".repeat(40), "2".repeat(40));
+
+    stubFetch([heads, { body: { ...draftComparison.body, behind_by: 1 } }, { body: [] }, heads]);
+    await storage().getChanges();
+    await expect(storage().getChanges()).resolves.toMatchObject({ behind: true });
+    expect(calls).toHaveLength(4);
   });
 
   it("keeps a draft branch without changes and offers to update it", async () => {
@@ -1488,9 +1490,8 @@ describe("GitLab requests", () => {
     });
   });
 
-  // The tree API reports no sizes, so a listing costs no read per file. They are read from GraphQL on
-  // demand, the file's own size standing in where the blob is an LFS pointer.
-  it("lists media without sizes and reads a batch of them in one request", async () => {
+  // The tree API reports no sizes, so a listing goes without them rather than read each file.
+  it("lists media in one request", async () => {
     const paths = Array.from({ length: 250 }, (_, index) => `${index}.png`);
     const tree = paths.map((path) => ({
       type: "blob",
@@ -1498,29 +1499,11 @@ describe("GitLab requests", () => {
       path: `src/assets/${path}`,
       id: `id-${path}`,
     }));
-    const nodes = paths.slice(0, 100).map((path) => ({
-      path: `src/assets/${path}`,
-      oid: `id-${path}`,
-      size: "130",
-      rawSize: "4096",
-    }));
 
-    stubFetch([
-      gitlabHeads(null),
-      { body: tree },
-      { body: { data: { project: { repository: { blobs: { nodes } } } } } },
-    ]);
-    const store = storage();
-    const listed = await store.listMedia();
+    stubFetch([gitlabHeads(null), { body: tree }]);
 
-    expect(listed).toHaveLength(250);
-    expect(listed.every(({ size }) => size === undefined)).toBe(true);
+    await expect(storage().listMedia()).resolves.toHaveLength(250);
     expect(calls).toHaveLength(2);
-
-    await expect(store.mediaSizes(paths.slice(0, 100))).resolves.toEqual(
-      Object.fromEntries(paths.slice(0, 100).map((path) => [path, 4096])),
-    );
-    expect(calls).toHaveLength(3);
   });
 
   // One batched lookup of the paths asked about, never the paged tree walk.
@@ -1532,7 +1515,7 @@ describe("GitLab requests", () => {
           data: {
             project: {
               repository: {
-                blobs: { nodes: [{ path: "src/assets/logo.png", size: "130", rawSize: "4096" }] },
+                blobs: { nodes: [{ path: "src/assets/logo.png", size: "130" }] },
               },
             },
           },

@@ -17,8 +17,6 @@ export interface Reference {
   declared: boolean;
   /** Held by the asking editor's draft, which a rename rewrites. */
   own?: true;
-  /** Held by the published content, which a change outside the changeset breaks at once. */
-  live?: true;
   /** Held by this editor's draft, another than the one asking, which a change outside the changeset breaks as well. */
   draft?: string;
 }
@@ -77,40 +75,33 @@ export interface ScannedEntry {
 /**
  * The scanned entries of each source filed under the targets they reach, the own draft given before the
  * published content, so a reference both hold is filed once. The published content and the other drafts
- * add only references to targets {@link isLive} admits, marked by where they were found.
+ * add only references to targets {@link isLive} admits.
  */
 export function referenceIndex(
   sources: ReadonlyMap<string, readonly ScannedEntry[]>,
 ): ReferenceIndex {
   const index: ReferenceIndex = {};
-  const filed = new Map<string, Reference>();
+  const filed = new Set<string>();
   const file = (
     { entry, mentions }: ScannedEntry,
-    origin: Pick<Reference, "own" | "live" | "draft">,
+    origin: Pick<Reference, "own" | "draft">,
   ): void => {
     for (const { target, where, declared } of mentions) {
       if (!origin.own && !isLive(target)) continue;
 
       const key = targetKey(target);
       const id = JSON.stringify([key, entry.collection, entry.id, where]);
-      const same = filed.get(id);
 
-      if (same) {
-        if (origin.live) same.live = true;
+      if (filed.has(id)) continue;
 
-        continue;
-      }
-
-      const reference: Reference = {
+      filed.add(id);
+      (index[key] ??= { ...target, references: [] }).references.push({
         collection: entry.collection,
         entryId: entry.id,
         where,
         declared,
         ...origin,
-      };
-
-      filed.set(id, reference);
-      (index[key] ??= { ...target, references: [] }).references.push(reference);
+      });
     }
   };
 
@@ -119,7 +110,7 @@ export function referenceIndex(
       source === OWN_DRAFT
         ? { own: true as const }
         : source === PUBLISHED
-          ? { live: true as const }
+          ? {}
           : { draft: source.slice(draftSource("").length) };
 
     for (const scanned of entries) file(scanned, origin);

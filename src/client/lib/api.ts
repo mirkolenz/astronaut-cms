@@ -116,7 +116,6 @@ const queue: Queued[] = [];
 /** Operations reading a batch of files from the provider, each a request of its own, or they would share its subrequest limit. */
 const SENT_ALONE: ReadonlySet<OperationName> = new Set([
   "getEntryFields",
-  "getMediaSizes",
   "scanReferences",
   "trashUnusedMedia",
 ]);

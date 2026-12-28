@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "astro/zod";
 import { dispatch, operations, type OperationInput } from "@/server/operations";
-import { DETAIL_BATCH, FIELD_BATCH } from "@/shared/operations";
-import { titledEntries } from "@/shared/entry-listing";
+import { FIELD_BATCH } from "@/shared/operations";
+import { arrangeEntries, titledEntries } from "@/shared/entry-listing";
 import { assertUnreferenced, referrersOf } from "@/shared/reference-scan";
 import { globCollection } from "@tests/fixtures/collections";
 import {
@@ -101,12 +101,9 @@ describe("dispatch", () => {
     await expect(
       dispatch(context(), "getEntryFields", { collection: "posts", ids: ids(FIELD_BATCH + 1) }),
     ).rejects.toBeInstanceOf(ContentValidationError);
-    await expect(
-      dispatch(context(), "getMediaSizes", { library: "repo", paths: ids(DETAIL_BATCH + 1) }),
-    ).rejects.toBeInstanceOf(ContentValidationError);
   });
 
-  it("titles and orders a large collection a batch at a time", async () => {
+  it("titles a large page a batch at a time, and orders by the same fields", async () => {
     const col = globCollection("**/*.md", "posts", {
       sort: { by: "field", field: "rank" },
       titleField: "title",
@@ -127,7 +124,11 @@ describe("dispatch", () => {
     const titled = await titledEntries(call, col, { entries });
 
     expect(batches).toEqual([25, 25, 10]);
-    expect(titled[0]).toMatchObject({ id: "59", title: "T59" });
+    expect(titled[59]).toMatchObject({ id: "59", title: "T59" });
+
+    const fields = await call("getEntryFields", { collection: "posts", ids: ["0", "59"] });
+
+    expect(arrangeEntries(col, entries, fields)[0]).toMatchObject({ id: "59", title: "T59" });
   });
 
   // The registry names CMS capabilities, never repository mechanics: no ref, no

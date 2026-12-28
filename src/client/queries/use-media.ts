@@ -1,21 +1,12 @@
-import {
-  queryOptions,
-  useMutation,
-  useQueries,
-  useQuery,
-  type UseQueryResult,
-} from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery } from "@tanstack/react-query";
 import { config } from "@/client/lib/config";
 import {
   isTransactionalMedia,
   mediaPath,
-  withSizes,
   type MediaLibraryId,
   type MediaLocation,
 } from "@/shared/media";
 import { weakMemo } from "@/shared/memo";
-import { chunked } from "@/shared/parallel";
-import { DETAIL_BATCH } from "@/shared/operations";
 import {
   readReferences,
   replaceMedia,
@@ -49,37 +40,6 @@ export const mediaQuery = (library: MediaLibraryId) =>
 
 export function useMedia(library: MediaLibraryId) {
   return useQuery(mediaQuery(library));
-}
-
-const sizesByPath = (
-  results: UseQueryResult<MediaFile[]>[],
-): ReadonlyMap<string, number | undefined> =>
-  new Map(
-    results.flatMap(({ data }) => data?.map(({ path, size }) => [path, size] as const) ?? []),
-  );
-
-/**
- * The sizes of the `shown` files the listing names without one. They are asked for a batch of the
- * whole listing at a time, so filtering the view keeps each batch's query.
- */
-export function useMediaSizes(
-  library: MediaLibraryId,
-  files: readonly MediaFile[],
-  shown: readonly MediaFile[],
-) {
-  const wanted = new Set(shown.filter((file) => file.size === undefined));
-  const batches = chunked(files, DETAIL_BATCH).filter((batch) =>
-    batch.some((file) => wanted.has(file)),
-  );
-
-  return useQueries({
-    queries: batches.map((batch) => ({
-      queryKey: cmsKeys.mediaSizes(library, batch),
-      queryFn: () => withSizes(call, library, batch),
-      staleTime: Infinity,
-    })),
-    combine: sizesByPath,
-  });
 }
 
 /** What a restore could bring back, asked of an object-store library alone, a repository keeping its deletions in git. */

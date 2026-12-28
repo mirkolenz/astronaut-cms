@@ -7,7 +7,7 @@ import type { OperationInput, OperationName } from "@/server/operations";
 import { queryClient } from "@/client/lib/query-client";
 import { isTransactionalMedia, type MediaLibraryId } from "@/shared/media";
 import { targetKey, type ReferenceAction, type Target } from "@/shared/references";
-import type { DeploymentTarget, MediaFile } from "@/shared/types";
+import type { DeploymentTarget } from "@/shared/types";
 
 const root = ["cms"] as const;
 
@@ -39,13 +39,6 @@ export const cmsKeys = {
     digest === undefined ? [...root, "comparison"] : [...root, "comparison", digest],
   media: (library: MediaLibraryId) => [...root, "media", library],
   trash: (library: MediaLibraryId) => [...root, "trash", library],
-  /** Apart from `media`, as a size holds for the version it was read at. */
-  mediaSizes: (library: MediaLibraryId, files: readonly Pick<MediaFile, "path" | "version">[]) => [
-    ...root,
-    "media-sizes",
-    library,
-    files.map(({ path, version }) => [path, version]),
-  ],
   references: [...root, "references"],
   /** A dialog's check, apart from `references`, so what it writes does not scan again while it closes. */
   referenceCheck: (action: ReferenceAction, target: Target | null) => [

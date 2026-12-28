@@ -138,8 +138,6 @@ export interface UploadIntent {
 /** The media library, the repository itself or an object store, under one contract. */
 export interface MediaBackend {
   listMedia(): Promise<MediaFile[]>;
-  /** The size of each of at most a batch of `paths`, where a listing leaves sizes out. */
-  mediaSizes?(paths: readonly string[]): Promise<Record<string, number | undefined>>;
   /** Which of `paths` the library holds, answered however is cheapest for it. */
   existingMedia(paths: readonly string[]): Promise<Set<string>>;
   /** Those of `paths` the library holds, with when each was written, without listing it, for an object store. */

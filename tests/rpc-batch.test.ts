@@ -130,16 +130,14 @@ it("sends source and data entries unchanged in the same batch", async () => {
 });
 
 it("sends each batched provider read as a request of its own", async () => {
-  stubFetch((ops) => ({
-    body: ops.map(({ op }) => ({ ok: true, data: op === "getMediaSizes" ? {} : [] })),
-  }));
+  stubFetch((ops) => ({ body: ops.map(() => ({ ok: true, data: [] })) }));
 
   const { call } = await import("@/client/lib/api");
 
   await Promise.all([
     call("getEntryFields", { collection: "posts", ids: ["a"] }),
     call("getEntryFields", { collection: "posts", ids: ["b"] }),
-    call("getMediaSizes", { library: "repo", paths: ["a.png"] }),
+    call("scanReferences", { offset: 0 }),
   ]);
   expect(requests).toHaveLength(3);
 });

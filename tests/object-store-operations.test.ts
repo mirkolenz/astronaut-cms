@@ -9,7 +9,7 @@ import {
   type Media,
   type Storage,
 } from "@tests/fixtures/context";
-import type { EntryReader } from "@/server/storage/types";
+import { draftSource, PUBLISHED } from "@/shared/references";
 import { ContentValidationError } from "@/shared/diagnostics";
 
 // An object store's keys are written once: an upload is named by its content,
@@ -37,9 +37,17 @@ vi.mock("virtual:astronaut-cms/server", async (importOriginal) => {
 
 const SHA256 = "0123456789abcdef".repeat(4);
 const COVER = "cover.0123456789abcdef.png";
+const [OWN, LIVE, DRAFTED] = ["1", "2", "3"].map((digit) => digit.repeat(40)) as [
+  string,
+  string,
+  string,
+];
+const SAME = "src/content/blog/same.md";
+/** Every file a scan read. */
+const reads: string[] = [];
 
-/** Content whose one entry shows `path` from the bucket. */
-function showing(path: string, writes: unknown[][] = [], drafts: string[] = []): Storage {
+/** Content at `revision` with an entry showing `path` from the bucket, beside one that every revision holds alike. */
+function showing(path: string, writes: unknown[][] = [], revision = OWN): Storage {
   const entry = {
     id: "first",
     path: "src/content/blog/first.md",
@@ -49,19 +57,27 @@ function showing(path: string, writes: unknown[][] = [], drafts: string[] = []):
   };
 
   return backend<Storage>({
-    revision: async () => path,
-    otherDrafts: async () => drafts,
+    revision: async () => revision,
+    liveRevisions: async () => ({ [PUBLISHED]: LIVE, [draftSource("ada")]: DRAFTED }),
     listEntries: async (collection: string) =>
       collection === "references"
         ? []
-        : [{ collection, id: entry.id, format: entry.format, path: entry.path }],
+        : [
+            { collection, id: entry.id, format: entry.format, path: entry.path, blob: path },
+            { collection, id: "same", format: entry.format, path: SAME, blob: "same" },
+          ],
     readEntries: async (metas: readonly unknown[]) => metas.map(() => entry),
     getEntry: async () => entry,
     updateReferences: async (...args: unknown[]) => void writes.push(args),
-    readTexts: async (paths: readonly string[]) =>
-      paths.map((file) =>
-        file.endsWith(".bib") ? "url = {https://cdn.example.com/cited.png}" : entry.body,
-      ),
+    readTexts: async (paths: readonly string[]) => {
+      reads.push(...paths);
+
+      return paths.map((file) => {
+        if (file === SAME) return "Text";
+
+        return file.endsWith(".bib") ? "url = {https://cdn.example.com/cited.png}" : entry.body;
+      });
+    },
   });
 }
 
@@ -95,7 +111,6 @@ it("renames by copying under the file's own content hash and rewriting the draft
   const ctx = context({
     storage: showing(COVER, writes),
     media: () => media,
-    published: () => showing(COVER),
   });
   const scan = await referrersOf(scanContext(calling(ctx)), { library: "s3", path: COVER });
 
@@ -121,12 +136,8 @@ it("parses content whose escapes hide a name, rather than keeping every file", a
     headMedia: async (paths: readonly string[]) => new Map(paths.map((path) => [path, 0])),
     deleteMedia: async (path: string) => void trashed.push(path),
   });
-  const storage = showing("my&#95;cover.png");
-  const ctx = context({
-    storage,
-    media: () => media,
-    published: () => storage,
-  });
+  const at = (revision = OWN) => showing("my&#95;cover.png", [], revision);
+  const ctx = context({ storage: at(), media: () => media, at });
 
   await trashUnused(scanContext(calling(ctx)), "s3", ["my_cover.png", "unused.png"]);
 
@@ -135,6 +146,11 @@ it("parses content whose escapes hide a name, rather than keeping every file", a
 
 it("trashes only old files that neither content, a source file, the site nor a draft uses", async () => {
   const trashed: string[] = [];
+  const names = new Map([
+    [OWN, COVER],
+    [LIVE, "live.png"],
+    [DRAFTED, "drafted.png"],
+  ]);
   const used = [COVER, "live.png", "drafted.png", "cited.png"];
   const files = ["unused.png", ...used, "fresh.png", "undated.png"];
   const media = backend<Media>({
@@ -148,12 +164,14 @@ it("trashes only old files that neither content, a source file, the site nor a d
     deleteMedia: async (path: string) => void trashed.push(path),
   });
   const ctx = context({
-    storage: showing(COVER, [], ["ada"]),
+    storage: showing(COVER),
     media: () => media,
-    published: (): EntryReader => showing("live.png"),
-    draft: () => showing("drafted.png"),
+    at: (revision = OWN) => showing(names.get(revision)!, [], revision),
   });
 
+  reads.length = 0;
   await expect(trashUnused(scanContext(calling(ctx)), "s3", files)).resolves.toBe(1);
   expect(trashed).toEqual(["unused.png"]);
+  // The other sources leave out what the own draft holds as well.
+  expect(reads.filter((path) => path === SAME)).toHaveLength(1);
 });

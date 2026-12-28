@@ -19,7 +19,6 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<string> = new Set<OperationName>(
   "getChanges",
   "getChangeDetail",
   "listMedia",
-  "getMediaSizes",
   "scanReferences",
   "listTrash",
 ]);

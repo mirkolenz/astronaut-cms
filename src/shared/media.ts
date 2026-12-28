@@ -3,8 +3,6 @@ import { dirname, extname, join, relative } from "pathe";
 import { mediaPathIssue, stripMediaPrefix, uniqueName } from "@/shared/paths";
 import { isAbsoluteUrl, joinUrl, trimSlashes } from "@/shared/url";
 import type { ResolvedImageOptimization } from "@/integration/types";
-import type { CmsCall } from "@/server/operations";
-import type { MediaFile } from "@/shared/types";
 
 /**
  * How the media libraries are addressed: the repository library and an optional object store.
@@ -367,19 +365,4 @@ export function mediaKind(path: string): MediaKind {
 /** The type served from the CMS's own origin: only what the admin previews keeps its type, the rest is opaque bytes. */
 export function servedContentType(path: string): string {
   return mediaKind(path) === "file" ? "application/octet-stream" : mediaContentType(path);
-}
-
-/** `files` of one library with the sizes their listing left out. */
-export async function withSizes<T extends Pick<MediaFile, "path" | "size">>(
-  call: CmsCall,
-  library: MediaLibraryId,
-  files: readonly T[],
-): Promise<T[]> {
-  const paths = files.flatMap(({ path, size }) => (size === undefined ? [path] : []));
-
-  if (paths.length === 0) return [...files];
-
-  const sizes = await call("getMediaSizes", { library, paths });
-
-  return files.map((file) => ({ ...file, size: file.size ?? sizes[file.path] }));
 }

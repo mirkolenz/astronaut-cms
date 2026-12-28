@@ -97,6 +97,9 @@ export function entryLabel(id: string, title?: string): string {
   return title ?? toLabel(basename(id));
 }
 
+/** An entry by its title and id, where only the id tells it from another. */
+export const titledId = (id: string, title?: string): string => (title ? `${title} (${id})` : id);
+
 export function matchesEntry(entry: { id: string; title?: string }, search: string): boolean {
   const term = search.trim().toLocaleLowerCase();
 

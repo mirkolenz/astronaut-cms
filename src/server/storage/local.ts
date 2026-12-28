@@ -39,6 +39,7 @@ import { assertSize, occupied } from "@/server/library-path";
 import { ObjectStoreLibrary } from "@/server/media";
 import { HttpError } from "@/server/errors";
 import { draftBranch } from "@/shared/repo";
+import { PUBLISHED } from "@/shared/references";
 import type { ClientS3Library } from "@/shared/media";
 import type { MediaStore } from "@/media/s3-store";
 
@@ -134,6 +135,10 @@ export class LocalStorage extends StorageBase {
 
   override revision(): Promise<string> {
     return this.options.published ? Promise.resolve(this.branch.published) : this.branch.snapshot();
+  }
+
+  async liveRevisions(): Promise<Record<string, string>> {
+    return { [PUBLISHED]: this.branch.published };
   }
 
   protected async globPaths(col: CollectionManifestEntry): Promise<TreeFile[]> {

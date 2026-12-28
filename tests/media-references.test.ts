@@ -210,7 +210,7 @@ describe("references", () => {
     };
     const published = referenceIndex(new Map([[PUBLISHED, [scanned(shown)]]]));
 
-    expect(referencesTo(published, cover).map((reference) => reference.live)).toEqual([true]);
+    expect(referencesTo(published, cover)).toHaveLength(1);
     expect(referencesTo(index, { collection: "team", id: "priya" })).toEqual([]);
 
     const drafted = referencesTo(

@@ -38,6 +38,9 @@ export class StubStorage extends StorageBase {
   listMedia(): Promise<MediaFile[]> {
     return Promise.resolve([]);
   }
+  liveRevisions(): Promise<Record<string, string>> {
+    return Promise.resolve({});
+  }
   writeMedia() {
     return Promise.resolve();
   }

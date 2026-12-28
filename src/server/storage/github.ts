@@ -33,7 +33,7 @@ import {
 } from "@/server/storage/types";
 import { ApiClient, Base64Content } from "@/server/storage/api";
 import { blobSha } from "@/server/digest";
-import { lfsRemote, MAX_POINTER_SIZE, parsePointer, type LfsRemote } from "@/server/lfs";
+import { lfsRemote, MAX_POINTER_SIZE, type LfsRemote } from "@/server/lfs";
 import { BoundedCache } from "@/shared/coalesce";
 import { memoized } from "@/shared/memo";
 import { HttpError } from "@/server/errors";
@@ -353,31 +353,12 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
     return object?.mode === "120000" ? (await this.getRepoObject(path, ref)).sha : object?.sha;
   }
 
-  // An LFS file's size in the tree is its pointer's, so it comes without one.
+  // A file as small as an LFS pointer may be one, which names another size, so it comes without.
   async listMedia(): Promise<MediaFile[]> {
     const files = await this.listTree(this.mediaDirectory);
-    const listed = await Promise.all(
-      files.map(async (file) => {
-        const pointer = (file.size ?? 0) < MAX_POINTER_SIZE && (await this.isLfsTracked(file.path));
 
-        return pointer ? { ...file, size: undefined } : file;
-      }),
-    );
-
-    return this.mediaFiles(listed);
-  }
-
-  /** Read in one query, a pointer standing for the size of its object. */
-  async mediaSizes(paths: readonly string[]): Promise<Record<string, number | undefined>> {
-    const repoPaths = paths.map((path) => this.mediaRepoPath(path));
-    const blobs = new Map((await this.readBatch(repoPaths)).map((blob) => [blob.path, blob]));
-
-    return Object.fromEntries(
-      paths.map((path, index) => {
-        const { text, size } = blobs.get(repoPaths[index]!) ?? {};
-
-        return [path, (text ? parsePointer(text)?.size : undefined) ?? size];
-      }),
+    return this.mediaFiles(
+      files.map(({ size = 0, ...file }) => (size < MAX_POINTER_SIZE ? file : { ...file, size })),
     );
   }
 
@@ -672,15 +653,12 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
     return true;
   }
 
-  protected async listBranches(prefix: string): Promise<string[]> {
+  protected async listBranches(prefix: string): Promise<{ name: string; sha: string }[]> {
     return this.api.pages(
-      z.array(z.object({ ref: z.string() })),
+      z.array(z.object({ ref: z.string(), object: gitObject })),
       { path: `${this.repo}/git/matching-refs/heads/${encodeKeyPath(prefix)}` },
-      // Filtered again, since encoding the prefix drops its trailing slash.
       (refs) =>
-        refs
-          .map(({ ref }) => ref.slice("refs/heads/".length))
-          .filter((branch) => branch.startsWith(prefix)),
+        refs.map(({ ref, object }) => ({ name: ref.slice("refs/heads/".length), sha: object.sha })),
     );
   }
 

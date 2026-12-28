@@ -23,12 +23,15 @@ import {
 import type { MentionConfig } from "@/shared/mentions";
 
 interface Batch {
-  /** How many entries the source holds. */
+  /** How many entries are read of the source. */
   total: number;
   revision: string;
-  /** The further sources to scan, named by the first batch of the own draft. */
-  sources: string[];
+  /** The further sources to scan and their revisions, named by the first batch of the own draft. */
+  sources: Record<string, string>;
 }
+
+/** Where a batch is read, see the `scanReferences` operation. */
+type Place = Omit<OperationInput<"scanReferences">, "targets">;
 
 /** How a scan reaches the CMS, and what parsing its answers needs, such as a `ToolContext`. */
 export interface ScanContext {
@@ -50,18 +53,35 @@ export interface Referrers {
 
 /** Every batch of the own draft and, unless `ownOnly`, of the further sources, each read at one revision. */
 async function everyBatch<B extends Batch>(
-  read: (source: string, offset: number, revision?: string) => Promise<B>,
+  read: (place: Place) => Promise<B>,
   {
     ownOnly,
     onProgress,
   }: { ownOnly?: boolean; onProgress?: (progress: ScanProgress) => void } = {},
 ) {
-  const first = await read(OWN_DRAFT, 0);
-  const others = ownOnly ? [] : first.sources;
+  const readAt = async (source: string, place: Place) => {
+    const batch = await read(place);
+
+    // Local storage reads its one state, where offsets into a listing that moved could skip an entry.
+    if (place.revision !== undefined && batch.revision !== place.revision) {
+      throw new CmsError({
+        code: "staleReferences",
+        message: "The content changed while its references were read. Try again.",
+      });
+    }
+
+    return { source, place, batch };
+  };
+  const first = await readAt(OWN_DRAFT, { offset: 0 });
+  const { revision: base, sources } = first.batch;
+  // A source at the draft's own revision holds nothing else.
+  const others = (ownOnly ? [] : Object.entries(sources)).filter(
+    ([, revision]) => revision !== base,
+  );
   const heads = [
-    { source: OWN_DRAFT, batch: first },
+    first,
     ...(await Promise.all(
-      others.map(async (source) => ({ source, batch: await read(source, 0) })),
+      others.map(([source, revision]) => readAt(source, { offset: 0, revision, base })),
     )),
   ];
   const total = heads.reduce((sum, { batch }) => sum + batch.total, 0);
@@ -73,47 +93,28 @@ async function everyBatch<B extends Batch>(
 
   for (const { batch } of heads) report(batch.total);
 
-  const rest = heads.flatMap(({ source, batch }) =>
-    Array.from({ length: Math.ceil(batch.total / DETAIL_BATCH) - 1 }, (_, index) => ({
-      source,
-      offset: (index + 1) * DETAIL_BATCH,
-      revision: batch.revision,
-    })),
-  );
-  const tails = await Promise.all(
-    rest.map(async ({ source, offset, revision }) => {
-      const batch = await read(source, offset, revision);
+  const rest = heads.flatMap(({ source, place, batch: { total, revision } }) =>
+    Array.from({ length: Math.ceil(total / DETAIL_BATCH) - 1 }, async (_, index) => {
+      const offset = (index + 1) * DETAIL_BATCH;
+      const read = await readAt(source, { ...place, revision, offset });
 
-      // Local storage reads its one state, where offsets into a listing that moved could skip an entry.
-      if (batch.revision !== revision) {
-        throw new CmsError({
-          code: "staleReferences",
-          message: "The content changed while its references were read. Try again.",
-        });
-      }
+      report(total - offset);
 
-      report(batch.total - offset);
-
-      return { source, batch };
+      return read;
     }),
   );
 
   return {
-    batches: [...heads, ...tails],
-    revisions: Object.fromEntries(heads.map(({ source, batch }) => [source, batch.revision])),
+    batches: [...heads, ...(await Promise.all(rest))],
+    revisions: { [OWN_DRAFT]: base, ...sources },
   };
 }
 
 /** One batch of a source, its texts parsed into what they reference. */
 const readBatch =
   ({ call, config }: ScanContext, targets?: Target[]) =>
-  async (source: string, offset: number, revision?: string) => {
-    const { files, ...batch } = await call("scanReferences", {
-      source,
-      offset,
-      revision,
-      targets,
-    });
+  async (place: Place) => {
+    const { files, ...batch } = await call("scanReferences", { ...place, targets });
     const { scanEntries } = await import("@/shared/mentions");
     const entries: ScannedEntry[] = await scanEntries(config, files, targets);
 
@@ -217,8 +218,8 @@ export async function trashUnused(
   library: MediaLibraryId,
   paths: readonly string[],
 ): Promise<number> {
-  const { batches, revisions } = await everyBatch(async (source, offset, revision) => {
-    const { files, ...batch } = await call("scanReferences", { source, offset, revision });
+  const { batches, revisions } = await everyBatch(async (place) => {
+    const { files, ...batch } = await call("scanReferences", place);
     const { mentionedPaths } = await import("@/shared/mentions");
 
     return { ...batch, used: await mentionedPaths(config, files, library, paths) };

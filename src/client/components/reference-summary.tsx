@@ -1,8 +1,8 @@
-import { useEntries } from "@/client/queries/use-entries";
 import { basename } from "pathe";
 import { useTranslation } from "react-i18next";
 import type { ReferenceCheck } from "@/client/hooks/use-reference-check";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
+import { titledId } from "@/client/lib/collections";
 import { referenceLabel } from "@/client/lib/reference-label";
 import { useRetained } from "@/client/hooks/use-retained";
 import { blockingReferences, isMedia, type Reference, type Target } from "@/shared/references";
@@ -79,7 +79,7 @@ export function ReferenceSummary({
 }
 
 /** Confirms deleting the target of `check`, open while it has one and refused while references block it. */
-export function ReferenceConfirmDialog<T extends Target>({
+export function ReferenceConfirmDialog<T extends Target & { title?: string }>({
   check,
   isPending,
   onConfirm,
@@ -95,13 +95,11 @@ export function ReferenceConfirmDialog<T extends Target>({
   const shown = useRetained(check.target && check) ?? check;
   const { target } = shown;
   const media = target && isMedia(target);
-  const { data: entries } = useEntries(target && !media ? target.collection : "");
-  const name = target && !media && entries?.find(({ id }) => id === target.id)?.title;
   const title = media ? t(($) => $.media.deleteFile) : t(($) => $.entry.deleteEntry);
   const message = media
     ? t(($) => $.media.deleteFileMessage, { name: basename(target.path) })
     : t(($) => $.entry.deleteEntryMessage, {
-        id: name && target ? `${name} (${target.id})` : (target?.id ?? ""),
+        id: target ? titledId(target.id, target.title) : "",
       });
 
   return (

@@ -10,7 +10,6 @@ import {
   referencesQuery,
   trashQuery,
   useMedia,
-  useMediaSizes,
   useTrash,
   useTrashUnused,
 } from "@/client/queries/use-media";
@@ -126,7 +125,6 @@ const MiddleDot = () => <span aria-hidden="true"> · </span>;
 function LibraryTile({
   library,
   file,
-  size,
   usage,
   known,
   busy,
@@ -139,8 +137,6 @@ function LibraryTile({
 }: {
   library: MediaLibraryId;
   file: MediaFile;
-  /** Undefined while it loads. */
-  size: number | undefined;
   usage: { count: number; site: boolean } | undefined;
   /** Whether a file without `usage` is known to be unused. */
   known: boolean;
@@ -158,12 +154,12 @@ function LibraryTile({
   // The CMS writes no new SVG and the like into the repository, so nothing could replace one.
   const replaceable =
     library !== "repo" || !repoMediaWriteIssue(path, config.media.repo.extensions);
-  const labels = usage
-    ? [
-        usage.site && t(($) => $.media.siteMedia),
-        usage.count > 0 && t(($) => $.media.uses, { count: usage.count }),
-      ]
-    : [known && t(($) => $.media.unused)];
+  const labels = [
+    file.size !== undefined && formatSize(file.size),
+    usage?.site && t(($) => $.media.siteMedia),
+    !!usage?.count && t(($) => $.media.uses, { count: usage.count }),
+    !usage && known && t(($) => $.media.unused),
+  ].filter((label) => typeof label === "string");
 
   return (
     <MediaTile
@@ -197,17 +193,13 @@ function LibraryTile({
         )
       }
     >
-      <span className="block text-muted-foreground">
-        {size === undefined ? "…" : formatSize(size)}
-        {labels.map(
-          (label, index) =>
-            label && (
-              <Fragment key={index}>
-                <MiddleDot />
-                {label}
-              </Fragment>
-            ),
-        )}
+      <span className="block min-h-lh text-muted-foreground">
+        {labels.map((label, index) => (
+          <Fragment key={index}>
+            {index > 0 && <MiddleDot />}
+            {label}
+          </Fragment>
+        ))}
       </span>
     </MediaTile>
   );
@@ -293,7 +285,6 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     JSON.stringify([dir, query, unusedOnly]),
   );
   const grid = useRef<HTMLDivElement>(null);
-  const sizes = useMediaSizes(library, files ?? [], pageFiles);
 
   const handleDelete = (target: MediaLocation, revisions: Record<string, string>) => {
     void run(
@@ -508,7 +499,6 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
             key={file.path}
             library={library}
             file={file}
-            size={file.size ?? sizes.get(file.path)}
             usage={used.get(file.path)}
             known={complete}
             busy={upload.status !== "idle"}

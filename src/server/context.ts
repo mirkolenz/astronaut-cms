@@ -16,10 +16,8 @@ export interface RequestContext {
   storage: StorageBase;
   /** One media library, resolved on first use since most requests never touch an object store. */
   media: (library: MediaLibraryId) => MediaBackend;
-  /** The default branch's entries, which the live site is built from, opened on first use, or as they are at `revision`. */
-  published: (revision?: string) => EntryReader;
-  /** An editor's draft, whether or not they still have one, or as it is at `revision`. */
-  draft: (login: string, revision?: string) => EntryReader;
+  /** The entries as they are at `revision`, or as `storage` has them. Local storage tells only its `published` ones apart. */
+  at: (revision?: string, published?: boolean) => EntryReader;
 }
 
 /** The bucket in a build, and in a dev run the store's dev directory. */
@@ -52,16 +50,11 @@ export function createContext(session: Session, byAssistant = false): RequestCon
 
   storage.useMediaLibraries(media);
 
-  let published: EntryReader | null = null;
-
   return {
     session,
     storage,
     media,
-    published: (revision) =>
-      revision === undefined
-        ? (published ??= createStorage(session, { published: true }))
-        : createStorage(session, { published: true, revision }),
-    draft: (login, revision) => createStorage(session, { login, revision }),
+    at: (revision, published) =>
+      revision === undefined ? storage : createStorage(session, { revision, published }),
   };
 }

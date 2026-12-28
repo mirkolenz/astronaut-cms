@@ -52,7 +52,7 @@ import { Skeleton } from "@/client/components/ui/skeleton";
 import { ErrorBanner } from "@/client/components/error-banner";
 
 /** An entry to delete, with the version of the file it was read from. */
-type DeleteTarget = EntryReference & { expectedVersion?: string };
+type DeleteTarget = EntryReference & { title?: string; expectedVersion?: string };
 
 const formId = (collection: string, id: string, draft: boolean) =>
   `${collection}/${draft ? "draft:" : ""}${id}`;
@@ -225,7 +225,7 @@ export function FileCollectionEditor({
                 handle={handle}
                 onToggle={() => toggleEntry(entry.id)}
                 onDelete={(expectedVersion) =>
-                  setDeleteTarget({ collection, id: entry.id, expectedVersion })
+                  setDeleteTarget({ collection, id: entry.id, title: entry.title, expectedVersion })
                 }
               />
             )}

@@ -19,36 +19,40 @@ export const fieldBatches = (
     ? chunked(entries, FIELD_BATCH)
     : [];
 
-/** `entries` titled and ordered by those of their `fields` read so far, a later one of an entry winning. */
+/** `entries` titled by those of their `fields` read so far, a later one of an entry winning. */
+function withTitles(
+  entries: readonly StoredEntryMeta[],
+  fields: readonly EntryFields[],
+): EntryMeta[] {
+  const titles = new Map(fields.map(({ id, title }) => [id, title]));
+
+  return entries.map((entry) => ({ ...entry, title: titles.get(entry.id) ?? entry.title }));
+}
+
+/** {@link withTitles}, ordered by the same fields. */
 export function arrangeEntries(
   col: CollectionManifestEntry,
   entries: readonly StoredEntryMeta[],
   fields: readonly EntryFields[],
 ): EntryMeta[] {
-  const byId = new Map(fields.map((field) => [field.id, field]));
+  const keys = new Map(fields.map(({ id, key }) => [id, key]));
 
-  return orderEntries(
-    entries.map((entry) => ({ ...entry, title: byId.get(entry.id)?.title ?? entry.title })),
-    col.sort,
-    (entry) => byId.get(entry.id)?.key,
-  );
+  return orderEntries(withTitles(entries, fields), col.sort, (entry) => keys.get(entry.id));
 }
 
-/** The entries `listEntries` answered with, titled and ordered as their collection says. */
+/** A page of the entries `listEntries` answered with, titled as their collection says. */
 export async function titledEntries(
   call: (op: "getEntryFields", input: OperationInput<"getEntryFields">) => Promise<EntryFields[]>,
   col: CollectionManifestEntry | undefined,
   { revision, entries }: EntryListing,
 ): Promise<EntryMeta[]> {
-  const batches = fieldBatches(col, entries);
-
-  if (!col || batches.length === 0) return entries;
+  if (!col?.titleField) return entries;
 
   const fields = await Promise.all(
-    batches.map((batch) =>
+    fieldBatches(col, entries).map((batch) =>
       call("getEntryFields", { collection: col.name, ids: batch.map(({ id }) => id), revision }),
     ),
   );
 
-  return arrangeEntries(col, entries, fields.flat());
+  return withTitles(entries, fields.flat());
 }

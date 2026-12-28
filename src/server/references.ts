@@ -18,10 +18,22 @@ export const sourceFiles = (): ScanSource[] =>
     loaderType === "source" && path ? [{ collection: name, id: basename(path), path }] : [],
   );
 
-/** Every entry of every collection, in one order for as long as the reader's revision stands. */
-export async function listAll(reader: EntryReader): Promise<StoredEntryMeta[]> {
+/** Every entry of `reader` but those whose file is the same in `base`, in one order for as long as their revisions stand. */
+export async function listUnlike(
+  reader: EntryReader,
+  base?: EntryReader,
+): Promise<StoredEntryMeta[]> {
   const listings = await Promise.all(
-    Object.values(config.collections).map((col) => reader.listEntries(col.name)),
+    Object.values(config.collections).map(async ({ name, loaderType }) => {
+      const [entries, held = []] = await Promise.all([
+        reader.listEntries(name),
+        // Listing a file collection reads its file, which leaves nothing to spare.
+        loaderType === "glob" ? base?.listEntries(name) : undefined,
+      ]);
+      const blobs = new Map(held.map(({ path, blob }) => [path, blob]));
+
+      return entries.filter(({ path, blob }) => blob === undefined || blobs.get(path) !== blob);
+    }),
   );
 
   return listings.flat();

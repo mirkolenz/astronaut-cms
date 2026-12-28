@@ -77,7 +77,7 @@ export function EntryEditor({
   const newTitle = useLocation({ select: ({ state }) => state.title });
   const navigate = useNavigate();
   const { data: entry, error } = useEntry(collection, isNew ? undefined : entryId);
-  const { data: entries } = useEntries(collection);
+  const { data: entries } = useEntries(collection, false);
   const deleteMutation = useOperation("deleteEntry");
   const renameMutation = useOperation("renameEntry");
   const duplicateMutation = useOperation("duplicateEntry");
@@ -86,7 +86,8 @@ export function EntryEditor({
   const singleton = isSingleton(collection);
   const shape = objectShape(meta?.schema);
   const form = entryKey(collection, entryId);
-  const label = entryLabel(entryId, entryTitle(entry?.data, meta));
+  const title = entryTitle(entry?.data, meta);
+  const label = entryLabel(entryId, title);
   const bodyRef = useRef<BodyHandle>(null);
   const [dropSession, setDropSession] = useState(0);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -95,7 +96,7 @@ export function EntryEditor({
   const [isSource, setSource] = useState(false);
   const isUploading = usePageStore((state) => state.isUploading);
   const deleteCheck = useReferenceCheck(
-    showDeleteConfirm ? { collection, id: entryId } : null,
+    showDeleteConfirm ? { collection, id: entryId, title } : null,
     "delete",
   );
   const renameCheck = useReferenceCheck(showRename ? { collection, id: entryId } : null, "rename");

@@ -202,7 +202,7 @@ The CMS stays below these limits as follows:
 - The draft and the default branch are looked up on every request, both in one query, so no editor sees stale content.
 - Entries are read in batches, and the browser keeps what it has read for as long as the file is unchanged.
 - When a limit is reached, the CMS sends nothing more with that token until the provider allows it again. It sits out a wait of a few seconds, and otherwise tells the editor how long it takes.
-- Titles, file sizes and reference scans are read in many batches, and each batch refused by a limit is sent again once the limit is over, up to a minute later. On GitLab.com Free, a scan of thousands of entries therefore takes minutes rather than failing.
+- Titles and reference scans are read in many batches, and each batch refused by a limit is sent again once the limit is over, up to a minute later. On GitLab.com Free, a scan of thousands of entries therefore takes minutes rather than failing.
 - By default, the build publishes [thumbnails](../media-library/#thumbnails) that the admin can display without contacting the provider.
 
 Each original image or video takes a provider request the first time a browser shows it.

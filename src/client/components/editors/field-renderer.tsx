@@ -70,7 +70,7 @@ import {
   pastedItems,
   type ClipboardActions,
 } from "@/client/lib/item-actions";
-import { collectionKind, collectionLabel } from "@/client/lib/collections";
+import { collectionKind, collectionLabel, titledId } from "@/client/lib/collections";
 import { activeVariant } from "@/shared/field-to-zod";
 import { useEntries } from "@/client/queries/use-entries";
 import { EntriesError } from "@/client/components/entries-error";
@@ -857,10 +857,12 @@ function ReferenceField(props: ReferenceProps) {
 /** Picks an entry of a collection, searched by typing its id, and emptied like any other input. */
 function PickedReferenceField({ value, onChange, collection, ...shell }: ReferenceProps) {
   const { t } = useTranslation();
-  const { data: entries, isLoading, error, refetch } = useEntries(collection);
+  // The titles take reading the entries, so they wait for the list to be opened.
+  const [opened, setOpened] = useState(false);
+  const { data: entries, isLoading, error, refetch } = useEntries(collection, opened);
   const titles = useMemo(() => new Map(entries?.map(({ id, title }) => [id, title])), [entries]);
   const ids = useMemo(() => [...titles.keys()], [titles]);
-  const label = (id: string) => (titles.get(id) ? `${titles.get(id)} (${id})` : id);
+  const label = (id: string) => titledId(id, titles.get(id));
   const name = collectionLabel(collection);
   const select = t(($) => $.editors.selectFrom, { collection: name });
 
@@ -878,6 +880,7 @@ function PickedReferenceField({ value, onChange, collection, ...shell }: Referen
             itemToStringLabel={label}
             value={value || null}
             onValueChange={(id) => onChange(id ?? "")}
+            onOpenChange={(open) => open && setOpened(true)}
           >
             <ComboboxInput {...control} placeholder={select} showTrigger={false}>
               <InputGroupAddon align="inline-end">

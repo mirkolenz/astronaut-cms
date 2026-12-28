@@ -32,12 +32,13 @@ export const scanContext = (call: CmsCall): ScanContext => ({
 
 /** A request context whose every backend is unreachable unless `overrides` provides it. */
 export function context(overrides: Partial<RequestContext> = {}): RequestContext {
+  const storage = overrides.storage ?? backend<Storage>({});
+
   return {
     session: { id: 1, token: "", login: "test", signedInAt: 0 },
-    storage: backend<Storage>({}),
+    storage,
     media: () => backend<Media>({}),
-    published: unreachable,
-    draft: unreachable,
+    at: () => storage,
     ...overrides,
   };
 }

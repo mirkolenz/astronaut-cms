@@ -55,6 +55,8 @@ export const fieldsQuery = (
       collection,
       batch.map(({ id, blob = revision }) => ({ id, blob })),
     ),
+    // Kept while an entry is edited, so its collection is titled at once on the way back.
+    gcTime: Infinity,
     queryFn: async () => {
       const held = new Map(
         readFields(collection).flatMap((field) =>
@@ -89,35 +91,39 @@ export const sourceQuery = (collection: string) =>
     queryFn: () => call("getSource", { collection }),
   });
 
-/** The entries at once in the listing's order, their titles filling in a batch at a time. */
-export function useEntries(collection: string) {
+/** The entries at once in the listing's order, their titles filling in a batch at a time, or only those read before unless `titled`. */
+export function useEntries(collection: string, titled = true) {
   const listing = useQuery({ ...entriesQuery(collection), enabled: !!collection });
   const col = config.collections[collection];
   const { revision, entries } = listing.data ?? {};
   const batches = fieldBatches(col, entries ?? []);
   const fields = useQueries({
-    queries: batches.map((batch) => fieldsQuery(collection, batch, revision)),
+    queries: batches.map((batch) => ({
+      ...fieldsQuery(collection, batch, revision),
+      enabled: titled,
+    })),
     combine: useCallback(
       (results: UseQueryResult<EntryFields[]>[]) => ({
         // Over what was read before, so a title stays while its entry is read again.
         read: [...readFields(collection), ...results.flatMap(({ data }) => data ?? [])],
         error: results.find(({ error }) => error)?.error ?? null,
+        isLoading: results.some(({ isLoading }) => isLoading),
         retry: () =>
           Promise.all(results.filter(({ isError }) => isError).map(({ refetch }) => refetch())),
       }),
       [collection],
     ),
   });
-  const titled = batches.length > 0;
+  const arranged = batches.length > 0;
   const data = useMemo(
-    () => (col && titled && entries ? arrangeEntries(col, entries, fields.read) : entries),
-    [col, titled, entries, fields.read],
+    () => (col && arranged && entries ? arrangeEntries(col, entries, fields.read) : entries),
+    [col, arranged, entries, fields.read],
   );
 
   return {
     data,
-    error: listing.error ?? fields.error,
-    isLoading: listing.isLoading,
+    error: listing.error ?? (titled ? fields.error : null),
+    isLoading: listing.isLoading || fields.isLoading,
     refetch: () => Promise.all([listing.refetch(), fields.retry()]),
   };
 }

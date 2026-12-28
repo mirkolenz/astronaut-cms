@@ -352,7 +352,7 @@ Both read the credentials from the environment or the project's `.env` files.
 ## Large files with Git LFS
 
 A media file on a path the repository's `.gitattributes` routes through [Git LFS](https://git-lfs.com) is stored as `git lfs` would store it: the upload goes to the repository's LFS server and the commit carries the pointer file.
-Reading it resolves the pointer back to the file, and the library lists the file's size rather than the pointer's, so nothing else about the library changes.
+Reading it resolves the pointer back to the file, and the library lists it without a size, so nothing else about the library changes.
 Renaming a file onto or off such a path is refused, since it would have to be converted, so upload a separate copy there.
 
 ```sh

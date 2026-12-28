@@ -23,16 +23,8 @@ import {
   zodDiagnostics,
   type Diagnostic,
 } from "@/shared/diagnostics";
-import {
-  draftSource,
-  isLive,
-  isMedia,
-  OWN_DRAFT,
-  PUBLISHED,
-  targetKey,
-  type Target,
-} from "@/shared/references";
-import { listAll, scanTexts, sourceFiles } from "@/server/references";
+import { isLive, isMedia, OWN_DRAFT, targetKey, type Target } from "@/shared/references";
+import { listUnlike, scanTexts, sourceFiles } from "@/server/references";
 import { renamed, rewriteEntry } from "@/server/rewrite";
 import { fieldBatches } from "@/shared/entry-listing";
 import { inParallel } from "@/shared/parallel";
@@ -43,12 +35,7 @@ import type { RequestContext } from "@/server/context";
 import { HttpError } from "@/server/errors";
 import { GIT_SHA } from "@/shared/repo";
 import { BoundedCache, contentKey } from "@/shared/coalesce";
-import {
-  type EntryEdit,
-  type EntryReader,
-  type MediaBackend,
-  type StoredEntryMeta,
-} from "@/server/storage/types";
+import type { EntryEdit, EntryReader, MediaBackend, StoredEntryMeta } from "@/server/storage/types";
 import type { Failure } from "@/shared/errors";
 import {
   hashedMediaPath,
@@ -124,21 +111,11 @@ const library = z.enum(mediaLibraries(client.media));
 
 const mediaFile = z.object({ library, path: mediaPathSchema });
 
-/** The own draft, the published content or another editor's draft, by a branch name without dot segments. */
-const scanSource = z.string().regex(/^(published|draft:[\w-][\w.-]*(\/[\w-][\w.-]*)*)?$/);
-
 /**
  * The commit the first batch of a listing was read at, which the others name, so they agree with it
  * and none looks its branch up again. Local storage has a single state and reads that.
  */
 const listedRevision = z.string().regex(GIT_SHA).optional();
-
-/** One batch of one source of a scan. */
-const scanBatch = z.object({
-  source: scanSource,
-  offset: z.number().int().nonnegative(),
-  revision: listedRevision,
-});
 
 /** Whether any library writes outside the changeset, which is what the published scan is for. */
 const hasLiveLibrary = mediaLibraries(client.media).some((id) => !isTransactionalMedia(id));
@@ -161,56 +138,19 @@ const changedSinceScan = (): HttpError =>
     "staleReferences",
   );
 
-/** The published content and every other editor's draft, which a change outside the changeset may break as well. */
-const liveSources = async (ctx: RequestContext): Promise<string[]> => [
-  PUBLISHED,
-  ...(await ctx.storage.otherDrafts()).map(draftSource),
-];
-
-/** One source as it was at `revision`, or as it is where none is given. Local storage always reads its working tree. */
-function scanReader(ctx: RequestContext, source: string, revision?: string): EntryReader {
-  if (source === OWN_DRAFT) {
-    return revision === undefined ? ctx.storage : ctx.draft(ctx.session.login, revision);
-  }
-
-  if (source === PUBLISHED) return ctx.published(revision);
-
-  return ctx.draft(source.slice(draftSource("").length), revision);
-}
-
-/** Refuses where a source moved since a scan read it, `live` covering the {@link liveSources} too. */
+/** Refuses where a source moved since a scan read it, `live` covering all but the own draft too. */
 async function assertUnmoved(
   ctx: RequestContext,
   seen: z.output<typeof revisions>,
   live: boolean,
 ): Promise<void> {
-  const sources = [OWN_DRAFT, ...(live ? await liveSources(ctx) : [])];
-
-  await inParallel(sources, async (source) => {
-    if ((await scanReader(ctx, source).revision()) !== seen[source]) throw changedSinceScan();
-  });
-}
-
-/** The entries of one batch of a source, the source files coming with the first, `live` scanning the {@link liveSources} too. */
-async function sourceBatch(
-  ctx: RequestContext,
-  { source, offset, revision: pinned }: z.output<typeof scanBatch>,
-  live: boolean,
-) {
-  const reader = scanReader(ctx, source, pinned);
-  const [listed, revision, sources] = await Promise.all([
-    listAll(reader),
-    reader.revision(),
-    live && source === OWN_DRAFT && offset === 0 ? liveSources(ctx) : [],
+  const [own, others] = await Promise.all([
+    ctx.storage.revision(),
+    live ? ctx.storage.liveRevisions() : {},
   ]);
+  const current = Object.entries({ [OWN_DRAFT]: own, ...others });
 
-  const entries = listed.slice(offset, offset + DETAIL_BATCH);
-
-  return {
-    reader,
-    entries: offset === 0 ? [...entries, ...sourceFiles()] : entries,
-    batch: { total: listed.length, revision, sources },
-  };
+  if (current.some(([source, revision]) => revision !== seen[source])) throw changedSinceScan();
 }
 
 /** The referrers rewritten to name `to`, refused where the draft moved since they were found. A textual mention is left as it is. */
@@ -357,7 +297,7 @@ export const operations = {
       revision: listedRevision,
     }),
     async (ctx, { collection, ids, revision }) => {
-      const reader = scanReader(ctx, OWN_DRAFT, revision);
+      const reader = ctx.at(revision);
       const wanted = new Set(ids);
       const entries = (await reader.listEntries(collection)).filter(({ id }) => wanted.has(id));
       const fields = await listedFields(reader, entries);
@@ -489,12 +429,6 @@ export const operations = {
         return thumbnail ? { ...file, thumbnail } : file;
       })
       .toSorted((a, b) => a.path.localeCompare(b.path)),
-  ),
-
-  /** The sizes a listing left out, by path, none from a library that lists them all. */
-  getMediaSizes: op(
-    z.object({ library, paths: z.array(mediaPathSchema).min(1).max(DETAIL_BATCH) }),
-    async (ctx, { library, paths }) => (await ctx.media(library).mediaSizes?.(paths)) ?? {},
   ),
 
   /**
@@ -640,29 +574,44 @@ export const operations = {
   }),
 
   /**
-   * The texts of one batch of content, only those which may mention one of `targets` where given,
-   * which the caller parses, see `shared/reference-scan`.
+   * The texts of one batch of the own draft, or of another source as it is at `revision`, whose files that
+   * are the same in the draft at `base` are left out. Only those which may mention one of `targets` where
+   * given, which the caller parses, see `shared/reference-scan`.
    */
   scanReferences: op(
-    scanBatch.extend({
+    z.object({
+      offset: z.number().int().nonnegative(),
+      revision: listedRevision,
+      base: listedRevision,
       targets: z
         .array(z.union([mediaFile, entryRef]))
         .min(1)
         .max(DETAIL_BATCH)
         .optional(),
     }),
-    async (ctx, { targets, ...at }) => {
+    async (ctx, { offset, revision, base, targets }) => {
+      const reader = ctx.at(revision, base !== undefined);
+
       // An entry no schema can reference needs no scan, so a broken collection elsewhere cannot block its rename.
       if (targets?.every((target) => !isMedia(target) && !referable.has(target.collection))) {
-        const revision = await scanReader(ctx, at.source).revision();
-
-        return { total: 0, revision, sources: [], files: [] };
+        return { total: 0, revision: await reader.revision(), sources: {}, files: [] };
       }
 
       const live = targets ? targets.some(isLive) : hasLiveLibrary;
-      const { reader, entries, batch } = await sourceBatch(ctx, at, live);
+      const [listed, current, sources] = await Promise.all([
+        listUnlike(reader, base === undefined ? undefined : ctx.at(base)),
+        reader.revision(),
+        live && revision === undefined ? ctx.storage.liveRevisions() : {},
+      ]);
+      const batch = listed.slice(offset, offset + DETAIL_BATCH);
+      const files = offset === 0 ? [...batch, ...sourceFiles()] : batch;
 
-      return { ...batch, files: await scanTexts(reader, entries, targets) };
+      return {
+        total: listed.length,
+        revision: current,
+        sources,
+        files: await scanTexts(reader, files, targets),
+      };
     },
   ),
 };

@@ -407,7 +407,7 @@ export interface SourceContent {
 /** One file in the media library, addressed relative to the library root. */
 export interface MediaFile {
   path: string;
-  /** Absent where a listing cannot name it for free, see the `getMediaSizes` operation. */
+  /** Absent where a listing does not name it. */
   size?: number;
   /** The content version for cache revalidation and conditional deletion when supported. */
   version?: string;

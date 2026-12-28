@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import type { CmsCall } from "@/server/operations";
 import { assertUnreferenced, referrersOf, trashUnused } from "@/shared/reference-scan";
 import { DETAIL_BATCH } from "@/shared/operations";
+import { draftSource, PUBLISHED } from "@/shared/references";
 import {
   backend,
   calling,
@@ -25,7 +26,7 @@ const [FIRST, MOVED] = ["1", "2"].map((digit) => digit.repeat(40)) as [string, s
 function site() {
   const state = {
     revision: FIRST,
-    drafts: new Array<string>(),
+    drafts: {} as Record<string, string>,
     reads: new Array<number>(),
     writes: 0,
     trashed: new Array<string>(),
@@ -34,7 +35,7 @@ function site() {
     path.endsWith(`/${COUNT - 1}.md`) ? "![a](https://cdn.example.com/used.png)" : "Text";
   const storage = backend<Storage>({
     revision: async () => state.revision,
-    otherDrafts: async () => state.drafts,
+    liveRevisions: async () => ({ [PUBLISHED]: state.revision, ...state.drafts }),
     listEntries: async (collection: string) =>
       collection === "posts"
         ? Array.from({ length: COUNT }, (_, index) => ({
@@ -57,12 +58,8 @@ function site() {
     headMedia: async (paths: readonly string[]) => new Map(paths.map((path) => [path, 0])),
     deleteMedia: async (path: string) => void state.trashed.push(path),
   });
-  const ctx = context({
-    storage,
-    media: () => media,
-    published: () => storage,
-    draft: () => storage,
-  });
+  const ctx = context({ storage, media: () => media });
+
   return { state, call: calling(ctx) };
 }
 
@@ -108,7 +105,7 @@ it("refuses a deletion once a source moved since its scan", async () => {
   // A draft another editor started since.
   const revisions = await assertUnreferenced(context, file);
 
-  state.drafts.push("ada");
+  state.drafts[draftSource("ada")] = state.revision;
 
   await expect(call("deleteMedia", { ...file, revisions })).rejects.toMatchObject(stale);
   expect(state).toMatchObject({ writes: 0, trashed: [] });

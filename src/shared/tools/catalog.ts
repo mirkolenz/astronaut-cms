@@ -12,7 +12,7 @@ import {
 import { componentEntries } from "@/shared/component-lookup";
 import { ContentValidationError } from "@/shared/diagnostics";
 import { nonEmpty } from "@/shared/field-schema";
-import { mediaLibraries, mediaRef, withSizes } from "@/shared/media";
+import { mediaLibraries, mediaRef } from "@/shared/media";
 import { unexposable } from "@/shared/tools/exposable";
 import {
   entryFormats,
@@ -434,19 +434,13 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
     listEntries: defineTool({
       title: "List entries",
       description:
-        "List the entries of a collection, a page at a time, in the collection's order. Ids are what every other entry tool takes.",
+        "List the entries of a collection, a page at a time, in the collection's order, or by id where a field of each file decides it. Ids are what every other entry tool takes.",
       inputSchema: z.object({ collection, ...page }),
       annotations: { readOnly: true, untrustedOutput: true },
       execute: async ({ collection: name, ...range }) => {
-        const col = config.collections[name];
         const listing = await call("listEntries", { collection: name });
-
-        // Only an order by field takes every entry's fields, else a page titles its own.
-        if (col?.sort.by === "field") {
-          return paginate(await titledEntries(call, col, listing), range);
-        }
-
         const { items: entries, ...rest } = paginate(listing.entries, range);
+        const col = config.collections[name];
 
         return { ...rest, items: await titledEntries(call, col, { ...listing, entries }) };
       },
@@ -541,23 +535,7 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
           error ? [{ library, error }] : [],
         );
 
-        const { items, ...rest } = paginate(files, range);
-        // Listed library by library, so sizing each in turn keeps the order.
-        const sized = await Promise.all(
-          libraries.map((library) =>
-            withSizes(
-              call,
-              library,
-              items.filter((item) => item.library === library),
-            ),
-          ),
-        );
-
-        return {
-          ...rest,
-          items: sized.flat(),
-          ...(errors.length > 0 && { errors }),
-        };
+        return { ...paginate(files, range), ...(errors.length > 0 && { errors }) };
       },
     }),
 

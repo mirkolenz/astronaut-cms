@@ -1,4 +1,5 @@
 import { DRAFT_PREFIX, GIT_SHA, draftBranch } from "@/shared/repo";
+import { draftSource, PUBLISHED } from "@/shared/references";
 import { dirname, join } from "pathe";
 import { rebased, rewriteEntry } from "@/server/rewrite";
 import { contentDate, libraryPathError, repoMediaWriteError } from "@/shared/validation";
@@ -251,6 +252,7 @@ const CHECKED_STATES = new Set(["blocked", "ci_must_pass", "status_checks_must_p
 
 // What object ids name never changes, so these are shared across requests.
 const comparisons = new BoundedCache<ReviewedComparison>(32);
+const publications = new BoundedCache<boolean>(32);
 const lfsMatchers = new BoundedCache<((path: string) => boolean) | null>(16);
 
 /** One blob of a repository tree, reduced to what a listing needs. */
@@ -319,7 +321,7 @@ export interface StorageOptions {
   components: ComponentSchemaMap;
   /** The signed-in editor, which is what the draft branch is named after. */
   login: string;
-  /** Reads the default branch, which the live site is built from, rather than the draft. Never written. */
+  /** Reads what is published rather than the working tree, which local storage does not tell by a `revision`. Never written. */
   published?: boolean;
   /** Whether the request writes for the assistant, which a Git backend records in its commits. */
   byAssistant?: boolean;
@@ -562,10 +564,9 @@ export abstract class StorageBase implements MediaBackend {
   protected abstract globPaths(col: CollectionManifestEntry): Promise<Iterable<TreeFile>>;
   abstract listMedia(): Promise<MediaFile[]>;
 
-  /** The editors with a draft besides this one, none for a backend without branches. */
-  async otherDrafts(): Promise<string[]> {
-    return [];
-  }
+  /** The revision of the published content and of every other editor's draft, by their source in a scan. */
+  abstract liveRevisions(): Promise<Record<string, string>>;
+
   /** All three take repository paths and persist a write already checked against the library's limits. */
   protected abstract writeMedia(
     repoPath: string,
@@ -1254,12 +1255,17 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
     return this.readRef();
   }
 
-  override async otherDrafts(): Promise<string[]> {
-    const branches = await this.listBranches(DRAFT_PREFIX);
+  async liveRevisions(): Promise<Record<string, string>> {
+    const [{ sha }, branches] = await Promise.all([
+      this.defaultHead(),
+      this.listBranches(DRAFT_PREFIX),
+    ]);
+    const drafts = branches
+      // The prefix again, as a provider may match it without its trailing slash.
+      .filter(({ name }) => name.startsWith(DRAFT_PREFIX) && name !== this.branch)
+      .map(({ name, sha }) => [draftSource(name.slice(DRAFT_PREFIX.length)), sha]);
 
-    return branches
-      .filter((branch) => branch !== this.branch)
-      .map((branch) => branch.slice(DRAFT_PREFIX.length));
+    return { [PUBLISHED]: sha, ...Object.fromEntries(drafts) };
   }
 
   /** On-demand builds mark the commit for hosts and CI to skip. */
@@ -1290,8 +1296,8 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
   protected abstract contentsOf(head: Head): Promise<string>;
   /** Commits nothing on top of the draft's `head`, so the host builds what the branch holds. */
   protected abstract commitEmpty(head: Head, message: string): Promise<string>;
-  /** The names of the branches starting with `prefix`. */
-  protected abstract listBranches(prefix: string): Promise<string[]>;
+  /** The branches starting with `prefix`, others possibly listed with them, and their heads. */
+  protected abstract listBranches(prefix: string): Promise<{ name: string; sha: string }[]>;
   protected abstract readChecks(revision: string, branch: string): Promise<CommitCheck[]>;
   /** Whether a merged change request published the draft at exactly `sha`. */
   protected abstract isPublished(sha: string): Promise<boolean>;
@@ -1558,10 +1564,16 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
       this.comparison(head.sha),
     ]);
     const draft = { head, contents, ...comparison };
+    const base = await this.defaultHead();
+    // Publishing moves the default branch, but a host may list the merge only after it.
+    const settled = Date.now() - base.date > UNREPORTED_WINDOW;
+    const ask = () => this.isPublished(head.sha);
+    const published = () =>
+      settled ? this.acrossRequests(publications, [base.sha, head.sha], "", ask) : ask();
 
     // A branch whose deletion failed after its publication only holds what is live already.
     // Where a rule keeps it, the editor can still update it.
-    if ((await this.isBehind(draft)) && (await this.isPublished(head.sha))) {
+    if ((await this.isBehind(draft)) && (await published())) {
       const isGone = await this.invalidating(() => this.dropBranch(head));
 
       return isGone ? null : { ...draft, changes: [] };
@@ -1633,9 +1645,7 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
   protected async readRef(): Promise<string> {
     if (this.options.revision !== undefined) return this.options.revision;
 
-    const draft = this.options.published ? null : await this.draftHead();
-
-    return (draft ?? (await this.defaultHead())).sha;
+    return ((await this.draftHead()) ?? (await this.defaultHead())).sha;
   }
 
   private async isBehind(draft: RemoteDraft<Head>): Promise<boolean> {

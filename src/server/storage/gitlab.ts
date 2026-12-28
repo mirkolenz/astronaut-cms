@@ -93,7 +93,6 @@ const blobsSchema = z
           z.object({
             path: z.string(),
             size: z.coerce.number(),
-            rawSize: z.coerce.number().nullish(),
             rawTextBlob: z.string().nullish(),
           }),
         ),
@@ -318,16 +317,13 @@ export class GitLabStorage extends BranchedStorage<Commit> {
     return this.mediaFiles(await this.listTree(this.mediaDirectory));
   }
 
-  async mediaSizes(paths: readonly string[]): Promise<Record<string, number | undefined>> {
-    const repoPaths = paths.map((path) => this.mediaRepoPath(path));
-    const sizes = await this.blobSizes(repoPaths);
-
-    return Object.fromEntries(paths.map((path, index) => [path, sizes.get(repoPaths[index]!)]));
-  }
-
   /** One batched blob lookup of the paths asked about, rather than a tree walk of the whole library. */
-  protected async presentFiles(repoPaths: readonly string[]): Promise<Iterable<string>> {
-    return (await this.blobSizes(repoPaths)).keys();
+  protected async presentFiles(repoPaths: readonly string[]): Promise<string[]> {
+    const batches = await Promise.all(
+      chunked(repoPaths, DETAIL_BATCH).map((batch) => this.queryBlobs("", batch)),
+    );
+
+    return batches.flatMap(({ blobs }) => blobs?.nodes.map(({ path }) => path) ?? []);
   }
 
   /** What `query` reads off the repository. */
@@ -370,20 +366,6 @@ export class GitLabStorage extends BranchedStorage<Commit> {
       },
       partial,
     );
-  }
-
-  /** The size of each blob at `paths`, batched, since a size is what an upload limit is checked against. */
-  private async blobSizes(paths: readonly string[]): Promise<Map<string, number>> {
-    const batches = await Promise.all(
-      chunked(paths, DETAIL_BATCH).map(async (batch) => {
-        // `rawSize` is the file itself for an LFS pointer.
-        const { blobs } = await this.queryBlobs("rawSize", batch);
-
-        return blobs?.nodes ?? [];
-      }),
-    );
-
-    return new Map(batches.flat().map(({ path, size, rawSize }) => [path, rawSize ?? size]));
   }
 
   protected override async readBatch(
@@ -754,14 +736,12 @@ export class GitLabStorage extends BranchedStorage<Commit> {
   }
 
   // A leading `^` makes the search a prefix match.
-  protected async listBranches(prefix: string): Promise<string[]> {
-    const branches = await this.api.pages(
-      z.array(z.object({ name: z.string() })),
+  protected async listBranches(prefix: string): Promise<{ name: string; sha: string }[]> {
+    return this.api.pages(
+      z.array(z.object({ name: z.string(), commit: z.object({ id: z.string() }) })),
       { path: `${this.project}/repository/branches`, query: { search: `^${prefix}` } },
-      (page) => page.map(({ name }) => name),
+      (page) => page.map(({ name, commit }) => ({ name, sha: commit.id })),
     );
-
-    return branches.filter((name) => name.startsWith(prefix));
   }
 
   protected readHeads(): Promise<Heads<Commit>> {
