@@ -4,6 +4,7 @@ import { checkAnchors } from "@/shared/anchors";
 import type { BodyValidation } from "@/shared/body-validation";
 import { diagnostic, type Diagnostic } from "@/shared/diagnostics";
 import { localeOf } from "@/shared/i18n";
+import { getFileExtension } from "@/shared/paths";
 import { dataLeaves, type ResolvableLeaf } from "@/shared/resolvable-leaves";
 import {
   collectionBase,
@@ -71,8 +72,20 @@ function checkLoaded(
       ];
 }
 
+/** Astro imports the module an MDX file names as its `layout`, which would let content run any code. */
+function checkLayout(path: string, data: Record<string, unknown>): Diagnostic[] {
+  if (getFileExtension(path) !== "mdx" || !data.layout) return [];
+
+  return [
+    diagnostic(
+      "Astro imports the layout of an MDX file as code. Set it in the page that renders the entry, or name the field differently.",
+      ["layout"],
+    ),
+  ];
+}
+
 /**
- * Every finding about an entry that its own content decides: schema, body subset, `#id` links and the id
+ * Every finding about an entry that its own content decides: schema, layout, body subset, `#id` links and the id
  * astro loads the file under. `id` is the one a save names the entry by, omitted for a file read from disk.
  */
 export function checkEntry(
@@ -88,6 +101,7 @@ export function checkEntry(
   return {
     diagnostics: [
       ...checkLoaded(col, path, data, id),
+      ...checkLayout(path, data),
       ...validateAgainstSchema(col, data),
       ...(body?.diagnostics.map((issue) => ({ ...issue, body: true as const })) ?? []),
       ...checkAnchors(leaves),

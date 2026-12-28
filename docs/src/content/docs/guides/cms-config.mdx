@@ -451,6 +451,7 @@ See [Asset Handling](/astronaut-cms/guides/asset-handling/) for how the matching
 Entries are held to a small subset of their format, so neither an editor nor the assistant can put code into the site.
 
 - **MDX** may use registered components by name, pass them literal props, and use `<div>` and `<span>` with a literal `class` as wrappers. Any other element, attribute, directive, expression, spread, import or export is refused. `{/* comments */}` are allowed.
+  A `layout` in the frontmatter is refused as well, since Astro imports the module it names. Set the layout in the page that renders the entry.
 - **Markdown and Markdoc** may not contain raw HTML, apart from a comment such as `<!-- more -->`, which the editor shows as written and keeps. Edit one in the source view.
 - **Links and images** may only point to relative, `http`, `https`, `mailto` or `tel` URLs.
 - **URLs in fields** may only be stored in a [`link()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-imagepath-file-link-anchor-richtext-localized-reference) or `z.url()` field, with the same schemes. Any other string field, in frontmatter, data or component props, refuses a value that would act as a link.

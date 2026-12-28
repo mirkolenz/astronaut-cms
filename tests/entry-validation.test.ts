@@ -290,6 +290,21 @@ describe("assertEntryWritable", () => {
     ).rejects.toThrow(/not in the media library/);
   });
 
+  it("refuses a layout only where astro would import it", async () => {
+    const { path, ...entry } = write({ ...complete, layout: "data:text/javascript,alert(1)" });
+
+    await expect(
+      assertEntryWritable(source, {
+        ...entry,
+        path: path.replace(/\.\w+$/, ".mdx"),
+        format: "mdx",
+      }),
+    ).rejects.toMatchObject({
+      diagnostics: expect.arrayContaining([expect.objectContaining({ path: ["layout"] })]),
+    });
+    await expect(assertEntryWritable(source, { ...entry, path })).resolves.toBeUndefined();
+  });
+
   it("allows a complete entry", async () => {
     await expect(assertEntryWritable(source, write(complete))).resolves.toBeUndefined();
   });
