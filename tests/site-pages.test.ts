@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { handle } from "@/server/handler";
-import { ANSWER_HEADER, ANSWERED, API_PAGES, SIGNED_OUT } from "@/shared/auth";
+import { ANSWER_HEADER, API_PAGES, SIGNED_OUT, VERSION } from "@/shared/auth";
 
 const request = (path: string, init?: RequestInit) =>
   handle(new Request(`http://localhost/cms${API_PAGES}/${path}`, init));
@@ -10,7 +10,7 @@ it("hands a page's handler its decoded path and the editor", async () => {
 
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(response.headers.has("cdn-cache-control")).toBe(false);
-  expect(response.headers.get(ANSWER_HEADER)).toBe(ANSWERED);
+  expect(response.headers.get(ANSWER_HEADER)).toBe(VERSION);
   expect(await response.json()).toEqual({
     method: "GET",
     segments: ["orders", "a b"],

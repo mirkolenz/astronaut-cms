@@ -9,7 +9,7 @@ import type { QueryKey } from "@tanstack/react-query";
 import { z } from "astro/zod";
 import i18n from "i18next";
 import type { OperationInput, OperationName, OperationOutput } from "@/server/operations";
-import { ANSWER_HEADER, ANSWERED, API_LOGOUT, API_RPC, MAX_BATCH_OPS } from "@/shared/auth";
+import { ANSWER_HEADER, API_LOGOUT, API_RPC, MAX_BATCH_OPS } from "@/shared/auth";
 import { ContentValidationError } from "@/shared/diagnostics";
 import { failureBodySchema, readFailure } from "@/client/lib/failure";
 import { CmsError, type Failure } from "@/shared/errors";
@@ -20,6 +20,7 @@ import { contactName, PlatformError, retryDelayOf } from "@/client/lib/errors";
 import { invalidate, keysFor } from "@/client/lib/query-keys";
 import { announceSignedOut, waitForSignIn } from "@/client/lib/reauth";
 import { apiFetch, apiUrl } from "@/client/lib/routes";
+import { checkVersion } from "@/client/lib/version";
 
 /** The answer to a request made for its effect. */
 export const ok = z.object({ ok: z.literal(true) });
@@ -66,9 +67,10 @@ export async function cmsFetch<T>(
 
   try {
     response = await (bare ? fetch : apiFetch)(url, init);
+    checkVersion(response);
 
     // `apiFetch` catches what a proxy answers in place of the CMS, a bare request has to itself.
-    if (response.ok && (!bare || response.headers.get(ANSWER_HEADER) === ANSWERED)) {
+    if (response.ok && (!bare || response.headers.has(ANSWER_HEADER))) {
       const result = schema.safeParse(await response.json());
 
       if (!result.success) throw new PlatformError(response.status, write, { cause: result.error });

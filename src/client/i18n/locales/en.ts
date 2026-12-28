@@ -26,6 +26,8 @@ const en = {
     actions: "Actions",
   },
   layout: {
+    updated: "The CMS was updated.",
+    reload: "Reload",
     appName: "Astronaut CMS",
     collections: "Collections",
     workspace: "Workspace",

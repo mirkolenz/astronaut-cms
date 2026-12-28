@@ -12,12 +12,12 @@ import {
   API_BASE,
   API_CALLBACK,
   ANSWER_HEADER,
-  ANSWERED,
   ERROR_PARAM,
   MAX_BATCH_OPS,
   RETURN_PARAM,
   SIGNED_IN_PARAM,
   SIGNED_OUT,
+  VERSION,
   type SessionState,
   type SignInError,
 } from "@/shared/auth";
@@ -329,7 +329,7 @@ export async function handle(
     response.headers.set("cache-control", "private, no-store");
   }
 
-  if (!response.headers.has(ANSWER_HEADER)) response.headers.set(ANSWER_HEADER, ANSWERED);
+  if (!response.headers.has(ANSWER_HEADER)) response.headers.set(ANSWER_HEADER, VERSION);
 
   return response;
 }

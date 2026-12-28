@@ -1,4 +1,5 @@
 /** Where the CMS server lives and what it needs from the environment, shared so the browser addresses the injected routes. */
+import { version } from "../../package.json";
 import type { CmsClientConfig } from "@/integration/types";
 
 /** The element the shell renders and the admin mounts into, carrying the site's routing. */
@@ -61,10 +62,15 @@ export const SIGNED_IN_PARAM = "signed-in";
 
 export const SESSION_CHANNEL = "astronaut-cms-session";
 
-/** Carried by every CMS response, so the admin can tell it from an access proxy's, and says whether the CMS refused for want of a session. */
+/**
+ * Carried by every CMS response, so the admin can tell it from an access proxy's.
+ * Names the version of the CMS, or says that it refused for want of a session.
+ */
 export const ANSWER_HEADER = "x-astronaut-cms";
 
-export const ANSWERED = "answered";
+/** Compiled into the server and the admin, so an open tab can tell that it is outdated. */
+export const VERSION: string = version;
+
 export const SIGNED_OUT = "signed-out";
 
 export type SessionError = "misconfigured" | "remote" | "revoked";

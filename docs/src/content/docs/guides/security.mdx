@@ -114,6 +114,12 @@ Every CMS response carries an `x-astronaut-cms` header, so the admin can tell th
 The admin keeps the page open and asks the editor to sign in again in a new tab.
 Waiting requests resume only after a sign-in as the same editor, and a sign-in as anyone else closes the old tab, so its changes never go out under another account.
 
+### When the CMS is updated
+
+A tab that was open during a deployment runs the previous admin against the new server.
+The `x-astronaut-cms` header therefore names the version of the CMS, and a tab of another version offers the editor to reload.
+Publishing content or changing the site does not bring up the notice.
+
 ## The unauthenticated surface
 
 The server renders the admin HTML on demand with a fresh CSP nonce.

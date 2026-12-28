@@ -29,6 +29,8 @@ const de: TranslationShape<typeof en> = {
     actions: "Aktionen",
   },
   layout: {
+    updated: "Das CMS wurde aktualisiert.",
+    reload: "Neu laden",
     appName: "Astronaut CMS",
     collections: "Sammlungen",
     workspace: "Arbeitsbereich",
