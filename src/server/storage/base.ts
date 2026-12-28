@@ -1575,7 +1575,7 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
     const settled = Date.now() - base.date > UNREPORTED_WINDOW;
     const ask = () => this.isPublished(head.sha);
     const published = () =>
-      settled ? this.acrossRequests(publications, [base.sha, head.sha], "", ask) : ask();
+      settled ? this.acrossRequests(publications, [base.sha, head.sha], this.branch, ask) : ask();
 
     // A branch whose deletion failed after its publication only holds what is live already.
     // Where a rule keeps it, the editor can still update it.

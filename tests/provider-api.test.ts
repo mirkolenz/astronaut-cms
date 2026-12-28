@@ -942,6 +942,27 @@ describe("GitHub requests", () => {
     expect(calls[2]?.url).toContain("/commits/c1/status");
   });
 
+  it("takes a draft for published only by a merge of its own branch", async () => {
+    const [head, base] = ["3".repeat(40), "4".repeat(40)];
+    const merged = { body: [{ merged_at: "2026-01-01T00:00:00Z", head: { sha: head } }] };
+
+    vi.spyOn(console, "warn").mockReturnValue();
+    stubFetch([
+      githubHeads(head, base),
+      { body: { ...draftComparison.body, behind_by: 1 } },
+      merged,
+      // The merged branch is kept by a rule.
+      { status: 403 },
+    ]);
+    await expect(storage().getChanges()).resolves.toMatchObject({ changes: [] });
+
+    // Another editor's branch at the same commit, which nothing merged.
+    stubFetch([githubHeads(head, base), { body: [] }]);
+    await expect(storage({ ...options, login: "bob" }).getChanges()).resolves.toMatchObject({
+      changes: [{ path: trackedChange.filename }],
+    });
+  });
+
   it("lists a commit's tree once across requests", async () => {
     const sha = "1".repeat(40);
 
