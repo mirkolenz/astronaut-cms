@@ -6,6 +6,7 @@ import {
   parseMultiEntryFile,
   serializeContent,
   serializeMultiEntryFile,
+  type EntryOrigin,
 } from "@/shared/content-parser";
 import type { EntryFormat } from "@/shared/types";
 import { TomlDate } from "smol-toml";
@@ -174,6 +175,26 @@ it("refuses a file collection root that is neither a list nor a mapping", () => 
   expect(() => parseContent("[1]", "json")).toThrow(/mapping of fields/);
 });
 
+// It is no blank line, so it needs the indentation its new place asks for.
+it("writes a string with a line of a nonbreaking space at another indentation", () => {
+  const space = String.fromCharCode(160);
+  const file = parseMultiEntryFile(`a:\n t: "one\n  ${space}\n     two"\n n: 1\n`, "yaml");
+  const entry = { ...file.entries.get("a"), n: 2 };
+
+  file.entries.set("a", entry);
+
+  const written = parseMultiEntryFile(serializeMultiEntryFile(file, "yaml"), "yaml");
+
+  expect(written.entries.get("a")).toEqual(entry);
+});
+
+it("quotes a blank string where it cannot be written as in the source", () => {
+  const file = parseMultiEntryFile("a:\n  t: >- # c\n  n: 1\n", "yaml");
+
+  file.entries.set("a", { t: "", n: 2 });
+  expect(serializeMultiEntryFile(file, "yaml")).toBe('a:\n  t: "" # c\n  n: 2\n');
+});
+
 it("refuses a cyclic YAML alias but reads a repeated one", () => {
   expect(() => parseContent("x: &x [*x]\n", "yaml")).toThrow(/circular alias/);
   expect(parseContent("a: &a [1]\nb: *a\n", "yaml").data).toEqual({ a: [1], b: [1] });
@@ -256,6 +277,26 @@ describe("rewriting a stored entry", () => {
     });
   });
 
+  it("saves next to a wrapped string of a list that is not indented", () => {
+    const wrapped = 'tags:\n- one\n  two\n- "a\n  b"\nt: 1\n';
+
+    expect(save(wrapped, "yaml", (data) => (data.t = 2))).toBe(
+      'tags:\n  - one two\n  - "a b"\nt: 2\n',
+    );
+  });
+
+  it("keeps the last JSON list on the line it was written on", () => {
+    const written = save('{\n  "t": 1\n}\n', "json", (data) => (data.tags = ["a", "b"]));
+
+    expect(save(written, "json", (data) => (data.t = 2))).toBe(written.replace("1", "2"));
+  });
+
+  it("keeps the spacing of YAML lists and mappings on one line", () => {
+    const raw = "t: 1\nl: [a, { b: [1, 2] }]\n";
+
+    expect(save(raw, "yaml", (data) => (data.t = 2))).toBe(raw.replace("t: 1", "t: 2"));
+  });
+
   it("keeps a list's leading comment where YAML attaches it", () => {
     const raw = "items:\n  # all\n  - 1\n  - 2\n";
 
@@ -264,7 +305,7 @@ describe("rewriting a stored entry", () => {
     );
   });
 
-  it("writes an edited JSON file in one style", () => {
+  it("writes an edited JSON file with one line for what has one and fits", () => {
     const raw = '{"t": 1, "b": {"z": [], "2": ["a", {}], "1": [{"c": [1, 2]}]}}';
     const long = ["a".repeat(50), "b".repeat(50)];
 
@@ -273,23 +314,15 @@ describe("rewriting a stored entry", () => {
     "${long[0]}",
     "${long[1]}"
   ],
-  "b": {
-    "z": [],
-    "2": [
-      "a",
-      {}
-    ],
-    "1": [
-      {
-        "c": [
-          1,
-          2
-        ]
-      }
-    ]
-  }
+  "b": { "z": [], "2": ["a", {}], "1": [{ "c": [1, 2] }] }
 }
 `);
+
+    const expanded = '{\n  "t": 1,\n  "l": [\n    1\n  ]\n}\n';
+
+    expect(
+      save(expanded, "json", (data) => Object.assign(data, { t: 2, n: [1], o: { a: 1 } })),
+    ).toBe('{\n  "t": 2,\n  "l": [\n    1\n  ],\n  "n": [1],\n  "o": {\n    "a": 1\n  }\n}\n');
   });
 
   it("keeps the spelling of numbers nobody touched", () => {
@@ -307,6 +340,53 @@ describe("rewriting a stored entry", () => {
       });
 
       expect(edited).toBe(raw.replace(/1(?=,?\n)/, "1.5").replace(/^.*2\.0,?\n/m, ""));
+    }
+  });
+
+  it("keeps the line breaks of folded strings nobody touched", () => {
+    const strings = [
+      ">-\n    One.\n    Two.\n\n    Three.\n      more\n    Four.",
+      ">\n    One.\n    Two.",
+      "One.\n    Two.",
+      "'One.\n\n    Two.'",
+      '"One. \\\n    Two."',
+    ];
+
+    for (const string of strings) {
+      const raw = `- id: a\n  text: ${string}\n  t: 1\n`;
+      const file = parseMultiEntryFile(raw, "yaml");
+
+      file.entries.set("a", { ...file.entries.get("a"), t: 2 });
+
+      expect(serializeMultiEntryFile(file, "yaml")).toBe(raw.replace("t: 1", "t: 2"));
+    }
+
+    const unterminated = "t: 1\ntext: >-\n  One.\n  Two.";
+
+    expect(save(unterminated, "yaml", (data) => (data.t = 2))).toBe(
+      "t: 2\ntext: >-\n  One.\n  Two.\n",
+    );
+  });
+
+  it.each([
+    ["list", (id: string) => `- id: ${id}\n  t: 1\n`],
+    ["mapping", (id: string) => `${id}:\n  t: 1\n`],
+  ])("separates the entries of a %s as the file does", (_, entry) => {
+    for (const gap of ["\n", ""]) {
+      const write = (...ids: string[]) => `# Top\n\n${ids.map(entry).join(gap)}`;
+      const rewrite = (ids: string[], origin?: EntryOrigin) => {
+        const file = parseMultiEntryFile(write("a", "b", "c"), "yaml");
+        const entries = new Map(ids.map((id) => [id, file.entries.get(id) ?? { t: 1 }]));
+
+        return serializeMultiEntryFile({ ...file, entries, origin }, "yaml");
+      };
+
+      expect(rewrite(["b", "c"])).toBe(write("b", "c"));
+      expect(rewrite(["c", "a", "b"])).toBe(write("c", "a", "b"));
+      expect(rewrite(["a", "b", "c", "d"], { from: "a", id: "d", isCopy: true })).toBe(
+        write("a", "b", "c", "d"),
+      );
+      expect(rewrite(["d", "a", "b", "c"]).split("\n\n")).toHaveLength(gap ? 5 : 2);
     }
   });
 

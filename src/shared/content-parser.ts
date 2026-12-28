@@ -1,4 +1,5 @@
 import {
+  CST,
   isAlias,
   isMap,
   isNode,
@@ -16,12 +17,13 @@ import {
   type ScalarTag,
   type Tags,
   type YAMLMap,
+  type YAMLSeq,
 } from "yaml";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { extractFrontmatter } from "astro/markdown";
 import { z } from "astro/zod";
 import { contentDate } from "@/shared/validation";
-import { toLf, trimBody } from "@/shared/text-edits";
+import { PRINT_WIDTH, chomp, isBlank, toLf, trimBody } from "@/shared/text-edits";
 import {
   isDataFormat,
   type DataFormat,
@@ -88,27 +90,64 @@ const DATE_TAG: ScalarTag = {
   stringify: ({ value }) => (value instanceof Date ? value.toISOString() : String(value)),
 };
 
-const isNumberTag = (tag: Tags[number]): tag is ScalarTag =>
-  typeof tag === "object" && /:(?:int|float)$/.test(tag.tag);
-
 /** Reuses a parsed number token and gives a new negative zero its sign. */
 const numberSpelling = ({ value, source }: Scalar): string | undefined =>
   source ?? (Object.is(value, -0) ? "-0" : undefined);
+
+type StringifyContext = Parameters<NonNullable<ScalarTag["stringify"]>>[1];
+
+/** The parsed text of a string folded over several lines, while it fits where it is written. */
+function stringSpelling(
+  { srcToken, type, comment }: Scalar,
+  { indent, indentStep, inFlow, implicitKey }: StringifyContext,
+): string | undefined {
+  if (inFlow || implicitKey || !srcToken || !CST.isScalar(srcToken)) return undefined;
+
+  const [, ...rest] = srcToken.source.split("\n");
+
+  if (rest.length === 0 || rest.some((line) => !isBlank(line) && !line.startsWith(indent)))
+    return undefined;
+
+  if (srcToken.type !== "block-scalar") return srcToken.source;
+
+  // The indentation of a block is that of the collection around it.
+  if (srcToken.indent + indentStep.length !== indent.length) return undefined;
+
+  const keepsEnd = srcToken.props.some(
+    (prop) => prop.type === "block-scalar-header" && prop.source.includes("+"),
+  );
+
+  // The serializer keeps literal lines, and places comments and blank lines at the end itself.
+  if (type !== Scalar.BLOCK_FOLDED || comment || keepsEnd) return undefined;
+
+  // It writes the last line break too, which the end of a file may lack.
+  return chomp(CST.stringify(srcToken));
+}
+
+const SPELLED_TAGS: ReadonlySet<string> = new Set([
+  "tag:yaml.org,2002:int",
+  "tag:yaml.org,2002:float",
+  "tag:yaml.org,2002:str",
+]);
+
+const isSpelledTag = (tag: Tags[number]): tag is ScalarTag =>
+  typeof tag === "object" && SPELLED_TAGS.has(tag.tag);
+
+/** Writes a scalar nobody touched as the source has it. */
+const keepSpelling = (tag: ScalarTag): ScalarTag => ({
+  ...tag,
+  stringify: (item, ctx, ...args) =>
+    (typeof item.value === "string" ? stringSpelling(item, ctx) : numberSpelling(item)) ??
+    tag.stringify?.(item, ctx, ...args) ??
+    String(item.value),
+});
 
 // Astro merges keys (`<<`) as well.
 const YAML_OPTIONS = {
   merge: true,
   customTags: (tags: Tags): Tags => [
     DATE_TAG,
-    ...tags.map<Tags[number]>((tag) =>
-      isNumberTag(tag)
-        ? {
-            ...tag,
-            stringify: (item, ...args) =>
-              numberSpelling(item) ?? tag.stringify?.(item, ...args) ?? String(item.value),
-          }
-        : tag,
-    ),
+    ...tags.map<Tags[number]>((tag) => (isSpelledTag(tag) ? keepSpelling(tag) : tag)),
   ],
 };
 
@@ -245,12 +284,21 @@ function writeData(
     if (source !== undefined && storedAs(data, previous, source, format)) return source;
 
     const text = source === undefined || previous === undefined ? "" : toLf(source);
-    const written =
+    const print = (keepsStrings: boolean): string =>
       format === "toml"
         ? stringifyToml(serializableToml(data instanceof Map ? Object.fromEntries(data) : data))
-        : writeTree(data, text, format, origin);
+        : writeTree(data, text, format, keepsStrings, origin);
+    const isStored = (written: string): boolean => {
+      try {
+        return storedAs(data, parseData(written, format), written, format);
+      } catch {
+        return false;
+      }
+    };
+    // Strings as the source has them, or else as the serializer writes them.
+    const written = [true, false].values().map(print).find(isStored);
 
-    if (storedAs(data, parseData(written, format), written, format)) return written;
+    if (written !== undefined) return written;
 
     throw new ContentValidationError([
       diagnostic(`The edited ${format.toUpperCase()} would change its values or entry order.`),
@@ -269,6 +317,7 @@ function writeTree(
   data: unknown,
   source: string,
   format: DataFormat,
+  keepsStrings: boolean,
   origin?: EntryOrigin,
 ): string {
   const json = format === "json";
@@ -276,6 +325,7 @@ function writeTree(
     ...YAML_OPTIONS,
     merge: !json,
     uniqueKeys: !json,
+    keepSourceTokens: keepsStrings,
   });
 
   if (doc.errors[0]) throw doc.errors[0];
@@ -293,7 +343,7 @@ function writeTree(
 
   doc.contents = mergeYaml(doc, doc.contents, data);
 
-  return json ? `${printJson(doc.contents)}\n` : printYaml(doc);
+  return json ? `${printJson(doc.contents)}\n` : printYaml(doc, keepsStrings);
 }
 
 /** Resolves aliases before any edit can change the preceding anchor they refer to. */
@@ -334,27 +384,48 @@ function removeAnchors(node: Node): void {
   });
 }
 
-/** Native JSON quoting and standard indentation, with keys and numbers from the syntax tree. */
-function printJson(node: unknown, indent = ""): string {
-  const inner = `${indent}  `;
-  const block = (items: string[]) =>
-    items.length ? `\n${inner}${items.join(`,\n${inner}`)}\n${indent}` : "";
+/** Whether a collection is on one line in its source, or a new list that needs no more. */
+function isOneLine({ srcToken, items }: YAMLMap | YAMLSeq): boolean {
+  if (srcToken?.type !== "flow-collection" || srcToken.items.length === 0)
+    return items.every(isScalar);
 
-  if (isMap(node)) {
-    const pairs = node.items.map(
-      (pair) => `${JSON.stringify(pairKey(pair))}: ${printJson(pair.value, inner)}`,
-    );
+  // What follows the bracket belongs to the token too.
+  const [bracket] = srcToken.end;
 
-    return `{${block(pairs)}}`;
+  return !CST.stringify({ ...srcToken, end: bracket ? [bracket] : [] }).includes("\n");
+}
+
+/**
+ * Native JSON quoting and standard indentation, with keys and numbers from the syntax tree.
+ * What fits on one line, after `lead` characters, stays there.
+ */
+function printJson(node: unknown, indent = "", lead = 0): string {
+  if (isScalar(node)) {
+    const spelling = typeof node.value === "number" ? numberSpelling(node) : undefined;
+
+    return spelling ?? JSON.stringify(node.value);
   }
 
-  if (isSeq(node)) return `[${block(node.items.map((item) => printJson(item, inner)))}]`;
+  if (!isMap(node) && !isSeq(node)) return "{}";
 
-  if (!isScalar(node)) return "{}";
+  const [open, space, close] = isMap(node) ? ["{", " ", "}"] : ["[", "", "]"];
 
-  const spelling = typeof node.value === "number" ? numberSpelling(node) : undefined;
+  if (node.items.length === 0) return open + close;
 
-  return spelling ?? JSON.stringify(node.value);
+  const inner = `${indent}  `;
+  const items = node.items.map((item) => {
+    const key = isPair(item) ? `${JSON.stringify(pairKey(item))}: ` : "";
+
+    return key + printJson(isPair(item) ? item.value : item, inner, key.length);
+  });
+  const line = `${open}${space}${items.join(", ")}${space}${close}`;
+
+  // A comma may follow.
+  const fits = !line.includes("\n") && indent.length + lead + line.length < PRINT_WIDTH;
+
+  return fits && isOneLine(node)
+    ? line
+    : `${open}\n${inner}${items.join(`,\n${inner}`)}\n${indent}${close}`;
 }
 
 /** Gives the entry `from` the new id, or a copy of it, which names no anchors. */
@@ -367,12 +438,18 @@ function nameEntry(doc: Document, { from, id, isCopy }: EntryOrigin): void {
   if (!isPair(source) && !isMap(source)) return;
 
   const entry = isCopy ? source.clone() : source;
-  const [top, value] = isPair(entry) ? [entry.key, entry.value] : [entry, entry];
+  const value = isPair(entry) ? entry.value : entry;
 
   if (isCopy) {
+    const last = leadOf(items.at(-1));
+    const lead = leadOf(entry);
+
     items.push(entry);
 
-    if (isNode(top)) top.commentBefore = undefined;
+    if (lead) {
+      lead.commentBefore = undefined;
+      lead.spaceBefore = last?.spaceBefore;
+    }
 
     if (isNode(value)) removeAnchors(value);
   }
@@ -386,12 +463,22 @@ function nameEntry(doc: Document, { from, id, isCopy }: EntryOrigin): void {
   }
 }
 
-/** Quote new strings that Astro would otherwise load as dates. */
-function printYaml(doc: Document): string {
+/** Quote new strings that Astro would otherwise load as dates, and pad `{ a: 1 }` but not `[a]`. */
+function printYaml(doc: Document, keepsStrings: boolean): string {
   visit(doc, {
+    Collection(_, node) {
+      const print = node.toString.bind(node);
+      const flowCollectionPadding = isMap(node) ? " " : "";
+
+      node.toString = (ctx, ...args) => print(ctx && { ...ctx, flowCollectionPadding }, ...args);
+    },
     Scalar(_, node) {
-      if (!node.type && typeof node.value === "string" && isTimestamp(node.value))
-        node.type = Scalar.QUOTE_DOUBLE;
+      if (typeof node.value !== "string") return;
+
+      // The serializer writes the comment of a blank block as its text.
+      const isLost = !keepsStrings && node.value.trim() === "";
+
+      if (isLost || (!node.type && isTimestamp(node.value))) node.type = Scalar.QUOTE_DOUBLE;
     },
   });
 
@@ -576,8 +663,7 @@ function expandedPairs(map: YAMLMap): Pair[] {
     const comments = [pair.key, pair.value].flatMap((node) =>
       isNode(node) ? [node.commentBefore, node.comment] : [],
     );
-    const key = expanded[0]?.key;
-    const target = isNode(key) ? key : map;
+    const target = leadOf(expanded[0]) ?? map;
 
     target.commentBefore =
       [...comments, target.commentBefore].filter(Boolean).join("\n") || undefined;
@@ -720,6 +806,28 @@ function counterparts(doc: Document, previous: unknown[], next: unknown[]): unkn
   });
 }
 
+/** The node of an item that holds the blank line before it. */
+function leadOf(item: unknown): Node | undefined {
+  const lead = isPair(item) ? item.key : item;
+
+  return isNode(lead) ? lead : undefined;
+}
+
+/** Replaces the items of a collection, with blank lines between them if all had one. */
+function replaceItems<T>(node: { items: T[] }, next: T[]): void {
+  const [first, ...rest] = node.items.map((item) => leadOf(item)?.spaceBefore);
+  const isSpaced = rest.length > 0 && rest.every(Boolean);
+
+  for (const [index, item] of next.entries()) {
+    const lead = leadOf(item);
+
+    if (lead && index === 0) lead.spaceBefore = first;
+    else if (lead && isSpaced) lead.spaceBefore = true;
+  }
+
+  node.items = next;
+}
+
 /** An object used twice is written twice, as JSON has no alias. */
 const NEW_NODE = { aliasDuplicateObjects: false };
 
@@ -737,7 +845,7 @@ function mergeYaml(doc: Document, node: unknown, value: unknown): Node {
   if (isMap(node) && entries) {
     const pairs = new Map(node.items.map((pair) => [pairKey(pair), pair]));
 
-    node.items = entries.map(([key, item]) => {
+    const next = entries.map(([key, item]) => {
       const pair = pairs.get(key);
 
       if (!pair) return doc.createPair(key, item, NEW_NODE);
@@ -747,13 +855,18 @@ function mergeYaml(doc: Document, node: unknown, value: unknown): Node {
       return pair;
     });
 
+    replaceItems(node, next);
+
     return node;
   }
 
   if (isSeq(node) && Array.isArray(value)) {
     const items = counterparts(doc, node.items, value);
 
-    node.items = value.map((item, index) => mergeYaml(doc, items[index], item));
+    replaceItems(
+      node,
+      value.map((item, index) => mergeYaml(doc, items[index], item)),
+    );
 
     return node;
   }

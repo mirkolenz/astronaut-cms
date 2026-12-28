@@ -1,4 +1,5 @@
 import { diffLines, diffWordsWithSpace } from "diff";
+import { chomp } from "@/shared/text-edits";
 
 export interface Segment {
   text: string;
@@ -27,8 +28,6 @@ export function diffWords(before: string, after: string) {
     after: parts.filter((p) => !p.removed).map((p) => ({ text: p.value, changed: p.added })),
   };
 }
-
-const chomp = (text: string) => (text.endsWith("\n") ? text.slice(0, -1) : text);
 
 function toRows(type: "same" | "added" | "removed", segments: Segment[]): DiffRow[] {
   const lines: Segment[][] = [[]];
