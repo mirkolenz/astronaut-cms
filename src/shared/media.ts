@@ -169,7 +169,8 @@ export function hasAllowedExtension(path: string, extensions: readonly string[])
   const [stem, ext] = splitExtension(path);
   const lower = (stem.replace(CONTENT_HASH, "") + ext).toLowerCase();
 
-  return extensions.some((ext) => lower.endsWith(ext));
+  // A hash at the end leaves no extension, whatever comes before it.
+  return ext !== "" && extensions.some((allowed) => lower.endsWith(allowed));
 }
 
 /** Each segment encoded, since a key may hold a space or `#`, for the public URL and an S3 `CopySource`. */

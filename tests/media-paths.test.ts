@@ -311,4 +311,5 @@ it("takes a content hash for no extension, nor for part of one", () => {
   expect(splitExtension(readme)).toEqual([readme, ""]);
   expect(hashedMediaPath(readme, sha256)).toBe(readme);
   expect(hasAllowedExtension(hashedMediaPath("a.tar.gz", sha256), [".tar.gz"])).toBe(true);
+  expect(hasAllowedExtension("a.png.0123456789abcdef", [".png"])).toBe(false);
 });
