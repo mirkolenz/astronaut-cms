@@ -110,12 +110,13 @@ for (const [name, value] of Object.entries({
     ></div>
     <!-- Server-rendered, without React hydration. Notices work before the session check. -->
     <div class="hidden min-h-svh flex-col bg-muted/40 peer-empty:flex">
-      <main id={ADMIN_SIGNIN_ID} lang={lang} hidden class="grid flex-1 place-items-center p-4 short:py-2">
-        <Card className="w-full max-w-sm short:max-w-lg short:[--card-spacing:--spacing(4)]">
-          <CardHeader className="gap-3 short:gap-1">
-            <h1 class="text-xl font-semibold tracking-tight">Astronaut CMS</h1>
-            <CardDescription className="leading-relaxed short:leading-normal">
-              {shell.local ? text.local : text.description}
+      <main id={ADMIN_SIGNIN_ID} lang={lang} hidden class="flex flex-1 flex-col items-center gap-4 p-4 short:gap-2 short:py-2">
+        <Card className="my-auto w-full max-w-sm short:[--card-spacing:--spacing(4)]">
+          <CardHeader className="justify-items-center gap-2 text-center short:gap-1">
+            <div class="mb-2 size-28 bg-logo short:mb-0 short:size-14"></div>
+            <h1 class="text-2xl font-semibold tracking-tight short:text-xl">Astronaut CMS</h1>
+            <CardDescription className="text-balance">
+              {shell.local ? text.local : text.welcome}
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 short:gap-2">
@@ -125,9 +126,12 @@ for (const [name, value] of Object.entries({
             </Button>
           </CardContent>
         </Card>
+        {!shell.local && (
+          <p class="max-w-lg text-center text-xs text-balance text-muted-foreground">{text.notice}</p>
+        )}
       </main>
       {(shell.privacyUrl || shell.legalNoticeUrl) && (
-        <footer class="mt-auto flex flex-wrap justify-center gap-x-6 gap-y-2 p-4 text-sm text-muted-foreground">
+        <footer class="mt-auto flex flex-wrap justify-center gap-x-6 gap-y-2 p-4 pt-0 text-xs text-muted-foreground">
           {shell.privacyUrl && (
             <a class="underline underline-offset-4" href={shell.privacyUrl} rel="noreferrer">{text.privacy}</a>
           )}

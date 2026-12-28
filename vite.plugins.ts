@@ -1,4 +1,5 @@
 import { esmExternalRequirePlugin, type Plugin } from "vite";
+import sharp from "sharp";
 import { owningPackage } from "./src/integration/licenses.ts";
 
 /** A declaration file, such as those the dts plugin generates and bundles. */
@@ -95,6 +96,24 @@ export function dependencyPolicy({
   });
 
   return [policy, requires];
+}
+
+/** Shrinks the PNG images a build emits to at most `width` pixels. */
+export function shrinkImages(width: number): Plugin {
+  return {
+    name: "shrink-images",
+    apply: "build",
+    async generateBundle(_options, bundle) {
+      for (const output of Object.values(bundle)) {
+        if (output.type !== "asset" || !output.fileName.endsWith(".png")) continue;
+
+        output.source = await sharp(output.source)
+          .resize({ width, withoutEnlargement: true })
+          .png({ palette: true })
+          .toBuffer();
+      }
+    },
+  };
 }
 
 /**

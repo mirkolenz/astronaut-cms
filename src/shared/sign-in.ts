@@ -8,8 +8,9 @@ const en = {
   privacy: "Privacy notice",
   legal: "Legal notice",
   local: "You are editing local files. No account is required.",
-  description:
-    "We use your account to check whether you can edit this site. A cookie protects sign-in for up to ten minutes. A second cookie keeps you signed in.",
+  welcome: "Welcome! Sign in to start editing.",
+  notice:
+    "We use your account to check that you can edit this site. Signing in sets two cookies: one protects the sign-in for up to ten minutes, the other keeps you signed in.",
   errors: {
     expired: "The sign-in link expired. Try again.",
     denied: "Sign-in was cancelled.",
@@ -29,8 +30,9 @@ const de: typeof en = {
   privacy: "Datenschutz",
   legal: "Impressum",
   local: "Sie bearbeiten lokale Dateien. Dafür ist kein Konto erforderlich.",
-  description:
-    "Wir prüfen mit Ihrem Konto, ob Sie diese Website bearbeiten dürfen. Ein Cookie schützt die Anmeldung für bis zu zehn Minuten. Ein zweites Cookie hält Sie angemeldet.",
+  welcome: "Willkommen! Melden Sie sich an, um loszulegen.",
+  notice:
+    "Mit Ihrem Konto prüfen wir, ob Sie diese Website bearbeiten dürfen. Beim Anmelden werden zwei Cookies gesetzt: Eines schützt die Anmeldung für bis zu zehn Minuten, das andere hält Sie angemeldet.",
   errors: {
     expired: "Der Anmeldelink ist abgelaufen. Bitte erneut versuchen.",
     denied: "Die Anmeldung wurde abgebrochen.",

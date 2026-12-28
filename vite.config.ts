@@ -7,7 +7,7 @@ import { defineConfig, perEnvironmentPlugin } from "vite";
 import { dts } from "rolldown-plugin-dts";
 import pkg from "./package.json" with { type: "json" };
 import { thirdPartyLicenses } from "./vite.licenses.ts";
-import { dependencyPolicy, environmentAliases } from "./vite.plugins.ts";
+import { dependencyPolicy, environmentAliases, shrinkImages } from "./vite.plugins.ts";
 import { ADMIN_EXTERNALS } from "./src/integration/licenses.ts";
 
 const src = (path: string) => resolve(import.meta.dirname, "src", path);
@@ -37,6 +37,8 @@ export default defineConfig({
       "shiki/themes": src("client/bundle/shiki.ts"),
     }),
     tailwindcss(),
+    // The logo of the sign-in page, for high-density screens.
+    shrinkImages(256),
     // The licenses of the packages compiled in, which their terms require to travel with them.
     thirdPartyLicenses({
       fileName: "THIRD_PARTY_LICENSES.md",

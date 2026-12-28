@@ -19,6 +19,11 @@
 /* A phone held sideways, or one whose keyboard is open. */
 @custom-variant short (@media (max-height: 30rem));
 
+/* In the stylesheet, since the sign-in page can only import what the package exports. */
+@utility bg-logo {
+  background: url("../brand/logo.png") center / contain no-repeat;
+}
+
 /* A finger needs more room than a mouse. A button looks the same but reacts around itself too,
    less so to the sides, where its neighbors are, while what is listed grows. */
 @layer base {
