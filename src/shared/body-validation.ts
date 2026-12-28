@@ -10,6 +10,8 @@
 import type { Nodes, Root } from "mdast";
 import GithubSlugger from "github-slugger";
 import { fromMarkdown, type Extension } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
 import { mdxjs } from "micromark-extension-mdxjs";
 import {
   mdxFromMarkdown,
@@ -171,7 +173,8 @@ function validateProps(
   const expressions = new Set<string>();
 
   for (const [prop, attr] of values) {
-    const field = shape[prop];
+    // Own keys only, since `__proto__` would name the prototype and smuggle in directives.
+    const field = Object.hasOwn(shape, prop) ? shape[prop] : undefined;
 
     if (!field) {
       ctx.diagnostics.push(diagnostic(`<${name}> has an unknown prop "${prop}".`));
@@ -283,8 +286,9 @@ export interface BodyValidation {
 }
 
 /**
- * The tree of a body, null for a data format, which has none. Markdoc is read as
- * the CommonMark it builds on, which is all its links, images and raw HTML need.
+ * The tree of a body, null for a data format, which has none. It is read with GFM as astro
+ * does, since a table or a footnote turns what CommonMark reads as code or a link into markup.
+ * Markdoc is read the same way, which is all its links, images and raw HTML need.
  * Its tags have no schema in `cms.config`.
  */
 export function parseBody(
@@ -294,14 +298,12 @@ export function parseBody(
 ): Root | null {
   if (isDataFormat(format)) return null;
 
-  if (format === "mdx") {
-    return fromMarkdown(body, {
-      extensions: [mdxjs()],
-      mdastExtensions: [mdxFromMarkdown(), ...mdastExtensions],
-    });
-  }
+  const isMdx = format === "mdx";
 
-  return fromMarkdown(body, { mdastExtensions });
+  return fromMarkdown(body, {
+    extensions: [gfm(), ...(isMdx ? [mdxjs()] : [])],
+    mdastExtensions: [gfmFromMarkdown(), ...(isMdx ? [mdxFromMarkdown()] : []), ...mdastExtensions],
+  });
 }
 
 /**

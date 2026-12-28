@@ -205,12 +205,12 @@ function evaluate(node: Expression | Pattern | AcornExpression): StaticValue {
         const key = propertyKey(property);
         const item = evaluate(property.value);
 
-        if (key === null || !item.known) return UNKNOWN;
+        // A `__proto__` key sets the prototype at runtime, which no plain value stands for.
+        if (key === null || key === "__proto__" || !item.known) return UNKNOWN;
 
         entries.push([key, item.value]);
       }
 
-      // Not an assignment, which would make a `__proto__` key set the prototype.
       return { known: true, value: Object.fromEntries(entries) };
     }
 

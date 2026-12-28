@@ -3,6 +3,7 @@
  * which blocks a deletion but no rename updates. Loaded on demand, as it brings the content parsers.
  */
 import type { Nodes, Root } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { basename } from "pathe";
 import { parseBody, validateTree } from "@/shared/body-validation";
 import { BoundedCache, contentKey } from "@/shared/coalesce";
@@ -258,11 +259,9 @@ export async function mentionedPaths(
   const mentions = [
     ...(await scanEntries(config, escaped, targets)).flatMap((entry) => entry.mentions),
     // As prose too, which reads what no schema declares, such as an encoded URL in a data file,
-    // and as Markdown, which resolves a character reference that other formats keep as written.
+    // and as CommonMark, which resolves a character reference that a bare link of GFM and other formats keep as written.
     ...escaped.flatMap(({ path, text }) =>
-      [null, parsed({ body: text, format: "md" })].flatMap((root) =>
-        proseMentions(text, root, path, config.media),
-      ),
+      [null, fromMarkdown(text)].flatMap((root) => proseMentions(text, root, path, config.media)),
     ),
   ];
   const found = new Set(mentions.map(({ target }) => targetKey(target)));

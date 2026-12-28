@@ -96,8 +96,11 @@ describe("validateBody", () => {
       "<script>alert(1)</script>",
       '<iframe src="https://evil.example" />',
       '<Figure src="/src/assets/hero.png" alt="Hero" set:html="<script>alert(1)</script>" />',
+      '<Figure src="/src/assets/hero.png" alt="Hero" __proto__={{ "set:html": "<script>alert(1)</script>" }} />',
       "[x](javascript:alert(1))",
       "[x](<java\tscript:alert(1)>)",
+      // A table splits its cells before it reads code spans.
+      "| a | b |\n| - | - |\n| `x | <img src='x' onerror='alert(1)' />` |",
     ];
 
     for (const body of allowed) {
@@ -133,6 +136,15 @@ describe("validateBody", () => {
 
 // A Markdown body renders raw HTML as is, so it gets no HTML at all.
 describe("validateBody on markdown", () => {
+  // Read without GFM, these are code spans and a link definition.
+  it.each([
+    "| a | b |\n| - | - |\n| `x | <img src=x onerror=alert(1)>` |",
+    "a[^1]\n\n[^1]: <img src=x onerror=alert(1)>",
+    "https://example.com/`<img src=x onerror=alert(1)>`",
+  ])("refuses raw HTML only GFM reveals", (body) => {
+    expect(validateBody(body, "md", components).diagnostics).toHaveLength(1);
+  });
+
   it("refuses raw HTML and unsafe URLs", () => {
     expect(validateBody("[x](https://example.com)", "md", components).diagnostics).toEqual([]);
     expect(validateBody("<script>alert(1)</script>", "md", components).diagnostics).toHaveLength(1);
