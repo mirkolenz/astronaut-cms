@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.4.2](https://github.com/mirkolenz/astronaut-cms/compare/v1.4.1...v1.4.2) (2026-12-28)
+
+### Bug Fixes
+
+* **admin:** load font before showing admin ([8ad5dd2](https://github.com/mirkolenz/astronaut-cms/commit/8ad5dd2a19d8f1e3eb3b040cb76938f1b8e3bc9d))
+* **admin:** offer reload after CMS update ([fe86779](https://github.com/mirkolenz/astronaut-cms/commit/fe86779ab956838d468115f31b69ae788ab884ab))
+
+### Performance Improvements
+
+* **admin:** load editor and agent tools on demand ([62c0121](https://github.com/mirkolenz/astronaut-cms/commit/62c0121d3aa980693e0ba50dbd42181533fd21e4))
+
 ## [1.4.1](https://github.com/mirkolenz/astronaut-cms/compare/v1.4.0...v1.4.1) (2026-12-28)
 
 ### Bug Fixes
