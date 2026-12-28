@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Calls made in the same tick travel as one request, which is what turns a
 // navigation's five queries into one function invocation. These pin what has to
 // get right: everyone in the batch gets their own answer, and a batch is sent
-// unchanged. The per-editor budget is charged per operation, see relay-limits.
+// unchanged.
 
 const requests: Array<{ body: unknown; headers: Headers }> = [];
 
