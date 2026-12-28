@@ -92,26 +92,15 @@ export const Route = createFileRoute("/media/$library")({
     stringify: ({ library }) => ({ library }),
   },
   validateSearch: validateDirSearch,
-  loader: ({ params: { library } }) =>
-    Promise.all([
-      preload(mediaQuery(library)),
-      !isTransactionalMedia(library) && preload(trashQuery(library)),
-    ]),
-  pendingComponent: MediaSkeleton,
+  loader: ({ params: { library } }) => {
+    preload(mediaQuery(library));
+
+    if (!isTransactionalMedia(library)) preload(trashQuery(library));
+  },
   component: MediaRoute,
 });
 
 const GRID = "grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]";
-
-function MediaSkeleton() {
-  return (
-    <div className={GRID}>
-      {[1, 2, 3, 4, 5, 6].map((i) => (
-        <MediaTileSkeleton key={i} />
-      ))}
-    </div>
-  );
-}
 
 /** Keyed by the library, so switching between them starts from a fresh view. */
 function MediaRoute() {
@@ -348,8 +337,28 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
     </ErrorBanner>
   );
 
+  const heading = {
+    title: libraryLabel(library),
+    // An object store has no draft branch: what is uploaded or deleted here
+    // is live at once, unlike a library in the repository.
+    description: live && t(($) => $.media.immediate),
+  };
+
   // Only files that never loaded are replaced by the failure, a failed refetch keeps them.
-  if (!files) return failure || <MediaSkeleton />;
+  if (!files) {
+    return (
+      <>
+        <PageHeader {...heading} />
+        {failure || (
+          <div className={GRID}>
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <MediaTileSkeleton key={i} />
+            ))}
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <div
@@ -384,10 +393,7 @@ function MediaLibrary({ library }: { library: MediaLibraryId }) {
       }}
     >
       <PageHeader
-        title={libraryLabel(library)}
-        // An object store has no draft branch: what is uploaded or deleted here
-        // is live at once, unlike a library in the repository.
-        description={live && t(($) => $.media.immediate)}
+        {...heading}
         actions={
           <>
             {!index && (

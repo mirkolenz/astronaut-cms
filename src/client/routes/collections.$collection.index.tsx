@@ -4,6 +4,7 @@ import { ChevronRight, File, Folder } from "lucide-react";
 import { Link, Navigate, createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   entriesQuery,
+  entryQuery,
   fileLayoutQuery,
   sourceQuery,
   useEntries,
@@ -24,6 +25,7 @@ import {
 } from "@/client/lib/collections";
 import { SearchInput } from "@/client/components/search-input";
 import { entryLink, folderSearch, listDirectory, validateDirSearch } from "@/client/lib/entry-tree";
+import { EditorSkeleton } from "@/client/components/editor-skeleton";
 import { EntryEditor, entryKey } from "@/client/components/entry-editor";
 import { joinLocale, localeLabel, localeOf, splitLocale } from "@/shared/i18n";
 import { browseLocation, countIn, useCollectionI18n } from "@/client/lib/content-i18n";
@@ -52,16 +54,17 @@ import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/client/components/
 export const Route = createFileRoute("/collections/$collection/")({
   loader: ({ params: { collection } }) => {
     const kind = collectionKind(collection);
+    const singleton = singletonEntry(config.collections[collection]);
 
     // A source collection has no entries, only its file.
     if (kind === "source") return preload(sourceQuery(collection));
 
-    return Promise.all([
-      preload(entriesQuery(collection)),
-      kind === "file" && preload(fileLayoutQuery(collection)),
-    ]);
+    preload(entriesQuery(collection));
+
+    if (kind === "file") preload(fileLayoutQuery(collection));
+
+    if (singleton) preload(entryQuery(collection, singleton.id));
   },
-  pendingComponent: ListSkeleton,
   component: CollectionRoute,
   validateSearch: validateDirSearch,
 });
@@ -79,6 +82,7 @@ function CollectionRoute() {
 
 /** Loads the entries once for every kind of collection with entries, which each start fresh per collection. */
 function CollectionPage() {
+  const { t } = useTranslation();
   const { collection } = Route.useParams();
   const { data: entries, error, refetch } = useEntries(collection);
   // A localized singleton opens the default language.
@@ -89,7 +93,19 @@ function CollectionPage() {
   );
 
   // Only entries that never loaded are replaced by the failure, a failed refetch keeps them.
-  if (!entries) return failure || <ListSkeleton />;
+  if (!entries) {
+    return (
+      <>
+        <PageHeader
+          title={collectionLabel(collection)}
+          description={
+            collectionDescription(collection) ?? (!singleton && t(($) => $.editors.loading))
+          }
+        />
+        {failure || (singleton ? <EditorSkeleton /> : <ListSkeleton />)}
+      </>
+    );
+  }
 
   if (singleton) {
     return (

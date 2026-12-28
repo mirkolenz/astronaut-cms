@@ -139,7 +139,7 @@ export function useMediaUpload(
       // Only a repository library has names to clash, an object store names every upload by its content.
       const transactional = isTransactionalMedia(library);
       // Read once a pick is prepared, which may take a while.
-      const files = transactional ? await queryClient.fetchQuery(mediaQuery(library)) : [];
+      const files = transactional ? await queryClient.query(mediaQuery(library)) : [];
       const paths = takenPaths(files);
       const folders = paths.difference(new Set(files.map(({ path }) => path)));
       const taken = paths.union(sending.current);

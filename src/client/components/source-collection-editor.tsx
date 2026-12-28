@@ -12,7 +12,7 @@ import { SaveActions } from "@/client/components/save-actions";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
 import { collectionDescription, collectionLabel } from "@/client/lib/collections";
 import type { SourceContent } from "@/shared/types";
-import { Skeleton } from "@/client/components/ui/skeleton";
+import { EditorSkeleton } from "@/client/components/editor-skeleton";
 import { Textarea } from "@/client/components/ui/textarea";
 
 /** The file of a source collection, edited as plain text and saved whole. */
@@ -71,34 +71,37 @@ export function SourceCollectionEditor({ collection }: { collection: string }) {
     </ErrorBanner>
   );
 
-  // Only a file that never loaded is replaced by its error, a failed refetch leaves the edits be.
-  if (!base) return failure || <Skeleton className="h-64 rounded-2xl" />;
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title={collectionLabel(collection)}
         description={collectionDescription(collection)}
         actions={
-          <SaveActions
-            dirty={dirty}
-            saving={saveMutation.isPending}
-            onCancel={() => setText(base.content)}
-            onSave={handleSave}
-            shortcut="page"
-          />
+          base && (
+            <SaveActions
+              dirty={dirty}
+              saving={saveMutation.isPending}
+              onCancel={() => setText(base.content)}
+              onSave={handleSave}
+              shortcut="page"
+            />
+          )
         }
       />
       {failure}
       {/* Edits made while saving stay unsaved, so the focus stays where it is. */}
-      <Textarea
-        aria-label={collectionLabel(collection)}
-        aria-busy={saveMutation.isPending}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        spellCheck={false}
-        className="min-h-0 flex-1 resize-none font-mono field-sizing-fixed"
-      />
+      {base ? (
+        <Textarea
+          aria-label={collectionLabel(collection)}
+          aria-busy={saveMutation.isPending}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          spellCheck={false}
+          className="min-h-0 flex-1 resize-none font-mono field-sizing-fixed"
+        />
+      ) : (
+        !error && <EditorSkeleton />
+      )}
       <UnsavedChangesDialog blocker={blocker} />
     </div>
   );

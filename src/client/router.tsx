@@ -1,6 +1,7 @@
 import { createRouter } from "@tanstack/react-router";
 import { sidebar } from "@/client/lib/sidebar";
 import { routeTree } from "@/client/routeTree.gen";
+import { ListSkeleton } from "@/client/components/list-skeleton";
 import { RouteError, RouteNotFound } from "@/client/components/route-fallbacks";
 import { adminRoot } from "@/client/lib/routes";
 
@@ -20,6 +21,10 @@ export const router = createRouter({
   // Freshness is React Query's to judge, so every preload asks the loader again.
   defaultPreloadStaleTime: 0,
   scrollRestoration: true,
+  // Only a page whose code is still on its way is waited for, its data loads inside it.
+  defaultPendingMs: 100,
+  defaultPendingMinMs: 0,
+  defaultPendingComponent: ListSkeleton,
   defaultErrorComponent: RouteError,
   defaultNotFoundComponent: RouteNotFound,
 });

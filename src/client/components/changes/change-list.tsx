@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { Skeleton } from "@/client/components/ui/skeleton";
 import { formatSize } from "@/client/lib/media";
 import { queryClient } from "@/client/lib/query-client";
 import { cmsKeys } from "@/client/lib/query-keys";
@@ -122,7 +123,8 @@ function ComparisonDetails({
     );
   }
 
-  if (!data) return <p role="status">{t(($) => $.editors.loading)}</p>;
+  if (!data)
+    return <Skeleton role="status" aria-label={t(($) => $.editors.loading)} className="h-24" />;
 
   const version = (value: string | boolean | undefined) => {
     if (value === undefined) return undefined;

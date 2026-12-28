@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import {
+  noop,
   queryOptions,
   useMutation,
   useQueries,
@@ -14,6 +15,7 @@ import { retryDelayOf } from "@/client/lib/errors";
 import { queryClient } from "@/client/lib/query-client";
 import { config } from "@/client/lib/config";
 import { buildPreviewUrl } from "@/client/lib/preview-url";
+import { errorCode } from "@/shared/errors";
 import {
   entryFilePath,
   entryTitle,
@@ -29,8 +31,8 @@ import {
 // per operation in `lib/query-keys.ts` and applied by `call` itself, so the
 // assistant and any agent reaching the same operations get it too.
 
-// The query options are shared with the route loaders, which fetch them before
-// a page renders so it never paints a placeholder first.
+// The query options are shared with the route loaders, which start them before
+// a page renders, or already when its link is pointed at.
 
 export const entriesQuery = (collection: string) =>
   queryOptions({
@@ -134,6 +136,8 @@ export function useEntry(collection: string, id: string | undefined, enabled = t
   return useQuery({
     ...entryQuery(collection, id ?? ""),
     enabled: enabled && !!id,
+    // An entry found missing stays so, or its page would load again whenever the tab is returned to.
+    refetchOnWindowFocus: ({ state }) => errorCode(state.error) !== "notFound",
   });
 }
 
@@ -163,7 +167,7 @@ export function useSaveEntry(collection: string, id: string) {
 
       // The card of a new record stays until the listing has the one that takes its place.
       if (createOnly && col?.loaderType === "file") {
-        void queryClient.prefetchQuery(entryQuery(collection, id));
+        void queryClient.query(entryQuery(collection, id)).catch(noop);
         await queryClient.refetchQueries(
           { queryKey: cmsKeys.entries(collection) },
           { cancelRefetch: false },

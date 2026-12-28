@@ -45,19 +45,10 @@ import {
   singletonEntry,
   type EntryFormat,
 } from "@/shared/types";
-import { Skeleton } from "@/client/components/ui/skeleton";
+import { EditorSkeleton } from "@/client/components/editor-skeleton";
 
 /** What tells the editors of entries apart, so each starts from its own content in the first frame. */
 export const entryKey = (collection: string, entry: string) => `${collection}/${entry}`;
-
-export function EntrySkeleton() {
-  return (
-    <div className="space-y-4">
-      <Skeleton className="h-8 w-48" />
-      <Skeleton className="h-64 rounded-2xl" />
-    </div>
-  );
-}
 
 /**
  * The editor of an entry, keyed by {@link entryKey}. With `newFormat`, the
@@ -86,7 +77,10 @@ export function EntryEditor({
   const singleton = isSingleton(collection);
   const shape = objectShape(meta?.schema);
   const form = entryKey(collection, entryId);
-  const title = entryTitle(entry?.data, meta);
+  // While the entry loads, its listing may know the title already.
+  const title = entry
+    ? entryTitle(entry.data, meta)
+    : entries?.find(({ id }) => id === entryId)?.title;
   const label = entryLabel(entryId, title);
   const bodyRef = useRef<BodyHandle>(null);
   const [dropSession, setDropSession] = useState(0);
@@ -254,10 +248,20 @@ export function EntryEditor({
     <ErrorBanner>{t(($) => $.entry.failedLoad, { message: error.message })}</ErrorBanner>
   );
 
-  // Only an entry that never loaded is replaced by its error, a failed refetch leaves the edits be.
-  if (failure && !entry) return failure;
+  const heading = {
+    title: singleton ? collectionLabel(collection) : label,
+    description: singleton ? collectionDescription(collection) : undefined,
+  };
 
-  if (!format) return <EntrySkeleton />;
+  // Only an entry that never loaded is replaced by its error, a failed refetch leaves the edits be.
+  if (!format) {
+    return (
+      <>
+        <PageHeader {...heading} />
+        {failure || <EditorSkeleton />}
+      </>
+    );
+  }
 
   // A new entry is written where the id puts it, an existing one stays in its file.
   const contentFilePath = entry?.path ?? (meta && entryFilePath(meta, entryId, format));
@@ -268,8 +272,7 @@ export function EntryEditor({
     <EntryContext value={contentFilePath}>
       <div className="flex min-h-0 flex-1 flex-col">
         <PageHeader
-          title={singleton ? collectionLabel(collection) : label}
-          description={singleton ? collectionDescription(collection) : undefined}
+          {...heading}
           actions={
             <>
               <HistoryControls />

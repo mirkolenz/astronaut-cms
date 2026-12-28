@@ -1,4 +1,4 @@
-import { QueryClient, type EnsureQueryDataOptions, type QueryKey } from "@tanstack/react-query";
+import { noop, QueryClient, type QueryExecuteOptions, type QueryKey } from "@tanstack/react-query";
 import { isTransient, retryDelayOf } from "@/client/lib/errors";
 import { errorCode } from "@/shared/errors";
 
@@ -23,9 +23,13 @@ export const queryClient = new QueryClient({
   },
 });
 
-/** Holds a navigation until a query is cached, so the page paints with its data. A failure is left for the page to report. */
-export async function preload<T, K extends QueryKey>(
-  query: EnsureQueryDataOptions<T, Error, T, K>,
-): Promise<void> {
-  await queryClient.ensureQueryData(query).catch(() => undefined);
+/** Starts a query ahead of its page, which opens at once and shows its loading and its failure itself. */
+export function preload<T, K extends QueryKey>(
+  query: QueryExecuteOptions<T, Error, T, T, K>,
+): void {
+  // What failed is for its page to ask for again, not for every link to it.
+  if (queryClient.getQueryState(query.queryKey)?.error) return;
+
+  // Static, so what is cached is not asked for again.
+  void queryClient.query({ ...query, staleTime: "static" }).catch(noop);
 }

@@ -91,7 +91,7 @@ it.each([false, true])("lists a new record once it is saved, the host down: %s",
   queryClient.clear();
 
   config.collections.team = authorsCollection;
-  await queryClient.fetchQuery(entriesQuery("team"));
+  await queryClient.query(entriesQuery("team"));
   Object.assign(server, { listing: ["old", "new"], isDown });
 
   function Page() {
@@ -116,31 +116,31 @@ it("reads an entry without a blob again once the draft moved", async () => {
   const [entry] = listed();
   const linked = [{ ...entry!, blob: undefined }];
 
-  await queryClient.fetchQuery(fieldsQuery("links", linked, "first"));
-  await queryClient.fetchQuery({ ...fieldsQuery("links", linked, "first"), staleTime: Infinity });
-  await queryClient.fetchQuery({ ...fieldsQuery("links", linked, "second"), staleTime: Infinity });
+  await queryClient.query(fieldsQuery("links", linked, "first"));
+  await queryClient.query({ ...fieldsQuery("links", linked, "first"), staleTime: Infinity });
+  await queryClient.query({ ...fieldsQuery("links", linked, "second"), staleTime: Infinity });
 
   expect(server.asked.splice(0)).toEqual([["a"], ["a"]]);
 });
 
 it("reads only the entries that changed since their fields were read", async () => {
-  await queryClient.fetchQuery(fieldsQuery("posts", listed()));
+  await queryClient.query(fieldsQuery("posts", listed()));
   server.second = "b2";
-  const fields = await queryClient.fetchQuery(fieldsQuery("posts", listed()));
+  const fields = await queryClient.query(fieldsQuery("posts", listed()));
 
   expect(server.asked).toEqual([["a", "b"], ["b"]]);
   expect(fields.map(({ id }) => id)).toEqual(["a", "b"]);
 });
 
 it("reads the changes again once the build is of a draft saved elsewhere", async () => {
-  await queryClient.fetchQuery(changesQuery);
+  await queryClient.query(changesQuery);
   server.revision = "second";
-  await queryClient.fetchQuery(deploymentQuery("preview", "first"));
+  await queryClient.query(deploymentQuery("preview", "first"));
 
   expect(queryClient.getQueryState(changesQuery.queryKey)?.isInvalidated).toBe(true);
 
-  await queryClient.fetchQuery(changesQuery);
-  await queryClient.fetchQuery(deploymentQuery("preview", "second"));
+  await queryClient.query(changesQuery);
+  await queryClient.query(deploymentQuery("preview", "second"));
 
   expect(queryClient.getQueryState(changesQuery.queryKey)?.isInvalidated).toBe(false);
 });
@@ -155,7 +155,7 @@ it("lets a slow read of the changes go on while the build is polled", async () =
   const changes = new QueryObserver(queryClient, { ...changesQuery, queryFn });
   const unsubscribe = changes.subscribe(() => {});
 
-  await queryClient.fetchQuery({ ...deploymentQuery("preview", "first"), staleTime: 0 });
+  await queryClient.query({ ...deploymentQuery("preview", "first"), staleTime: 0 });
   expect(queryFn).toHaveBeenCalledTimes(1);
 
   resolve(draft);

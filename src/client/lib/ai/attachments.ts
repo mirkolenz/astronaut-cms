@@ -200,7 +200,7 @@ export async function prepareMessage(
 
   const library = "repo";
   const names = placed.length
-    ? takenPaths(await queryClient.fetchQuery({ ...mediaQuery(library), staleTime: 0 }))
+    ? takenPaths(await queryClient.query({ ...mediaQuery(library), staleTime: 0 }))
     : new Set<string>();
 
   const writes = [];
