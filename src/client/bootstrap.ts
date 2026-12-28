@@ -60,6 +60,9 @@ function signIn(reason?: SessionError | "load"): void {
 async function start(): Promise<void> {
   if (!root) return;
 
+  // Otherwise found once the admin renders text, which would then change its font.
+  void document.fonts.load(getComputedStyle(document.body).font, "A").catch(() => {});
+
   const response = await apiFetch(apiUrl(API_SESSION), { headers: { accept: "application/json" } });
 
   if (!response.ok) return signIn("load");
