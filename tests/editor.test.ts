@@ -75,7 +75,7 @@ const type = ({ editor }: TestEditor, content: string) =>
 const eventOf = <T extends object>(fields: T) =>
   Object.assign(new Event("", { cancelable: true }), fields);
 
-const GALLERY = `# *Title*
+const GALLERY = `# _Title_
 
 <Gallery>
   <Tile
@@ -87,10 +87,12 @@ const GALLERY = `# *Title*
 </Gallery>
 
 <Note>
-  * one
-  * two
 
-  <Figure src="c.png" />
+* one
+* two
+
+<Figure src="c.png" />
+
 </Note>
 `;
 
@@ -102,7 +104,7 @@ describe("body", () => {
     setProp(body.editor, body.key(named("Figure")), "alt", "new");
     setProp(body.editor, body.key(named("Figure")), "items", [{ a: 1 }]);
     addChild(body.editor, body.key(named("Gallery")), "Tile", components.Figure!);
-    expect(body.read()).toBe(`# *Title*
+    expect(body.read()).toBe(`# _Title_
 
 <Gallery>
   <Tile src="a.png" alt={label} {...rest} />
@@ -113,10 +115,12 @@ describe("body", () => {
 </Gallery>
 
 <Note>
-  * one
-  * two
 
-  <Figure src="c.png" alt="new" items={[{ a: 1 }]} />
+* one
+* two
+
+<Figure src="c.png" alt="new" items={[{ a: 1 }]} />
+
 </Note>`);
   });
 
@@ -174,7 +178,7 @@ describe("body", () => {
   });
 
   it("prints static values one way, and keeps runtime values, comments, and templates as written", () => {
-    const long = "x".repeat(70);
+    const long = "x".repeat(90);
     const kept = `title={label}
   code={\`a
   b\`}
@@ -183,6 +187,7 @@ describe("body", () => {
   ]}`;
     const body = openEditor(`<Gallery
   meta={{'a b':1,é:[ -2 ]}}
+  data={[[1, 2], [3, 4]]}
   items={[{ tags: ['${long}'] }]}
   ${kept}
 />`);
@@ -193,6 +198,10 @@ describe("body", () => {
 
     expect(written).toBe(`<Gallery
   meta={{ "a b": 1, é: [-2] }}
+  data={[
+    [1, 2],
+    [3, 4],
+  ]}
   items={[
     {
       tags: [
@@ -213,6 +222,39 @@ describe("body", () => {
     caretAfter(body, "suffix");
     type(body, "!");
     expect(body.read()).toBe(`${source}\n\nsuffix!`);
+  });
+
+  it("marks emphasis with underscores, except within a word", () => {
+    const body = openEditor("Haus*tür* und *a*, ***b***");
+
+    caretAfter(body, "Haus");
+    type(body, "en");
+    expect(body.read()).toBe("Hausen*tür* und _a_, _**b**_");
+  });
+
+  it.each(["[1] [[a]] ![[b]]\n\n> [!NOTE]\n\n<Badge a={1} />", "\\[a] b\n\n[a]: /a"])(
+    "escapes brackets only where they would make a link in %j",
+    (source) => {
+      const body = openEditor(`${source}\n\nend`);
+
+      caretAfter(body, "end");
+      type(body, "!");
+      expect(body.read()).toBe(`${source}\n\nend!`);
+    },
+  );
+
+  it.each([
+    "*Astronaut*™ → *a*, €*b* und ~~alt~~*neu*",
+    "- a\n- b\n\n* c\n\n  * d\n\n  tail",
+    "- one\n- <Note>\n  text\n  </Note>\n- two",
+    "**a\nb _c\nd_ e**\n**f**\\\n**g**",
+    "- one\n\n- <Note>\n\n  text\n\n  </Note>",
+  ])("keeps what a list or symbol next to it would change in %j", (source) => {
+    const body = openEditor(`${source}\n\nend`);
+
+    caretAfter(body, "end");
+    type(body, "!");
+    expect(body.read()).toBe(`${source}\n\nend!`.replace("→ *a*", "→ _a_"));
   });
 
   it("preserves Markdown marks around inline components and images", () => {
@@ -319,7 +361,7 @@ describe("components", () => {
   // MDX renders the text without a paragraph only on the line of its tags.
   it("keeps the text of a component on the line of its tags, until it is more than a line", () => {
     const source =
-      '<Note title="a">Some **text**</Note>\n\n<Note>\n  b\n</Note>\n\n<Gallery><Tile>c</Tile></Gallery>\n\nend';
+      '<Note title="a">Some **text**</Note>\n\n<Note>\n\nb\n\n</Note>\n\n<Gallery><Tile>c</Tile></Gallery>\n\nend';
     const body = openEditor(source);
 
     caretAfter(body, "end");
@@ -329,7 +371,7 @@ describe("components", () => {
     caretAfter(body, "text");
     body.editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND);
     type(body, "more");
-    expect(body.read()).toContain('<Note title="a">\n  Some **text**\n\n  more\n</Note>');
+    expect(body.read()).toContain('<Note title="a">\n\nSome **text**\n\nmore\n\n</Note>');
   });
 
   it("restricts module placement by MDX node type", () => {
@@ -397,7 +439,7 @@ describe("components", () => {
     body.editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
     body.editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
     type(body, "b");
-    expect(body.read()).toBe("<Note>\n  a\n</Note>\n\nb");
+    expect(body.read()).toBe("<Note>\n\na\n\n</Note>\n\nb");
 
     body.editor.update(() => $getRoot().getLastDescendant()?.selectStart(), { discrete: true });
     body.editor.dispatchCommand(
@@ -406,7 +448,7 @@ describe("components", () => {
     );
     await settle();
     expect(body.editor.read(() => $isNodeSelection($getSelection()))).toBe(true);
-    expect(body.read()).toBe("<Note>\n  a\n</Note>\n\nb");
+    expect(body.read()).toBe("<Note>\n\na\n\n</Note>\n\nb");
   });
 
   it("is pasted as a block of its own where it is copied as a whole", async () => {
@@ -562,7 +604,7 @@ describe("typing", () => {
     caretAfter(body, "a");
     for (const char of " <x> {*b*") type(body, char);
     await settle();
-    expect(body.read()).toBe("a \\<x> \\{*b*");
+    expect(body.read()).toBe("a \\<x> \\{_b_");
   });
 });
 
@@ -579,14 +621,12 @@ describe("moving blocks", () => {
     expect(image && editor.read(() => $isImageNode($getNodeByKey(image)))).toBe(true);
   });
 
-  it("writes a block at the depth it goes to", () => {
-    const source = "<Note>\n  <Note>\n    a\n  </Note>\n</Note>\n\n```js\na\n\n  b\n```";
+  it("writes Markdown within components at the margin", () => {
+    const source = "<Note>\n\n<Note>\n\na\n\n</Note>\n\n</Note>\n\n```js\na\n\n  b\n```";
     const { editor, key, read } = openEditor(source);
 
     moveBlock(editor, key($isCodeNode), key(text("a")), "after");
-    expect(read()).toBe(
-      "<Note>\n  <Note>\n    a\n\n    ```js\n    a\n\n      b\n    ```\n  </Note>\n</Note>",
-    );
+    expect(read()).toBe("<Note>\n\n<Note>\n\na\n\n```js\na\n\n  b\n```\n\n</Note>\n\n</Note>");
 
     undo();
     expect(read()).toBe(source);

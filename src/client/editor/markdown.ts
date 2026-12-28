@@ -16,7 +16,7 @@ import type {
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFootnoteFromMarkdown, gfmFootnoteToMarkdown } from "mdast-util-gfm-footnote";
 import { mdxFromMarkdown, type MdxJsxFlowElement } from "mdast-util-mdx";
-import { toMarkdown, type Options } from "mdast-util-to-markdown";
+import { defaultHandlers, toMarkdown, type Options } from "mdast-util-to-markdown";
 import { gfmFootnote } from "micromark-extension-gfm-footnote";
 import { mdxjs } from "micromark-extension-mdxjs";
 import {
@@ -26,6 +26,7 @@ import {
   $getState,
   $isLineBreakNode,
   $setState,
+  LineBreakNode,
   NODE_STATE_KEY,
   ParagraphNode,
   booleanValue,
@@ -34,7 +35,6 @@ import {
   defineExtension,
   type AnyLexicalExtension,
   type LexicalNode,
-  type LineBreakNode,
   type NodeSelection,
 } from "lexical";
 import { $getExtensionOutput } from "@lexical/extension";
@@ -66,6 +66,7 @@ import {
   type JsxChild,
 } from "@/shared/mdx-attributes";
 import { descendants } from "@/shared/markdown-images";
+import { chomp } from "@/shared/text-edits";
 import { mdxToMarkdownExtensions } from "@/client/editor/mdx-printer";
 import {
   $createComponentNode,
@@ -88,6 +89,11 @@ declare module "mdast" {
     /** Whether the HTML is a block rather than part of a line, which mdast leaves open. */
     block?: boolean;
   }
+
+  interface BreakData {
+    /** Whether the break is within marked text of the source, such as bold over several lines. */
+    marked?: boolean;
+  }
 }
 
 /**
@@ -99,6 +105,81 @@ const ESM_ESCAPES: Options = {
     { character: "i", atBreak: true, after: "mport " },
     { character: "e", atBreak: true, after: "xport " },
   ],
+};
+
+/** Whether an underscore marks emphasis next to a node. Some parsers read a symbol as a letter. */
+const allowsUnderscore = (sibling: Nodes | undefined, edge: 0 | -1): boolean =>
+  sibling?.type === "text"
+    ? /[\s\p{P}]/u.test(sibling.value.at(edge) ?? "")
+    : sibling?.type !== "delete";
+
+/** The emphasis an underscore can mark, which is none next to a letter. */
+const standalone = new WeakSet<Emphasis>();
+
+const markStandalone = (tree: Root): void => {
+  for (const node of descendants(tree)) {
+    // Emphasis right in the root is a part serialized on its own, whose neighbors are unknown.
+    if (!("children" in node) || node.type === "root") continue;
+
+    for (const [index, child] of node.children.entries()) {
+      if (child.type !== "emphasis") continue;
+
+      const { [index - 1]: before, [index + 1]: after } = node.children;
+
+      if (allowsUnderscore(before, -1) && allowsUnderscore(after, 0)) standalone.add(child);
+    }
+  }
+};
+
+/** The markers of an emphasis, the preferred one first. */
+const markersOf = (node: Emphasis): [string, string] =>
+  standalone.has(node) ? ["_", "*"] : ["*", "_"];
+
+/** The characters escaped for a link or an image alone, which most brackets are not. */
+const LINK_STARTS: ReadonlySet<string> = new Set(["[", "!"]);
+
+const $sameMarkdown = (a: string, b: string): boolean => {
+  const read = (source: string) =>
+    // The offsets differ, also those of an expression, whose text is compared.
+    JSON.stringify($parseMarkdown(source), (key, value: unknown) =>
+      key === "position" || key === "estree" ? undefined : value,
+    );
+
+  try {
+    return read(a) === read(b);
+  } catch {
+    return false;
+  }
+};
+
+/** Text as formatters write it, with brackets such as `[1]` escaped only where they would make a link. */
+const TEXT: Options = {
+  handlers: {
+    root(node: Root, parent, state, info) {
+      markStandalone(node);
+
+      const { unsafe, bulletLastUsed } = state;
+      const escaped = defaultHandlers.root(node, parent, state, info);
+
+      // In place, since Lexical's own handlers hold on to the state.
+      state.unsafe = unsafe.filter(({ character }) => !LINK_STARTS.has(character));
+      state.bulletLastUsed = bulletLastUsed;
+
+      const plain = defaultHandlers.root(node, parent, state, info);
+
+      state.unsafe = unsafe;
+
+      return plain === escaped || !$sameMarkdown(plain, escaped) ? escaped : plain;
+    },
+    emphasis: Object.assign(defaultHandlers.emphasis.bind(null), {
+      peek: (node: Emphasis) => markersOf(node)[0],
+      attention: (node: Emphasis) => ({
+        construct: "emphasis" as const,
+        markers: markersOf(node),
+        sizes: [1],
+      }),
+    }),
+  },
 };
 
 // ── Text blocks ─────────────────────────────────────────────────────
@@ -128,6 +209,26 @@ function $importText(_: Text, ctx: MdastImportContext): LexicalNode[] {
   return nodes;
 }
 
+/** A line break within marked text of the source, since only text has a format in Lexical. */
+const markedState = createState("marked", { parse: booleanValue() });
+
+function $importMark(_: Strong | Emphasis | Delete, ctx: MdastImportContext): LexicalNode[] {
+  const nodes = ctx.next();
+
+  for (const node of nodes) if ($isLineBreakNode(node)) $setState(node, markedState, true);
+
+  return nodes;
+}
+
+const $exportLineBreak = (node: LineBreakNode, ctx: MdastExportContext): Nodes[] =>
+  ctx
+    .next()
+    .map((item) =>
+      item.type === "break" && $getState(node, markedState)
+        ? { ...item, data: { ...item.data, marked: true } }
+        : item,
+    );
+
 /** Code has its line endings as spaces, which Lexical would take for line breaks. */
 function joinCodeLines(tree: Root): void {
   for (const node of descendants(tree))
@@ -156,6 +257,31 @@ const trimEdges = (children: PhrasingContent[]) => trimEdge(trimEdge(children, 0
 const isMark = (node: PhrasingContent | undefined): node is Strong | Emphasis | Delete =>
   node?.type === "strong" || node?.type === "emphasis" || node?.type === "delete";
 
+/** Joins the marks around a line break that the source has within one. */
+function joinMarks(children: PhrasingContent[]): PhrasingContent[] {
+  const joined: PhrasingContent[] = [];
+
+  for (const node of children) {
+    const [before, gap] = joined.slice(-2);
+
+    if (
+      gap?.type === "break" &&
+      gap.data?.marked &&
+      isMark(before) &&
+      isMark(node) &&
+      node.type === before.type
+    ) {
+      const inner = joinMarks([...before.children, gap, ...node.children]);
+
+      joined.splice(-2, 2, { ...before, children: inner });
+    } else {
+      joined.push(node);
+    }
+  }
+
+  return joined;
+}
+
 // A mark neither starts nor ends with a space in Markdown, so the spaces at its edges go next to it.
 function hoistSpaces(node: PhrasingContent): PhrasingContent[] {
   if (!isMark(node)) return [node];
@@ -176,7 +302,7 @@ function hoistSpaces(node: PhrasingContent): PhrasingContent[] {
 // What the editor writes as the text of a block, as Markdown has it.
 const tidy = <T extends Nodes>(node: T): T =>
   node.type === "paragraph" || node.type === "heading"
-    ? { ...node, children: trimEdges(node.children.flatMap(hoistSpaces)) }
+    ? { ...node, children: trimEdges(joinMarks(node.children).flatMap(hoistSpaces)) }
     : node;
 
 /** Marks a text that starts with the slash of the insert menu which nobody typed, so it is no content. */
@@ -274,17 +400,32 @@ function $exportList(node: ListNode, ctx: MdastExportContext): Nodes[] {
 // ── Raw content and images ──────────────────────────────────────────
 
 const write = (node: Nodes): string =>
-  toMarkdown(node, {
-    extensions: $getExtensionOutput(MdastExtension).registry.toMarkdownExtensions,
-  }).replace(/\n$/, "");
+  chomp(
+    toMarkdown(node, {
+      extensions: $getExtensionOutput(MdastExtension).registry.toMarkdownExtensions,
+    }),
+  );
 
 const $raw = (node: Nodes) =>
   $createRawNode(write(node), node.type === "mdxjsEsm" ? "module" : "block");
 
 const $inlineRaw = (node: Nodes) => $createRawNode(write(node), "inline");
 
-const $importBodyList = (node: List, ctx: MdastImportContext) =>
-  hasUnsupportedLists(node) ? [$raw(node)] : ctx.next();
+const BULLETS = ["-", "*", "+"] as const;
+
+/** The list a raw block holds, which is written as one to stay apart from a list next to it. */
+const listState = createState("list", { parse: (): List | undefined => undefined });
+
+function $importBodyList(node: List, ctx: MdastImportContext): LexicalNode[] {
+  if (!hasUnsupportedLists(node)) return ctx.next();
+
+  // Under the name @lexical/mdast has for the marker of a list.
+  const marker = ctx.source.charAt(node.position?.start.offset ?? 0);
+  const mdastBullet = BULLETS.find((item) => item === marker);
+  const list: List = { ...node, data: { ...node.data, mdastBullet } };
+
+  return [$setState($raw(list), listState, list)];
+}
 
 const INLINE_ATOMS: ReadonlySet<Nodes["type"]> = new Set([
   "image",
@@ -332,7 +473,8 @@ function $exportImage(node: ImageNode): Image {
 }
 
 // To-markdown writes HTML as it is, so it stands for any raw source.
-const $exportRaw = (node: RawNode): Html => ({ type: "html", value: node.getSource() });
+const $exportRaw = (node: RawNode): Html | List =>
+  $getState(node, listState) ?? { type: "html", value: node.getSource() };
 
 // ── Components ──────────────────────────────────────────────────────
 
@@ -426,11 +568,18 @@ const TextMarkdownExtension = defineExtension({
     configExtension(MdastExtension, {
       // As Astro reads it, and the fields' own parser.
       importPunctuation: "strict-commonmark",
-      // Only an asterisk marks part of a word.
-      toMarkdownExtensions: [{ emphasis: "*", strong: "*" }],
+      toMarkdownExtensions: [{ bullet: "-", strong: "*" }, TEXT],
       mdastExtensions: [{ transforms: [joinCodeLines] }],
-      importRules: [{ type: "text", $import: $importText }],
-      exportRules: [{ type: ParagraphNode, $export: $exportParagraph }],
+      importRules: [
+        { type: "text", $import: $importText },
+        { type: "strong", $import: $importMark },
+        { type: "emphasis", $import: $importMark },
+        { type: "delete", $import: $importMark },
+      ],
+      exportRules: [
+        { type: ParagraphNode, $export: $exportParagraph },
+        { type: LineBreakNode, $export: $exportLineBreak },
+      ],
     }),
   ],
 });

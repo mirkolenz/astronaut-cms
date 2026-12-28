@@ -53,9 +53,18 @@ export function attributeValue(attr: MdxJsxAttribute): StaticValue {
   }
 }
 
+/** Whether a list holds several lists, or several objects, of more than one item each. */
+const isTable = (value: object): boolean =>
+  Array.isArray(value) &&
+  value.length > 1 &&
+  [Array.isArray, isRecord].some((is) =>
+    value.every((item) => is(item) && Object.keys(item).length > 1),
+  );
+
 /**
  * A value as JavaScript source, on one line where that, `indent` and `lead` more characters
  * fit within `width`, else with one item per line, the further ones starting with `indent`.
+ * With a width, a table has one row per line.
  */
 export function printExpression(value: unknown, width = Infinity, lead = 0, indent = ""): string {
   if (typeof value !== "object" || value === null || "toJSON" in value) {
@@ -69,21 +78,20 @@ export function printExpression(value: unknown, width = Infinity, lead = 0, inde
         .filter(([, item]) => item !== undefined)
         .map(([key, item]) => [`${isIdentifierName(key) ? key : JSON.stringify(key)}: `, item]);
   const [open, close] = array ? ["[", "]"] : ["{", "}"];
-  const inline = entries.map(([key, item]) => key + printExpression(item)).join(", ");
-  const space = !array && inline ? " " : "";
-  const line = `${open}${space}${inline}${space}${close}`;
 
-  if (!inline || indent.length + lead + line.length <= width) return line;
+  if (entries.length === 0) return open + close;
 
   const deeper = `${indent}  `;
+  const items = entries.map(
+    ([key, item]) => key + printExpression(item, width, key.length + 1, deeper),
+  );
+  const space = array ? "" : " ";
+  const line = `${open}${space}${items.join(", ")}${space}${close}`;
+  const fits = !line.includes("\n") && indent.length + lead + line.length <= width;
 
-  const items = entries.map(([key, item]) => {
-    const printed = printExpression(item, width, key.length + 1, deeper);
+  if (fits && (width === Infinity || !isTable(value))) return line;
 
-    return `${deeper}${key}${printed},`;
-  });
-
-  return [open, ...items, indent + close].join("\n");
+  return [open, ...items.map((item) => `${deeper}${item},`), indent + close].join("\n");
 }
 
 /** The edits that respell the literals of `node` which differ in `next`, a value of the same shape. */

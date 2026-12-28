@@ -2,10 +2,11 @@
 import { parseExpressionAt, tokTypes, type Comment, type Token } from "acorn";
 import { mdxToMarkdown, type MdxJsxFlowElement } from "mdast-util-mdx";
 import { mdxJsxToMarkdown } from "mdast-util-mdx-jsx";
+import type { Nodes, Parents } from "mdast";
 import type { Handle, Options } from "mdast-util-to-markdown";
+import { descendants } from "@/shared/markdown-images";
 import { attributeValue, isAttribute, printExpression } from "@/shared/mdx-attributes";
-
-const PRINT_WIDTH = 80;
+import { PRINT_WIDTH } from "@/shared/text-edits";
 
 function layout(
   attr: MdxJsxFlowElement["attributes"][number],
@@ -37,14 +38,33 @@ const OPTIONS = { quoteSmart: true, printWidth: PRINT_WIDTH };
 
 const writeElement = mdxJsxToMarkdown(OPTIONS).handlers!.mdxJsxFlowElement!;
 
-// Only blocks, since a line that starts with `{` breaks a component within a line.
-const writeBlock: Handle = (node: MdxJsxFlowElement, parent, state, info) => {
-  const { stack } = state;
-  const container = Math.max(stack.lastIndexOf("blockquote"), stack.lastIndexOf("listItem"));
-  const depth = stack.slice(container + 1).filter((name) => name === "mdxJsxFlowElement").length;
-  const attributes = node.attributes.map((attr) => layout(attr, "  ".repeat(depth)));
+/** Components of a tight list, which a blank line would make a loose one. */
+const tight = new WeakSet<Nodes>();
 
-  return writeElement({ ...node, attributes }, parent, state, info);
+// Only blocks, since a line that starts with `{` breaks a component within a line.
+const writeBlock: Handle = (node: MdxJsxFlowElement, parent: Parents | undefined, state, info) => {
+  const { stack } = state;
+
+  if (parent && (tight.has(parent) || (parent.type === "listItem" && !parent.spread)))
+    tight.add(node);
+
+  const depth = stack.filter((name) => name === "mdxJsxFlowElement").length;
+  const attributes = node.attributes.map((attr) => layout(attr, "  ".repeat(depth)));
+  const element = { ...node, attributes };
+
+  const inContainer = stack.includes("blockquote") || stack.includes("listItem");
+  const holdsMarkdown = descendants(node).some(({ type }) => type !== "mdxJsxFlowElement");
+
+  if (node.children.length === 0 || (!holdsMarkdown && !inContainer))
+    return writeElement(element, parent, state, info);
+
+  // Formatters break indented Markdown, and anything indented in a list or quote.
+  const empty = { ...element, children: [{ type: "html" as const, value: "" }] };
+  const tags = writeElement(empty, parent, state, info);
+  const end = tags.lastIndexOf("</");
+  const gap = tight.has(node) ? "\n" : "\n\n";
+
+  return [tags.slice(0, end).trimEnd(), state.containerFlow(node, info), tags.slice(end)].join(gap);
 };
 
 export const mdxToMarkdownExtensions: Options[] = [

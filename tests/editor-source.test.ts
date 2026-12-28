@@ -1,6 +1,13 @@
 import "@tests/fixtures/client";
 import { afterEach, expect, it } from "vitest";
-import { $getNodeByKey, $getRoot, $isParagraphNode, $isTextNode, HISTORY_MERGE_TAG } from "lexical";
+import {
+  $createTextNode,
+  $getNodeByKey,
+  $getRoot,
+  $isParagraphNode,
+  $isTextNode,
+  HISTORY_MERGE_TAG,
+} from "lexical";
 import { buildEditorFromExtensions, getExtensionDependencyFromEditor } from "@lexical/extension";
 import { bodyExtensions } from "@/client/editor/extensions";
 import { $dropMenuSlash, openInsertMenu } from "@/client/editor/insert-menu";
@@ -11,6 +18,7 @@ import {
   typeSource,
 } from "@/client/editor/markdown-source";
 import { $isCodeNode } from "@lexical/code-core";
+import { $createListItemNode, $createListNode, $isListNode } from "@lexical/list";
 import { historicUpdate } from "@/client/lib/page-history";
 import { registerBodyEditor, select } from "@/client/stores/inspector-store";
 import { redo, resetForms, undo } from "@/client/stores/form-store";
@@ -206,11 +214,32 @@ it("keeps what was typed in the source view until an edit, and goes back to it",
   const line = key((node) => $isParagraphNode(node) && node.getTextContent() === "b");
 
   editor.update(() => $getNodeByKey(line)?.selectEnd().insertText("!"), { discrete: true });
-  expect(read()).toBe("*a*\n\nb!");
+  expect(read()).toBe("_a_\n\nb!");
 
   undo();
   expect(read()).toBe("*a*\n\n\nb\n");
   undo();
   undo();
   expect([editor.read($getSource), read()]).toEqual(["*a*\n\nb\n", "*a*\n\nb\n"]);
+});
+
+it.each([
+  ["- a\n\n  - b\n\n  c", "bullet"],
+  ["1. a\n\n   - b\n\n   c", "number"],
+] as const)("keeps a new list apart from one it cannot show: %j", (source, type) => {
+  const { editor, load, read } = openEditor(source);
+  const $list = () =>
+    $createListNode(type).append($createListItemNode().append($createTextNode("new")));
+
+  editor.update(
+    () => {
+      const raw = $getRoot().getFirstChildOrThrow();
+
+      raw.insertBefore($list());
+      raw.insertAfter($list());
+    },
+    { discrete: true },
+  );
+  load(read());
+  expect(editor.read(() => $getRoot().getChildren().filter($isListNode))).toHaveLength(2);
 });
