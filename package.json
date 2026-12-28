@@ -179,7 +179,7 @@
   },
   "overrides": {
     "@tailwindcss/typography": {
-      "postcss-selector-parser": "^6"
+      "postcss-selector-parser": "^7"
     },
     "svgo": {
       "css-select": "^7",
