@@ -324,9 +324,12 @@ export class LocalStorage extends StorageBase {
 
     if (tree === published) return null;
 
-    const state = built?.tree === tree ? buildState(built.since) : "idle";
+    const revision = this.branch.revisionOf(tree);
+    const state = built && buildState(built.since);
 
-    return { state, revision: this.branch.revisionOf(tree) };
+    return state && built.tree === tree
+      ? { state, revision }
+      : { state: "idle", revision, earlier: state };
   }
 
   // A simulated build never fails, so there is nothing to retry.

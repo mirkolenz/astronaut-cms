@@ -141,6 +141,8 @@ it("builds a preview when asked and the site when published", async () => {
   await expect(preview()).resolves.toMatchObject({ state: "pending" });
   vi.advanceTimersByTime(10_000);
   await expect(preview()).resolves.toMatchObject({ state: "success" });
+  writeFileSync(at("src/content/kept.md"), post("Edited again"));
+  await expect(preview()).resolves.toMatchObject({ state: "idle", earlier: "success" });
   await open().publish((await open().getChanges()).digest);
   await expect(open().getDeployment("production")).resolves.toMatchObject({ state: "pending" });
   vi.useRealTimers();

@@ -478,6 +478,8 @@ export type DeploymentTarget = (typeof DEPLOYMENT_TARGETS)[number];
 export interface Deployment {
   revision?: string;
   state: "idle" | "queued" | "pending" | "success" | "failure" | "unknown";
+  /** Where the last build of an `idle` draft stands, which lacks what was saved since. */
+  earlier?: Deployment["state"];
   /** The first failed check's link, typically its build log. */
   url?: string;
 }

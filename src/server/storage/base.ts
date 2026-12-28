@@ -1207,12 +1207,12 @@ export interface DraftComparison {
   changes: FileChange[];
   /** Some providers include this in the comparison itself. */
   behind?: boolean;
-  /** The draft's commit messages oldest first, missing where the provider does not list them all. */
-  messages?: string[];
+  /** The draft's commits oldest first, missing where the provider does not list them all. Undated where a rebase rewrote them. */
+  commits?: Commit[];
 }
 
-/** A comparison whose changes are flagged by what its messages record, which are dropped then. */
-type ReviewedComparison = Omit<DraftComparison, "messages">;
+/** A comparison whose changes are flagged by what its commits record, of which only the last one hosts build is kept. */
+type ReviewedComparison = Omit<DraftComparison, "commits"> & { built?: Commit };
 
 /** `contents` is what a review names, see {@link BranchedStorage.contentsOf}. */
 type RemoteDraft<Head> = ReviewedComparison & { head: Head; contents: string };
@@ -1544,10 +1544,16 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
     const { sha: head } = await this.defaultHead();
 
     return this.acrossRequests(comparisons, [head, ref], "", async () => {
-      const { messages, changes, ...comparison } = await this.compareDraft(head, ref);
-      const written = messages?.filter((message) => message !== BUILD_MESSAGE);
+      const { commits, changes, ...comparison } = await this.compareDraft(head, ref);
+      const written = commits
+        ?.map(({ message }) => message)
+        .filter((message) => message !== BUILD_MESSAGE);
 
-      return { ...comparison, changes: markPreReviewed(changes, written) };
+      return {
+        ...comparison,
+        built: commits?.findLast((commit) => !isMarked(commit)),
+        changes: markPreReviewed(changes, written),
+      };
     });
   }
 
@@ -1737,8 +1743,13 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
   }
 
   private async deployment(branch: string, head: Commit): Promise<Deployment> {
-    // Hosts and CI skip a marked draft, so nothing reports on it.
-    if (branch === this.branch && isMarked(head)) return { state: "idle", revision: head.sha };
+    // Hosts and CI skip a marked draft, so nothing reports on it, only on what was built before.
+    if (branch === this.branch && isMarked(head)) {
+      const { built } = await this.comparison(head.sha);
+      const earlier = built && (await this.deployment(branch, built)).state;
+
+      return { state: "idle", revision: head.sha, earlier };
+    }
 
     const checks = await this.readChecks(head.sha, branch);
 

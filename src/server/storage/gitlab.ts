@@ -157,7 +157,15 @@ const commitId = z.object({ id: z.string().min(1) });
 
 const comparison = z.object({
   compare_timeout: z.boolean().optional(),
-  commits: z.array(z.object({ message: z.string() })).optional(),
+  commits: z
+    .array(
+      commitId.extend({
+        message: z.string(),
+        authored_date: z.string(),
+        committed_date: z.string(),
+      }),
+    )
+    .optional(),
   diffs: z
     .array(
       z.object({
@@ -653,7 +661,7 @@ export class GitLabStorage extends BranchedStorage<Commit> {
       query: { "refs[]": [head, ref] },
     });
 
-    const { compare_timeout, diffs, commits } = await this.api.json(comparison, {
+    const { compare_timeout, diffs, ...compared } = await this.api.json(comparison, {
       path: `${this.project}/repository/compare`,
       query: { from: base, to: ref, straight: true },
     });
@@ -674,17 +682,22 @@ export class GitLabStorage extends BranchedStorage<Commit> {
           previousPath: diff.renamed_file ? diff.old_path : undefined,
         }));
 
-    const messages = commits?.map(({ message }) => message);
+    // A rebase dates only the committer anew, and no host reports on what it rewrote.
+    const commits = compared.commits?.map(({ id, message, authored_date, committed_date }) => ({
+      sha: id,
+      message,
+      date: authored_date === committed_date ? Date.parse(authored_date) : Number.NaN,
+    }));
 
     // GitLab flags a diff list it cut or gave up on in `compare_timeout`, and a long one is not trusted either.
     // Only then are both trees walked.
     if (!compare_timeout && reported.length < COMPARE_FILE_LIMIT) {
-      return { base, messages, changes: reported };
+      return { base, commits, changes: reported };
     }
 
     const [before, after] = await Promise.all([this.reviewObjects(base), this.reviewObjects(ref)]);
 
-    return { base, messages, changes: compareReviewTrees(before, after, reported) };
+    return { base, commits, changes: compareReviewTrees(before, after, reported) };
   }
 
   private async reviewObjects(ref: string): Promise<Map<string, ReviewObject>> {

@@ -263,6 +263,8 @@ export function useReviewed(changes: readonly FileChange[], digest: string): boo
 
 const POLL: Partial<Record<Deployment["state"], number>> = { pending: 10_000, queued: 15_000 };
 
+export const isBuilding = (state = ""): boolean => state in POLL;
+
 export const deploymentQuery = (target: DeploymentTarget, revision?: string) =>
   queryOptions({
     queryKey: cmsKeys.deployment(target, revision),
@@ -278,7 +280,7 @@ export const deploymentQuery = (target: DeploymentTarget, revision?: string) =>
       return deployment;
     },
     refetchInterval: ({ state }) => {
-      const interval = state.data && POLL[state.data.state];
+      const interval = state.data && POLL[state.data.earlier ?? state.data.state];
 
       return interval ? Math.max(interval, retryDelayOf(state.error)) : false;
     },
@@ -314,5 +316,5 @@ export function useDeployment(target: DeploymentTarget) {
     if (url) void query.refetch();
   };
 
-  return { url, phase, details: deployment?.url, retry };
+  return { url, phase, earlier: deployment?.earlier, details: deployment?.url, retry };
 }

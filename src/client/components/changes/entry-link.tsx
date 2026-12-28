@@ -20,35 +20,40 @@ export function EntryLink({ collection, entryId }: { collection: string; entryId
   );
 }
 
-/** Opens an entry's page on the preview at `base`, where its collection names one. */
+/** Opens an entry's page on the preview at `base` where its collection names one, else `base` itself as the `fallback`. */
 export function EntryPreviewLink({
   fallback = false,
   base,
   collection,
   entryId,
+  className = LINK_CLASS,
+  label,
 }: {
   fallback?: boolean;
   base: string;
-  collection: string;
-  entryId: string;
+  collection?: string;
+  entryId?: string;
+  className?: string;
+  label?: string;
 }) {
   const { t } = useTranslation();
-  const col = config.collections[collection];
+  const col = config.collections[collection ?? ""];
 
-  const links = col?.preview
-    ? entryPreviewLinks({
-        base,
-        path: col.preview,
-        id: entryId,
-        entryLocales: col.i18n?.locales,
-        siteLocales: config.contentI18n?.locales,
-      })
-    : [];
+  const links =
+    entryId && col?.preview
+      ? entryPreviewLinks({
+          base,
+          path: col.preview,
+          id: entryId,
+          entryLocales: col.i18n?.locales,
+          siteLocales: config.contentI18n?.locales,
+        })
+      : [];
   const previews = fallback && links.length === 0 ? [{ href: base, locale: null }] : links;
 
   return previews.map(({ href, locale }) => (
-    <ExternalLink key={href} href={href} className={LINK_CLASS}>
-      {t(($) => $.publish.preview)}
+    <ExternalLink key={href} href={href} className={className}>
+      {label ?? t(($) => $.publish.preview)}
       {locale && ` (${localeLabel(locale)})`}
     </ExternalLink>
   ));

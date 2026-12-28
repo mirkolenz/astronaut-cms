@@ -141,7 +141,16 @@ const comparisonSchema = z.object({
   merge_base_commit: gitObject,
   files: z.array(changedFile).optional(),
   total_commits: z.int().nonnegative().optional(),
-  commits: z.array(z.object({ commit: z.object({ message: z.string() }) })).optional(),
+  commits: z
+    .array(
+      gitObject.extend({
+        commit: z.object({
+          message: z.string(),
+          author: z.object({ date: z.string().optional() }).nullable(),
+        }),
+      }),
+    )
+    .optional(),
 });
 
 const treeListing = z.object({
@@ -599,10 +608,15 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
 
     const behind = behind_by > 0;
     const changes = files.map(toFileChange);
-    const messages =
-      commits.length === total_commits ? commits.map(({ commit }) => commit.message) : undefined;
-
-    const comparison = { base, changes, behind, messages };
+    const listed =
+      commits.length === total_commits
+        ? commits.map(({ sha, commit: { message, author } }) => ({
+            sha,
+            message,
+            date: Date.parse(author?.date ?? ""),
+          }))
+        : undefined;
+    const comparison = { base, changes, behind, commits: listed };
 
     if (files.length < COMPARE_FILE_LIMIT) return comparison;
 

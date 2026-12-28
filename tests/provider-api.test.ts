@@ -694,7 +694,7 @@ describe("GitHub requests", () => {
       body: {
         ...draftComparison.body,
         total_commits,
-        commits: messages.map((message) => ({ commit: { message } })),
+        commits: messages.map((message) => ({ sha: "a", commit: { message, author: null } })),
       },
     });
 
@@ -905,14 +905,41 @@ describe("GitHub requests", () => {
     expect(merges.map(({ body }) => JSON.parse(body ?? "").sha)).toEqual(["head", "build"]);
   });
 
-  it("reads no checks of a skipped draft", async () => {
-    stubFetch([githubHeads("head", "main", "[skip ci] Update posts/a")]);
+  it("reports a skipped draft as idle, with the state of its last build", async () => {
+    const skipped = "chore(cms): update posts/a [skip ci]";
+    const draft = (...messages: string[]) => [
+      githubHeads("head", "main", skipped),
+      {
+        body: {
+          ...draftComparison.body,
+          total_commits: messages.length,
+          commits: messages.map((message, index) => ({
+            sha: `c${index}`,
+            commit: { message, author: { date: "2026-01-01T00:00:00Z" } },
+          })),
+        },
+      },
+    ];
 
+    stubFetch(draft(skipped));
     await expect(storage().getDeployment("preview")).resolves.toEqual({
       state: "idle",
       revision: "head",
     });
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+
+    calls.length = 0;
+    stubFetch([
+      ...draft("chore(cms): build preview", "chore(cms): build preview", skipped),
+      { body: { statuses: [{ context: "netlify/site", state: "success", target_url: null }] } },
+      { body: { check_runs: [] } },
+    ]);
+    await expect(storage().getDeployment("preview")).resolves.toEqual({
+      state: "idle",
+      revision: "head",
+      earlier: "success",
+    });
+    expect(calls[2]?.url).toContain("/commits/c1/status");
   });
 
   it("lists a commit's tree once across requests", async () => {
@@ -1569,6 +1596,30 @@ describe("GitLab requests", () => {
     stubFetch([gitlabHeads(null)]);
 
     expect(await storage().getDeployment("preview")).toBeNull();
+  });
+
+  // A rebase gives the last build another id, which no host reports on, however recent the build was.
+  it("offers no earlier preview once a rebase renamed its commit", async () => {
+    const now = Date.now();
+    const commit = {
+      id: "rebased",
+      message: "chore(cms): build preview",
+      authored_date: new Date(now - 60_000).toISOString(),
+      committed_date: new Date(now).toISOString(),
+    };
+
+    stubFetch([
+      gitlabHeads("head", "main", "chore(cms): update posts/a [skip ci]"),
+      { body: { id: "base" } },
+      { body: { diffs: [], commits: [commit] } },
+      { body: [] },
+    ]);
+
+    await expect(storage().getDeployment("preview")).resolves.toEqual({
+      state: "idle",
+      revision: "head",
+      earlier: "unknown",
+    });
   });
 
   it("starts a build with an empty commit on a skipped draft", async () => {
