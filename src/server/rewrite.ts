@@ -3,8 +3,9 @@ import type { Root } from "mdast";
 import type { Handle } from "mdast-util-from-markdown";
 import { toMarkdown } from "mdast-util-to-markdown";
 import { client as config } from "virtual:astronaut-cms/server";
-import { parseBody } from "@/shared/body-validation";
+import { parseBody, validateBody, validateTree } from "@/shared/body-validation";
 import { findComponent } from "@/shared/component-lookup";
+import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
 import { isRecord, objectShape, type FieldSchema } from "@/shared/field-schema";
 import {
   attributeSource,
@@ -65,6 +66,24 @@ const destination = (url: string): string =>
     "![](".length,
     -")\n".length,
   );
+
+/** A name may hold characters that end the markup around it, so a rewrite may add no finding and lose no reference. */
+function assertIntact(root: Root, body: string, { id, format }: EntryContent): void {
+  const before = validateTree(root, config.components);
+  const after = validateBody(body, format, config.components);
+
+  if (
+    after.diagnostics.length > before.diagnostics.length ||
+    after.leaves.length !== before.leaves.length ||
+    after.images.length !== before.images.length
+  ) {
+    throw new ContentValidationError([
+      diagnostic(
+        `The new name would break the content of "${id}" that uses it. Choose one without special characters such as \` or |.`,
+      ),
+    ]);
+  }
+}
 
 /** `body` with every image, definition and component prop `visit` replaces respelled in place. A body that does not parse is left as it is. */
 function rewriteBody(entry: EntryContent, visit: LeafVisitor): string {
@@ -129,7 +148,13 @@ function rewriteBody(entry: EntryContent, visit: LeafVisitor): string {
     }
   }
 
-  return applyEdits(entry.body, edits);
+  if (!root || edits.length === 0) return entry.body;
+
+  const body = applyEdits(entry.body, edits);
+
+  assertIntact(root, body, entry);
+
+  return body;
 }
 
 /** `entry` with every leaf `visit` replaces respelled, null where it replaces none. */

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { client } from "virtual:astronaut-cms/server";
 import { entryMentions, scanFile } from "@/shared/mentions";
 import { validateBody } from "@/shared/body-validation";
+import { ContentValidationError } from "@/shared/diagnostics";
 import { rebased, renamed, rewriteEntry } from "@/server/rewrite";
 import {
   blockingReferences,
@@ -242,6 +243,24 @@ describe("rewriting references", () => {
 
     expect(image?.body).toContain("![alt](<../../assets/a (1).png>)");
     expect(image?.data).toBe(hello.data);
+  });
+
+  it.each([
+    [
+      "adds an element",
+      'lone ` <Figure src="/src/assets/cover.png" alt="A" />',
+      "a`<img src='x' onerror='alert(1)' />.png",
+    ],
+    [
+      "splits a cell",
+      '| a |\n| - |\n| <Figure src="/src/assets/cover.png" alt="A" /> |',
+      "a|b.png",
+    ],
+    ["loses an image", "lone ` ![a](/src/assets/cover.png)", "a`b c.png"],
+  ])("refuses a name that %s", (_, body, to) => {
+    const visit = renamed({ library: "repo", path: "cover.png" }, to, hello.path);
+
+    expect(() => rewriteEntry(posts, { ...hello, body }, visit)).toThrow(ContentValidationError);
   });
 
   it("respells only the renamed literal of a hand formatted prop", () => {
