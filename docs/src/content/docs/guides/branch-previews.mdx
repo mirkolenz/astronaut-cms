@@ -75,7 +75,11 @@ One config serves both builds when the preview build sets `BUILD_TARGET=preview`
 ```ts title="astro.config.ts"
 cms({
   admin: process.env.BUILD_TARGET === "preview" ? "disabled" : "integrated",
-  storage: { type: "gitlab", project: "acme/site", clientId: process.env.CMS_GITLAB_CLIENT_ID },
+  storage: {
+    type: "gitlab",
+    project: "acme/site",
+    clientId: process.env.ASTRONAUT_CMS_GITLAB_CLIENT_ID,
+  },
 });
 ```
 
@@ -96,7 +100,7 @@ Preview status follows the configured deployment check on the exact draft revisi
 - **View preview** once the CMS confirms a successful build for the current draft. An unreported build stays unverified and can be retried.
 
 After publishing, the publish bar follows the deployment of the live site and links Astro's [`site`](https://docs.astro.build/en/reference/configuration-reference/#site).
-It needs `site` to be set, and follows the same `status`.
+It needs `site` to be set, and follows the same `checks`.
 
 ## On-demand builds
 

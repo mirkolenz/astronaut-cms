@@ -61,7 +61,11 @@ export default defineConfig({
       admin: standalone ? "standalone" : "disabled",
       adminOrigin: "https://cms.example.com",
       mountPoint: standalone ? "/" : "/cms",
-      storage: { type: "github", repo: "acme/site", clientId: process.env.GITHUB_CLIENT_ID },
+      storage: {
+        type: "github",
+        repo: "acme/site",
+        clientId: process.env.ASTRONAUT_CMS_GITHUB_CLIENT_ID,
+      },
     }),
   ],
 });
@@ -71,7 +75,7 @@ Keep `site` pointed at the public website in both builds so editors can open the
 Astro's `security.allowedDomains` lets the Node adapter accept the public hostname.
 [`adminOrigin`](../../reference/configuration/#adminorigin) pins OAuth and the admin to that origin, and a standalone build requires it.
 Register `https://cms.example.com/api/callback` with the GitHub App.
-Set `GITHUB_CLIENT_ID` and `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` on the admin host.
+Set `ASTRONAUT_CMS_GITHUB_CLIENT_ID` and `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` on the admin host.
 For other adapters and providers, see [Storage Backends](../storage-backends/).
 
 The standalone build reads the same collection schemas and CMS configuration.
