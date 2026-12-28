@@ -37,7 +37,7 @@ export default defineConfig({
       "shiki/themes": src("client/bundle/shiki.ts"),
     }),
     tailwindcss(),
-    // The logo of the sign-in page, for high-density screens.
+    // The logo, sized for the sign-in page on high-density screens.
     shrinkImages(256),
     // The licenses of the packages compiled in, which their terms require to travel with them.
     thirdPartyLicenses({
@@ -141,7 +141,10 @@ export default defineConfig({
           input: { styles: src("astro/styles.css") },
           output: {
             assetFileNames: ({ names }) =>
-              names.includes("styles.css") ? "[name][extname]" : "assets/[name]-[hash][extname]",
+              // Exported by the package, so their names have to be stable.
+              names.includes("styles.css") || names.includes("logo.png")
+                ? "[name][extname]"
+                : "assets/[name]-[hash][extname]",
           },
         },
       },

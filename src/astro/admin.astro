@@ -7,6 +7,7 @@ import {
   HARDENING_HEADERS,
   signInText,
 } from "astronaut-cms/internal";
+import logoUrl from "astronaut-cms/logo.png?url";
 // Server-rendered, so each needs an entry in `optimizeDeps` of `vite-plugin.ts`.
 import { Alert } from "astronaut-cms/ui/alert";
 import { Button } from "astronaut-cms/ui/button";
@@ -95,6 +96,8 @@ for (const [name, value] of Object.entries({
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+    <link rel="icon" href={logoUrl} type="image/png" />
+    <link rel="apple-touch-icon" href={logoUrl} />
     <title>Astronaut CMS</title>
     <!-- Where Vite and the admin read the nonce from, see `client/lib/csp.ts`. -->
     <meta property="csp-nonce" nonce={nonce} />

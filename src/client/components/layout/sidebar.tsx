@@ -21,8 +21,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/client/components/ui/sidebar";
-// `?url` keeps this a URL string, as a bare image import resolves to Astro's ImageMetadata.
-import logoUrl from "@/brand/logo-64.webp?url";
 
 const LIBRARY_ICONS = { repo: Image, s3: Cloud } satisfies Record<MediaLibraryId, ComponentIcon>;
 
@@ -77,7 +75,7 @@ export function AppSidebar() {
                 className="text-base font-semibold"
                 onClick={() => setOpenMobile(false)}
               >
-                <img src={logoUrl} alt="" className="size-8" />
+                <span className="size-8 shrink-0 bg-logo" />
                 <span>{t(($) => $.layout.appName)}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>

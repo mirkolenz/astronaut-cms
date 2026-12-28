@@ -44,6 +44,7 @@
     "./*.astro": "./src/astro/*.astro",
     "./styles.css": "./dist/styles/styles.css",
     "./theme.css": "./src/astro/theme.css",
+    "./logo.png": "./dist/styles/logo.png",
     "./bootstrap": "./dist/admin/bootstrap.js",
     "./internal": {
       "astronaut-cms-admin": null,

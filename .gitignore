@@ -19,3 +19,7 @@ dist
 /result-*
 
 /*.tgz
+
+# Working files of the logo
+/src/brand/*
+!/src/brand/logo.png

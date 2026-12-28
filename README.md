@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mirkolenz/astronaut-cms/main/src/brand/logo.png" alt="Astronaut CMS logo" width="160">
+</p>
+
 # Astronaut CMS
 
 A Git-native headless CMS built as an Astro integration.
