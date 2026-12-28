@@ -23,13 +23,15 @@ import { useEffect } from "react";
 import { z } from "astro/zod";
 import { config } from "@/client/lib/config";
 import { abortable } from "@/client/lib/abort";
-import { cmsToolCatalog, runTool } from "@/client/lib/tools";
 import { INTERRUPTED, type AnyCmsTool, type ToolAnnotations } from "@/shared/tools/types";
 import type {
   WebmcpModelContext,
   WebmcpToolAnnotations,
   WebmcpToolResult,
 } from "@/client/lib/webmcp/types";
+
+// On demand, as the catalog brings the content parser along, which few browsers need at startup.
+const loadTools = () => import("@/client/lib/tools");
 
 const asResult = (value: unknown): WebmcpToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value) ?? "null" }],
@@ -55,6 +57,8 @@ async function run(
   }
 
   if (signal.aborted) throw new Error(INTERRUPTED);
+
+  const { runTool } = await loadTools();
 
   // A started operation cannot be called back, so a stop only ends the wait,
   // and says so as the assistant does for a call its turn left behind.
@@ -118,6 +122,8 @@ async function registerAll(signal: AbortSignal): Promise<void> {
   const context = document.modelContext;
 
   if (!context || signal.aborted) return;
+
+  const { cmsToolCatalog } = await loadTools();
 
   await Promise.all(
     Object.entries(cmsToolCatalog).map(([name, tool]) => register(context, name, tool, signal)),

@@ -7,7 +7,12 @@ import { defineConfig, perEnvironmentPlugin } from "vite";
 import { dts } from "rolldown-plugin-dts";
 import pkg from "./package.json" with { type: "json" };
 import { thirdPartyLicenses } from "./vite.licenses.ts";
-import { dependencyPolicy, environmentAliases, shrinkImages } from "./vite.plugins.ts";
+import {
+  deferPackages,
+  dependencyPolicy,
+  environmentAliases,
+  shrinkImages,
+} from "./vite.plugins.ts";
 import { ADMIN_EXTERNALS } from "./src/integration/licenses.ts";
 
 const src = (path: string) => resolve(import.meta.dirname, "src", path);
@@ -73,6 +78,8 @@ export default defineConfig({
       semicolons: true,
       quoteStyle: "double",
     }),
+    // The admin opens without waiting for the editor and its parsers.
+    deferPackages("client", src("client/index.tsx"), ["lexical", "micromark", "acorn"]),
     // One declaration file beside each library entry. Not in `rolldownOptions.plugins`,
     // which the worker builds share, and whose `buildStart` would reset the plugin's state.
     {

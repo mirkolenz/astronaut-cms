@@ -134,3 +134,31 @@ export function environmentAliases(environment: string, aliases: Record<string, 
     },
   };
 }
+
+/**
+ * Fails the build of an environment when its `entry` loads one of `packages` up front,
+ * which only a dynamic import may bring in, and names the imports that lead there.
+ */
+export function deferPackages(environment: string, entry: string, packages: string[]): Plugin {
+  return {
+    name: "defer-packages",
+    apply: "build",
+    applyToEnvironment: ({ name }) => name === environment,
+    buildEnd(error) {
+      if (error) return;
+
+      // Each module by the imports leading to it. A map also iterates over what is added meanwhile.
+      const paths = new Map([[entry, [entry]]]);
+
+      for (const [id, path] of paths) {
+        const owner = owningPackage(id)?.name;
+
+        if (owner && packages.includes(owner))
+          this.error(`${owner} has to load on demand, but is imported by:\n${path.join("\n")}`);
+
+        for (const imported of this.getModuleInfo(id)?.importedIds ?? [])
+          if (!paths.has(imported)) paths.set(imported, [...path, imported]);
+      }
+    },
+  };
+}
