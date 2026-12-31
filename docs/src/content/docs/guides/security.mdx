@@ -94,6 +94,7 @@ Two things in the CMS do not work that way: the assistant relay and an object-st
 So the server re-checks repository access before it serves any request, and records the confirmation in the session cookie so it stands for [`session.accessCheckSeconds`](../../reference/configuration/#session), five minutes by default.
 It lives in the cookie rather than in memory because a serverless deployment answers most requests from an instance that has never seen this editor before, and an in-memory window would mean an outbound round trip on the critical path of nearly every request.
 Removing someone's access therefore stops them spending your AI budget and rewriting your bucket within that window, not when the cookie expires after `session.maxAgeSeconds`, thirty days by default.
+A session nobody uses ends two weeks after its last renewal, so an old copy of the cookie stops working.
 Only a definite refusal by the provider ends the session.
 An outage or a rate limit keeps the last confirmation for one more window, so a provider hiccup does not lock every editor out, and only after that do requests fail with the outage.
 A failed check is remembered like an answer, so requests during an outage do not each wait on the provider again.
@@ -180,11 +181,11 @@ cms({
 
 These are host-only, encrypted where they carry claims, `HttpOnly`, scoped to the admin API and `Secure` outside loopback.
 
-| Cookie                     | When and why                                                                             | Lifetime                                                                            |
-| -------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `astronaut_cms_login`      | After **Sign in**, binds the OAuth callback to the browser and remembers the return path | Cleared on a matching callback, at most 10 minutes                                  |
-| `astronaut_cms_session`    | After repository access is verified, authenticates the editor                            | Up to `session.maxAgeSeconds` from sign-in, 30 days by default, cleared on sign-out |
-| `astronaut_cms_signed_out` | After sign-out, a constant marker blocks late session renewals                           | Until the next successful sign-in or `session.maxAgeSeconds`                        |
+| Cookie                     | When and why                                                                             | Lifetime                                                                                               |
+| -------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `astronaut_cms_login`      | After **Sign in**, binds the OAuth callback to the browser and remembers the return path | Cleared on a matching callback, at most 10 minutes                                                     |
+| `astronaut_cms_session`    | After repository access is verified, authenticates the editor                            | Up to `session.maxAgeSeconds` from sign-in, 30 days by default, or 14 days unused, cleared on sign-out |
+| `astronaut_cms_signed_out` | After sign-out, a constant marker blocks late session renewals                           | Until the next successful sign-in or `session.maxAgeSeconds`                                           |
 
 As the operator, cover sign-in, IP-based limits, Git provider accounts, the assistant and any custom pages in your privacy notice and processing agreements.
 Removing an entry leaves it in the Git history, so plan separately how to erase personal data.

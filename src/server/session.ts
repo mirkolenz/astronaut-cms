@@ -13,6 +13,9 @@ import type { DevBranch } from "@/server/storage/dev-branch";
 
 const MAX_COOKIE_BYTES = 4096;
 
+/** How long after its last renewal an unused sign-in ends, and with it any old copy of its token. */
+const IDLE_MS = 14 * 24 * 60 * 60_000;
+
 /** Renewed this long before the provider token lapses, so a request never races it. */
 const REFRESH_MARGIN_MS = 60_000;
 
@@ -99,7 +102,7 @@ export function createCookies(path: string, { maxAgeMs }: Pick<ServerSessionConf
 
       async issue(url: URL, key: SessionKey, claims: T): Promise<string> {
         const now = Date.now();
-        const expiry = (since?.(claims) ?? now) + lifetime;
+        const expiry = Math.min((since?.(claims) ?? now) + lifetime, now + IDLE_MS);
 
         return set(url, await seal(key, claims, expiry), expiry - now);
       },

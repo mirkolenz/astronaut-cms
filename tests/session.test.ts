@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createCookies,
   isSameOrigin,
@@ -78,6 +78,27 @@ describe("sealed session", () => {
 
     await expect(cookies.session.verify(key, token)).resolves.toBeTruthy();
     await expect(shorter.session.verify(key, token)).resolves.toBeNull();
+  });
+
+  it("ends a session nobody used for two weeks, and keeps one in use", async () => {
+    const DAY_MS = 24 * HOUR_MS;
+    const monthly = createCookies("/cms/api", { ...settings, maxAgeMs: 30 * DAY_MS });
+    const issue = async () =>
+      monthly.session.read(requestWith(await monthly.session.issue(url, key, session))) ?? "";
+
+    try {
+      const unused = await issue();
+
+      vi.useFakeTimers({ now: Date.now() + 10 * DAY_MS, toFake: ["Date"] });
+
+      const renewed = await issue();
+
+      vi.setSystemTime(Date.now() + 5 * DAY_MS);
+      await expect(monthly.session.verify(key, unused)).resolves.toBeNull();
+      await expect(monthly.session.verify(key, renewed)).resolves.toMatchObject(session);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renews a token before it lapses, not after", () => {

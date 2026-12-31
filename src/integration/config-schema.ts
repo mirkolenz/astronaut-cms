@@ -29,7 +29,7 @@ const positiveInt = z.int().positive();
 const fraction = z.number().min(0).max(1);
 
 const sessionSchema = z.strictObject({
-  /** How long a session lasts after sign-in, however often it is renewed, in seconds (default: 30 days). */
+  /** How long a session lasts after sign-in, however often it is renewed, in seconds (default: 30 days). One unused for 14 days ends earlier. */
   maxAgeSeconds: positiveInt.default(30 * 24 * 60 * 60),
   /**
    * How long the provider's confirmation that the editor may still write to the
@@ -39,6 +39,8 @@ const sessionSchema = z.strictObject({
   accessCheckSeconds: z
     .int()
     .nonnegative()
+    // A session in use is renewed with each check, well before its idle limit.
+    .max(24 * 60 * 60)
     .default(5 * 60),
 });
 

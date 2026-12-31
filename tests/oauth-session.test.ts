@@ -391,7 +391,7 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   callback.searchParams.set("code", "test-code");
   callback.searchParams.set("state", authorize.searchParams.get("state") ?? "");
   const signedIn = await handle(new Request(callback, { headers: { cookie: login } }));
-  const cookie = cookieOf(signedIn, "Max-Age=2592000") ?? "";
+  const cookie = cookieOf(signedIn, "Max-Age=1209600") ?? "";
   expect(signedIn.headers.get("location")).toBe("/cms/posts/");
   expect(cookie).toMatch(/^astronaut_cms_session=/);
 
@@ -428,11 +428,17 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   // A renewal carries the sign-in time on, so even a session in use ends 30 days after it.
   const DAY_MS = 86_400_000;
   const signInTime = Date.now();
-  vi.useFakeTimers({ toFake: ["Date"], now: signInTime + 20 * DAY_MS });
-  const renewal = await handle(new Request(page, { headers: { cookie } }));
-  const renewed = cookieOf(renewal) ?? "";
-  expect(renewed).toMatch(/^astronaut_cms_session=/);
-  expect(renewed).not.toBe(cookie);
+  let renewed = cookie;
+  vi.useFakeTimers({ toFake: ["Date"] });
+
+  for (const day of [10, 20]) {
+    vi.setSystemTime(signInTime + day * DAY_MS);
+    const renewal = cookieOf(await handle(new Request(page, { headers: { cookie: renewed } })));
+    expect(renewal).toMatch(/^astronaut_cms_session=/);
+    expect(renewal).not.toBe(renewed);
+    renewed = renewal ?? "";
+  }
+
   vi.setSystemTime(signInTime + 31 * DAY_MS);
   const expired = await handle(new Request(page, { headers: { cookie: renewed } }));
   expect(expired.status).toBe(401);
@@ -480,7 +486,7 @@ it("hands out a renewed session although its access check fails", async () => {
 
   down = true;
   vi.setSystemTime(Date.now() + 86_400_000);
-  const failed = await probe(cookieOf(signedIn, "Max-Age=2592000"));
+  const failed = await probe(cookieOf(signedIn, "Max-Age=1209600"));
   expect(failed.ok).toBe(false);
 
   // Past the minute the renewal answers for the used token.

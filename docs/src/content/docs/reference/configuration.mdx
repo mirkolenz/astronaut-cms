@@ -167,11 +167,12 @@ How long an editor stays signed in and how often the provider confirms that they
 { maxAgeSeconds?: number; accessCheckSeconds?: number }
 ```
 
-| Property             | Default          | Description                                                                                                 |
-| -------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------- |
-| `maxAgeSeconds`      | `2592000` (30 d) | How long a session lasts after sign-in, however often it is renewed                                         |
-| `accessCheckSeconds` | `300` (5 min)    | How long a confirmation stands, and so how quickly a revoked editor is signed out. `0` checks every request |
+| Property             | Default          | Description                                                                                                                    |
+| -------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `maxAgeSeconds`      | `2592000` (30 d) | How long a session lasts after sign-in, however often it is renewed                                                            |
+| `accessCheckSeconds` | `300` (5 min)    | How long a confirmation stands, and so how quickly a revoked editor is signed out. `0` checks every request, a day is the most |
 
+A session nobody uses for 14 days ends earlier.
 Reducing `maxAgeSeconds` applies to existing sessions on their next request, measured from the original sign-in.
 Increasing it extends a session that is still active at its next access check.
 A shorter access check interval costs one provider request per editor and window.
