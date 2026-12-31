@@ -51,9 +51,15 @@ export function codeOfStatus(status: number): ErrorCode {
   return status >= 500 ? "upstream" : "invalid";
 }
 
+/** What a request of entry data may hold, which is text. A media upload takes its own route. */
+export const MAX_DATA_BYTES = 4 * 1024 * 1024;
+
 /** The body as JSON, a malformed one being the caller's mistake rather than a failure of the server. */
-export async function readJson(request: Request, maxBytes: number): Promise<unknown> {
-  const body = await readBody(request, maxBytes);
+export async function readJson(
+  message: Pick<Request, "headers" | "body">,
+  maxBytes: number,
+): Promise<unknown> {
+  const body = await readBody(message, maxBytes);
 
   try {
     return JSON.parse(body);

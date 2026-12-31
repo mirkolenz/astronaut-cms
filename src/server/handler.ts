@@ -9,24 +9,27 @@ import {
   server as serverConfig,
 } from "virtual:astronaut-cms/server";
 import {
+  ANSWER_HEADER,
   API_BASE,
   API_CALLBACK,
-  ANSWER_HEADER,
+  API_LOGIN,
+  API_LOGOUT,
+  API_MEDIA,
+  API_PAGES,
+  API_RPC,
+  API_SESSION,
+  API_UPLOAD,
   ERROR_PARAM,
   MAX_BATCH_OPS,
   RETURN_PARAM,
   SIGNED_IN_PARAM,
-  SIGNED_OUT,
   VERSION,
   type SessionState,
   type SignInError,
 } from "@/shared/auth";
 import { isWriteOperation } from "@/shared/operations";
-import { ContentValidationError } from "@/shared/diagnostics";
 import {
-  BodyTooLargeError,
   HARDENING_HEADERS,
-  IncompleteBodyError,
   ASSISTANT_HEADER,
   matchesEtag,
   parseByteRange,
@@ -36,253 +39,63 @@ import {
 import { fetchRange } from "@/server/ranges";
 import { sha256Schema } from "@/server/lfs";
 import { parseMediaLibrary, servedContentType } from "@/shared/media";
-import { cmsPath, isLoopback, isWithinPath, joinUrl, withoutTrailingSlash } from "@/shared/url";
-import { networkOf, RateLimiter } from "@/shared/rate-limit";
-import { Coalesced } from "@/shared/coalesce";
+import { isWithinPath, withoutTrailingSlash } from "@/shared/url";
+import { RateLimiter } from "@/shared/rate-limit";
 import { createRelay } from "@/ai/handler";
 import { createContext, type RequestContext } from "@/server/context";
-import { AdminAccessError, adminRequest } from "@/server/access-proxy";
-import { ApiError, ERROR_STATUS, HttpError, readJson } from "@/server/errors";
+import { adminUrl, type ProxyIdentity } from "@/server/access-proxy";
+import {
+  apiPath,
+  callbackUrl,
+  cookies,
+  homePath,
+  provider,
+  sessionKey,
+  signInLimited,
+  signInRedirect,
+  signInWait,
+  toProvider,
+  unseal,
+} from "@/server/authentication";
+import { HttpError, MAX_DATA_BYTES, readJson } from "@/server/errors";
+import { failureOf, logSecurity, toResponse } from "@/server/failures";
+import {
+  answerBy,
+  fromAdmin,
+  fromAdminPage,
+  fromAnyone,
+  fromAnySite,
+  fromEditor,
+  type Arrival,
+  type EditorVisit,
+  type Groups,
+  type Route,
+  type Settled,
+  type Visit,
+} from "@/server/routes";
 import { upstreamFetch } from "@/server/upstream";
-import { MergeConflictError, StaleWriteError, isNotFound } from "@/server/storage/types";
 import { assertSiteMediaEditable, dispatch, type OperationResult } from "@/server/operations";
 import {
   AccessDeniedError,
-  authorizationUrl,
   challengeFor,
-  clientSecret,
-  createVerifier,
   exchangeCode,
-  OAuthError,
-  refreshSession,
   revokeToken,
-  verifyAccess,
   type ProviderConfig,
 } from "@/server/oauth";
-import {
-  createCookies,
-  editorActor,
-  isSameOrigin,
-  needsRefresh,
-  sealingKey,
-  type Session,
-} from "@/server/session";
+import { editorActor } from "@/server/session";
 import type { DevBranch } from "@/server/storage/dev-branch";
-import type { Failure } from "@/shared/errors";
-
-/** An RPC body is entry data, which is text. A media upload takes its own route. */
-const MAX_RPC_BYTES = 4 * 1024 * 1024;
 
 const MAX_RETURN_BYTES = 2048;
 const stateSchema = z.base64url().length(43);
 
-/** Sign-in, the only work an unauthenticated caller can cause, per client network. */
-const signIn = new RateLimiter(20);
-
-/** Code exchanges, which call the provider, charged to everybody at once and behind {@link signIn}. */
+/** Code exchanges, which call the provider, charged to everybody at once and behind the per-network sign-in limit. */
 const exchanges = new RateLimiter(120);
-
-// Bound log volume per reason and instance.
-const securityLogs = new RateLimiter(5);
-
-function logSecurity(
-  event: "signInFailed" | "signedOut" | "forbidden" | "rateLimited" | "invalidClientAddress",
-  reason?: SignInError | "signIn" | AdminAccessError["reason"],
-  cause?: unknown,
-): void {
-  if (securityLogs.count(reason ?? event)) return;
-
-  console.warn({ source: "astronaut-cms", event, reason, cause });
-}
 
 /** The assistant's relay, which exists only where the assistant does. */
 const assistant = serverConfig.ai && createRelay(serverConfig.ai);
 
-/** Path of the CMS API, which is also where its cookies apply, so they never reach the site's or the admin's pages. */
-const apiPath = joinUrl(serverConfig.root, API_BASE);
-
-const cookies = createCookies(apiPath, serverConfig.session);
-
-export const homePath = cmsPath(serverConfig, "/");
-const callbackPath = cmsPath(serverConfig, API_CALLBACK);
-const callbackUrl = (url: URL): string => new URL(callbackPath, url.origin).href;
-
-/** Bind all cookies to this deployment and proxy identity with one key per request. */
-function sessionKey(provider: ProviderConfig, subject: string | null): Uint8Array {
-  return sealingKey(
-    JSON.stringify([
-      clientSecret(provider),
-      provider.type,
-      provider.clientId,
-      ...(provider.type === "github"
-        ? [null, `${provider.owner}/${provider.repo}`]
-        : [provider.instanceUrl, provider.project]),
-      subject,
-    ]),
-  );
-}
-
-/** The configured provider, or null when this deployment stores content locally. */
-const provider = serverConfig.storage.type === "local" ? null : serverConfig.storage;
-
-/** A request without a usable session, told apart for the same reason as in {@link Authenticated}. */
-type Unauthenticated = { kind: "anonymous" } | { kind: "misconfigured" } | { kind: "remote" };
-
-/** A session after its access check. */
-type CheckedSession =
-  | { kind: "session"; session: Session }
-  /** A real session whose editor no longer has repository access. */
-  | { kind: "revoked"; session: Session }
-  /** A real session the provider could not be asked about for too long. */
-  | { kind: "unconfirmed"; session: Session; failure: unknown };
-
-/**
- * What a request turned out to be. `misconfigured` stays apart from `anonymous` so the sign-in page can say why nobody can sign in.
- * `cookie` is set when the session changed, which the browser has to be given however the check went, its refresh token being used up.
- */
-type Authenticated = (CheckedSession & { cookie?: string }) | Unauthenticated;
-
-/** The session the cookie carries as sealed, before the provider is asked about it, which is all signing out needs. */
-async function unseal(
-  raw: string | undefined,
-  provider: ProviderConfig,
-  subject: string | null,
-): Promise<{ kind: "sealed"; session: Session; key: Uint8Array } | Unauthenticated> {
-  // No cookie, no work, and no way to learn from the answer whether the deployment is configured.
-  if (!raw) return { kind: "anonymous" };
-
-  let key: Uint8Array;
-
-  try {
-    key = sessionKey(provider, subject);
-  } catch {
-    return { kind: "misconfigured" };
-  }
-
-  const session = await cookies.session.verify(key, raw);
-
-  return session ? { kind: "sealed", session, key } : { kind: "anonymous" };
-}
-
-/** Who a request is from and whether they may still act: the session renewed and re-checked where due, its cookie re-issued once. */
-async function authenticate(
-  request: Request,
-  url: URL,
-  subject: string | null,
-  local?: DevBranch,
-): Promise<Authenticated> {
-  // Local files are only ever edited on a loopback name.
-  if (!provider && !isLoopback(url)) return { kind: "remote" };
-
-  if (cookies.signedOut.read(request)) return { kind: "anonymous" };
-
-  // `astro dev` has no provider: the editor is whoever reaches it on a loopback name, since a DNS name can be rebound.
-  if (!provider) {
-    const login = local?.login ?? "local";
-
-    return { kind: "session", session: { id: 0, token: "", signedInAt: 0, login, local } };
-  }
-
-  const sealed = await unseal(cookies.session.read(request), provider, subject);
-
-  if (sealed.kind !== "sealed") return sealed;
-
-  const { session: stored, key } = sealed;
-  let session = stored;
-
-  if (needsRefresh(session)) {
-    const { refreshToken } = session;
-
-    if (!refreshToken) return { kind: "anonymous" };
-
-    // Shared, since both providers rotate the refresh token and one navigation fires several requests.
-    const renewed = await refreshes.run(refreshToken, () =>
-      refreshSession(provider, refreshToken, session),
-    );
-
-    if (!renewed) return { kind: "anonymous" };
-
-    // The access confirmation carries over, a new token not changing it.
-    session = { ...renewed, ...(session.checkedAt != null && { checkedAt: session.checkedAt }) };
-  }
-
-  const checked = await checkSession(provider, session);
-
-  if (checked.kind === "anonymous" || checked.session === stored) return checked;
-
-  return { ...checked, cookie: await cookies.session.issue(url, key, checked.session) };
-}
-
-/** Asks the provider about a session whose last check lapsed. */
-async function checkSession(
-  provider: ProviderConfig,
-  session: Session,
-): Promise<CheckedSession | { kind: "anonymous" }> {
-  const { accessCheckMs } = serverConfig.session;
-  const checkedAt = session.checkedAt ?? 0;
-
-  if (checkedAt + accessCheckMs > Date.now()) return { kind: "session", session };
-
-  try {
-    const { actor, at } = await checks.run(session.token, () =>
-      checkAccess(provider, session.token),
-    );
-
-    if (actor === null) return { kind: "revoked", session };
-
-    return actor === editorActor(session)
-      ? { kind: "session", session: { ...session, checkedAt: at } }
-      : { kind: "anonymous" };
-  } catch (failure) {
-    // An unknown token is a lapsed session. An outage keeps the last good check for one more window.
-    if (failure instanceof ApiError && failure.status === 401) return { kind: "anonymous" };
-
-    return checkedAt + 2 * accessCheckMs <= Date.now()
-      ? { kind: "unconfirmed", session, failure }
-      : { kind: "session", session };
-  }
-}
-
-/** What the provider answered about a token, and when. */
-interface AccessCheck {
-  /** The editor, null for one who may no longer edit the site. */
-  actor: string | null;
-  /** Epoch milliseconds, which becomes the session's `checkedAt`. */
-  at: number;
-}
-
-/** How long a provider outage answers for a token, short since only definite answers deserve the full window. */
-const FAILURE_TTL_MS = 15_000;
-
-/**
- * Token to its latest answer, so a client replaying a cookie with a lapsed `checkedAt` cannot cost a
- * provider round trip per request. An outage is kept only briefly, so a recovered provider is asked again soon.
- */
-const checks = new Coalesced<AccessCheck>(serverConfig.session.accessCheckMs, FAILURE_TTL_MS);
-
-/** How long a completed refresh answers for the token it consumed, outlasting a request that read the cookie just before. */
-const REFRESH_TTL_MS = 60_000;
-
-/** Refresh token to the session that replaced it, or null where the provider refused it. */
-const refreshes = new Coalesced<Session | null>(REFRESH_TTL_MS);
-
-/** Whose token this is. Only a definite refusal is an answer, anything else is thrown. */
-async function checkAccess(provider: ProviderConfig, token: string): Promise<AccessCheck> {
-  try {
-    return { at: Date.now(), actor: editorActor(await verifyAccess(provider, token)) };
-  } catch (err) {
-    if (!(err instanceof AccessDeniedError)) throw err;
-
-    logSecurity("forbidden", undefined, err);
-
-    return { at: Date.now(), actor: null };
-  }
-}
-
 /** Only a verified session can receive site metadata. */
-function sessionState(
-  authenticated: Exclude<Authenticated, { kind: "unconfirmed" }>,
-): SessionState {
+function sessionState(authenticated: Settled): SessionState {
   if (authenticated.kind === "session") {
     const { session } = authenticated;
 
@@ -297,23 +110,12 @@ function sessionState(
     : { editor: null, error: authenticated.kind };
 }
 
-const hardening = Object.entries(HARDENING_HEADERS);
-
-/** Apply the same access checks and bounded security logging to admin pages and the API. */
-export async function guardAdminPage(request: Request): Promise<Response | undefined> {
-  try {
-    await adminRequest(request);
-
-    return undefined;
-  } catch (error) {
-    if (!(error instanceof AdminAccessError)) throw error;
-
-    return new Response(failureOf(error).message, {
-      status: ERROR_STATUS.forbidden,
-      headers: { ...HARDENING_HEADERS, "cache-control": "private, no-store" },
-    });
-  }
-}
+/** What every answer carries unless its route decided otherwise. */
+const defaultHeaders = Object.entries({
+  ...HARDENING_HEADERS,
+  "cache-control": "private, no-store",
+  [ANSWER_HEADER]: VERSION,
+});
 
 /** The whole API for one request, `clientAddress` being the caller's as the adapter determined it, `local` set by `astro dev`. */
 export async function handle(
@@ -321,146 +123,92 @@ export async function handle(
   clientAddress?: string,
   local?: DevBranch,
 ): Promise<Response> {
-  const response = await answer(request, clientAddress, local).catch(toResponse);
+  const response = await answer({ request, clientAddress, local }).catch(toResponse);
 
-  for (const [name, value] of hardening) response.headers.set(name, value);
-
-  if (!response.headers.has("cache-control")) {
-    response.headers.set("cache-control", "private, no-store");
-  }
-
-  if (!response.headers.has(ANSWER_HEADER)) response.headers.set(ANSWER_HEADER, VERSION);
-
-  return response;
-}
-
-async function answer(
-  request: Request,
-  clientAddress?: string,
-  local?: DevBranch,
-): Promise<Response> {
-  const { url, subject } = await adminRequest(request);
-  const path = withoutTrailingSlash(url.pathname.slice(apiPath.length));
-
-  // Only the provider's callback can arrive cross-site. The sign-in cookie vouches for it.
-  const callback = path === "/callback" && request.method === "GET";
-
-  if (!callback && !isSameOrigin(request, url)) {
-    throw new HttpError("Cross-origin request blocked.", "forbidden");
-  }
-
-  if (callback || (path === "/login" && request.method === "GET")) {
-    return handleSignIn(path, request, url, subject, clientAddress);
-  }
-
-  // A POST, so no page can sign an editor out by navigation, and ahead of `authenticate` so it works for any session.
-  if (path === "/logout" && request.method === "POST") return signOut(request, url, subject);
-
-  const authenticated = await authenticate(request, url, subject, local);
-  const response = await route(path, request, url, authenticated).catch(toResponse);
-
-  // A long stream is when a token lapses mid-request, so even a failed answer carries the renewal.
-  if ("cookie" in authenticated && authenticated.cookie) {
-    response.headers.append("set-cookie", authenticated.cookie);
+  for (const [name, value] of defaultHeaders) {
+    if (!response.headers.has(name)) response.headers.set(name, value);
   }
 
   return response;
 }
 
-/** Whether the browser opens a page, rather than prefetching or embedding one the visitor never asked for. */
-function isPageNavigation({ headers }: Request): boolean {
-  return (
-    (headers.get("sec-fetch-dest") ?? "document") === "document" &&
-    !headers.get("sec-purpose")?.includes("prefetch")
-  );
+async function answer(caller: Omit<Arrival, "url">): Promise<Response> {
+  const url = adminUrl(caller.request);
+  const pathname = withoutTrailingSlash(url.pathname);
+  const path = isWithinPath(pathname, apiPath)
+    ? API_BASE + pathname.slice(apiPath.length)
+    : pathname;
+
+  return answerBy(routes, path, { ...caller, url });
 }
 
-async function handleSignIn(
-  path: "/login" | "/callback",
-  request: Request,
-  url: URL,
-  subject: string | null,
-  clientAddress?: string,
-): Promise<Response> {
-  if (!isPageNavigation(request)) {
-    throw new HttpError("Sign-in requires a page navigation.", "forbidden");
-  }
+/** What the CMS answers, each by the guard its route is made with. */
+const routes: readonly Route[] = [
+  fromAdminPage("GET", API_LOGIN, startSignIn),
+  // The provider sends the browser here. The sign-in cookie vouches for it.
+  fromAnySite("GET", API_CALLBACK, finishSignIn),
+  // A POST, so no page can sign an editor out by navigation, and for any session, even a lapsed one.
+  fromAdmin("POST", API_LOGOUT, signOut),
+  fromAnyone("GET", API_SESSION, ({ authenticated }) => Response.json(sessionState(authenticated))),
+  fromEditor("any", new URLPattern({ pathname: `${API_PAGES}/:key{/*}?` }), servePage),
+  fromEditor("POST", API_RPC, runBatch),
+  fromEditor("GET", new URLPattern({ pathname: `${API_MEDIA}/:library/*` }), serveMedia),
+  fromEditor("PUT", API_UPLOAD, upload),
+  ...(assistant
+    ? [
+        fromEditor("POST", `${API_BASE}/ai/chat/completions`, ({ request, session }) =>
+          assistant(request, session.login),
+        ),
+      ]
+    : []),
+];
 
+async function startSignIn({ request, url, identity, clientAddress }: Visit): Promise<Response> {
   // A bookmark or typed URL opens the admin, where the visitor can choose to sign in.
-  if (path === "/login" && request.headers.get("sec-fetch-site") === "none") {
-    return signInRedirect(homePath);
-  }
+  if (request.headers.get("sec-fetch-site") === "none") return signInRedirect(homePath);
 
-  const returnTo =
-    path === "/login" ? adminPage(url.searchParams.get(RETURN_PARAM), url) : undefined;
+  const retryAfter = signInWait(clientAddress);
 
-  if (path === "/callback" && !provider) {
-    throw new HttpError("This deployment does not sign in.", "invalid");
-  }
+  if (retryAfter) return signInLimited(url, retryAfter);
 
-  let login: VerifiedLogin | undefined;
-  let response: Response;
+  const returnTo = adminPage(url.searchParams.get(RETURN_PARAM), url);
 
-  try {
-    if (path === "/callback") {
-      login = await verifyLogin(request, url, subject);
+  return orFailed(url, returnTo, () => startLogin(url, identity, returnTo));
+}
 
-      // Refused without counting it, since another site can send a visitor here.
-      if (!login) return signInFailed(url, "expired");
-    }
+function finishSignIn({ request, url, identity, clientAddress }: Visit): Promise<Response> {
+  if (!provider) throw new HttpError("This deployment does not sign in.", "invalid");
+
+  return orFailed(url, undefined, async () => {
+    const login = await verifyLogin(request, url, identity);
+
+    // Refused without counting it, since another site can send a visitor here.
+    if (!login) return signInFailed(url, "expired");
 
     const retryAfter = signInWait(clientAddress);
 
     if (retryAfter) return signInLimited(url, retryAfter);
 
-    if (!login) return await startLogin(url, subject, returnTo);
+    const response = await orFailed(url, login.returnTo, () => completeLogin(url, login));
 
-    response = await completeLogin(url, login);
+    // Another tab may have started a newer sign-in. Only consume a matching cookie.
+    response.headers.append("set-cookie", cookies.login.clear(url));
+
+    return response;
+  });
+}
+
+/** A step of the sign-in, whose failure the admin page it returns to explains. */
+async function orFailed(
+  url: URL,
+  returnTo: string | undefined,
+  step: () => Promise<Response>,
+): Promise<Response> {
+  try {
+    return await step();
   } catch (err) {
-    const page = login?.returnTo ?? returnTo;
-    response =
-      err instanceof AccessDeniedError
-        ? signInFailed(url, "access", page, err)
-        : signInFailed(url, "failed", page, err);
+    return signInFailed(url, err instanceof AccessDeniedError ? "access" : "failed", returnTo, err);
   }
-
-  // Another tab may have started a newer sign-in. Only consume a matching cookie.
-  if (login) response.headers.append("set-cookie", cookies.login.clear(url));
-
-  return response;
-}
-
-/** Counts a sign-in step of the caller's network and returns zero, or the seconds to wait if refused. */
-function signInWait(clientAddress?: string): number {
-  const network = networkOf(clientAddress);
-
-  if (!network) logSecurity("invalidClientAddress");
-
-  return signIn.count(network ?? "anonymous");
-}
-
-/** Stop the navigation here so a refusal costs no further page load or session probe. */
-function signInLimited(url: URL, retryAfter: number): Response {
-  logSecurity("rateLimited", "signIn");
-
-  const home = new URL(homePath, url).pathname.replaceAll("&", "&amp;");
-  const lang = clientConfig.locale;
-  const notice =
-    lang === "de"
-      ? `Zu viele Anmeldeversuche. Bitte ${retryAfter} s warten. <a href="${home}">Zurück zur Anmeldung</a>`
-      : `Too many sign-in attempts. Wait ${retryAfter} s. <a href="${home}">Return to sign-in</a>`;
-
-  return new Response(
-    `<!doctype html><html lang="${lang}"><title>Astronaut CMS</title><p>${notice}</p></html>`,
-    {
-      status: 429,
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
-        "retry-after": String(retryAfter),
-      },
-    },
-  );
 }
 
 function signInFailed(url: URL, reason: SignInError, returnTo?: string, cause?: unknown): Response {
@@ -471,20 +219,9 @@ function signInFailed(url: URL, reason: SignInError, returnTo?: string, cause?: 
   return signInRedirect(page.pathname + page.search);
 }
 
-/** Relative destinations and writable headers rule out Response.redirect. */
-function signInRedirect(location: string, ...values: (string | undefined)[]): Response {
-  const headers = new Headers({ location });
-
-  for (const value of values) {
-    if (value) headers.append("set-cookie", value);
-  }
-
-  return new Response(null, { status: 302, headers });
-}
-
-async function signOut(request: Request, url: URL, subject: string | null): Promise<Response> {
+async function signOut({ request, url, identity }: Visit): Promise<Response> {
   const raw = cookies.session.read(request);
-  const sealed = provider && (await unseal(raw, provider, subject));
+  const sealed = provider && (await unseal(raw, provider, identity));
 
   if (provider && sealed?.kind === "sealed") await revokeToken(provider, sealed.session.token);
 
@@ -498,72 +235,28 @@ async function signOut(request: Request, url: URL, subject: string | null): Prom
   return response;
 }
 
-async function route(
-  path: string,
-  request: Request,
-  url: URL,
-  authenticated: Authenticated,
-): Promise<Response> {
-  if (authenticated.kind === "unconfirmed") throw authenticated.failure;
+/** The assistant's calls travel apart from the editor's. Taken at its word, the review guarding editors rather than against them. */
+const contextOf = ({ request, session }: EditorVisit): RequestContext =>
+  createContext(session, request.headers.has(ASSISTANT_HEADER));
 
-  // Answered for anyone, being how the shell asks whether it is signed in.
-  if (path === "/session" && request.method === "GET") {
-    return Response.json(sessionState(authenticated));
+async function runBatch(visit: EditorVisit): Promise<Response> {
+  const ctx = contextOf(visit);
+  const { data: calls } = batchSchema.safeParse(await readJson(visit.request, MAX_DATA_BYTES));
+
+  if (!calls) throw new HttpError("A batch of operations is required.", "invalid");
+
+  if (calls.length > MAX_BATCH_OPS) {
+    throw new HttpError(`A batch may carry at most ${MAX_BATCH_OPS} operations.`, "invalid");
   }
 
-  if (authenticated.kind === "revoked") {
-    throw new HttpError("You no longer have permission to edit this site.", "forbidden");
-  }
+  // Reads run at once, a batch carrying a write in order, and each operation fails on its own.
+  const reads = calls.every(({ op }) => !isWriteOperation(op));
+  const results = await (reads
+    ? Promise.all(calls.map((call) => runOne(ctx, call)))
+    : Array.fromAsync(calls, (call) => runOne(ctx, call)));
 
-  // A misconfigured deployment reads as unsigned here and says why only to the shell's probe.
-  if (authenticated.kind !== "session") throw new HttpError("Not signed in.", "signedOut");
-
-  const { session } = authenticated;
-
-  // Before the context, which the site's handlers have no use for.
-  const page = PAGE_ROUTE.exec({ pathname: path })?.pathname.groups;
-
-  if (page) return servePage(page.key ?? "", page[0] ?? "", request, session);
-
-  // The assistant's calls travel apart from the editor's. Taken at its word, the review guarding editors rather than against them.
-  const ctx = createContext(session, request.headers.has(ASSISTANT_HEADER));
-
-  if (path === "/rpc" && request.method === "POST") {
-    const { data: calls } = batchSchema.safeParse(await readJson(request, MAX_RPC_BYTES));
-
-    if (!calls) throw new HttpError("A batch of operations is required.", "invalid");
-
-    if (calls.length > MAX_BATCH_OPS) {
-      throw new HttpError(`A batch may carry at most ${MAX_BATCH_OPS} operations.`, "invalid");
-    }
-
-    // Reads run at once, a batch carrying a write in order, and each operation fails on its own.
-    const reads = calls.every(({ op }) => !isWriteOperation(op));
-    const results = await (reads
-      ? Promise.all(calls.map((call) => runOne(ctx, call)))
-      : Array.fromAsync(calls, (call) => runOne(ctx, call)));
-
-    return Response.json(results);
-  }
-
-  const media = request.method === "GET" && MEDIA_ROUTE.exec({ pathname: path })?.pathname.groups;
-
-  if (media) return serveMedia(ctx, media.library ?? "", media[0] ?? "", request, url);
-
-  if (assistant && path === "/ai/chat/completions" && request.method === "POST") {
-    return assistant(request, session.login);
-  }
-
-  if (path === "/upload" && request.method === "PUT") return upload(ctx, request, url);
-
-  throw new HttpError("Not found.", "notFound");
+  return Response.json(results);
 }
-
-/** A site's page: its key, then the path its handler is asked for. */
-const PAGE_ROUTE = new URLPattern({ pathname: "/pages/:key{/*}?" });
-
-/** A media file: its library, then its path within it. */
-const MEDIA_ROUTE = new URLPattern({ pathname: "/media/:library/*" });
 
 /** A decoded path segment that names more, or other, than one segment. */
 const isUnsafeSegment = (segment: string): boolean =>
@@ -583,10 +276,8 @@ const PAGE_HEADERS = [
 
 /** A request of the site's page `key` to its handler, for the still encoded `path` below it. */
 async function servePage(
-  key: string,
-  path: string,
-  request: Request,
-  session: Session,
+  { request, session }: EditorVisit,
+  { key = "", 0: path = "" }: Groups,
 ): Promise<Response> {
   const load = Object.hasOwn(handlers, key) ? handlers[key] : undefined;
 
@@ -625,14 +316,12 @@ async function servePage(
   });
 }
 
-/** One media file of the library `id`, at the still encoded `path` within it. */
+/** One media file of a library, at the still encoded `path` within it. */
 async function serveMedia(
-  ctx: RequestContext,
-  id: string,
-  path: string,
-  request: Request,
-  url: URL,
+  visit: EditorVisit,
+  { library: id = "", 0: path = "" }: Groups,
 ): Promise<Response> {
+  const { request, url } = visit;
   const libraryId = parseMediaLibrary(clientConfig.media, id);
 
   if (!libraryId) throw new HttpError("Unknown media library.", "notFound");
@@ -647,7 +336,7 @@ async function serveMedia(
 
   const version = url.searchParams.get("v") ?? undefined;
 
-  const library = ctx.media(libraryId);
+  const library = contextOf(visit).media(libraryId);
   // Safari will not play audio or video without a range.
   const range = parseByteRange(request.headers.get("range"));
   const content = await library.readMedia(filePath, range ?? undefined, version);
@@ -708,7 +397,8 @@ const uploadSchema = z.object({
 });
 
 /** A file uploaded through the server, for a library that commits it rather than a store. */
-async function upload(ctx: RequestContext, request: Request, url: URL): Promise<Response> {
+async function upload(visit: EditorVisit): Promise<Response> {
+  const { request, url } = visit;
   const { data: params } = uploadSchema.safeParse(Object.fromEntries(url.searchParams));
 
   if (!params)
@@ -718,7 +408,7 @@ async function upload(ctx: RequestContext, request: Request, url: URL): Promise<
 
   if (!libraryId) throw new HttpError("Unknown media library.", "notFound");
 
-  const library = ctx.media(libraryId);
+  const library = contextOf(visit).media(libraryId);
 
   if (params.overwrite) await assertSiteMediaEditable({ library: libraryId, path: params.path });
 
@@ -743,7 +433,7 @@ async function upload(ctx: RequestContext, request: Request, url: URL): Promise<
   return Response.json({ ok: true });
 }
 
-async function startLogin(url: URL, subject: string | null, returnTo?: string): Promise<Response> {
+async function startLogin(url: URL, identity: ProxyIdentity, returnTo?: string): Promise<Response> {
   // Without a provider there is nothing to ask, so signing in only ends having signed out.
   if (!provider) {
     return signInRedirect(
@@ -753,13 +443,9 @@ async function startLogin(url: URL, subject: string | null, returnTo?: string): 
     );
   }
 
-  const verifier = createVerifier();
   const reauth = returnTo != null && new URL(returnTo, url).searchParams.has(SIGNED_IN_PARAM);
-  const location = authorizationUrl(provider, callbackUrl(url), challengeFor(verifier), reauth);
-  const key = sessionKey(provider, subject);
-  const cookie = await cookies.login.issue(url, key, { verifier, returnTo });
 
-  return signInRedirect(location, cookie);
+  return toProvider(provider, url, identity, { returnTo }, reauth);
 }
 
 interface VerifiedLogin {
@@ -773,7 +459,7 @@ interface VerifiedLogin {
 async function verifyLogin(
   request: Request,
   url: URL,
-  subject: string | null,
+  identity: ProxyIdentity,
 ): Promise<VerifiedLogin | undefined> {
   const cookie = cookies.login.read(request);
 
@@ -792,12 +478,12 @@ async function verifyLogin(
     return;
   }
 
-  const key = sessionKey(provider, subject);
+  const key = sessionKey(provider, identity);
   const login = await cookies.login.verify(key, cookie);
 
   if (!login || states[0] !== challengeFor(login.verifier)) return;
 
-  return { provider, key, code: codes[0], verifier: login.verifier, returnTo: login.returnTo };
+  return { ...login, provider, key, code: codes[0] };
 }
 
 async function completeLogin(
@@ -847,60 +533,4 @@ async function runOne(ctx: RequestContext, { op, input }: BatchCall): Promise<Op
   } catch (err) {
     return { ok: false, error: failureOf(err) };
   }
-}
-
-/** How a thrown failure reads, ending the request or one operation of a batch, whose code is what the admin branches on. */
-function failureOf(err: unknown): Failure {
-  const failure = classify(err);
-  const { code } = failure;
-
-  if (code === "signedOut" || code === "forbidden" || code === "rateLimited") {
-    logSecurity(code, err instanceof AdminAccessError ? err.reason : undefined);
-  } else if (code === "internal" || code === "upstream") {
-    console.error("[astronaut-cms] Request failed:", err);
-  }
-
-  return failure;
-}
-
-function classify(err: unknown): Failure {
-  if (err instanceof HttpError) {
-    return { code: err.code, message: err.message, retryAfter: err.retryAfter };
-  }
-
-  if (err instanceof StaleWriteError) return { code: "staleVersion", message: err.message };
-  if (err instanceof MergeConflictError) return { code: "mergeConflict", message: err.message };
-
-  if (err instanceof ContentValidationError) {
-    return { code: "invalid", message: err.message, validation: err.diagnostics };
-  }
-
-  if (err instanceof BodyTooLargeError) return { code: "tooLarge", message: err.message };
-
-  if (err instanceof IncompleteBodyError || err instanceof OAuthError) {
-    return { code: "invalid", message: err.message };
-  }
-
-  if (isNotFound(err)) return { code: "notFound", message: "Not found" };
-
-  // What `upstreamFetch` gives up with when an upstream does not answer in time.
-  if (Error.isError(err) && err.name === "TimeoutError") {
-    return { code: "upstream", message: "The provider did not answer in time." };
-  }
-
-  // The detail is logged by `failureOf`, and may hold keys or internals the browser has no use for.
-  return { code: "internal", message: "Request failed." };
-}
-
-function toResponse(err: unknown): Response {
-  const failure = failureOf(err);
-  const response = Response.json({ error: failure }, { status: ERROR_STATUS[failure.code] });
-
-  if (failure.code === "signedOut") response.headers.set(ANSWER_HEADER, SIGNED_OUT);
-
-  if (failure.retryAfter !== undefined) {
-    response.headers.set("retry-after", String(failure.retryAfter));
-  }
-
-  return response;
 }

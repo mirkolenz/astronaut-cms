@@ -206,7 +206,7 @@ async function requireGitHubApp(token: string): Promise<void> {
 
 /**
  * A lapsed token replaced in place. The refresh token is a parameter since both providers rotate it,
- * so the caller has to keep two requests from spending the same one (see `refreshes` in `handler.ts`).
+ * so the caller has to keep two requests from spending the same one (see `renewSession` in `authentication.ts`).
  * Null when the provider refused it, which ends the session. Any other failure is thrown.
  */
 export async function refreshSession(

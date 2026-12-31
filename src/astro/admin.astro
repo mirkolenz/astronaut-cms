@@ -1,6 +1,6 @@
 ---
 import "astronaut-cms/styles.css";
-import { guardAdminPage, shell } from "astronaut-cms/endpoint";
+import { homePath, openShell } from "astronaut-cms/endpoint";
 import {
   ADMIN_ROOT_ID,
   ADMIN_SIGNIN_ID,
@@ -15,11 +15,11 @@ import { Card, CardContent, CardDescription, CardHeader } from "astronaut-cms/ui
 
 // Every view is this same shell, rendered as the root. Astro's i18n routing answers a page
 // whose path holds the default locale, such as the entry `en/hello`, with a 404.
-if (Astro.params.path) return Astro.rewrite(shell.homePath);
+if (Astro.params.path) return Astro.rewrite(homePath);
 
-const denial = await guardAdminPage(Astro.request);
+const shell = await openShell(Astro.request);
 
-if (denial) return denial;
+if (shell instanceof Response) return shell;
 
 const lang = shell.locale;
 const text = signInText[lang];

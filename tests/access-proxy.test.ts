@@ -27,8 +27,8 @@ vi.mock("virtual:astronaut-cms/server", async (importOriginal) => {
   };
 });
 
-const { adminRequest } = await import("@/server/access-proxy");
-const { guardAdminPage } = await import("@/server/endpoint");
+const { ProxyIdentity } = await import("@/server/access-proxy");
+const { openShell } = await import("@/server/endpoint");
 
 const [proxyKey, strangerKey] = await Promise.all([
   generateKeyPair("ES256"),
@@ -68,17 +68,18 @@ describe("access proxy", () => {
     const url = "https://site.test/cms/";
     const assertion = await token({});
 
-    await expect(guardAdminPage(request(url, assertion))).resolves.toBeUndefined();
+    await expect(openShell(request(url, assertion))).resolves.toHaveProperty("root", "/cms");
 
     for (const [page, reason, message] of [
       [request(url), "accessProxy", "Access proxy verification failed."],
       [request("https://preview.test/cms/", assertion), "adminHost", "Unexpected admin host."],
     ] as const) {
-      const denied = await guardAdminPage(page);
+      const denied = await openShell(page);
 
-      expect(denied?.status).toBe(403);
-      expect(denied?.headers.get("cache-control")).toBe("private, no-store");
-      expect(await denied?.text()).toContain(message);
+      expect.assert(denied instanceof Response);
+      expect(denied.status).toBe(403);
+      expect(denied.headers.get("cache-control")).toBe("private, no-store");
+      expect(await denied.text()).toContain(message);
       expect(warn).toHaveBeenLastCalledWith({
         source: "astronaut-cms",
         event: "forbidden",
@@ -89,7 +90,7 @@ describe("access proxy", () => {
 
   it("names who the proxy signed in, and refuses anything it did not sign for this app", async () => {
     const check = (assertion?: string) =>
-      adminRequest(request("https://site.test/cms/api/rpc", assertion));
+      ProxyIdentity.verify(request("https://site.test/cms/api/rpc", assertion));
 
     await expect(check(await token({}))).resolves.toMatchObject({ subject: "alice-id" });
 

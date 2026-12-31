@@ -24,8 +24,8 @@ export class AdminAccessError extends HttpError {
   }
 }
 
-/** The adapter can see HTTP behind TLS termination. Only the configured host gets its public scheme. */
-export async function adminRequest(request: Request) {
+/** Where a request came in, refused under any other host. The adapter can see HTTP behind TLS termination, so it gets its public scheme. */
+export function adminUrl(request: Request): URL {
   const url = new URL(request.url);
 
   if (origin) {
@@ -34,7 +34,26 @@ export async function adminRequest(request: Request) {
     url.protocol = origin.protocol;
   }
 
-  return { url, subject: await proxySubject(request) };
+  return url;
+}
+
+/** Whom the access proxy let through. Only its check makes one, so nothing that asks for one runs ahead of it. */
+export class ProxyIdentity {
+  // Private to the language, so the compiler takes no object of the same shape for one.
+  readonly #subject: string | null;
+
+  private constructor(subject: string | null) {
+    this.#subject = subject;
+  }
+
+  /** Null where no proxy is configured. */
+  get subject(): string | null {
+    return this.#subject;
+  }
+
+  static async verify(request: Request): Promise<ProxyIdentity> {
+    return new ProxyIdentity(await proxySubject(request));
+  }
 }
 
 // The keys are fetched on first use and again when a token names a rotated one.

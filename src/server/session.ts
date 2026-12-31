@@ -1,7 +1,7 @@
 /**
  * The editor's session, sealed into a cookie the browser cannot read.
  * The provider token lives only here, encrypted and HttpOnly, so script in the admin has nothing portable to steal.
- * Stateless, so a serverless deployment needs no store. What a cookie grants is re-checked, see `checkAccess` in `handler.ts`.
+ * Stateless, so a serverless deployment needs no store. What a cookie grants is re-checked, see `checkAccess` in `authentication.ts`.
  * A JWE (`dir` + A256GCM) gives an `exp` the server enforces and an `aud` that makes each token kind unusable as another.
  */
 import { hkdfSync } from "node:crypto";
