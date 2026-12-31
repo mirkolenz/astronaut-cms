@@ -8,7 +8,7 @@ import { CmsError } from "@/shared/errors";
 import type { EntryReference } from "@/shared/entry-references";
 import type { MediaLibraryId } from "@/shared/media";
 import { DETAIL_BATCH, TRASH_BATCH } from "@/shared/operations";
-import { chunked } from "@/shared/parallel";
+import { chunked, inParallel } from "@/shared/parallel";
 import {
   blockingReferences,
   describeReference,
@@ -51,6 +51,9 @@ export interface Referrers {
   revisions: Record<string, string>;
 }
 
+/** The batches read at once, which keeps a provider's rate limit in reach. */
+const SCAN_CONCURRENCY = 4;
+
 /** Every batch of the own draft and, unless `ownOnly`, of the further sources, each read at one revision. */
 async function everyBatch<B extends Batch>(
   read: (place: Place) => Promise<B>,
@@ -80,8 +83,10 @@ async function everyBatch<B extends Batch>(
   );
   const heads = [
     first,
-    ...(await Promise.all(
-      others.map(([source, revision]) => readAt(source, { offset: 0, revision, base })),
+    ...(await inParallel(
+      others,
+      ([source, revision]) => readAt(source, { offset: 0, revision, base }),
+      SCAN_CONCURRENCY,
     )),
   ];
   const total = heads.reduce((sum, { batch }) => sum + batch.total, 0);
@@ -93,19 +98,27 @@ async function everyBatch<B extends Batch>(
 
   for (const { batch } of heads) report(batch.total);
 
-  const rest = heads.flatMap(({ source, place, batch: { total, revision } }) =>
-    Array.from({ length: Math.ceil(total / DETAIL_BATCH) - 1 }, async (_, index) => {
+  const further = heads.flatMap(({ source, place, batch: { total, revision } }) =>
+    Array.from({ length: Math.ceil(total / DETAIL_BATCH) - 1 }, (_, index) => {
       const offset = (index + 1) * DETAIL_BATCH;
-      const read = await readAt(source, { ...place, revision, offset });
 
-      report(total - offset);
-
-      return read;
+      return { source, left: total - offset, place: { ...place, revision, offset } };
     }),
+  );
+  const rest = await inParallel(
+    further,
+    async ({ source, left, place }) => {
+      const batch = await readAt(source, place);
+
+      report(left);
+
+      return batch;
+    },
+    SCAN_CONCURRENCY,
   );
 
   return {
-    batches: [...heads, ...(await Promise.all(rest))],
+    batches: [...heads, ...rest],
     revisions: { [OWN_DRAFT]: base, ...sources },
   };
 }
