@@ -209,8 +209,10 @@ Each warm instance enforces these limits locally and returns `429` with `Retry-A
 | OAuth code exchange         | 120 shared by all callers               |
 | AI requests                 | 4 times `ai.maxSteps` per editor        |
 
-The CMS uses the adapter's client IP and ignores raw forwarding headers.
-Check that your adapter reports the real client IP and trusts only your own proxy.
+The CMS uses the client IP the adapter reports.
+Astro's Node adapter takes it from the first entry of `X-Forwarded-For`, which a caller can fill in.
+Put your own proxy in front of it and have the proxy overwrite that header rather than append to it.
+Otherwise a caller can avoid the limits or use up somebody else's.
 If the address is missing or invalid, the CMS logs `invalidClientAddress` and groups those callers under one sign-in limit.
 Each local limiter tracks up to 4,096 callers and evicts the oldest window at capacity.
 Cold starts reset local counters.
