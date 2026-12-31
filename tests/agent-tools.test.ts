@@ -3,6 +3,7 @@ import { z } from "astro/zod";
 import { INVALIDATIONS } from "@/client/lib/query-keys";
 import {
   operations,
+  type CmsCall,
   type OperationInput,
   type OperationName,
   type OperationOutput,
@@ -13,7 +14,7 @@ import { client } from "virtual:astronaut-cms/server";
 import { components } from "@tests/fixtures/user-config";
 import { createCmsTools } from "@/shared/tools/catalog";
 import { TOOL_NAME_PATTERN, unexposable } from "@/shared/tools/exposable";
-import type { CmsCall, CmsToolSet, ToolConfig } from "@/shared/tools/types";
+import type { CmsToolSet, ToolConfig } from "@/shared/tools/types";
 import { authorsCollection } from "@tests/fixtures/collections";
 import { s3Media } from "@tests/fixtures/media";
 

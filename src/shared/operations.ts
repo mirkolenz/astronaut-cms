@@ -23,6 +23,40 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<string> = new Set<OperationName>(
 
 export const isWriteOperation = (name: string): boolean => !READ_ONLY_OPERATIONS.has(name);
 
+/** All an agent may do. The rest, such as publishing, is for the editor alone, so a tool using it does not compile. */
+const AGENT_OPERATIONS = [
+  "listEntries",
+  "getEntryFields",
+  "getEntry",
+  "saveEntry",
+  "deleteEntry",
+  "renameEntry",
+  "duplicateEntry",
+  "reorderEntries",
+  "getSource",
+  "saveSource",
+  "getChanges",
+  "listMedia",
+  "renameMedia",
+  "deleteMedia",
+  "scanReferences",
+] as const satisfies readonly OperationName[];
+
+export type AgentOperation = (typeof AGENT_OPERATIONS)[number];
+
+const agentOperations: ReadonlySet<string> = new Set(AGENT_OPERATIONS);
+
+/** Whether an agent may do this, which for a media change also takes a file of the draft, as any other is live at once. */
+export const isAgentCall = (op: string, input: unknown): boolean =>
+  agentOperations.has(op) &&
+  !(
+    isWriteOperation(op) &&
+    typeof input === "object" &&
+    input !== null &&
+    "library" in input &&
+    input.library !== "repo"
+  );
+
 /**
  * Files one request reads from the provider at most, keeping it within the host's subrequest limit,
  * and names in one batched read, well inside both providers' query limits.

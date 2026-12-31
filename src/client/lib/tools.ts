@@ -2,10 +2,10 @@
 import { call } from "@/client/lib/api";
 import { toolContext } from "@/client/lib/tool-context";
 import { createCmsTools } from "@/shared/tools/catalog";
-import type { AnyCmsTool, CmsCall } from "@/shared/tools/types";
+import type { AgentCall, AnyCmsTool } from "@/shared/tools/types";
 
 // Every write of a tool is the assistant's, or an outside agent's, rather than the editor's.
-const assistantCall: CmsCall = (op, input) => call(op, input, true);
+const assistantCall: AgentCall = (op, input) => call(op, input, true);
 
 export const cmsToolCatalog = createCmsTools({ ...toolContext, call: assistantCall });
 

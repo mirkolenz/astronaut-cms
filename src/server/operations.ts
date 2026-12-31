@@ -29,7 +29,13 @@ import { listUnlike, scanTexts, sourceFiles } from "@/server/references";
 import { renamed, rewriteEntry } from "@/server/rewrite";
 import { fieldBatches } from "@/shared/entry-listing";
 import { inParallel } from "@/shared/parallel";
-import { DETAIL_BATCH, FIELD_BATCH, TRASH_BATCH, UNUSED_GRACE_MS } from "@/shared/operations";
+import {
+  DETAIL_BATCH,
+  FIELD_BATCH,
+  isAgentCall,
+  TRASH_BATCH,
+  UNUSED_GRACE_MS,
+} from "@/shared/operations";
 import { reviewChange } from "@/server/change-review";
 import { validateReorder } from "@/server/validation";
 import type { RequestContext } from "@/server/context";
@@ -635,8 +641,8 @@ export type OperationName = keyof Operations;
 export type OperationInput<K extends OperationName> = NonNullable<Operations[K]["input"]>;
 export type OperationOutput<K extends OperationName> = Awaited<ReturnType<Operations[K]["run"]>>;
 
-/** One operation as a host performs it, the admin's batched RPC client or a `dispatch` bound to a context. */
-export type CmsCall = <K extends OperationName>(
+/** One operation of `Name` as a host performs it, the admin's batched RPC client or a `dispatch` bound to a context. */
+export type CmsCall<Name extends OperationName = OperationName> = <K extends Name>(
   op: K,
   input: OperationInput<K>,
 ) => Promise<OperationOutput<K>>;
@@ -657,6 +663,11 @@ export async function dispatch(
   input: unknown,
 ): Promise<unknown> {
   if (!isOperation(name)) throw new HttpError(`Unknown operation: ${name}`, "notFound");
+
+  // The compiler holds the tool catalog to this too, here it is a boundary for every agent.
+  if (ctx.byAgent && !isAgentCall(name, input)) {
+    throw new HttpError("Agents may not do this.", "forbidden");
+  }
 
   return operations[name].run(ctx, input);
 }

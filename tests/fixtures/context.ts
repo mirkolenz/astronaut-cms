@@ -36,6 +36,7 @@ export function context(overrides: Partial<RequestContext> = {}): RequestContext
 
   return {
     session: { id: 1, token: "", login: "test", signedInAt: 0 },
+    byAgent: false,
     storage,
     media: () => backend<Media>({}),
     at: () => storage,

@@ -53,7 +53,7 @@ it("compares the working tree with what was published, leaving git alone", async
     expectedVersion: null,
   });
   expect(branch.wroteWithin(60_000)).toBe(true);
-  await open({ byAssistant: true }).saveEntry("posts", "helped", {
+  await open({ byAgent: true }).saveEntry("posts", "helped", {
     data: { title: "B" },
     body: "b",
     format: "md",

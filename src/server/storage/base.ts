@@ -325,8 +325,8 @@ export interface StorageOptions {
   login: string;
   /** Reads what is published rather than the working tree, which local storage does not tell by a `revision`. Never written. */
   published?: boolean;
-  /** Whether the request writes for the assistant, which a Git backend records in its commits. */
-  byAssistant?: boolean;
+  /** Whether the request writes for an agent, which a Git backend records in its commits. */
+  byAgent?: boolean;
   /** The commit a Git backend reads at rather than the branch's head, a listing's further batches naming it. Never written. */
   revision?: string;
 }
@@ -516,7 +516,7 @@ export abstract class StorageBase implements MediaBackend {
 
   /** A commit message for the draft recording who wrote `touched`. */
   protected draftMessage(message: string, touched: readonly Touched[]): string {
-    const assistant = this.options.byAssistant ?? false;
+    const assistant = this.options.byAgent ?? false;
 
     return commitMessage(`${COMMIT_PREFIX}${message}`, { assistant, touched: [...touched] });
   }

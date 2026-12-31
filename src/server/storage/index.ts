@@ -14,9 +14,9 @@ export function createStorage(
   session: Session,
   {
     published = false,
-    byAssistant = false,
+    byAgent = false,
     revision,
-  }: Pick<StorageOptions, "published" | "byAssistant" | "revision"> = {},
+  }: Pick<StorageOptions, "published" | "byAgent" | "revision"> = {},
 ): StorageBase {
   const { storage } = serverConfig;
   const options: StorageOptions = {
@@ -26,7 +26,7 @@ export function createStorage(
     components: client.components,
     login: session.login,
     published,
-    byAssistant,
+    byAgent,
     revision,
   };
 

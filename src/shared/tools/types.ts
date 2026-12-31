@@ -7,10 +7,11 @@ import type { CmsCall } from "@/server/operations";
 import type { DescribedComponent } from "@/shared/field-schema";
 import type { ContentI18n } from "@/shared/i18n";
 import type { ClientMediaConfig } from "@/shared/media";
+import type { AgentOperation } from "@/shared/operations";
 import type { CollectionManifest } from "@/shared/types";
 
-/** How a tool reaches the CMS, which is the operation registry alone, as a type-only import so no server code reaches the browser. */
-export type { CmsCall };
+/** How a tool reaches the CMS, which is the operations open to agents alone, as a type-only import so no server code reaches the browser. */
+export type AgentCall = CmsCall<AgentOperation>;
 
 /** What the tools need to know about the deployment beyond what they can ask it. */
 export interface ToolConfig {
@@ -21,7 +22,7 @@ export interface ToolConfig {
 }
 
 export interface ToolContext {
-  call: CmsCall;
+  call: AgentCall;
   config: ToolConfig;
 }
 

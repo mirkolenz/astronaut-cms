@@ -13,6 +13,8 @@ import type { MediaLibraryId } from "@/shared/media";
 
 export interface RequestContext {
   session: Session;
+  /** Whether an agent asks, the assistant or one over WebMCP, which may do less than its editor. */
+  byAgent: boolean;
   storage: StorageBase;
   /** One media library, resolved on first use since most requests never touch an object store. */
   media: (library: MediaLibraryId) => MediaBackend;
@@ -42,8 +44,8 @@ function openObjectStore({ local }: Session): MediaBackend {
   return ObjectStoreLibrary.open(serverConfig.media, s3, getSecret);
 }
 
-export function createContext(session: Session, byAssistant = false): RequestContext {
-  const storage = createStorage(session, { byAssistant });
+export function createContext(session: Session, byAgent: boolean): RequestContext {
+  const storage = createStorage(session, { byAgent });
   let objectStore: MediaBackend | null = null;
   const media = (library: MediaLibraryId): MediaBackend =>
     library === "repo" ? storage : (objectStore ??= openObjectStore(session));
@@ -52,6 +54,7 @@ export function createContext(session: Session, byAssistant = false): RequestCon
 
   return {
     session,
+    byAgent,
     storage,
     media,
     at: (revision, published) =>

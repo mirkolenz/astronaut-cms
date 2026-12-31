@@ -29,7 +29,7 @@ import { contentModel } from "@/shared/tools/content-model";
 import {
   defineTool,
   entryToolName,
-  type CmsCall,
+  type AgentCall,
   type CmsToolSet,
   type EntryTool,
   type ToolContext,
@@ -175,7 +175,7 @@ function guarded(tools: CmsToolSet): CmsToolSet {
  * The tools of the source collections, whose files are read and written as
  * text, since only the site's parser knows their entries.
  */
-function createSourceTools(call: CmsCall, names: string[]): CmsToolSet {
+function createSourceTools(call: AgentCall, names: string[]): CmsToolSet {
   const collection = z
     .enum(names)
     .describe("Name of a source collection, as getContentModel marks it.");

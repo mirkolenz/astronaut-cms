@@ -2,7 +2,7 @@
  * A scan reads every entry of several sources, more than one request may, so its caller asks for
  * their texts a batch at a time, parses them and merges what they reference.
  */
-import type { CmsCall, OperationInput } from "@/server/operations";
+import type { CmsCall, OperationInput, OperationName } from "@/server/operations";
 import { ContentValidationError, diagnostic } from "@/shared/diagnostics";
 import { CmsError } from "@/shared/errors";
 import type { EntryReference } from "@/shared/entry-references";
@@ -33,9 +33,9 @@ interface Batch {
 /** Where a batch is read, see the `scanReferences` operation. */
 type Place = Omit<OperationInput<"scanReferences">, "targets">;
 
-/** How a scan reaches the CMS, and what parsing its answers needs, such as a `ToolContext`. */
-export interface ScanContext {
-  call: CmsCall;
+/** How a scan and what follows it, `Then`, reach the CMS, and what parsing the answers needs, such as a `ToolContext`. */
+export interface ScanContext<Then extends OperationName = never> {
+  call: CmsCall<"scanReferences" | Then>;
   config: MentionConfig;
 }
 
@@ -174,7 +174,10 @@ type RenameInput<K extends "renameEntry" | "renameMedia" | "replaceMedia"> = Omi
 >;
 
 /** Renames an entry, rewriting the references a scan finds to it. */
-export async function renameEntry(context: ScanContext, input: RenameInput<"renameEntry">) {
+export async function renameEntry(
+  context: ScanContext<"renameEntry">,
+  input: RenameInput<"renameEntry">,
+) {
   const { collection, id } = input;
 
   return context.call("renameEntry", {
@@ -184,7 +187,10 @@ export async function renameEntry(context: ScanContext, input: RenameInput<"rena
 }
 
 /** Renames a media file, rewriting the references a scan finds to it. */
-export async function renameMedia(context: ScanContext, input: RenameInput<"renameMedia">) {
+export async function renameMedia(
+  context: ScanContext<"renameMedia">,
+  input: RenameInput<"renameMedia">,
+) {
   const { library, from: path } = input;
 
   return context.call("renameMedia", {
@@ -194,7 +200,10 @@ export async function renameMedia(context: ScanContext, input: RenameInput<"rena
 }
 
 /** Points the references a scan finds to a file at its replacement. */
-export async function replaceMedia(context: ScanContext, input: RenameInput<"replaceMedia">) {
+export async function replaceMedia(
+  context: ScanContext<"replaceMedia">,
+  input: RenameInput<"replaceMedia">,
+) {
   const { library, from: path } = input;
 
   return context.call("replaceMedia", {
@@ -227,7 +236,7 @@ export async function assertUnreferenced(
 
 /** Trashes those of `paths` no content of any source mentions, answering with how many. */
 export async function trashUnused(
-  { call, config }: ScanContext,
+  { call, config }: ScanContext<"trashUnusedMedia">,
   library: MediaLibraryId,
   paths: readonly string[],
 ): Promise<number> {
