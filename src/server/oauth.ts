@@ -10,7 +10,7 @@ import { GITHUB_CLIENT_SECRET_ENV, GITLAB_CLIENT_SECRET_ENV } from "@/shared/aut
 import { basicAuthorization } from "@/shared/http";
 import { joinUrl } from "@/shared/url";
 import { getSecret } from "astro:env/server";
-import { ApiError, apiError } from "@/server/errors";
+import { ApiError, apiError, HttpError } from "@/server/errors";
 import { editorIdentity, type EditorIdentity, type Session } from "@/server/session";
 import { upstreamFetch } from "@/server/upstream";
 import { GITHUB_API_VERSION, githubClient } from "@/server/storage/github";
@@ -108,17 +108,22 @@ export function authorizationUrl(
 // GitHub answers a failed exchange with HTTP 200 and an `error` member, so the body decides.
 const tokenSchema = z.object({
   access_token: z.string().min(1),
+  // Any other kind of token would have to be sent another way.
+  token_type: z.string().regex(/^bearer$/i),
   refresh_token: z.string().optional(),
   expires_in: z.number().optional(),
   error: z.never().optional(),
 });
 
 const tokenErrorSchema = z.object({
-  error: z.string().optional(),
+  error: z.string(),
   error_description: z.string().optional(),
 });
 
 type TokenResponse = z.infer<typeof tokenSchema>;
+
+/** What a provider says of a code or refresh token it does not take, the last two being GitHub's own. */
+const REFUSED_GRANT = new Set(["invalid_grant", "bad_verification_code", "bad_refresh_token"]);
 
 async function postToken(
   config: ProviderConfig,
@@ -146,14 +151,22 @@ async function postToken(
     throw await apiError(response, "Sign-in");
   }
 
-  const answer: unknown = await response.json().catch(() => ({}));
+  const answer: unknown = await response.json().catch(() => null);
   const token = tokenSchema.safeParse(answer);
 
   if (response.ok && token.success) return token.data;
 
-  const { error, error_description } = tokenErrorSchema.safeParse(answer).data ?? {};
+  const refusal = tokenErrorSchema.safeParse(answer).data;
 
-  throw new OAuthError(error_description ?? error ?? "Sign-in failed.");
+  // Neither does an answer that is none of OAuth's, such as the page of a proxy or firewall.
+  if (!refusal) throw new HttpError("Sign-in: the provider's answer is not readable.", "upstream");
+
+  // Nor one about the CMS itself, such as a client secret that was changed there first.
+  if (!REFUSED_GRANT.has(refusal.error)) {
+    throw new HttpError(`Sign-in: the provider answered "${refusal.error}".`, "upstream");
+  }
+
+  throw new OAuthError(refusal.error_description ?? refusal.error);
 }
 
 function toSession(token: TokenResponse, editor: EditorIdentity, signedInAt: number): Session {

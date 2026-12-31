@@ -447,6 +447,8 @@ interface VerifiedLogin {
   provider: ProviderConfig;
   key: SessionKey;
   code?: string;
+  /** What the provider answered in place of a code. */
+  error?: string;
   verifier: string;
   returnTo?: string;
 }
@@ -478,15 +480,18 @@ async function verifyLogin(
 
   if (!login || states[0] !== challengeFor(login.verifier)) return;
 
-  return { ...login, provider, key, code: codes[0] };
+  return { ...login, provider, key, code: codes[0], error: errors[0] };
 }
 
 async function completeLogin(
   url: URL,
-  { provider, key, code, verifier, returnTo }: VerifiedLogin,
+  { provider, key, code, error, verifier, returnTo }: VerifiedLogin,
 ): Promise<Response> {
-  // The provider answers a refusal with `error` in place of a code.
-  if (!code) return signInFailed(url, "denied", returnTo);
+  if (!code) {
+    return error === "access_denied"
+      ? signInFailed(url, "denied", returnTo)
+      : signInFailed(url, "failed", returnTo, error);
+  }
 
   const retryAfter = exchanges.count("all");
 

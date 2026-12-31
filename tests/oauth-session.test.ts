@@ -171,7 +171,7 @@ function stubProvider(revoke = () => new Response(null, { status: 204 })) {
         expect(init.body instanceof URLSearchParams && init.body.get("redirect_uri")).toBe(
           "https://admin.example/cms/api/callback",
         );
-        return Response.json({ access_token: "ghu_mock_token" });
+        return Response.json({ access_token: "ghu_mock_token", token_type: "bearer" });
       case "/user":
         return Response.json({ id: 21, login: "alice" });
       case "/repos/owner/site":
@@ -196,6 +196,31 @@ it("treats a token redirect as a provider failure without following it or revoki
     refreshSession(github, "refresh", { id: 21, login: "alice", signedInAt: Date.now() }),
   ).rejects.toMatchObject({ status: 307 });
   expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("ends a session only for a refusal by the provider, not for an answer it cannot read", async () => {
+  vi.stubEnv(GITHUB_CLIENT_SECRET_ENV, "test-secret");
+
+  const refresh = (answer: Response) => {
+    vi.stubGlobal("fetch", async () => answer);
+
+    return refreshSession(github, "refresh", { id: 21, login: "alice", signedInAt: Date.now() });
+  };
+
+  // GitHub refuses with a status of 200.
+  await expect(refresh(Response.json({ error: "bad_refresh_token" }))).resolves.toBeNull();
+  await expect(refresh(Response.json({ error: "invalid_grant" }, { status: 400 }))).resolves.toBe(
+    null,
+  );
+
+  // Neither says anything about the refresh token, the first being a client secret changed at the provider.
+  for (const answer of [
+    Response.json({ error: "incorrect_client_credentials" }),
+    new Response("<html>", { status: 403 }),
+    Response.json({ access_token: "a", token_type: "dpop" }),
+  ]) {
+    await expect(refresh(answer)).rejects.toMatchObject({ code: "upstream" });
+  }
 });
 
 it("starts no sign-in for a prefetched or embedded page", async () => {
@@ -370,9 +395,12 @@ it("keeps the newest sign-in usable and retries from the original page after can
   const latest = await startLogin(`${api}/login?return=/cms/posts/%3Ffilter%3Ddraft`);
   const cancel = (authorize: URL) =>
     handle(
-      new Request(`${api}/callback?state=${authorize.searchParams.get("state")}&error=denied`, {
-        headers: { cookie: latest.cookie },
-      }),
+      new Request(
+        `${api}/callback?state=${authorize.searchParams.get("state")}&error=access_denied`,
+        {
+          headers: { cookie: latest.cookie },
+        },
+      ),
     );
 
   const stale = await cancel(first.authorize);
@@ -503,6 +531,7 @@ it("hands out a renewed session although its access check fails", async () => {
       if (spent) used.add(spent);
 
       return Response.json({
+        token_type: "bearer",
         access_token: `token${used.size}`,
         refresh_token: `refresh${used.size}`,
         expires_in: 28_800,

@@ -72,6 +72,8 @@ async function proxySubject(request: Request): Promise<string | null> {
       issuer: proxy.issuer,
       audience: proxy.audience,
       requiredClaims: ["exp", "sub"],
+      // For clocks that differ, in seconds.
+      clockTolerance: 30,
     });
 
     if (typeof payload.sub === "string" && payload.sub.trim()) return payload.sub;
