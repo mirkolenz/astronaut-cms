@@ -448,10 +448,16 @@ async function writeWhole(
 /** Every file below `directory` with its metadata, none where there is no such directory. */
 async function statFiles(directory: string): Promise<[string, Stats][]> {
   const names = (await found(listFiles(directory))) ?? [];
+  const files = await Promise.all(
+    names.map(async (name): Promise<[string, Stats][]> => {
+      // Gone since it was listed, such as what a write in progress puts aside.
+      const stats = await found(stat(join(directory, name)));
 
-  return Promise.all(
-    names.map(async (name): Promise<[string, Stats]> => [name, await stat(join(directory, name))]),
+      return stats ? [[name, stats]] : [];
+    }),
   );
+
+  return files.flat();
 }
 
 async function sameFile(a: string, b: string): Promise<boolean> {
