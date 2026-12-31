@@ -162,3 +162,28 @@ export function deferPackages(environment: string, entry: string, packages: stri
     },
   };
 }
+
+/**
+ * Fails a build in which a module outside `paths` imports a file or directory of them at runtime,
+ * which a type import does not. Only an entry of its own brings such code into a build.
+ */
+export function isolateModules(paths: string[]): Plugin {
+  const isolated = (id: string) => paths.some((path) => id === path || id.startsWith(`${path}/`));
+
+  return {
+    name: "isolate-modules",
+    buildEnd(error) {
+      if (error) return;
+
+      for (const id of this.getModuleIds()) {
+        if (DECLARATION.test(id) || !isolated(id)) continue;
+
+        const { importers = [], dynamicImporters = [] } = this.getModuleInfo(id) ?? {};
+        // The dts plugin loads the source of a declaration without importing it.
+        const importer = [...importers, ...dynamicImporters].find((from) => !isolated(from));
+
+        if (importer) this.error(`${importer} must not bring ${id} into this build.`);
+      }
+    },
+  };
+}

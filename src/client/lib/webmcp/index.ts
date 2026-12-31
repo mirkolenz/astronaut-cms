@@ -19,19 +19,15 @@
  * the transport. It stays the right dependency for a future MCP *server*
  * projecting the same catalog.
  */
-import { useEffect } from "react";
 import { z } from "astro/zod";
-import { config } from "@/client/lib/config";
 import { abortable } from "@/client/lib/abort";
+import { cmsToolCatalog, runTool } from "@/client/lib/tools";
 import { INTERRUPTED, type AnyCmsTool, type ToolAnnotations } from "@/shared/tools/types";
 import type {
   WebmcpModelContext,
   WebmcpToolAnnotations,
   WebmcpToolResult,
 } from "@/client/lib/webmcp/types";
-
-// On demand, as the catalog brings the content parser along, which few browsers need at startup.
-const loadTools = () => import("@/client/lib/tools");
 
 const asResult = (value: unknown): WebmcpToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value) ?? "null" }],
@@ -57,8 +53,6 @@ async function run(
   }
 
   if (signal.aborted) throw new Error(INTERRUPTED);
-
-  const { runTool } = await loadTools();
 
   // A started operation cannot be called back, so a stop only ends the wait,
   // and says so as the assistant does for a call its turn left behind.
@@ -112,40 +106,11 @@ async function register(
   }
 }
 
-/**
- * Exposes the catalog, or does nothing where WebMCP is absent. That is every
- * browser that has not shipped it, and Chrome without the origin trial token or
- * `chrome://flags/#enable-webmcp-testing`. Aborting `signal` unregisters
- * everything it registered.
- */
-async function registerAll(signal: AbortSignal): Promise<void> {
-  const context = document.modelContext;
-
-  if (!context || signal.aborted) return;
-
-  const { cmsToolCatalog } = await loadTools();
+/** Exposes the catalog to the browser's agent, until `signal` aborts. */
+export async function exposeTools(context: WebmcpModelContext, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
 
   await Promise.all(
     Object.entries(cmsToolCatalog).map(([name, tool]) => register(context, name, tool, signal)),
   );
-}
-
-/**
- * Keeps the tools registered for as long as the admin is mounted. Signed in is
- * the whole of the condition beyond the config: the tools do nothing the editor
- * could not do in the UI, and they reach the CMS through the same session.
- */
-export function useWebmcpTools(): void {
-  useEffect(() => {
-    // The integration emits this key only when `webmcp.enabled` is set, so its
-    // presence is the whole of the switch, and reading it here keeps the one
-    // statement of it in the module that owns the feature.
-    if (!config.webmcp) return;
-
-    const controller = new AbortController();
-
-    void registerAll(controller.signal);
-
-    return () => controller.abort();
-  }, []);
 }

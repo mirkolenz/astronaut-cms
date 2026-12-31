@@ -17,6 +17,19 @@ declare module "virtual:astronaut-cms/server" {
   export const handlers: Record<string, PageHandlerModule>;
 }
 
+/** The optional parts of the server, each null in a build of a site that does not enable it. */
+declare module "virtual:astronaut-cms/server-features" {
+  export const createRelay: typeof import("@/ai/handler").createRelay | null;
+}
+
+/** The optional parts of the admin, each null in a build of a site that does not enable it. */
+declare module "virtual:astronaut-cms/admin-features" {
+  export const loadAssistant:
+    | (() => Promise<typeof import("@/client/components/ai/assistant-page")>)
+    | null;
+  export const loadWebmcp: (() => Promise<typeof import("@/client/lib/webmcp")>) | null;
+}
+
 /** The filesystem backend, linked only into the dev API, the one build that runs in Node for certain. */
 declare module "virtual:astronaut-cms/local-storage" {
   import type {

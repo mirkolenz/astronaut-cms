@@ -11,6 +11,7 @@ import {
   deferPackages,
   dependencyPolicy,
   environmentAliases,
+  isolateModules,
   shrinkImages,
 } from "./vite.plugins.ts";
 import { ADMIN_EXTERNALS } from "./src/integration/licenses.ts";
@@ -116,6 +117,7 @@ export default defineConfig({
             content: src("site/content.ts"),
             internal: src("internal/index.ts"),
             endpoint: src("server/endpoint.ts"),
+            "server-assistant": src("ai/handler.ts"),
             "server-local": src("server/storage/local.ts"),
             cli: src("cli/index.ts"),
           },
@@ -128,6 +130,8 @@ export default defineConfig({
               external: Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }),
               strict: true,
             }),
+            // Optional features, which a site's build links only where they are enabled.
+            isolateModules([src("ai/handler.ts")]),
           ],
           // Node's builtins have no import side effects, so a helper import that tree
           // shaking empties leaves no bare `import "node:module"` the admin bundle reaches.
@@ -166,6 +170,8 @@ export default defineConfig({
           entry: {
             bootstrap: src("client/bootstrap.ts"),
             admin: src("client/admin.ts"),
+            "admin-assistant": src("client/components/ai/assistant-page.tsx"),
+            "admin-webmcp": src("client/lib/webmcp/index.ts"),
             // Helpers available to the public client module and custom pages.
             config: src("config.ts"),
             // Every UI component, each its own entry, as `astronaut-cms/ui/*` exports them.
@@ -191,6 +197,10 @@ export default defineConfig({
               external: ADMIN_EXTERNALS,
               types: Object.keys(pkg.peerDependencies),
             }),
+            isolateModules(["ai", "cli", "integration", "server"].map(src)),
+            // Optional features, which a site's build links only where they are enabled.
+            isolateModules(["client/components/ai", "client/lib/ai"].map(src)),
+            isolateModules([src("client/lib/webmcp")]),
           ],
           output: {
             // Vite keeps a library's whitespace, which a bundle nobody reads only pays for.

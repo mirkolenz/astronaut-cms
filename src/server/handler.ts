@@ -8,6 +8,7 @@ import {
   handlers,
   server as serverConfig,
 } from "virtual:astronaut-cms/server";
+import { createRelay } from "virtual:astronaut-cms/server-features";
 import {
   ANSWER_HEADER,
   API_BASE,
@@ -41,7 +42,6 @@ import { sha256Schema } from "@/server/lfs";
 import { parseMediaLibrary, servedContentType } from "@/shared/media";
 import { isWithinPath, withoutTrailingSlash } from "@/shared/url";
 import { RateLimiter } from "@/shared/rate-limit";
-import { createRelay } from "@/ai/handler";
 import { createContext, type RequestContext } from "@/server/context";
 import { adminUrl, type ProxyIdentity } from "@/server/access-proxy";
 import {
@@ -87,7 +87,7 @@ const stateSchema = z.base64url().length(43);
 const exchanges = new RateLimiter(120);
 
 /** The assistant's relay, which exists only where the assistant does. */
-const assistant = serverConfig.ai && createRelay(serverConfig.ai);
+const assistant = serverConfig.ai && createRelay?.(serverConfig.ai);
 
 /** Only a verified session can receive site metadata. */
 function sessionState(authenticated: Settled): SessionState {

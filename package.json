@@ -51,6 +51,9 @@
       "default": "./dist/server/internal.js"
     },
     "./endpoint": "./dist/server/endpoint.js",
+    "./admin-assistant": "./dist/admin/admin-assistant.js",
+    "./admin-webmcp": "./dist/admin/admin-webmcp.js",
+    "./server-assistant": "./dist/server/server-assistant.js",
     "./server-local": "./dist/server/server-local.js"
   },
   "publishConfig": {

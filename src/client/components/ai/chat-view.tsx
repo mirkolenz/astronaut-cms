@@ -39,7 +39,7 @@ import {
   MessageScrollerViewport,
 } from "@/client/components/ui/message-scroller";
 import { TraceLine, TraceTitle } from "@/client/components/ui/trace";
-import type { CmsChat } from "@/client/hooks/use-cms-chat";
+import type { CmsChat } from "@/client/lib/ai/use-cms-chat";
 
 function SavedMedia({ refs }: { refs: string[] }) {
   const { t } = useTranslation();

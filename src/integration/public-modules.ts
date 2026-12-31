@@ -18,7 +18,7 @@ interface PublicAssets {
   referenced: ContentCheck["referenced"] | null;
 }
 
-/** Only these virtual modules may enter a browser build, including site islands. */
+/** The virtual modules of what the site shares with the browser, its islands included. */
 export function publicModules(ui: PublicUI, assets: PublicAssets): Record<string, () => string> {
   return {
     "virtual:astronaut-cms/ui": () => publicModule(ui),

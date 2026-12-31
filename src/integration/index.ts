@@ -15,6 +15,7 @@ import { licensesPlugin } from "@/integration/licenses";
 import { loadConfigs, serverCollections } from "@/integration/load-config";
 import { findConfig } from "@/integration/config-files";
 import { secretsSchema } from "@/integration/env-schema";
+import type { Features } from "@/integration/features";
 import { checkContent, missingFixedEntries, type ContentCheck } from "@/integration/check-content";
 import { checkImageOutput } from "@/integration/check-image-output";
 import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
@@ -161,10 +162,11 @@ function warnUnexposable(collections: CollectionManifest, logger: AstroIntegrati
 function logAdminInfo(
   logger: AstroIntegrationLogger,
   server: CmsServerConfig,
+  features: Features,
   { adapter, security }: Pick<AstroConfig, "adapter" | "security">,
   shipped: boolean,
 ): void {
-  const { storage, ai, adminOrigin = "" } = server;
+  const { storage, adminOrigin = "" } = server;
 
   logger.info(`Admin panel will be available at ${adminOrigin}${cmsPath(server)}`);
 
@@ -174,7 +176,7 @@ function logAdminInfo(
     logger.info(`OAuth callback${adminOrigin ? "" : " path"}: ${adminOrigin}${callback}`);
   }
 
-  if (ai) logger.info("AI assistant enabled");
+  if (features.assistant) logger.info("AI assistant enabled");
 
   if (shipped && adapter?.name === "@astrojs/node" && !security.allowedDomains.length) {
     logger.warn("The Node adapter needs the admin hostname in Astro security.allowedDomains.");
@@ -358,8 +360,15 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           );
         }
 
+        const features: Features = {
+          assistant: clientConfig.ai != null,
+          webmcp: options.webmcp?.enabled ?? false,
+        };
+
         // Only worth saying where something would read it.
-        if (clientConfig.ai || clientConfig.webmcp) warnUnexposable(collections, logger);
+        if (Object.values(features).includes(true)) {
+          warnUnexposable(collections, logger);
+        }
 
         // Only a served admin signs in to the backend, so only it needs the client id.
         const serverConfig = served
@@ -454,6 +463,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
               ...cmsVitePlugin({
                 clientConfig,
                 serverConfig,
+                features,
                 ui,
                 siteMediaPath: manifest.siteMediaPath,
                 handlers,
@@ -510,7 +520,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
         for (const route of routes) injectRoute({ ...route, prerender: false });
 
-        if (serverConfig) logAdminInfo(logger, serverConfig, astroConfig, shipped);
+        if (serverConfig) logAdminInfo(logger, serverConfig, features, astroConfig, shipped);
       },
 
       "astro:routes:resolved": ({ routes }) => {

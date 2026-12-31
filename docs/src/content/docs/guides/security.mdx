@@ -312,6 +312,7 @@ The server half, meaning the API, the storage backends and the integration, comp
 Its libraries are regular `dependencies` of the package, so a fix reaches your site through `npm update`, Renovate or Dependabot without waiting for a release, and `npm audit` sees them.
 
 The CMS prebuilds the editor and its toolchain.
+The assistant and WebMCP are entries of their own, which a site's build links only where they are enabled, so a deployment without one holds none of its code.
 The site build shares React, Astro and Lucide with the admin so it can include just the Lucide icons in use.
 The package's build enforces this: a server import of any package that is not a declared dependency fails it, and so does a type declaration naming a package your site cannot install.
 The admin's UI components name the packages they wrap, such as `@base-ui/react`, which are optional peer dependencies: install them only if you want their full types in your pages.

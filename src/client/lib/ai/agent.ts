@@ -1,6 +1,6 @@
 import { ToolLoopAgent, isStepCount } from "ai";
 import { DEFAULT_AI_MAX_STEPS } from "@/shared/ai";
-import { effortFor, modelConfig, useAiSettingsStore } from "@/client/stores/ai-settings-store";
+import { effortFor, modelConfig, useAiSettingsStore } from "@/client/lib/ai/settings-store";
 import { config } from "@/client/lib/config";
 import { boundHistory, requestBudget } from "@/client/lib/ai/history";
 import { aiProvider } from "@/client/lib/ai/provider";

@@ -29,7 +29,7 @@ import {
   modelConfig,
   useAiSettingsStore,
   type Effort,
-} from "@/client/stores/ai-settings-store";
+} from "@/client/lib/ai/settings-store";
 import { config } from "@/client/lib/config";
 import {
   ATTACHMENT_ACCEPT,
@@ -41,7 +41,7 @@ import {
 } from "@/client/lib/ai/attachments";
 import { clearChat } from "@/client/lib/ai/chat";
 import { toastError } from "@/client/components/toast";
-import type { CmsChat } from "@/client/hooks/use-cms-chat";
+import type { CmsChat } from "@/client/lib/ai/use-cms-chat";
 import type { TFunction } from "i18next";
 import { errorMessage } from "@/shared/errors";
 

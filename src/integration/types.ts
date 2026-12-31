@@ -111,8 +111,6 @@ export interface CmsClientConfig {
    */
   deployments: { preview: string | null; site: string | null };
   ai?: AiSettings;
-  /** Present exactly when the tools are exposed to agents in the browser. */
-  webmcp?: true;
   collections: CollectionManifest;
   components: ComponentManifest;
   sidebar: SidebarItem[];

@@ -16,11 +16,13 @@ import {
 import type { ContentCheck } from "@/integration/check-content";
 import { DEV_API_ENVIRONMENT } from "@/integration/dev-api";
 import { COMPONENTS_MODULE } from "@/integration/codegen";
+import { adminFeatures, serverFeatures, type Features } from "@/integration/features";
 
 export interface CmsVitePluginOptions {
   clientConfig: CmsClientConfig;
   /** Everything only the injected route may see: credentials’ identity, bucket, gateway. Null where no admin is served. */
   serverConfig: CmsServerConfig | null;
+  features: Features;
   ui: PublicUI;
   siteMediaPath: string | null;
   handlers: Record<string, string>;
@@ -43,12 +45,15 @@ interface LoadContext {
 }
 
 export function cmsVitePlugin(options: CmsVitePluginOptions): Plugin[] {
-  const { clientConfig, serverConfig, ui, handlers } = options;
-  const browser = publicModules(ui, {
-    media: assetsMedia(clientConfig.media),
-    rootDir: options.rootDir,
-    referenced: options.referenced,
-  });
+  const { clientConfig, serverConfig, features, ui, handlers } = options;
+  const browser: Record<string, () => string> = {
+    ...publicModules(ui, {
+      media: assetsMedia(clientConfig.media),
+      rootDir: options.rootDir,
+      referenced: options.referenced,
+    }),
+    "virtual:astronaut-cms/admin-features": () => adminFeatures(features),
+  };
   const server: Record<string, (ctx: LoadContext) => string> = {
     // Only the server imports the site metadata and schemas.
     ...(serverConfig && {
@@ -71,6 +76,7 @@ export const handlers = ${lazyImports(handlers)};`,
         ? `export { LocalObjectStore, LocalStorage } from "astronaut-cms/server-local";`
         : `export const LocalObjectStore = null;
 export const LocalStorage = null;`,
+    "virtual:astronaut-cms/server-features": () => serverFeatures(features),
     "virtual:astronaut-cms/content": ({ watch }) =>
       generateContentModule(clientConfig, options.rootDir, watch),
   };
@@ -154,6 +160,7 @@ export const LocalStorage = null;`,
                   "astronaut-cms/files",
                   "astronaut-cms/endpoint",
                   "astronaut-cms/internal",
+                  ...(features.assistant ? ["astronaut-cms/server-assistant"] : []),
                   "astronaut-cms/ui/alert",
                   "astronaut-cms/ui/button",
                   "astronaut-cms/ui/card",

@@ -11,7 +11,7 @@ import { project } from "@tests/fixtures/project";
 import { siteManifest } from "@tests/fixtures/collections";
 
 type Options = Partial<
-  Pick<CmsVitePluginOptions, "referenced" | "ui" | "handlers" | "configPath">
+  Pick<CmsVitePluginOptions, "features" | "referenced" | "ui" | "handlers" | "configPath">
 > & {
   config?: CmsConfig;
   collections?: CollectionManifest;
@@ -20,6 +20,7 @@ type Options = Partial<
 const plugin = (
   root: string,
   {
+    features = { assistant: false, webmcp: false },
     referenced = null,
     ui,
     handlers = {},
@@ -41,6 +42,7 @@ const plugin = (
       { base: "/", trailingSlash: "ignore", site: "https://site.test" },
       false,
     ),
+    features,
     ui: ui ?? { clientPath: null, lucide: [], pages: {} },
     siteMediaPath: null,
     componentsEntry: join(root, "components.ts"),
@@ -117,6 +119,7 @@ it("bundles an icons-only registry without requiring hooks or importing the over
 
 it.each([
   "virtual:astronaut-cms/server",
+  "virtual:astronaut-cms/server-features",
   "virtual:astronaut-cms/content",
   "virtual:astronaut-cms/local-storage",
 ])("refuses indirect browser imports of %s", async (source) => {
@@ -126,6 +129,34 @@ it.each([
   });
 
   await expect(browserBuild(root)).rejects.toThrow(/Server-only CMS/);
+});
+
+it.each(["assistant", "webmcp"] as const)("links only the %s a site enables", async (name) => {
+  const root = project({
+    "src/admin.ts": 'export * from "virtual:astronaut-cms/admin-features";',
+    "src/server.ts": 'export * from "virtual:astronaut-cms/server-features";',
+  });
+  const features = { assistant: false, webmcp: false, [name]: true };
+  const linked = await Promise.all(
+    [{ lib: { entry: "src/admin.ts", formats: ["es" as const] } }, { ssr: "src/server.ts" }].map(
+      async (target) =>
+        emittedCode(
+          await build({
+            root,
+            logLevel: "silent",
+            plugins: [plugin(root, { features })],
+            build: { ...target, write: false, rolldownOptions: { external: /^astronaut-cms\// } },
+          }),
+        ).matchAll(/"(astronaut-cms\/[\w-]+)"/g),
+    ),
+  );
+
+  expect(linked.flatMap((matches) => [...matches].map(([, entry]) => entry))).toEqual(
+    {
+      assistant: ["astronaut-cms/admin-assistant", "astronaut-cms/server-assistant"],
+      webmcp: ["astronaut-cms/admin-webmcp"],
+    }[name],
+  );
 });
 
 it.each(["./cms.config", "./cms.config.ts?raw", "./handler"])(

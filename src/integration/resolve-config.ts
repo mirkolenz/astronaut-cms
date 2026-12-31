@@ -148,7 +148,6 @@ export function resolveClientConfig(
     home,
     deployments: { preview: deployed(preview), site: deployed(checks && astro.site) },
     ...(ai && { ai: ai.settings }),
-    ...(config.webmcp?.enabled && { webmcp: true }),
     collections,
     components,
     sidebar,

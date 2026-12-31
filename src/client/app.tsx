@@ -2,11 +2,11 @@ import { I18nextProvider } from "react-i18next";
 import { RouterProvider } from "@tanstack/react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { CSPProvider } from "@base-ui/react/csp-provider";
+import { useWebmcpTools } from "@/client/hooks/use-webmcp-tools";
 import { SessionLapseDialog } from "@/client/components/session-lapse-dialog";
 import { TooltipProvider } from "@/client/components/ui/tooltip";
 import { cspNonce } from "@/client/lib/csp";
 import { queryClient } from "@/client/lib/query-client";
-import { useWebmcpTools } from "@/client/lib/webmcp";
 import { router } from "@/client/router";
 import i18n from "@/client/i18n";
 
