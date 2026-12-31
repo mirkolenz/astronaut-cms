@@ -123,6 +123,8 @@ async function identified(
 
   if ("cookie" in authenticated && authenticated.cookie) {
     response.headers.append("set-cookie", authenticated.cookie);
+    // Even media, which the browser may keep otherwise.
+    response.headers.set("cache-control", "private, no-store");
   }
 
   return response;
