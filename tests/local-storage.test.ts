@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { client } from "virtual:astronaut-cms/server";
 import { LocalObjectStore, LocalStorage } from "@/server/storage/local";
 import { StaleWriteError } from "@/server/storage/types";
+import { authorsCollection } from "@tests/fixtures/collections";
 import { project } from "@tests/fixtures/project";
 import { devBranch } from "@tests/fixtures/dev-branch";
 import { storageOptions } from "@tests/fixtures/storage";
@@ -95,6 +96,20 @@ it("accepts only one concurrent save based on the same local version", async () 
   expect((await open().getEntry("posts", "kept")).data.title).toBe(
     results[0]?.status === "fulfilled" ? "First" : "Second",
   );
+});
+
+it("brings back no entry of a file two deletions rewrite at once", async () => {
+  const rootDir = project({ "src/data/authors.json": '{ "ann": {}, "ben": {}, "cat": {} }' });
+  const options = storageOptions({ authors: authorsCollection });
+  const branch = await devBranch(rootDir, options);
+  const open = () => new LocalStorage(branch, options);
+  const ids = ["ann", "ben"];
+  const results = await Promise.allSettled(
+    ids.map((id) => open().deleteEntry("authors", id, null)),
+  );
+  const left = (await open().listEntries("authors")).map(({ id }) => id);
+
+  expect(left).toEqual([...ids.filter((_, index) => results[index]?.status === "rejected"), "cat"]);
 });
 
 it("discards back to what was published", async () => {

@@ -758,7 +758,8 @@ export abstract class StorageBase implements MediaBackend {
       });
 
       await this.persist(file.path, content, message, {
-        precondition: versioned(expectedVersion),
+        // The other entries are written back too, so they have to be as they were read.
+        precondition: versioned(expectedVersion ?? file.version),
       });
 
       return;
