@@ -26,6 +26,7 @@ import { titledEntries } from "@/shared/entry-listing";
 import { assertUnreferenced, renameEntry, renameMedia } from "@/shared/reference-scan";
 import { componentDetails } from "@/shared/tools/components";
 import { contentModel } from "@/shared/tools/content-model";
+import { pendingChanges } from "@/shared/tools/review";
 import {
   defineTool,
   entryToolName,
@@ -586,12 +587,7 @@ export function createCmsTools(context: ToolContext): CmsToolSet {
         "List the changes pending in the current changeset: every file changed since the last publish, with how it changed. Only a human can publish or discard them.",
       inputSchema: z.object({}),
       annotations: { readOnly: true, untrustedOutput: true },
-      execute: async () =>
-        (await call("getChanges", {})).changes.map(({ path, kind, previousPath }) => ({
-          path,
-          kind,
-          previousPath,
-        })),
+      execute: () => pendingChanges(call),
     }),
 
     ...entryTools,

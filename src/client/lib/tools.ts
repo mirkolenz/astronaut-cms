@@ -5,9 +5,9 @@ import { createCmsTools } from "@/shared/tools/catalog";
 import type { AgentCall, AnyCmsTool } from "@/shared/tools/types";
 
 // Every write of a tool is the assistant's, or an outside agent's, rather than the editor's.
-const assistantCall: AgentCall = (op, input) => call(op, input, true);
+export const agentCall: AgentCall = (op, input) => call(op, input, true);
 
-export const cmsToolCatalog = createCmsTools({ ...toolContext, call: assistantCall });
+export const cmsToolCatalog = createCmsTools({ ...toolContext, call: agentCall });
 
 const WRITE_LOCK = "astronaut-cms:writes";
 
@@ -17,6 +17,6 @@ const WRITE_LOCK = "astronaut-cms:writes";
  */
 export function runTool(tool: AnyCmsTool, input: unknown, signal?: AbortSignal): Promise<unknown> {
   return tool.annotations?.readOnly
-    ? tool.execute(input)
-    : navigator.locks.request(WRITE_LOCK, { signal }, () => tool.execute(input));
+    ? tool.execute(input, signal)
+    : navigator.locks.request(WRITE_LOCK, { signal }, () => tool.execute(input, signal));
 }

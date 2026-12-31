@@ -21,8 +21,15 @@
  */
 import { z } from "astro/zod";
 import { abortable } from "@/client/lib/abort";
-import { cmsToolCatalog, runTool } from "@/client/lib/tools";
-import { INTERRUPTED, type AnyCmsTool, type ToolAnnotations } from "@/shared/tools/types";
+import { agentCall, cmsToolCatalog, runTool } from "@/client/lib/tools";
+import { router } from "@/client/router";
+import { reviewTool } from "@/shared/tools/review";
+import {
+  INTERRUPTED,
+  resultText,
+  type AnyCmsTool,
+  type ToolAnnotations,
+} from "@/shared/tools/types";
 import type {
   WebmcpModelContext,
   WebmcpToolAnnotations,
@@ -30,7 +37,7 @@ import type {
 } from "@/client/lib/webmcp/types";
 
 const asResult = (value: unknown): WebmcpToolResult => ({
-  content: [{ type: "text", text: JSON.stringify(value) ?? "null" }],
+  content: [{ type: "text", text: resultText(value) }],
 });
 
 /**
@@ -110,7 +117,12 @@ async function register(
 export async function exposeTools(context: WebmcpModelContext, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
 
+  // Not awaited, since the editor may first be asked about unsaved edits.
+  const requestReview = reviewTool(agentCall, () => void router.navigate({ to: "/changes" }));
+
   await Promise.all(
-    Object.entries(cmsToolCatalog).map(([name, tool]) => register(context, name, tool, signal)),
+    Object.entries({ ...cmsToolCatalog, requestReview }).map(([name, tool]) =>
+      register(context, name, tool, signal),
+    ),
   );
 }

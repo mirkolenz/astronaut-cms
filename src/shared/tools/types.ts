@@ -49,7 +49,7 @@ interface CmsTool<Schema extends z.ZodType = z.ZodType> {
    * A method rather than a property, so a tool with a narrow input stays assignable to the erased
    * {@link AnyCmsTool}. Every binding parses its input through `inputSchema` first, which makes that sound.
    */
-  execute(input: z.output<Schema>): Promise<unknown>;
+  execute(input: z.output<Schema>, signal?: AbortSignal): Promise<unknown>;
 }
 
 export type AnyCmsTool = CmsTool;
@@ -78,6 +78,9 @@ export const entryToolName = (kind: EntryToolKind, collection: string): string =
 /** The result of a call that was stopped before it answered, whichever binding stopped it. */
 export const INTERRUPTED =
   "Interrupted before a result was recorded. The change may or may not have been applied. Call getChanges to check before repeating it.";
+
+/** A tool's result as the text an agent reads, `undefined` having no JSON form. */
+export const resultText = (value: unknown): string => JSON.stringify(value) ?? "null";
 
 /** A refusal the content caused, which is an answer rather than a failure. */
 interface ToolRefusal {

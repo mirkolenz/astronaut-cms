@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "astro/zod";
 import { INVALIDATIONS } from "@/client/lib/query-keys";
 import {
@@ -13,9 +13,11 @@ import { READ_ONLY_OPERATIONS, isWriteOperation } from "@/shared/operations";
 import { client } from "virtual:astronaut-cms/server";
 import { components } from "@tests/fixtures/user-config";
 import { createCmsTools } from "@/shared/tools/catalog";
+import { reviewTool } from "@/shared/tools/review";
 import { TOOL_NAME_PATTERN, unexposable } from "@/shared/tools/exposable";
 import type { CmsToolSet, ToolConfig } from "@/shared/tools/types";
 import { authorsCollection } from "@tests/fixtures/collections";
+import { backend, calling, context, type Storage } from "@tests/fixtures/context";
 import { s3Media } from "@tests/fixtures/media";
 
 const config: ToolConfig = {
@@ -335,6 +337,23 @@ it("lists media a page at a time, naming a library that could not be listed", as
     nextOffset: 1,
     errors: [{ library: "s3", error: "store down" }],
   });
+});
+
+it("opens no review once the agent cancelled asking for it", async () => {
+  const open = vi.fn();
+  const getChanges = async () => ({
+    changes: [{ path: "a.md", kind: "added" as const }],
+    digest: "",
+    behind: false,
+  });
+  const call = calling(context({ storage: backend<Storage>({ getChanges }) }));
+  const tool = reviewTool(call, open);
+
+  await expect(tool.execute({}, AbortSignal.abort())).rejects.toThrow("aborted");
+  expect(open).not.toHaveBeenCalled();
+
+  await expect(tool.execute({})).resolves.toHaveProperty("changes");
+  expect(open).toHaveBeenCalledOnce();
 });
 
 // A gateway rejects the whole request over one bad tool name, so a single
