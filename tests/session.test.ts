@@ -3,9 +3,10 @@ import {
   createCookies,
   isSameOrigin,
   needsRefresh,
-  sealingKey,
   type Session,
+  type SessionKey,
 } from "@/server/session";
+import { SealingKey } from "@/server/seal";
 import { isLoopback } from "@/shared/url";
 
 const HOUR_MS = 3_600_000;
@@ -18,7 +19,7 @@ const session: Session = {
 };
 
 const url = new URL("https://x.test/cms/api/rpc");
-const key = sealingKey("a-long-deployment-secret");
+const key: SessionKey = new SealingKey("a-long-deployment-secret");
 const settings = { maxAgeMs: HOUR_MS, accessCheckMs: 0 };
 const cookies = createCookies("/cms/api", settings);
 
@@ -45,7 +46,7 @@ describe("sealed session", () => {
 
   it("refuses tampered cookies and cookies from another deployment", async () => {
     const token = await tokenFor();
-    const other = sealingKey("second-secret");
+    const other: SessionKey = new SealingKey("second-secret");
 
     await expect(cookies.session.verify(other, token)).resolves.toBeNull();
     await expect(cookies.session.verify(key, `${token}x`)).resolves.toBeNull();
@@ -53,7 +54,9 @@ describe("sealed session", () => {
   });
 
   it("refuses a token issued for another purpose", async () => {
-    // Both schemas accept these claims, so the audience alone distinguishes them.
+    // Both schemas accept these claims, so only the key and the audience distinguish them.
+    expect(key.for("session")).not.toEqual(key.for("oauth-login"));
+
     const login = await cookies.login.issue(url, key, { ...session, verifier: "abc" });
     const token = cookies.login.read(requestWith(login));
 
@@ -105,7 +108,7 @@ describe("cookie scope", () => {
       const header = cookie.clear(proxy);
       const lax = cookie === cookies.login;
 
-      expect(header).toContain("Path=/cms/api");
+      expect(header).toContain("Path=/cms/api;");
       expect(header).toContain("HttpOnly");
       expect(header).toContain(lax ? "SameSite=Lax" : "SameSite=Strict");
       expect(header).toContain("Secure");

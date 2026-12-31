@@ -82,7 +82,7 @@ import {
   revokeToken,
   type ProviderConfig,
 } from "@/server/oauth";
-import { editorActor } from "@/server/session";
+import { editorActor, type SessionKey } from "@/server/session";
 import type { DevBranch } from "@/server/storage/dev-branch";
 
 const MAX_RETURN_BYTES = 2048;
@@ -450,7 +450,7 @@ async function startLogin(url: URL, identity: ProxyIdentity, returnTo?: string):
 
 interface VerifiedLogin {
   provider: ProviderConfig;
-  key: Uint8Array;
+  key: SessionKey;
   code?: string;
   verifier: string;
   returnTo?: string;

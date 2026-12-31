@@ -58,16 +58,17 @@ Encryption, not signing. A signed JWT is base64, readable by anyone holding it, 
 The envelope buys two things a hand-rolled seal has to be talked into:
 
 - **`exp` the server enforces.** A cookie's `Max-Age` is the browser's to honour. The token carries its own expiry, so a copied value stops working regardless.
-- **`aud` binding.** Every kind of token the CMS issues shares one key. Without an audience, a session would verify as a sign-in cookie, and once MCP lands, an authorization code would verify as an access token. Binding it makes that structural rather than a matter of which fields each reader happens to check.
+- **`aud` binding.** Every token names its kind, which its reader checks. A session is therefore refused as a sign-in cookie even before its fields are looked at.
 
 It is also what MCP's authorization codes and access tokens will be issued as, so there is one token mechanism rather than two.
+Each kind of token has a key of its own, so none can even be decrypted as another.
 
 ### Where the cookie key comes from
 
 There is no session secret to generate.
 The key is derived from the OAuth client secret your deployment already holds: high entropy, server-only, identical on every instance, and stable across deploys, which is exactly what a cookie key has to be.
 
-The derivation is HKDF-SHA256 with a fixed `info` string, so the two are separate keys that happen to share one input: the cookie key reveals nothing about the client secret, and a secret used for anything else derives a different key.
+The derivation is HKDF-SHA256 with an `info` string that names the kind of token, so the keys are separate although they share one input: none reveals anything about the client secret or about another key.
 Reusing it costs nothing in strength, because anyone holding the client secret can already impersonate your OAuth app at the provider, which is strictly worse than forging a session.
 
 The key also depends on the provider, OAuth app, GitLab instance, repository and any access proxy identity.

@@ -18,12 +18,13 @@ import {
   type ProviderConfig,
 } from "@/server/oauth";
 import { html, htmlPage } from "@/server/page";
+import { SealingKey } from "@/server/seal";
 import {
   createCookies,
   editorActor,
   needsRefresh,
-  sealingKey,
   type Session,
+  type SessionKey,
 } from "@/server/session";
 import type { DevBranch } from "@/server/storage/dev-branch";
 
@@ -59,8 +60,8 @@ export const keyMaterial = (provider: ProviderConfig, bound: string | null): str
   ]);
 
 /** Binds all cookies to this deployment and proxy identity. */
-export const sessionKey = (provider: ProviderConfig, { subject }: ProxyIdentity): Uint8Array =>
-  sealingKey(keyMaterial(provider, subject));
+export const sessionKey = (provider: ProviderConfig, { subject }: ProxyIdentity): SessionKey =>
+  new SealingKey(keyMaterial(provider, subject));
 
 /** `astro dev` has no provider: the editor is whoever reaches it on a loopback name, since a DNS name can be rebound. */
 const localSession = (local?: DevBranch): Session => ({
@@ -178,11 +179,11 @@ export async function unseal(
   raw: string | undefined,
   provider: ProviderConfig,
   identity: ProxyIdentity,
-): Promise<{ kind: "sealed"; session: Session; key: Uint8Array } | Unauthenticated> {
+): Promise<{ kind: "sealed"; session: Session; key: SessionKey } | Unauthenticated> {
   // No cookie, no work, and no way to learn from the answer whether the deployment is configured.
   if (!raw) return { kind: "anonymous" };
 
-  let key: Uint8Array;
+  let key: SessionKey;
 
   try {
     key = sessionKey(provider, identity);
