@@ -281,9 +281,7 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
     const objects: TreeObject[] = [];
     const pending = [{ path, ref, parent: "" }];
 
-    while (pending.length) {
-      const current = pending.pop()!;
-
+    for (let current = pending.pop(); current; current = pending.pop()) {
       for (const object of await this.tree(current.path, current.ref, false, complete)) {
         const path = `${current.parent}${object.path}`;
 
@@ -601,10 +599,12 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
         return page.commits ?? [];
       },
     );
-    const { behind_by, merge_base_commit, files, total_commits } = pages[0]!;
-    const base = merge_base_commit.sha;
+    const [first] = pages;
 
-    if (!files) throw incompleteComparison();
+    if (!first?.files) throw incompleteComparison();
+
+    const { behind_by, merge_base_commit, files, total_commits } = first;
+    const base = merge_base_commit.sha;
 
     const behind = behind_by > 0;
     const changes = files.map(toFileChange);

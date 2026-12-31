@@ -171,7 +171,7 @@ const TextExtension = defineExtension({
   ],
   config: { formats: FIELD_FORMATS },
   register(editor, { formats }) {
-    const allowed = formats.reduce((mask, format) => mask | TEXT_TYPE_TO_FORMAT[format]!, 0);
+    const allowed = formats.reduce((mask, format) => mask | (TEXT_TYPE_TO_FORMAT[format] ?? 0), 0);
 
     return mergeRegister(
       editor.registerNodeTransform(TextNode, (node) => {

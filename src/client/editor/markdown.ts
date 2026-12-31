@@ -288,10 +288,10 @@ function hoistSpaces(node: PhrasingContent): PhrasingContent[] {
 
   const children = node.children.flatMap(hoistSpaces);
   const [first, last] = [children[0], children.at(-1)];
-  const before = first?.type === "text" ? /^[ \t\n]*/.exec(first.value)![0] : "";
-  const after = last?.type === "text" ? /[ \t\n]*$/.exec(last.value)![0] : "";
+  const before = first?.type === "text" ? /^[ \t\n]*/.exec(first.value)?.[0] : "";
+  const after = last?.type === "text" ? /[ \t\n]*$/.exec(last.value)?.[0] : "";
   const inner = trimEdges(children);
-  const space = (value: string): PhrasingContent[] => (value ? [{ type: "text", value }] : []);
+  const space = (value?: string): PhrasingContent[] => (value ? [{ type: "text", value }] : []);
 
   // Nothing but spaces is the same from either edge.
   if (inner.length === 0) return children;

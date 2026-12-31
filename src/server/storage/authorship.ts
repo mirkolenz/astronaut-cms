@@ -41,7 +41,7 @@ export function commitMessage(subject: string, { assistant, touched }: CommitRec
 
 /** The record a commit carries, undefined for one the CMS did not make or cannot read. */
 function readRecord(message: string): CommitRecord | undefined {
-  const [author, ...lines] = message.trimEnd().split("\n\n").at(-1)!.split("\n");
+  const [author, ...lines] = message.trimEnd().split("\n\n").at(-1)?.split("\n") ?? [];
   const assistant = author === `${AUTHOR}: assistant`;
 
   if (!assistant && author !== `${AUTHOR}: editor`) return undefined;

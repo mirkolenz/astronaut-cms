@@ -92,7 +92,10 @@ export async function optimizeImage(
     if (!(await canEncode(target))) return file;
 
     const canvas = new OffscreenCanvas(size.width, size.height);
-    const context = canvas.getContext("2d")!;
+    const context = canvas.getContext("2d");
+
+    if (!context) return file;
+
     // The default "low" is bilinear, which aliases fine detail when scaling down by more than half.
     context.imageSmoothingQuality = "high";
     context.drawImage(img, 0, 0, size.width, size.height);

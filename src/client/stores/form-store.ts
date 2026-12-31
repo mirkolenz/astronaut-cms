@@ -175,29 +175,24 @@ export function showErrors(
   for (const issue of diagnostics) {
     const { path = [], message, schema, body } = issue;
     const [key] = path;
+    const field =
+      typeof key === "string" && Object.hasOwn(form.shape, key) ? form.shape[key] : undefined;
 
-    if (
-      body ||
-      typeof key !== "string" ||
-      !Object.hasOwn(form.shape, key) ||
-      !Object.is(form.values[key], submitted[key])
-    ) {
+    if (body || typeof key !== "string" || !field || !Object.is(form.values[key], submitted[key])) {
       remaining.push(issue);
 
       continue;
     }
 
     const locale = fieldLocale(fieldsAlong(form.shape, form.values, path) ?? []);
-    const place = pathLabels(form.shape[key]!, path.slice(1), form.values[key]) ?? [
-      formatPath(path),
-    ];
+    const place = pathLabels(field, path.slice(1), form.values[key]) ?? [formatPath(path)];
 
     errors.push({
       key,
       locale,
       // The field words what its own schema refuses.
       message:
-        schema && isInvalid(form.shape[key]!, form.values[key])
+        schema && isInvalid(field, form.values[key])
           ? undefined
           : [...place, message].filter(Boolean).join(": "),
     });
