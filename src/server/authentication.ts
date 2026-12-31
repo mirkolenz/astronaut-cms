@@ -13,7 +13,9 @@ import {
   challengeFor,
   clientSecret,
   createVerifier,
+  logUnrevoked,
   refreshSession,
+  revokeToken,
   verifyAccess,
   type ProviderConfig,
 } from "@/server/oauth";
@@ -149,8 +151,30 @@ export const renewSession = (
   provider: ProviderConfig,
   refreshToken: string,
   editor: Pick<Session, "id" | "login" | "signedInAt">,
+  signal?: AbortSignal,
 ): Promise<Session | null> =>
-  refreshes.run(refreshToken, () => refreshSession(provider, refreshToken, editor));
+  refreshes.run(refreshToken, () => refreshSession(provider, refreshToken, editor, signal));
+
+/**
+ * Ends a session at the provider, which takes only the latest tokens for it. So it is renewed first, or a renewal
+ * of the last minute found, and no copy of its cookie gets that one here. Another instance's renewal stays unknown.
+ */
+export async function endSession(provider: ProviderConfig, session: Session): Promise<void> {
+  const { refreshToken } = session;
+  let latest: Session | null = null;
+
+  if (refreshToken) {
+    try {
+      latest = await renewSession(provider, refreshToken, session, AbortSignal.timeout(5_000));
+    } catch (error) {
+      logUnrevoked(error);
+    }
+
+    refreshes.settle(refreshToken, null);
+  }
+
+  await revokeToken(provider, latest ?? session);
+}
 
 /** Whose token this is. Only a definite refusal is an answer, anything else is thrown. */
 async function checkAccess(provider: ProviderConfig, token: string): Promise<AccessCheck> {

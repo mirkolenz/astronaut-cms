@@ -123,6 +123,7 @@ type TokenResponse = z.infer<typeof tokenSchema>;
 async function postToken(
   config: ProviderConfig,
   params: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<TokenResponse> {
   const body = new URLSearchParams({
     ...params,
@@ -135,6 +136,7 @@ async function postToken(
     redirect: "manual",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body,
+    signal,
   });
 
   // A redirect, outage or rate limit says nothing about the grant.
@@ -187,7 +189,7 @@ export async function exchangeCode(
 
     return { ...toSession(token, editor, now), checkedAt: now };
   } catch (error) {
-    await revokeToken(config, token.access_token);
+    await revokeToken(config, { token: token.access_token });
 
     throw error;
   }
@@ -213,12 +215,14 @@ export async function refreshSession(
   config: ProviderConfig,
   refreshToken: string,
   { id, login, signedInAt }: Pick<Session, "id" | "login" | "signedInAt">,
+  signal?: AbortSignal,
 ): Promise<Session | null> {
   try {
-    const token = await postToken(config, {
-      grant_type: "refresh_token",
-      refresh_token: refreshToken,
-    });
+    const token = await postToken(
+      config,
+      { grant_type: "refresh_token", refresh_token: refreshToken },
+      signal,
+    );
 
     return toSession(token, { id, login }, signedInAt);
   } catch (err) {
@@ -228,9 +232,16 @@ export async function refreshSession(
   }
 }
 
-/** Ends the provider's side of a token, best effort since a sign-out clears the cookie whatever happens here. */
-export async function revokeToken(config: ProviderConfig, token: string): Promise<void> {
+export const logUnrevoked = (error: unknown): void =>
+  console.error("[astronaut-cms] A token could not be revoked:", error);
+
+/** Revokes tokens the provider just issued, best effort. A session that may have lapsed ends through `endSession`. */
+export async function revokeToken(
+  config: ProviderConfig,
+  { token, refreshToken = token }: Pick<Session, "token" | "refreshToken">,
+): Promise<void> {
   try {
+    const signal = AbortSignal.timeout(5_000);
     const secret = clientSecret(config);
     const [url, init]: [string, RequestInit] =
       config.type === "github"
@@ -255,19 +266,21 @@ export async function revokeToken(config: ProviderConfig, token: string): Promis
               body: new URLSearchParams({
                 client_id: config.clientId,
                 client_secret: secret,
-                token,
+                token: refreshToken,
               }),
             },
           ];
-    const response = await upstreamFetch(url, {
-      ...init,
-      redirect: "manual",
-      signal: AbortSignal.timeout(3_000),
-    });
+    const response = await upstreamFetch(url, { ...init, redirect: "manual", signal });
 
     await response.body?.cancel();
-  } catch {
+
+    // GitHub no longer finds a token that lapsed.
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`The provider answered ${response.status}.`);
+    }
+  } catch (error) {
     // Nothing the editor could act on.
+    logUnrevoked(error);
   }
 }
 

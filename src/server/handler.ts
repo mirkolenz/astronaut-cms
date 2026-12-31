@@ -48,6 +48,7 @@ import {
   apiPath,
   callbackUrl,
   cookies,
+  endSession,
   homePath,
   provider,
   sessionKey,
@@ -75,13 +76,7 @@ import {
 } from "@/server/routes";
 import { upstreamFetch } from "@/server/upstream";
 import { assertSiteMediaEditable, dispatch, type OperationResult } from "@/server/operations";
-import {
-  AccessDeniedError,
-  challengeFor,
-  exchangeCode,
-  revokeToken,
-  type ProviderConfig,
-} from "@/server/oauth";
+import { AccessDeniedError, challengeFor, exchangeCode, type ProviderConfig } from "@/server/oauth";
 import { editorActor, type SessionKey } from "@/server/session";
 import type { DevBranch } from "@/server/storage/dev-branch";
 
@@ -223,7 +218,7 @@ async function signOut({ request, url, identity }: Visit): Promise<Response> {
   const raw = cookies.session.read(request);
   const sealed = provider && (await unseal(raw, provider, identity));
 
-  if (provider && sealed?.kind === "sealed") await revokeToken(provider, sealed.session.token);
+  if (provider && sealed?.kind === "sealed") await endSession(provider, sealed.session);
 
   // Cached media may outlive the session cookie.
   const response = Response.json({ ok: true }, { headers: { "clear-site-data": '"cache"' } });

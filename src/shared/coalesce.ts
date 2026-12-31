@@ -51,6 +51,14 @@ export class Coalesced<T> {
     }
   }
 
+  /** Answers with `value` from now on, whatever a call for `key` found. */
+  settle(key: string, value: T): void {
+    this.entries.set(key, {
+      expiry: Date.now() + this.ttlMs,
+      outcome: { status: "fulfilled", value },
+    });
+  }
+
   private async call(key: string, work: () => Promise<T>): Promise<T> {
     const now = Date.now();
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getSecret } from "astro:env/server";
-import { GITHUB_CLIENT_SECRET_ENV } from "@/shared/auth";
-import { refreshSession, verifyAccess, type ProviderConfig } from "@/server/oauth";
+import { GITHUB_CLIENT_SECRET_ENV, GITLAB_CLIENT_SECRET_ENV } from "@/shared/auth";
+import { refreshSession, revokeToken, verifyAccess, type ProviderConfig } from "@/server/oauth";
 
 vi.mock("astro:env/server", { spy: true });
 
@@ -118,6 +118,48 @@ it("checks GitLab access in one request, refusing who may not write", async () =
 
   await expect(verify(30)).resolves.toEqual({ id: 21, login: "alice" });
   await expect(verify(20)).rejects.toThrow("write access");
+});
+
+it("revokes what a renewal under way comes back with, or else the access token", async () => {
+  vi.stubEnv(GITHUB_CLIENT_SECRET_ENV, "test-secret");
+  const { endSession, renewSession } = await import("@/server/authentication");
+
+  const revokedFor = async (refreshToken: string, answer: object) => {
+    const session = { id: 1, login: "alice", signedInAt: 0, token: "access", refreshToken };
+    const fetch = vi.fn(async (input: string | URL, _init?: RequestInit) =>
+      new URL(input).pathname === "/login/oauth/access_token"
+        ? Response.json(answer)
+        : new Response(null, { status: 204 }),
+    );
+
+    vi.stubGlobal("fetch", fetch);
+    await Promise.all([renewSession(github, refreshToken, session), endSession(github, session)]);
+
+    // Nor does a copy of the cookie get the renewed session any more.
+    await expect(renewSession(github, refreshToken, session)).resolves.toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    return fetch.mock.lastCall?.[1]?.body;
+  };
+
+  await expect(revokedFor("valid", { access_token: "new", token_type: "bearer" })).resolves.toBe(
+    '{"access_token":"new"}',
+  );
+  await expect(revokedFor("used", { error: "bad_refresh_token" })).resolves.toBe(
+    '{"access_token":"access"}',
+  );
+});
+
+it("revokes the refresh token at GitLab, which ignores an access token that lapsed", async () => {
+  vi.stubEnv(GITLAB_CLIENT_SECRET_ENV, "test-secret");
+  const fetch = vi.fn(async (_url: string | URL, _init?: RequestInit) => new Response(null));
+  vi.stubGlobal("fetch", fetch);
+
+  await revokeToken(gitlab, { token: "access", refreshToken: "refresh" });
+
+  const body = fetch.mock.lastCall?.[1]?.body;
+
+  expect(body instanceof URLSearchParams && body.get("token")).toBe("refresh");
 });
 
 function stubProvider(revoke = () => new Response(null, { status: 204 })) {

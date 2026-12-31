@@ -102,7 +102,9 @@ A failed check is remembered like an answer, so requests during an outage do not
 Signing out closes the editor and clears the in-memory content cache in every open tab of that CMS.
 The CMS expires the session cookie and marks the browser as signed out, so a response that was already on its way cannot sign the browser back in.
 Sign-out asks the browser to clear cached media even if the session cookie has already expired.
-The CMS also asks the provider to revoke the access token it received.
+The CMS also ends its access token and refresh token at the provider, so a copy of the cookie cannot be renewed later.
+A revocation that fails is logged.
+On a host with several server instances, one does not know of a renewal another made in the last minute, whose tokens then stay valid until they expire or the app is revoked at the provider.
 Provider revocation is best effort and does not guarantee that another device or copy of a stateless cookie is immediately signed out.
 
 Rotating the OAuth client secret invalidates every session at once, which is the thing you would do on compromise anyway.
