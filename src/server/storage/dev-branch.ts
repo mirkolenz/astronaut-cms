@@ -51,8 +51,10 @@ export class DevBranch {
 
   readonly rootDir: string;
   readonly managed: ManagedPaths;
-  /** Keep each version check and its write together across requests sharing this working tree. */
-  readonly write = limiter(1);
+  /** The writes under way, and when the last one ended. */
+  private writing = 0;
+  private wroteAt = 0;
+  private readonly writes = limiter(1);
   private readonly env: NodeJS.ProcessEnv;
   /** The route serving a blob a review names. */
   private readonly blobRoute: string;
@@ -142,6 +144,31 @@ export class DevBranch {
     command.child.stdin?.end(input);
 
     return (await command).stdout;
+  }
+
+  /** Keep each version check and its write together across requests sharing this working tree. */
+  write<T>(task: () => Promise<T>): Promise<T> {
+    return this.tracked(() => this.writes(task));
+  }
+
+  /** Runs a write to any local file, which counts for {@link wroteWithin} once it succeeded. */
+  async tracked<T>(task: () => Promise<T>): Promise<T> {
+    this.writing++;
+
+    try {
+      const result = await task();
+
+      this.wroteAt = Date.now();
+
+      return result;
+    } finally {
+      this.writing--;
+    }
+  }
+
+  /** Whether a write is under way or ended within `ms`, as the dev server keeps pages open after one. */
+  wroteWithin(ms: number): boolean {
+    return this.writing > 0 || Date.now() < this.wroteAt + ms;
   }
 
   private async git(args: string[], input?: string): Promise<string> {

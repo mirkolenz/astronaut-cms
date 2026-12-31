@@ -13,7 +13,7 @@ import { ANSWER_HEADER, API_LOGOUT, API_RPC, MAX_BATCH_OPS } from "@/shared/auth
 import { ContentValidationError } from "@/shared/diagnostics";
 import { failureBodySchema, readFailure } from "@/client/lib/failure";
 import { CmsError, type Failure } from "@/shared/errors";
-import { ASSISTANT_HEADER, WRITE_HEADER } from "@/shared/http";
+import { ASSISTANT_HEADER } from "@/shared/http";
 import { isWriteOperation } from "@/shared/operations";
 import { limiter, retrying } from "@/shared/parallel";
 import { contactName, PlatformError, retryDelayOf } from "@/client/lib/errors";
@@ -152,8 +152,6 @@ async function send(batch: Queued[]): Promise<void> {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          // `astro dev` reads this to keep a save from reloading the page.
-          ...(write && { [WRITE_HEADER]: "1" }),
           ...(batch.some(({ assistant }) => assistant) && { [ASSISTANT_HEADER]: "1" }),
         },
         body: JSON.stringify(batch.map(({ op, input }) => ({ op, input }))),

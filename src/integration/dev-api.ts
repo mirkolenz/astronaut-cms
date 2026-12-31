@@ -14,8 +14,8 @@ import {
   isRunnableDevEnvironment,
   type ViteDevServer,
 } from "vite";
-import { API_BASE, API_PAGES, API_RPC, API_UPLOAD } from "@/shared/auth";
-import { HARDENING_HEADERS, WRITE_HEADER, sandboxedHeaders } from "@/shared/http";
+import { API_BASE, API_PAGES } from "@/shared/auth";
+import { HARDENING_HEADERS, sandboxedHeaders } from "@/shared/http";
 import { mediaKind, servedContentType } from "@/shared/media";
 import { GIT_SHA } from "@/shared/repo";
 import { isLoopback, isWithinPath } from "@/shared/url";
@@ -24,6 +24,9 @@ import type { BranchOptions } from "@/server/storage/base";
 
 /** The Vite environment the dev API runs in. */
 export const DEV_API_ENVIRONMENT = "astronaut_cms";
+
+/** How long after a write its reloads may still arrive. */
+const RELOAD_GRACE_MS = 5000;
 
 const localPeers = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
@@ -90,19 +93,19 @@ function serveDevApi(
   // Taken as the server starts. A failure is every request's to report, not the server's.
   const opening = open(blobs);
 
-  opening.catch(() => {});
-
   const pagesPath = join(root, API_PAGES);
-  const rpc = join(root, API_RPC);
-  const upload = join(root, API_UPLOAD);
   const environment = server.environments[DEV_API_ENVIRONMENT];
 
   if (!environment || !isRunnableDevEnvironment(environment)) {
     throw new Error("Missing CMS dev environment.");
   }
 
-  let writing = 0;
-  let suppressUntil = 0;
+  let branch: DevBranch | undefined;
+
+  opening.then(
+    (opened) => (branch = opened),
+    () => {},
+  );
 
   // Astro sends full reloads outside Vite's hotUpdate hook during content sync.
   // Keep the editor open after local writes while still invalidating modules.
@@ -112,7 +115,7 @@ function serveDevApi(
     hot.send = (event: HotPayload | string, data?: unknown) => {
       if (typeof event === "string") return send(event, data);
 
-      if (event.type === "full-reload" && (writing || Date.now() < suppressUntil)) return;
+      if (event.type === "full-reload" && branch?.wroteWithin(RELOAD_GRACE_MS)) return;
 
       send(event);
     };
@@ -141,18 +144,6 @@ function serveDevApi(
 
     if (req.method === "GET" && url && path === blobs) {
       return void opening.then((branch) => serveBlob(branch, url.searchParams, res)).catch(next);
-    }
-
-    if (
-      (req.method === "PUT" && isWithinPath(path, upload)) ||
-      (req.method === "POST" && isWithinPath(path, rpc) && req.headers[WRITE_HEADER] === "1")
-    ) {
-      writing++;
-      res.once("close", () => {
-        writing--;
-
-        if (res.statusCode < 400) suppressUntil = Date.now() + 5000;
-      });
     }
 
     req.url = req.originalUrl;

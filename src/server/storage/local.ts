@@ -367,9 +367,11 @@ export class LocalStorage extends StorageBase {
 
 /** The object store's stand-in, a directory whose files are its keys. */
 class DirectoryStore implements MediaStore {
+  private readonly branch: DevBranch;
   private readonly directory: string;
 
-  constructor(directory: string) {
+  constructor(branch: DevBranch, directory: string) {
+    this.branch = branch;
     this.directory = directory;
   }
 
@@ -399,22 +401,28 @@ class DirectoryStore implements MediaStore {
   }
 
   // Never over an existing file, as the store's copy. The copy is written now, as a store dates it.
-  async copy(from: string, to: string): Promise<void> {
-    await mkdir(dirname(this.at(to)), { recursive: true });
-    await copyFile(this.at(from), this.at(to), constants.COPYFILE_EXCL);
+  copy(from: string, to: string): Promise<void> {
+    return this.branch.tracked(async () => {
+      await mkdir(dirname(this.at(to)), { recursive: true });
+      await copyFile(this.at(from), this.at(to), constants.COPYFILE_EXCL);
+    });
   }
 
-  async remove(key: string): Promise<void> {
-    await rm(this.at(key), { force: true });
+  remove(key: string): Promise<void> {
+    return this.branch.tracked(() => rm(this.at(key), { force: true }));
   }
 }
 
 /** The object store's library on a {@link DirectoryStore}, which only reads and uploads go around. */
 export class LocalObjectStore extends ObjectStoreLibrary {
+  private readonly branch: DevBranch;
   private readonly directory: string;
 
-  constructor(directory: string, library: ClientS3Library) {
-    super(new DirectoryStore(directory), { publicUrl: library.publicUrl, prefix: "" }, library);
+  constructor(branch: DevBranch, directory: string, library: ClientS3Library) {
+    const store = new DirectoryStore(branch, directory);
+
+    super(store, { publicUrl: library.publicUrl, prefix: "" }, library);
+    this.branch = branch;
     this.directory = directory;
   }
 
@@ -425,7 +433,9 @@ export class LocalObjectStore extends ObjectStoreLibrary {
   /** A key is written once, as the store's. */
   async uploadMedia(path: string, { body, size }: MediaUpload): Promise<void> {
     assertSize(size, this.library);
-    await writeWhole(join(this.directory, this.toKey(path)), path, body, true);
+    await this.branch.tracked(() =>
+      writeWhole(join(this.directory, this.toKey(path)), path, body, true),
+    );
   }
 }
 

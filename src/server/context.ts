@@ -21,7 +21,7 @@ export interface RequestContext {
 }
 
 /** The bucket in a build, and in a dev run the store's dev directory. */
-function openObjectStore(): MediaBackend {
+function openObjectStore({ local }: Session): MediaBackend {
   const s3 = client.media.s3;
 
   if (!s3) throw new HttpError("No object-store media library is configured.", "notFound");
@@ -29,11 +29,11 @@ function openObjectStore(): MediaBackend {
   const { storage } = serverConfig;
 
   if (s3.directory != null) {
-    if (!LocalObjectStore || storage.type !== "local") {
+    if (!LocalObjectStore || !local || storage.type !== "local") {
       throw new Error("The dev directory is only available in `astro dev`.");
     }
 
-    return new LocalObjectStore(join(storage.rootDir, s3.directory), s3);
+    return new LocalObjectStore(local, join(storage.rootDir, s3.directory), s3);
   }
 
   // Only a dev run leaves the server without the store, and it took the branch above.
@@ -46,7 +46,7 @@ export function createContext(session: Session, byAssistant = false): RequestCon
   const storage = createStorage(session, { byAssistant });
   let objectStore: MediaBackend | null = null;
   const media = (library: MediaLibraryId): MediaBackend =>
-    library === "repo" ? storage : (objectStore ??= openObjectStore());
+    library === "repo" ? storage : (objectStore ??= openObjectStore(session));
 
   storage.useMediaLibraries(media);
 

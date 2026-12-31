@@ -39,18 +39,20 @@ async function dev() {
     new LocalStorage(branch, { ...options, ...overrides });
   const state = () => git("status", "--porcelain", "src/other.md") + git("log", "--oneline");
 
-  return { rootDir, at, open, state, before: state() };
+  return { rootDir, at, branch, open, state, before: state() };
 }
 
 it("compares the working tree with what was published, leaving git alone", async () => {
-  const { at, open, state, before } = await dev();
+  const { at, branch, open, state, before } = await dev();
 
+  expect(branch.wroteWithin(60_000)).toBe(false);
   await open().saveEntry("posts", "added", {
     data: { title: "A" },
     body: "a",
     format: "md",
     expectedVersion: null,
   });
+  expect(branch.wroteWithin(60_000)).toBe(true);
   await open({ byAssistant: true }).saveEntry("posts", "helped", {
     data: { title: "B" },
     body: "b",
@@ -177,7 +179,18 @@ it("builds a preview when asked and the site when published", async () => {
 it("moves a deleted object-store file into the trash, from where it comes back", async () => {
   const rootDir = project({ "s3/a.png": "a" });
   const library = { ...client.media.repo, publicUrl: "https://cdn.example.com" };
-  const store = new LocalObjectStore(join(rootDir, "s3"), library);
+  const branch = await devBranch(rootDir, storageOptions(collections));
+  const store = new LocalObjectStore(branch, join(rootDir, "s3"), library);
+  const body = new Response("b").body!;
+
+  await expect(store.uploadMedia("a.png", { body, size: 1, sha256: "" })).rejects.toMatchObject({
+    code: "occupied",
+  });
+  expect(branch.wroteWithin(60_000)).toBe(false);
+
+  await store.uploadMedia("b.txt.png", { body: new Response("b").body!, size: 1, sha256: "" });
+  expect(branch.wroteWithin(60_000)).toBe(true);
+  rmSync(join(rootDir, "s3/b.txt.png"));
 
   await store.deleteMedia("a.png");
   await expect(store.listMedia()).resolves.toEqual([]);

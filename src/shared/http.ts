@@ -20,9 +20,6 @@ export const sandboxedHeaders = (contentType: string): Record<string, string> =>
   "content-security-policy": "sandbox",
 });
 
-/** Marks a request that changes content, for the dev server's reload suppression, since every operation is a POST. */
-export const WRITE_HEADER = "x-astronaut-cms-write";
-
 /** Marks a request as the assistant's calls rather than the editor's, which a Git backend records in its commits. */
 export const ASSISTANT_HEADER = "x-astronaut-cms-assistant";
 

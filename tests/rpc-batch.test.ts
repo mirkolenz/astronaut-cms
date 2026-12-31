@@ -58,9 +58,6 @@ describe("batched calls", () => {
       { op: "listMedia", input: { library: "repo" } },
     ]);
     expect(answers).toEqual(answersByIndex);
-    // Nothing in this batch changes anything, so the dev server is not told to
-    // treat it as a write.
-    expect(requests[0]?.headers.has("x-astronaut-cms-write")).toBe(false);
   });
 
   it("rejects a malformed batch and one that cannot be matched to its calls", async () => {
@@ -95,7 +92,6 @@ describe("batched calls", () => {
     expect(failed.status).toBe("rejected");
     expect(errorCode(failed.status === "rejected" && failed.reason)).toBe("mergeConflict");
     expect(succeeded.status).toBe("fulfilled");
-    expect(requests[0]?.headers.get("x-astronaut-cms-write")).toBe("1");
   });
 });
 
