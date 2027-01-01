@@ -140,18 +140,15 @@ export async function readBody(
   return text + decoder.decode();
 }
 
-/** The value of the cookie `name` in a `Cookie` header, or in `document.cookie`, which spells them alike. */
-export function readCookie(cookies: string | null, name: string): string | undefined {
-  for (const pair of cookies?.split(";") ?? []) {
-    const separator = pair.indexOf("=");
-
-    if (separator !== -1 && pair.slice(0, separator).trim() === name) {
-      return pair.slice(separator + 1).trim();
-    }
-  }
-
-  return undefined;
-}
+/**
+ * The value of the cookie `name` in a `Cookie` header. Nothing is trimmed, as a sibling host may set
+ * `__Host-` cookies behind a Unicode space, where browsers do not see the prefix.
+ */
+export const readCookie = (cookies: string | null, name: string): string | undefined =>
+  cookies
+    ?.split("; ")
+    .find((pair) => pair.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
 
 /** An entity tag without the `W/` that marks a weak one. */
 const strongTag = (etag: string): string => (etag.startsWith("W/") ? etag.slice(2) : etag);

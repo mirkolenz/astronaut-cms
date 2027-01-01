@@ -274,7 +274,10 @@ it("requires a session before any privileged route reads input or contacts a pro
 
   const request = new Request(`${api}/rpc`, {
     method: "POST",
-    headers: { origin: "https://other.example", cookie: "astronaut_cms_session=private" },
+    headers: {
+      origin: "https://other.example",
+      cookie: "__Host-Http-astronaut_cms_session=private",
+    },
   });
 
   expect((await handle(request)).status).toBe(403);
@@ -294,15 +297,15 @@ it("answers anonymous visits and sign-outs without a provider request", async ()
   expect(logout.status).toBe(200);
   expect(logout.headers.get("clear-site-data")).toBe('"cache"');
   expect(session.headers.has("set-cookie")).toBe(false);
-  expect(cookieOf(logout, "Max-Age=0")).toBe("astronaut_cms_session=");
-  expect(cookieOf(logout, "Max-Age=2592000")).toBe("astronaut_cms_signed_out=1");
+  expect(cookieOf(logout, "Max-Age=0")).toBe("__Host-Http-astronaut_cms_session=");
+  expect(cookieOf(logout, "Max-Age=2592000")).toBe("__Host-Http-astronaut_cms_signed_out=1");
   expect(getSecret).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
 });
 
 it("names missing provider settings in the server log only", async () => {
   vi.stubEnv(GITHUB_CLIENT_SECRET_ENV, undefined);
-  const headers = { cookie: "astronaut_cms_session=x" };
+  const headers = { cookie: "__Host-Http-astronaut_cms_session=x" };
   const session = await handle(new Request(`${api}/session`, { headers }));
 
   expect(await session.json()).toEqual({
@@ -325,7 +328,7 @@ it("names missing provider settings in the server log only", async () => {
 
 it("ignores oversized cookies and malformed callbacks before reading the secret", async () => {
   const value = "a".repeat(4097);
-  const cookie = `astronaut_cms_session=${value}; astronaut_cms_login=${value}`;
+  const cookie = `__Host-Http-astronaut_cms_session=${value}; __Host-Http-astronaut_cms_login=${value}`;
   const session = await handle(new Request(`${api}/session`, { headers: { cookie } }));
 
   expect(await session.json()).toEqual({ editor: null });
@@ -334,7 +337,7 @@ it("ignores oversized cookies and malformed callbacks before reading the secret"
   const callback = async (query: string, login = "short") => {
     const response = await handle(
       new Request(`${api}/callback?${query}`, {
-        headers: { cookie: `astronaut_cms_login=${login}` },
+        headers: { cookie: `__Host-Http-astronaut_cms_login=${login}` },
       }),
       "192.0.2.1",
     );
@@ -382,7 +385,7 @@ it("checks provider cancellations against the login and keeps long links out of 
 
     expect(response.headers.get("location")).toBe(`/?error=${reason}`);
     expect(cookieOf(response, "Max-Age=0")).toBe(
-      reason === "denied" ? "astronaut_cms_login=" : undefined,
+      reason === "denied" ? "__Host-Http-astronaut_cms_login=" : undefined,
     );
   }
 
@@ -408,7 +411,7 @@ it("keeps the newest sign-in usable and retries from the original page after can
   expect(stale.headers.get("location")).toBe("/?error=expired");
 
   const current = await cancel(latest.authorize);
-  expect(cookieOf(current, "Max-Age=0")).toBe("astronaut_cms_login=");
+  expect(cookieOf(current, "Max-Age=0")).toBe("__Host-Http-astronaut_cms_login=");
   expect(current.headers.get("location")).toBe("/posts/?filter=draft&error=denied");
 });
 
@@ -463,7 +466,7 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   const signedIn = await handle(new Request(callback, { headers: { cookie: login } }));
   const cookie = cookieOf(signedIn, "Max-Age=1209600") ?? "";
   expect(signedIn.headers.get("location")).toBe("/posts/");
-  expect(cookie).toMatch(/^astronaut_cms_session=/);
+  expect(cookie).toMatch(/^__Host-Http-astronaut_cms_session=/);
 
   const session = await handle(new Request(`${api}/session`, { headers: { cookie } }));
   expect(session.headers.get("cache-control")).toBe("private, no-store");
@@ -475,7 +478,9 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   });
 
   const page = "https://admin.example/api/pages/echo";
-  const allowed = await handle(new Request(page, { headers: { cookie } }));
+  // The unprefixed marker is one the site could have planted.
+  const planted = `astronaut_cms_signed_out=1; ${cookie}`;
+  const allowed = await handle(new Request(page, { headers: { cookie: planted } }));
   expect(allowed.status).toBe(200);
   expect(allowed.headers.get("content-security-policy")).toBe("sandbox");
 
@@ -487,7 +492,7 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   );
   expect(revoke).toHaveBeenCalledOnce();
   const signedOut = cookieOf(logout, "Max-Age=2592000");
-  expect(signedOut).toBe("astronaut_cms_signed_out=1");
+  expect(signedOut).toBe("__Host-Http-astronaut_cms_signed_out=1");
   expect(logout.headers.get("clear-site-data")).toBe('"cache"');
   const after = await handle(new Request(page, { headers: { cookie: `${cookie}; ${signedOut}` } }));
   expect(after.status).toBe(401);
@@ -505,7 +510,7 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   for (const day of [10, 20]) {
     vi.setSystemTime(signInTime + day * DAY_MS);
     const renewal = cookieOf(await handle(new Request(page, { headers: { cookie: renewed } })));
-    expect(renewal).toMatch(/^astronaut_cms_session=/);
+    expect(renewal).toMatch(/^__Host-Http-astronaut_cms_session=/);
     expect(renewal).not.toBe(renewed);
     renewed = renewal ?? "";
   }

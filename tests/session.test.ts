@@ -7,6 +7,7 @@ import {
   type SessionKey,
 } from "@/server/session";
 import { SealingKey } from "@/server/seal";
+import { readCookie } from "@/shared/http";
 import { isLoopback } from "@/shared/url";
 
 const HOUR_MS = 3_600_000;
@@ -35,6 +36,13 @@ async function tokenFor(claims = session): Promise<string> {
 
   return token;
 }
+
+it("takes no cookie whose name only looks like the one it asks for", () => {
+  const space = String.fromCodePoint(0x2000);
+
+  expect(readCookie("a=1; __Host-b=2=3", "__Host-b")).toBe("2=3");
+  expect(readCookie(`${space}__Host-b=planted; __Host-b=own`, "__Host-b")).toBe("own");
+});
 
 describe("sealed session", () => {
   it("round-trips through the cookie value", async () => {
@@ -129,19 +137,21 @@ describe("cookie scope", () => {
       const header = cookie.clear(proxy);
       const lax = cookie === cookies.login;
 
-      expect(header).toContain("Path=/;");
+      expect(header).toMatch(/^__Host-Http-astronaut_cms_\w+=; Path=\/;/);
       expect(header).not.toContain("Domain");
       expect(header).toContain("HttpOnly");
       expect(header).toContain(lax ? "SameSite=Lax" : "SameSite=Strict");
       expect(header).toContain("Secure");
       expect(header).toContain("Max-Age=0");
+      // Browsers refuse the prefix without `Secure`.
+      expect(cookie.clear(local)).toMatch(/^astronaut_cms_/);
       expect(cookie.clear(local)).not.toContain("Secure");
     }
   });
 
   it("reads one cookie out of many", () => {
     const request = new Request(url, {
-      headers: { cookie: "other=1; astronaut_cms_session=abc.def; another=2" },
+      headers: { cookie: "other=1; __Host-Http-astronaut_cms_session=abc.def; another=2" },
     });
 
     expect(cookies.session.read(request)).toBe("abc.def");

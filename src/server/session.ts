@@ -8,6 +8,7 @@ import { z } from "astro/zod";
 import type { ServerSessionConfig } from "@/integration/types";
 import { readCookie } from "@/shared/http";
 import { isLoopback } from "@/shared/url";
+import { HttpError } from "@/server/errors";
 import { createSeal, type SealingKey } from "@/server/seal";
 import type { DevBranch } from "@/server/storage/dev-branch";
 
@@ -56,19 +57,24 @@ export type Session = z.infer<typeof sessionSchema> & {
   local?: DevBranch;
 };
 
+/** Has browsers take the cookie from an answer of the admin's own host only, never from a script or the site next to it. */
+const HOST_PREFIX = "__Host-Http-";
+
 /** Only the cookie needed on the OAuth callback uses Lax. */
 export function createCookies({ maxAgeMs }: Pick<ServerSessionConfig, "maxAgeMs">) {
   function cookie(name: string, lifetime: number, sameSite: "Strict" | "Lax") {
+    // TLS can terminate upstream. Only loopback is exempt, where browsers refuse the prefix without it.
+    const nameAt = (url: URL) => (isLoopback(url) ? name : HOST_PREFIX + name);
+
     function set(url: URL, value: string, ageMs = lifetime): string {
       const attributes = [
-        `${name}=${value}`,
+        `${nameAt(url)}=${value}`,
         "Path=/",
         "HttpOnly",
         `SameSite=${sameSite}`,
         `Max-Age=${Math.max(0, Math.floor(ageMs / 1000))}`,
       ];
 
-      // TLS can terminate upstream. Only loopback is exempt.
       if (!isLoopback(url)) attributes.push("Secure");
 
       return attributes.join("; ");
@@ -78,12 +84,15 @@ export function createCookies({ maxAgeMs }: Pick<ServerSessionConfig, "maxAgeMs"
       lifetime,
       set,
       clear: (url: URL) => set(url, "", 0),
-      read: (request: Request) => readCookie(request.headers.get("cookie"), name),
+      read: (request: Request) =>
+        readCookie(request.headers.get("cookie"), nameAt(new URL(request.url))),
+      /** Whether browsers keep it, which drop one whose name and value are longer together. */
+      fits: (value: string) => HOST_PREFIX.length + name.length + value.length <= MAX_COOKIE_BYTES,
     };
   }
 
   function sealed<T extends JWTPayload>(
-    { read, set, clear, lifetime }: ReturnType<typeof cookie>,
+    { read, set, clear, fits, lifetime }: ReturnType<typeof cookie>,
     audience: "session" | "oauth-login",
     schema: z.ZodType<T>,
     since?: (claims: T) => number,
@@ -97,14 +106,19 @@ export function createCookies({ maxAgeMs }: Pick<ServerSessionConfig, "maxAgeMs"
       read(request: Request) {
         const value = read(request);
 
-        return value && value.length <= MAX_COOKIE_BYTES ? value : undefined;
+        return value && fits(value) ? value : undefined;
       },
 
       async issue(url: URL, key: SessionKey, claims: T): Promise<string> {
         const now = Date.now();
         const expiry = Math.min((since?.(claims) ?? now) + lifetime, now + IDLE_MS);
 
-        return set(url, await seal(key, claims, expiry), expiry - now);
+        const token = await seal(key, claims, expiry);
+
+        if (!fits(token))
+          throw new HttpError("The sign-in does not fit into a cookie.", "tooLarge");
+
+        return set(url, token, expiry - now);
       },
 
       async verify(key: SessionKey, token: string): Promise<T | null> {

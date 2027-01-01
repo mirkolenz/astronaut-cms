@@ -11,7 +11,7 @@ Everything below follows from that.
 
 ## The two boundaries
 
-**The session cookie decides who is asking.** It is an encrypted JWT (a JWE, `dir` + A256GCM), marked `HttpOnly`, `SameSite=Strict` and `Secure` on every host but loopback, whatever scheme a proxy forwards. It belongs to the admin's own host, so it never reaches your site. The provider token lives inside it and is only ever decrypted inside a server route.
+**The session cookie decides who is asking.** It is an encrypted JWT (a JWE, `dir` + A256GCM), marked `HttpOnly`, `SameSite=Strict` and `Secure` on every host but loopback, whatever scheme a proxy forwards. Its `__Host-Http-` prefix has browsers take it only from the admin's own host, so it never reaches your site, and neither your site nor another subdomain can plant one. The provider token lives inside it and is only ever decrypted inside a server route.
 
 **The operation registry decides what asking can accomplish.** Every operation names a CMS capability, such as an entry in a collection or a file in the library, and none of them takes a repository path, a ref, a commit or a provider parameter. So a browser that has been fully compromised can still only do the things an editor could have done through the interface.
 
@@ -198,7 +198,8 @@ cms({
 
 ### CMS cookies
 
-These are encrypted where they carry claims, `HttpOnly`, sent to the admin's host only and `Secure` outside loopback.
+These are encrypted where they carry claims, `HttpOnly` and sent to the admin's host only.
+Outside loopback they are `Secure` and their names start with `__Host-Http-`.
 
 | Cookie                     | When and why                                                                             | Lifetime                                                                                               |
 | -------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
