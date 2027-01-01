@@ -35,6 +35,7 @@ it("serves the admin on one origin, which only an integrated build takes from si
   expect(origin({})).toBe("https://site.example");
   expect(() => origin({ admin: "standalone" })).toThrow(/adminOrigin/);
   expect(() => origin({}, false, "")).toThrow(/adminOrigin/);
+  expect(() => origin({}, false, "http://site.example")).toThrow(/HTTPS/);
   expect(origin({}, true, "")).toBeUndefined();
   expect(origin({ adminOrigin: "http://localhost:4321" })).toBe("http://localhost:4321");
 

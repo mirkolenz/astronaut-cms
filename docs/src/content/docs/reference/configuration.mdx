@@ -69,7 +69,7 @@ Keep the path in `mountPoint`.
 The CMS uses the public scheme for OAuth callbacks and cookies even when a proxy forwards requests over HTTP.
 HTTP origins are accepted for loopback testing.
 
-An integrated build uses the origin of Astro's `site` by default.
+An integrated build uses the origin of Astro's `site` by default, which then has to be HTTPS too.
 A standalone build, or one without `site`, requires `adminOrigin`.
 A build that does not deploy the admin needs neither.
 `astro dev` ignores `adminOrigin`.

@@ -4,6 +4,7 @@ import type { RemotePattern } from "astro/assets/utils";
 import { join } from "pathe";
 import {
   DEFAULT_MAX_FILE_SIZE,
+  adminOriginSchema,
   localeSchema,
   type AccessConfig,
   type AiGateway,
@@ -229,7 +230,16 @@ function resolveAdminOrigin(
 ): string {
   const siteOrigin = admin !== "standalone" && site ? new URL(site).origin : undefined;
 
-  return adminSetting(adminOrigin ?? siteOrigin, "adminOrigin");
+  const origin = adminSetting(adminOrigin ?? siteOrigin, "adminOrigin");
+
+  // Astro takes any `site`, but sign-in may only run over HTTPS.
+  if (!adminOriginSchema.safeParse(origin).success) {
+    throw new Error(
+      `astronaut-cms: the admin cannot be served at "${origin}". Use HTTPS in Astro's 'site' or set 'adminOrigin'.`,
+    );
+  }
+
+  return origin;
 }
 
 export function resolveServerConfig(

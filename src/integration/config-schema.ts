@@ -15,7 +15,7 @@ const httpUrl = (error?: string) => z.url({ protocol: /^https?$/, error });
 
 const noticeUrl = z.url({ protocol: /^https$/ });
 
-const adminOrigin = httpUrl()
+export const adminOriginSchema = httpUrl()
   .transform((value) => new URL(value))
   .refine(
     (url) => url.href === url.origin + "/" && (url.protocol === "https:" || isLoopback(url)),
@@ -501,7 +501,7 @@ export const cmsConfigSchema = z.strictObject({
    * Public origin of the deployed admin and its OAuth callback, the only one it answers on
    * (default: the origin of Astro's `site` for an integrated build, required for any other that deploys it).
    */
-  adminOrigin: adminOrigin.optional(),
+  adminOrigin: adminOriginSchema.optional(),
   /** Public privacy notice for editors, linked on the sign-in screen. */
   privacyUrl: noticeUrl.optional(),
   /** Public legal notice identifying the operator of the admin. */
