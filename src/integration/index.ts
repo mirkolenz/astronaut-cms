@@ -451,7 +451,11 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
                 fallbackType: "redirect",
               },
             },
+            // Astro adds its public image endpoint to every server build, which the admin has no use for.
+            image: { endpoint: { entrypoint: endpoint } },
             security: {
+              // Astro's server island route reads a body before it finds no island. 0 would mean the default.
+              serverIslandBodySizeLimit: 1,
               // The Node adapter replaces a host that is not listed with `localhost`. Others know the host,
               // and listing it would let any request claim it through `X-Forwarded-Host`.
               ...(serverConfig?.adminOrigin &&

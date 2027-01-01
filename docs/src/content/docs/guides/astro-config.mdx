@@ -95,6 +95,7 @@ On the Node adapter, the CMS adds the host of [`adminOrigin`](../../reference/co
 The build of the admin reads the same collection schemas and CMS configuration.
 Page handlers using Astro's `getCollection()` see the content at build time, including in the demo Statistics page.
 It skips the site's pages, endpoints, middleware, and public files.
+Astro's image endpoint is closed as well, so a page handler cannot use `getImage()`.
 If the build reports an unexpected route, enable the redirect or integration that adds it only in the build of the site.
 
 ### Paths of the admin

@@ -29,10 +29,12 @@ async function inspectBuild(
   symlinkSync(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir");
 
   const patterns: string[] = [];
+  let imagesClosed = false;
   let content: string | null = null;
   let base = "";
   let trailingSlash = "";
   let allowedDomains: unknown[] = [];
+  let islandBodyLimit = 0;
   const resolve = getViteConfig(
     {},
     {
@@ -50,11 +52,14 @@ async function inspectBuild(
           "astro:config:done": ({ config }) => {
             content = findConfig(fileURLToPath(config.srcDir), "content.config");
             ({ base, trailingSlash } = config);
-            ({ allowedDomains } = config.security);
+            ({ allowedDomains, serverIslandBodySizeLimit: islandBodyLimit } = config.security);
           },
           "astro:routes:resolved": ({ routes }) => {
             for (const route of routes) {
               if (route.origin !== "internal") patterns.push(route.pattern);
+              if (route.pattern === "/_image") {
+                imagesClosed = route.entrypoint.endsWith("/routes/endpoint.ts");
+              }
             }
           },
         },
@@ -72,10 +77,12 @@ async function inspectBuild(
   return {
     patterns: patterns.sort(),
     publicFiles,
+    imagesClosed,
     thumbnails,
     base,
     trailingSlash,
     allowedDomains,
+    islandBodyLimit,
   };
 }
 
@@ -83,18 +90,22 @@ it("builds the site and the admin apart, each with the collections, and serves b
   const site = {
     patterns: ["/"],
     publicFiles: true,
+    imagesClosed: false,
     thumbnails: false,
     base: "/site/",
     trailingSlash: "always",
     allowedDomains: [],
+    islandBodyLimit: 1024 * 1024,
   };
   const alone = {
     patterns: ["/[...path]", "/api/[...path]"],
     publicFiles: false,
+    imagesClosed: true,
     thumbnails: true,
     base: "/",
     trailingSlash: "ignore",
     allowedDomains: [],
+    islandBodyLimit: 1,
   };
   const both = {
     ...site,
