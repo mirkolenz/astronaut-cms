@@ -178,7 +178,7 @@ const blobObject = z.object({
   byteSize: z.number().optional(),
 });
 
-const COMMIT_FIELDS = "... on Commit { oid message committedDate tree { oid } }";
+const COMMIT_FIELDS = "... on Commit { oid message committedDate tree { oid } repository { id } }";
 
 const commitObject = z
   .object({
@@ -186,17 +186,22 @@ const commitObject = z
     message: z.string(),
     committedDate: z.string(),
     tree: z.object({ oid: z.string() }),
+    repository: z.object({ id: z.string() }),
   })
-  .transform(({ oid, message, committedDate, tree }) => ({
+  .transform(({ oid, message, committedDate, tree, repository }) => ({
     sha: oid,
     message,
     date: Date.parse(committedDate),
     tree: tree.oid,
+    repository: repository.id,
   }));
 type GitHubCommit = z.infer<typeof commitObject>;
 
 /** The compare API lists at most this many files, and stops there without saying so. */
 const COMPARE_FILE_LIMIT = 300;
+
+/** What GitHub takes in place of a commit for a branch that does not exist. */
+const NO_COMMIT = "0".repeat(40);
 
 /** How often a commit is rebuilt on a draft branch that moved while it was being made. */
 const COMMIT_ATTEMPTS = 3;
@@ -633,38 +638,8 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
     );
   }
 
-  // Only GraphQL deletes a ref on the condition of where it points.
-  protected async deleteBranch({ sha }: Revision): Promise<boolean> {
-    const { owner, repo } = this.config;
-    const { repository } = await this.api.graphql(
-      z.object({ repository: z.object({ id: z.string() }) }),
-      "query ($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { id } }",
-      { owner, repo },
-    );
-    const update = {
-      name: `refs/heads/${this.branch}`,
-      beforeOid: sha,
-      afterOid: "0".repeat(40),
-      force: true,
-    };
-
-    try {
-      await this.api.graphql(
-        z.unknown(),
-        "mutation ($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }",
-        { input: { repositoryId: repository.id, refUpdates: [update] } },
-      );
-    } catch (error) {
-      const { draft } = await this.readHeads();
-
-      // A rule may refuse the deletion.
-      if (draft?.sha === sha) throw error;
-
-      // Gone already, as a repository that deletes merged branches does itself.
-      return !draft;
-    }
-
-    return true;
+  protected deleteBranch({ sha }: Revision): Promise<boolean> {
+    return this.moveBranch(sha, null);
   }
 
   protected async listBranches(prefix: string): Promise<{ name: string; sha: string }[]> {
@@ -694,15 +669,7 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
   protected async commitEmpty(head: GitHubCommit, message: string): Promise<string> {
     const sha = await this.commitOnTree(message, head.tree, head.sha);
 
-    try {
-      await this.advanceBranch(sha);
-    } catch (error) {
-      // Not a fast-forward, so the branch moved since it was read.
-      const moved =
-        getErrorStatus(error) === 422 && (await this.readHeads()).draft?.sha !== head.sha;
-
-      throw moved ? changedAfterReview() : error;
-    }
+    if (!(await this.moveBranch(head.sha, sha))) throw changedAfterReview();
 
     return sha;
   }
@@ -717,13 +684,38 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
     return sha;
   }
 
-  /** Moves the draft branch without `force`, so a commit that landed in between fails this one. */
-  private async advanceBranch(sha: string): Promise<void> {
-    await this.api.run({
-      path: `${this.repo}/git/refs/heads/${encodeKeyPath(this.branch)}`,
-      method: "PATCH",
-      body: { sha },
-    });
+  /**
+   * Creates, advances or deletes the draft branch, null standing for none, only while it is where it was read.
+   * Answers whether it is at `to` now. Of GitHub's APIs, only this one takes that condition.
+   */
+  private async moveBranch(from: string | null, to: string | null): Promise<boolean> {
+    const { repository } = await this.defaultHead();
+    const update = {
+      name: `refs/heads/${this.branch}`,
+      beforeOid: from ?? NO_COMMIT,
+      afterOid: to ?? NO_COMMIT,
+      force: to === null,
+    };
+
+    try {
+      await this.api.graphql(
+        z.unknown(),
+        "mutation ($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }",
+        { input: { repositoryId: repository, refUpdates: [update] } },
+      );
+
+      return true;
+    } catch (error) {
+      this.invalidate();
+
+      const current = (await this.draftHead())?.sha ?? null;
+
+      // A branch that stands where it was read refused the move by a rule of the repository.
+      if (current === from) throw error;
+
+      // Its answer may be lost, and a repository may delete merged branches itself.
+      return current === to;
+    }
   }
 
   // Hosts report commit statuses or check runs against the same immutable head.
@@ -821,14 +813,6 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
     await this.dropBranch(revision);
   }
 
-  private async createRef(sha: string): Promise<void> {
-    await this.api.run({
-      path: `${this.repo}/git/refs`,
-      method: "POST",
-      body: { ref: `refs/heads/${this.branch}`, sha },
-    });
-  }
-
   private async createBlob(content: Base64Content): Promise<string> {
     const { sha } = await this.api.json(gitObject, {
       path: `${this.repo}/git/blobs`,
@@ -840,14 +824,14 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
     return sha;
   }
 
-  /** Preconditions are checked on the parent and the ref moves without `force`, so a moved branch is rebuilt. */
+  /** Preconditions are checked on the parent, and a branch that moved since has the commit rebuilt. */
   private async commitTree(
     treeEntries: TreeEntry[],
     touched: readonly Touched[],
     message: string,
     preconditions: PathPrecondition[],
   ): Promise<void> {
-    for (let attempt = 1; ; attempt++) {
+    for (let attempt = 0; attempt < COMMIT_ATTEMPTS; attempt++) {
       const draft = await this.draftHead();
       const sha = await this.createCommit(
         treeEntries,
@@ -856,23 +840,11 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
         preconditions,
       );
 
-      try {
-        if (draft) await this.advanceBranch(sha);
-        else await this.createRef(sha);
-
-        return;
-      } catch (err) {
-        if (getErrorStatus(err) !== 422) throw err;
-
-        this.invalidate();
-
-        // A branch that stands where it was read refused the write by a rule of the repository.
-        if ((await this.draftHead())?.sha === draft?.sha) throw err;
-
-        // A branch that keeps moving under the write is one to read again.
-        if (attempt >= COMMIT_ATTEMPTS) throw new StaleWriteError(this.branch);
-      }
+      if (await this.moveBranch(draft?.sha ?? null, sha)) return;
     }
+
+    // A branch that keeps moving under the write is one to read again.
+    throw new StaleWriteError(this.branch);
   }
 
   /** The first of `preconditions` that does not hold on `ref`, checked in one query. */

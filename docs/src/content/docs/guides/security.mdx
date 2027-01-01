@@ -267,7 +267,7 @@ Every write carries the version of the file it was based on, saving, deleting, r
 It cannot be left out by mistake either: a request without it is refused, and a save that states there was none creates the entry or file, which must not exist yet.
 The version is opaque, the server compares it and never dereferences it, so it stays a token the caller echoes back rather than the repository ref the operation registry exists to keep out of a caller's hands.
 
-Each backend lowers it to a precondition the provider enforces: `last_commit_id` on GitLab's commit API, a blob-hash check against the very commit the write will name as its parent on GitHub (where the branch is then advanced without `force`, so a branch that moved in between fails as a non-fast-forward), and a content digest against the working tree in development.
+Each backend lowers it to a precondition the provider enforces: `last_commit_id` on GitLab's commit API, a blob-hash check against the very commit the write will name as its parent on GitHub (where the branch then moves only from that commit, so one that moved in between has the commit rebuilt and checked again), and a content digest against the working tree in development.
 A mismatch is refused with the error code `staleVersion`, kept distinct from the `mergeConflict` of a branch the provider cannot merge: both are the editor's to resolve, but only one of them is resolved by reloading the entry.
 A create, a duplicate or a rename onto an id or a path that is already taken is refused with `occupied` instead, since reloading cannot resolve it either.
 The exception is an upload to Git of the very bytes the file there holds, which succeeds, so a retry whose first attempt landed reports no conflict.

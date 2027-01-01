@@ -96,6 +96,7 @@ const githubCommit = (sha: string | null, message: string, parent?: string) =>
     committedDate: "2026-01-01T00:00:00Z",
     // A build commit has the tree of the commit below it.
     tree: { oid: parent ?? sha },
+    repository: { id: "R_1" },
     parents: { nodes: parent ? [{ oid: parent }] : [] },
   };
 /** What one query finds for each object it asks for. */
@@ -119,17 +120,18 @@ const trackedChange = {
   patch: "+a",
   sha: "a",
 };
-/** What GitHub answers to the deletion of the draft branch, or to one it declines. */
-const githubDeletion = (declined?: string) => [
-  { body: { data: { repository: { id: "R_1" } } } },
-  { body: { data: { updateRefs: null }, ...(declined && { errors: [{ message: declined }] }) } },
-];
-const draftDeletion = {
+/** What GitHub answers to a move of the draft branch, or to one it declines. */
+const githubMove = (declined?: string) => ({
+  body: { data: { updateRefs: null }, ...(declined && { errors: [{ message: declined }] }) },
+});
+const NO_COMMIT = "0".repeat(40);
+const draftMove = (beforeOid: string, afterOid: string) => ({
   repositoryId: "R_1",
   refUpdates: [
-    { name: "refs/heads/cms/alice", beforeOid: "head", afterOid: "0".repeat(40), force: true },
+    { name: "refs/heads/cms/alice", beforeOid, afterOid, force: afterOid === NO_COMMIT },
   ],
-};
+});
+const draftDeletion = draftMove("head", NO_COMMIT);
 const draftComparison = {
   body: { behind_by: 0, merge_base_commit: { sha: "base" }, files: [trackedChange] },
 };
@@ -338,7 +340,7 @@ it("refuses a deletion at GitHub once the draft moved past its scan", async () =
     githubHeads("head"),
     { body: { sha: "tree" } },
     { body: { sha: "commit" } },
-    { status: 422, body: { message: "Update is not a fast forward" } },
+    githubMove("Reference was updated"),
     githubHeads("newer"),
   ]);
 
@@ -478,7 +480,7 @@ describe("GitHub requests", () => {
       githubHeads("parent"),
       { body: { sha: "tree2" } },
       { body: { sha: "commit" } },
-      { status: 422, body: { message: "Update is not a fast forward" } },
+      githubMove("Reference was updated"),
       githubHeads("moved"),
       { body: { sha: "tree3" } },
       { body: { sha: "commit2" } },
@@ -488,7 +490,9 @@ describe("GitHub requests", () => {
     await storage().deleteMedia("a.png");
 
     expect(JSON.parse(calls.at(-2)?.body ?? "")).toMatchObject({ parents: ["moved"] });
-    expect(calls.at(-1)).toMatchObject({ method: "PATCH", body: '{"sha":"commit2"}' });
+    expect(JSON.parse(calls.at(-1)?.body ?? "").variables.input).toEqual(
+      draftMove("moved", "commit2"),
+    );
   });
 
   it("refuses a truncated repository tree instead of hiding its remaining files", async () => {
@@ -523,13 +527,13 @@ describe("GitHub requests", () => {
     stubFetch([
       githubHeads("head"),
       draftComparison,
-      ...githubDeletion("Reference was updated"),
+      githubMove("Reference was updated"),
       githubHeads("newer"),
     ]);
 
     await expect(storage().discard(digest)).rejects.toMatchObject({ code: "staleChangeset" });
 
-    stubFetch([githubHeads("head"), draftComparison, ...githubDeletion()]);
+    stubFetch([githubHeads("head"), draftComparison, githubMove()]);
 
     await storage().discard(digest);
 
@@ -613,7 +617,7 @@ describe("GitHub requests", () => {
       githubObjects({ oid: "source" }, null),
       { body: { sha: "tree2" } },
       { body: { sha: "commit" } },
-      { status: 422, body: { message: "Update is not a fast forward" } },
+      githubMove("Reference was updated"),
       githubHeads("moved"),
       githubObjects({ oid: "changed" }, null),
       listing("changed"),
@@ -689,7 +693,7 @@ describe("GitHub requests", () => {
       tree: "head",
       parents: ["head"],
     });
-    expect(calls[2]).toMatchObject({ method: "PATCH", body: '{"sha":"build"}' });
+    expect(JSON.parse(calls[2]?.body ?? "").variables.input).toEqual(draftMove("head", "build"));
   });
 
   it("adds no build commit on a head that builds already", async () => {
@@ -1045,7 +1049,7 @@ describe("GitHub requests", () => {
       { body: [] },
       { body: { number: 7 } },
       { body: {} },
-      ...githubDeletion("Reference does not exist"),
+      githubMove("Reference does not exist"),
       githubHeads(null),
     ]);
 
@@ -1062,7 +1066,6 @@ describe("GitHub requests", () => {
       "PUT",
       "POST",
       "POST",
-      "POST",
     ]);
     expect(JSON.parse(calls[3]?.body ?? "")).toMatchObject({ head: "cms/alice", base: "main" });
     expect(calls[4]?.url).toBe("https://api.github.com/repos/acme/site/pulls/7/merge");
@@ -1072,7 +1075,7 @@ describe("GitHub requests", () => {
       commit_message: "Published with Astronaut CMS.",
       sha: "head",
     });
-    expect(JSON.parse(calls[6]?.body ?? "").variables.input).toEqual(draftDeletion);
+    expect(JSON.parse(calls[5]?.body ?? "").variables.input).toEqual(draftDeletion);
   });
 
   // A branch whose deletion failed after its publication holds nothing new.
@@ -1083,15 +1086,11 @@ describe("GitHub requests", () => {
       { body: [{ merged_at: "2026-01-01T00:00:00Z", head: { sha: "head" } }] },
     ];
 
-    stubFetch([...published, ...githubDeletion()]);
+    stubFetch([...published, githubMove()]);
     await expect(storage().getChanges()).resolves.toMatchObject({ changes: [], behind: false });
     expect(JSON.parse(calls.at(-1)?.body ?? "").variables.input).toEqual(draftDeletion);
 
-    stubFetch([
-      ...published,
-      ...githubDeletion("Cannot delete this protected ref."),
-      githubHeads("head"),
-    ]);
+    stubFetch([...published, githubMove("Cannot delete this protected ref."), githubHeads("head")]);
     await expect(storage().getChanges()).resolves.toMatchObject({ changes: [], behind: true });
   });
 
