@@ -61,7 +61,6 @@ The envelope buys two things a hand-rolled seal has to be talked into:
 - **`exp` the server enforces.** A cookie's `Max-Age` is the browser's to honour. The token carries its own expiry, so a copied value stops working regardless.
 - **`aud` binding.** Every token names its kind, which its reader checks. A session is therefore refused as a sign-in cookie even before its fields are looked at.
 
-It is also what MCP's authorization codes and access tokens will be issued as, so there is one token mechanism rather than two.
 Each kind of token has a key of its own, so none can even be decrypted as another.
 
 ### Where the cookie key comes from

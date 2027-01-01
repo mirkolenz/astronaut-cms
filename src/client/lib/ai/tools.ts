@@ -1,8 +1,8 @@
 /**
  * The tool catalog as the in-app assistant's AI SDK sees it.
  *
- * One of three projections of the same object (the WebMCP surface is another, an
- * MCP server would be a third). Each input schema reaches the SDK through
+ * One of two projections of the same object, the WebMCP surface being the other.
+ * Each input schema reaches the SDK through
  * {@link sdkSchema}, and each call runs through {@link runTool}, which orders the writes.
  */
 import { tool, type ToolSet } from "ai";

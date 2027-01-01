@@ -60,7 +60,7 @@ Uploads then go straight from the browser to the bucket through a presigned URL,
 
 ### Agent-Ready
 
-The admin exposes its content operations to AI agents through two protocols at once.
+The CMS exposes its content operations to AI agents in two ways.
 A built-in assistant edits content from a chat panel inside the CMS, and [WebMCP](https://webmachinelearning.github.io/webmcp/) hands the same tools to an agent running in the editor's own browser.
 Both go through the same server operations, so agents can edit drafts for human review but cannot publish or change live cloud media.
 

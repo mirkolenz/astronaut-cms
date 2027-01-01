@@ -16,8 +16,7 @@
  * The official MCP TypeScript SDK is deliberately not used here: it implements
  * the protocol (transports, JSON-RPC framing, a server that refuses to register
  * capabilities once connected), and WebMCP needs none of that. The browser is
- * the transport. It stays the right dependency for a future MCP *server*
- * projecting the same catalog.
+ * the transport.
  */
 import { z } from "astro/zod";
 import { abortable } from "@/client/lib/abort";
