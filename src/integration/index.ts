@@ -20,6 +20,7 @@ import { checkContent, missingFixedEntries, type ContentCheck } from "@/integrat
 import { checkImageOutput } from "@/integration/check-image-output";
 import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
 import { contentEntries } from "@/integration/content-files";
+import { bodyGuard } from "@/integration/markdown-processor";
 import {
   componentModules,
   componentTypes,
@@ -104,7 +105,7 @@ const list = (lines: string[]) => lines.map((line) => `- ${line}`).join("\n");
 
 /**
  * Fails a build on content the admin would refuse to save. Returns the library
- * files a build bundles, null in dev, which globs every one.
+ * files a build bundles and the files of the entries, null in dev, which globs the library.
  */
 async function reportContent(
   command: SetupHook["command"],
@@ -113,7 +114,7 @@ async function reportContent(
   components: ComponentSchemaMap,
   media: ClientMediaConfig,
   logger: AstroIntegrationLogger,
-): Promise<ContentCheck["referenced"] | null> {
+): Promise<{ referenced: ContentCheck["referenced"]; files: string[] } | null> {
   if (command !== "build" && command !== "dev") return null;
 
   const {
@@ -139,7 +140,9 @@ async function reportContent(
     logger.warn(report);
   }
 
-  return command === "build" ? check.referenced : null;
+  if (command !== "build") return null;
+
+  return { referenced: check.referenced, files: entries.map(({ file }) => join(rootDir, file)) };
 }
 
 /** A gateway rejects a whole request over one tool name outside its alphabet, so one bad collection would take the assistant down. */
@@ -190,6 +193,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
   let injectedTypes: { filename: string; content: string }[] = [];
   let checkImages: ((output: string) => Promise<void>) | undefined;
   let standaloneRoutes: string[] | undefined;
+  let guard: ReturnType<typeof bodyGuard> | undefined;
 
   return {
     name: "astronaut-cms",
@@ -345,7 +349,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           );
         }
 
-        const referenced = await reportContent(
+        const content = await reportContent(
           command,
           rootDir,
           collections,
@@ -353,6 +357,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           clientConfig.media,
           logger,
         );
+        guard = content ? bodyGuard(content.files, components) : undefined;
 
         if (options.ai?.enabled && !clientConfig.ai) {
           logger.warn(
@@ -471,9 +476,10 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
                 componentsEntry: join(codegenDir, "components/index.ts"),
                 collectionsEntry: join(codegenDir, "routes/collections.js"),
                 rootDir,
-                referenced,
+                referenced: content?.referenced ?? null,
                 thumbnails,
               }),
+              guard?.plugin,
               // A deployed admin distributes the packages it bundles, so their notices travel with it.
               licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
               publicThumbnails &&
@@ -539,8 +545,10 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         }
       },
 
-      "astro:config:done": ({ injectTypes }) => {
+      "astro:config:done": async ({ config: { markdown }, injectTypes }) => {
         for (const types of injectedTypes) injectTypes(types);
+
+        await guard?.install(markdown.processor);
       },
 
       "astro:build:done": async ({ dir }) => {

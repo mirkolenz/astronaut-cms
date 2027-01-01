@@ -436,6 +436,11 @@ Every tool the agent can call is one operation on the CMS server, validated exac
 Repository writes land in the **pending changeset**, the draft branch the editor reviews and then publishes as a whole or discards, entirely or file by file, so a destructive call talked out of a model costs a discard.
 A branch preview builds that changeset before anyone reviews it, and the published site serves it to every visitor, so an entry body may carry no code.
 See [allowed body content](/astronaut-cms/guides/cms-config/#allowed-body-content) for the subset every write is held to.
+A build checks Markdown and MDX a second time as `markdown.processor` parses them, since two parsers may read the same text differently.
+This second check decides, and a build fails on a file that did not pass it.
+So set a processor and remark plugins on `markdown.processor` rather than on `mdx()`, and use `satteri()` or `unified()`.
+Markdoc has no second check.
+It compiles a body to data instead of code, so leave its `allowHTML` off.
 Deleting an entry or a media file is refused while content still references it, a rename updates the references along with it, an object-store deletion goes to the trash prefix, and agents have read-only access to cloud media.
 The server refuses an agent everything else, whether the call comes from the assistant or over WebMCP.
 So the agent cannot publish, and the editor has to [open every file it touched](/astronaut-cms/guides/ai-agent/#reviewing-what-the-agent-did) before publishing.

@@ -7,6 +7,7 @@
 import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "pathe";
 import type { Definition, Image, ImageReference, Link, LinkReference, Nodes, Root } from "mdast";
+import { addMarkdownPlugin, type SatteriDocument } from "@/integration/markdown-processor";
 import { encodeKeyPath, mediaPath, type MediaRefConfig } from "@/shared/media";
 import { descendants, effectiveDefinitions } from "@/shared/markdown-images";
 
@@ -63,7 +64,7 @@ interface SatteriVisit {
 
 /** The rewrite as a Sätteri mdast plugin, left out of a document with no file to be relative to. */
 function satteriPlugin(rewrite: DevMediaRewrite) {
-  return ({ fileURL }: { fileURL: URL | undefined }) => {
+  return ({ fileURL }: SatteriDocument) => {
     if (!fileURL) return null;
 
     const file = fileURLToPath(fileURL);
@@ -109,27 +110,12 @@ function remarkPlugin(rewrite: DevMediaRewrite) {
   };
 }
 
-/** Where each processor takes its plugins, and the rewrite in its plugin form. */
-const HOOKS = new Map<string, { key: string; plugin: (rewrite: DevMediaRewrite) => unknown }>([
-  ["satteri", { key: "mdastPlugins", plugin: satteriPlugin }],
-  ["unified", { key: "remarkPlugins", plugin: remarkPlugin }],
-]);
-
-/** Extends the options of astro's markdown processor in place, as it reads them when it renders. False for an unknown processor. */
-export function addDevMediaPlugin(
-  processor: { name: string; options: object },
+/** Adds the rewrite to astro's markdown processor. False for an unknown one. */
+export const addDevMediaPlugin = (
+  processor: Parameters<typeof addMarkdownPlugin>[0],
   rewrite: DevMediaRewrite,
-): boolean {
-  const hook = HOOKS.get(processor.name);
-
-  if (!hook) return false;
-
-  const plugins: unknown = Reflect.get(processor.options, hook.key);
-
-  Reflect.set(processor.options, hook.key, [
-    ...(Array.isArray(plugins) ? plugins : []),
-    hook.plugin(rewrite),
-  ]);
-
-  return true;
-}
+): boolean =>
+  addMarkdownPlugin(processor, {
+    satteri: satteriPlugin(rewrite),
+    unified: remarkPlugin(rewrite),
+  });

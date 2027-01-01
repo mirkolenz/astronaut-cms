@@ -8,6 +8,7 @@
  * Any other element, expression, handler or script is code, which belongs in a component.
  */
 import type { Nodes, Root } from "mdast";
+import { parse } from "acorn";
 import GithubSlugger from "github-slugger";
 import { fromMarkdown, type Extension } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -80,9 +81,16 @@ function markdownLeaf(ctx: WalkContext, node: Nodes): ResolvableLeaf | null {
   }
 }
 
-// Why a node that is not a JSX element breaks the subset, or null when it does
-// not. A missing program counts as code, so a parser that stops attaching one
-// fails closed.
+/** Whether braces hold nothing but comments. Parsed here, as only some parsers attach the program. */
+function isEmptyExpression(source: string): boolean {
+  try {
+    return parse(source, { ecmaVersion: "latest", sourceType: "module" }).body.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+// Why a node that is not a JSX element breaks the subset, or null when it does not.
 function nodeViolation(node: Nodes): string | null {
   switch (node.type) {
     case "mdxjsEsm":
@@ -90,7 +98,7 @@ function nodeViolation(node: Nodes): string | null {
 
     case "mdxFlowExpression":
     case "mdxTextExpression":
-      return node.data?.estree?.body.length === 0
+      return isEmptyExpression(node.value)
         ? null
         : "JavaScript expressions in braces are not allowed, only {/* comments */}.";
 
@@ -312,6 +320,8 @@ export function parseBody(
  * HTML wrappers, and links and images with a safe URL. The props that name
  * another resource come back as {@link ResolvableLeaf}s for the caller to check.
  * A data format has no body, so it yields nothing.
+ * The site's parser may read the same text differently, so this tells an editor early,
+ * and `bodyGuard` decides in the build.
  */
 export function validateBody(
   body: string,
