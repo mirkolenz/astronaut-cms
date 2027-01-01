@@ -223,7 +223,8 @@ export default defineHandler(async ({ request, segments, editor }) => {
 A failure answered with `pageError` shows in place of the page for a query, and rejects `send` for a mutation.
 The CMS sends custom page answers with `Cache-Control: private, no-store`, including when the handler returns a response from another service.
 This keeps a shared cache from serving an editor's data after sign-out or to another visitor.
-Of the handler's headers, only `Content-Type`, `Content-Language`, `Content-Disposition`, `ETag`, `Last-Modified`, `Location`, `Retry-After` and `Vary` are passed on, so it sets no cookies or caching of its own.
+Of the handler's headers, only `Content-Type`, `Content-Security-Policy`, `Content-Language`, `Content-Disposition`, `ETag`, `Last-Modified`, `Location`, `Retry-After` and `Vary` are passed on, so it sets no cookies or caching of its own.
+An answer opened as a page is sandboxed by default, so a handler that returns HTML with scripts has to send its own `Content-Security-Policy`, and so may one whose PDF should open in the browser.
 
 ## Hooks
 

@@ -15,7 +15,7 @@ import {
   type ViteDevServer,
 } from "vite";
 import { API_BASE, API_PAGES } from "@/shared/auth";
-import { HARDENING_HEADERS, sandboxedHeaders } from "@/shared/http";
+import { HARDENING_HEADERS } from "@/shared/http";
 import { mediaKind, servedContentType } from "@/shared/media";
 import { GIT_SHA } from "@/shared/repo";
 import { isLoopback, isWithinPath } from "@/shared/url";
@@ -75,7 +75,7 @@ async function serveBlob(branch: DevBranch, params: URLSearchParams, res: Server
   res
     .writeHead(200, {
       ...HARDENING_HEADERS,
-      ...sandboxedHeaders(text ? "text/plain; charset=utf-8" : servedContentType(path)),
+      "content-type": text ? "text/plain; charset=utf-8" : servedContentType(path),
       // The URL names the object, whose bytes never change.
       "cache-control": "private, max-age=31536000, immutable",
     })

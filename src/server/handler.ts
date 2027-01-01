@@ -35,7 +35,6 @@ import {
   matchesEtag,
   parseByteRange,
   readStream,
-  sandboxedHeaders,
 } from "@/shared/http";
 import { fetchRange } from "@/server/ranges";
 import { sha256Schema } from "@/server/lfs";
@@ -261,6 +260,7 @@ const isUnsafeSegment = (segment: string): boolean =>
 /** What a site's page handler may answer with, caching, cookies and the CMS's own signals staying the CMS's. */
 const PAGE_HEADERS = [
   "content-type",
+  "content-security-policy",
   "content-language",
   "content-disposition",
   "etag",
@@ -374,7 +374,7 @@ async function serveMedia(
     status,
     headers: {
       // Typed from the name, never from the backend's answer.
-      ...sandboxedHeaders(servedContentType(filePath)),
+      "content-type": servedContentType(filePath),
       "accept-ranges": "bytes",
       ...(source.partial?.contentRange && { "content-range": source.partial.contentRange }),
       ...caching(status),

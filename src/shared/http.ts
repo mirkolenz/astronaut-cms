@@ -2,7 +2,8 @@
 
 /**
  * Hardening headers of every response the CMS serves: `nosniff`, `no-referrer` to keep paths out of the
- * `Referer`, and cross-origin policies against embedding.
+ * `Referer`, cross-origin policies against embedding, and a policy that runs no scripts in an answer opened as a page,
+ * which the CMS's own pages replace.
  * Deliberately no `Permissions-Policy`, since WebMCP needs `tools=(self)`, which a policy here would have to name.
  */
 export const HARDENING_HEADERS: Record<string, string> = {
@@ -10,15 +11,10 @@ export const HARDENING_HEADERS: Record<string, string> = {
   "referrer-policy": "no-referrer",
   "cross-origin-resource-policy": "same-origin",
   "cross-origin-opener-policy": "same-origin",
+  "content-security-policy": "sandbox",
   // Search engines index none of it, the admin, its API or the media it serves.
   "x-robots-tag": "noindex, nofollow",
 };
-
-/** Stored bytes under a type the server settles, opened as a page with an opaque origin and no scripts. */
-export const sandboxedHeaders = (contentType: string): Record<string, string> => ({
-  "content-type": contentType,
-  "content-security-policy": "sandbox",
-});
 
 /** Marks a request as the assistant's calls rather than the editor's, which a Git backend records in its commits. */
 export const ASSISTANT_HEADER = "x-astronaut-cms-assistant";

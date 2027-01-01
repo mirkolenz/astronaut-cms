@@ -477,6 +477,7 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   const page = "https://admin.example/cms/api/pages/echo";
   const allowed = await handle(new Request(page, { headers: { cookie } }));
   expect(allowed.status).toBe(200);
+  expect(allowed.headers.get("content-security-policy")).toBe("sandbox");
 
   const logout = await handle(
     new Request("https://admin.example/cms/api/logout", {

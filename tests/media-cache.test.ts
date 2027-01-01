@@ -65,6 +65,8 @@ describe("media caching", () => {
 
     expect(response.status).toBe(304);
     expect(await response.text()).toBe("");
+    // A browser takes the headers of a 304 over into what it kept.
+    expect(response.headers.get("content-security-policy")).toBe("sandbox");
     expect(listed.status).toBe(304);
   });
 });
