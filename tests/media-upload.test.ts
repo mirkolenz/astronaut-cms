@@ -25,7 +25,7 @@ beforeEach(async () => {
 
 const put = (query: string, body: BodyInit) =>
   handle(
-    new Request(`http://localhost/cms${API_UPLOAD}?library=repo&path=${NAME}${query}`, {
+    new Request(`http://localhost${API_UPLOAD}?library=repo&path=${NAME}${query}`, {
       method: "PUT",
       headers: { origin: "http://localhost", "sec-fetch-site": "same-origin" },
       body,

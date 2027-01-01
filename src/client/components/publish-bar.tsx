@@ -7,6 +7,7 @@ import { call } from "@/client/lib/api";
 import { queryClient } from "@/client/lib/query-client";
 import { cmsKeys } from "@/client/lib/query-keys";
 import { config } from "@/client/lib/config";
+import { siteUrl } from "@/client/lib/routes";
 import { useChanges, useReviewed } from "@/client/queries/use-entries";
 import { useOperation } from "@/client/hooks/use-operation";
 import { useRunMutation } from "@/client/hooks/use-run-mutation";
@@ -105,7 +106,7 @@ export function PublishBar() {
           : !unsaved &&
             changes.data && <DeploymentButton target={count ? "preview" : "production"} />}
         <ExternalLink
-          href={config.deployments.site ?? config.home}
+          href={siteUrl(config.deployments.site ?? config.home)}
           className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
         >
           {t(($) => $.publish.site)}

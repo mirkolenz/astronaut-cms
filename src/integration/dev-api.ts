@@ -14,12 +14,13 @@ import {
   isRunnableDevEnvironment,
   type ViteDevServer,
 } from "vite";
-import { API_BASE, API_PAGES } from "@/shared/auth";
+import { hostOf } from "@/integration/dev-host";
+import { API_BASE, API_PAGES, DEV_ADMIN_HOST } from "@/shared/auth";
 import { HARDENING_HEADERS } from "@/shared/http";
 import { mediaKind, servedContentType } from "@/shared/media";
 import { GIT_SHA } from "@/shared/repo";
-import { isLoopback, isWithinPath } from "@/shared/url";
-import { DevBranch, type ManagedContent } from "@/server/storage/dev-branch";
+import { isWithinPath, withoutTrailingSlash } from "@/shared/url";
+import { BLOB_ROUTE, DevBranch, type ManagedContent } from "@/server/storage/dev-branch";
 import type { BranchOptions } from "@/server/storage/base";
 
 /** The Vite environment the dev API runs in. */
@@ -41,7 +42,7 @@ const devApiEnvironment: EnvironmentOptions = {
 };
 
 export function cmsDevPlugin(
-  root: string,
+  mount: string,
   rootDir: string,
   content: ManagedContent,
   { builds, cacheDir }: Pick<BranchOptions, "builds"> & { cacheDir: string },
@@ -55,9 +56,7 @@ export function cmsDevPlugin(
     apply: "serve",
     config: () => ({ environments: { [DEV_API_ENVIRONMENT]: devApiEnvironment } }),
     configureServer: (server) =>
-      serveDevApi(server, root, (blobRoute) =>
-        DevBranch.open(rootDir, content, { blobRoute, builds, directory }),
-      ),
+      serveDevApi(server, mount, DevBranch.open(rootDir, content, { builds, directory })),
   };
 }
 
@@ -85,15 +84,10 @@ async function serveBlob(branch: DevBranch, params: URLSearchParams, res: Server
 /** Route local CMS requests through Vite's Node environment before the site's adapter. */
 function serveDevApi(
   server: ViteDevServer,
-  root: string,
-  open: (blobRoute: string) => Promise<DevBranch>,
-): void {
-  const apiPath = join(root, API_BASE);
-  const blobs = join(apiPath, "blob");
+  mount: string,
   // Taken as the server starts. A failure is every request's to report, not the server's.
-  const opening = open(blobs);
-
-  const pagesPath = join(root, API_PAGES);
+  opening: Promise<DevBranch>,
+): void {
   const environment = server.environments[DEV_API_ENVIRONMENT];
 
   if (!environment || !isRunnableDevEnvironment(environment)) {
@@ -122,27 +116,28 @@ function serveDevApi(
   }
 
   server.middlewares.use((req, res, next) => {
-    // Astro strips the site's `base` from `req.url`, which the CMS's own paths include.
+    // Astro strips the site's `base` from `req.url`, which `mount` includes.
     const url = URL.parse(req.originalUrl ?? "/", "http://localhost");
-    const path = url?.pathname ?? "/";
 
-    if (!isWithinPath(path, apiPath)) return next();
+    if (!url || !isWithinPath(url.pathname, mount + API_BASE)) return next();
+
+    const path = withoutTrailingSlash(url.pathname.slice(mount.length));
 
     // Validate the real Host before the Astro bridge can substitute localhost.
-    const host = URL.parse(`http://${req.headers.host ?? ""}`);
+    const host = hostOf(req);
 
-    if (!host || !isLoopback(host) || !localPeers.has(req.socket.remoteAddress ?? "")) {
+    if (host?.hostname !== DEV_ADMIN_HOST || !localPeers.has(req.socket.remoteAddress ?? "")) {
       res
         .writeHead(403, { "Content-Type": "text/plain" })
-        .end("The local CMS API only accepts loopback connections.");
+        .end(`The local CMS API only answers at ${DEV_ADMIN_HOST} and on this computer.`);
 
       return;
     }
 
     // Custom page handlers run in the site's own adapter.
-    if (isWithinPath(path, pagesPath)) return next();
+    if (isWithinPath(path, API_PAGES)) return next();
 
-    if (req.method === "GET" && url && path === blobs) {
+    if (req.method === "GET" && path === BLOB_ROUTE) {
       return void opening.then((branch) => serveBlob(branch, url.searchParams, res)).catch(next);
     }
 

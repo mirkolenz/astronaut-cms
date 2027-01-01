@@ -317,13 +317,13 @@ export interface S3Target {
 }
 
 /**
- * Why a library served from `origin` is refused, or nothing when it is not. Uploads are attacker-influenced
- * bytes and some default types (SVG) run as documents, so the library has to be served from another origin.
+ * Why a library served from `origin`, the site's or the admin's, is refused, or nothing when it is not.
+ * It takes every type, scripts included, which would run there with the rights of its pages.
  */
 export function mediaOriginError(publicUrl: string, origin: string): string | undefined {
   if (new URL(publicUrl).origin !== origin) return undefined;
 
-  return `media: 'publicUrl' (${publicUrl}) must not share an origin with the admin (${origin}). Uploaded files would be same-origin content in the admin, so serve the library from its own host, e.g. a separate CDN subdomain.`;
+  return `media: 'publicUrl' (${publicUrl}) must not be at ${origin}, the address of the site or the admin, where an uploaded file could act as one of its pages. Serve the library from its own host, such as a CDN subdomain.`;
 }
 
 /** The public URL a library path is served under by a remote backend. */

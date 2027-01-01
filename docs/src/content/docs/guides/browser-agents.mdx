@@ -39,6 +39,7 @@ A `getComponents` tool returns the props of the components it names as JSON Sche
 
 ```ts title="astro.config.ts"
 cms({
+  admin: true,
   storage: { type: "github", repo: "owner/repo", clientId: "..." },
   webmcp: {
     enabled: true,

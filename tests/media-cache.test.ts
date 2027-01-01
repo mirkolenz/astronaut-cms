@@ -29,7 +29,7 @@ async function versionOf(): Promise<string> {
 
 const get = (query: string, headers: HeadersInit = {}) =>
   handle(
-    new Request(`http://localhost/cms${API_MEDIA}/repo/${NAME}${query}`, { headers }),
+    new Request(`http://localhost${API_MEDIA}/repo/${NAME}${query}`, { headers }),
     undefined,
     branch,
   );
@@ -75,7 +75,7 @@ describe("media caching", () => {
 describe("media ranges", () => {
   it("rejects a malformed encoded path as a client error", async () => {
     const response = await handle(
-      new Request(`http://localhost/cms${API_MEDIA}/repo/%`),
+      new Request(`http://localhost${API_MEDIA}/repo/%`),
       undefined,
       branch,
     );

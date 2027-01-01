@@ -2,16 +2,14 @@
 import { version } from "../../package.json";
 import type { CmsClientConfig } from "@/integration/types";
 
-/** The element the shell renders and the admin mounts into, carrying the site's routing. */
+/** The element the shell renders and the admin mounts into. */
 export const ADMIN_ROOT_ID = "astronaut-cms-root";
 
 /** The shell's own sign-in panel, which the bootstrap reveals when there is no session. */
 export const ADMIN_SIGNIN_ID = "astronaut-cms-signin";
 
-/** Where the CMS is mounted unless `mountPoint` says otherwise, relative to the site `base`. */
-export const DEFAULT_MOUNT_POINT = "/cms";
-
-// Every path is relative to the CMS root, the site `base` joined with the `mountPoint`.
+/** Where `astro dev` serves the admin, on the port of the site. */
+export const DEV_ADMIN_HOST = "cms.localhost";
 
 /** Base of the CMS API, which takes precedence over the admin's own routes. */
 export const API_BASE = "/api";

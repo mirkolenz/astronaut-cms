@@ -10,7 +10,7 @@ During development you use local storage, and in production you connect to GitHu
 
 Whichever you pick, the browser never talks to the Git provider.
 The admin panel calls its own API, and the server holds the repository session and makes every provider call.
-That is what the [Security Model](/astronaut-cms/guides/security/) is built on, and it is why a production deployment needs an SSR adapter.
+That is what the [Security Model](/astronaut-cms/guides/security/) is built on, and it is why the deployed admin needs an SSR adapter.
 
 ## Local Storage
 
@@ -57,6 +57,7 @@ adapter's own file such as Cloudflare's `.dev.vars`, and your host's runtime lim
 
 ```ts title="astro.config.ts"
 cms({
+  admin: true,
   storage: {
     type: "github",
     repo: "owner/repo",
@@ -82,7 +83,7 @@ A GitHub App issues a token limited to the installation that expires in hours an
 
 1. Go to **Settings > Developer Settings > GitHub Apps** and create a new app.
 2. Under **Permissions**, grant **Repository permissions → Contents: Read and write** and **Pull requests: Read and write**. For the [branch preview's build status](/astronaut-cms/guides/branch-previews/), also grant **Commit statuses: Read-only** and **Checks: Read-only**. Nothing else is needed.
-3. Set **Callback URL** to `https://your-site.example/cms/api/callback`. Under a site `base`, include it: `https://your-site.example/docs/cms/api/callback`. With `trailingSlash: "always"`, end it with a slash, since the routes only answer in that form. The integration logs the exact path on startup.
+3. Set **Callback URL** to `https://cms.example.com/api/callback`, which the build of the admin logs.
 4. Enable **Expire user authorization tokens**. The CMS refreshes them on its own, so editors never notice.
 5. Install the app on the content repository.
 6. Copy the **Client ID** into `clientId`, generate a **Client secret**, and set it as `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` on the server.
@@ -93,6 +94,7 @@ The GitLab backend uses the GitLab API and supports self-hosted instances of Git
 
 ```ts title="astro.config.ts"
 cms({
+  admin: true,
   storage: {
     type: "gitlab",
     project: "group/project",
@@ -117,7 +119,7 @@ cms({
 
 1. Go to **User Settings > Applications** (or **Admin > Applications** for instance-wide).
 2. Create a **confidential** application with the `api` scope.
-3. Set the redirect URI to `https://your-site.example/cms/api/callback`, with a trailing slash under `trailingSlash: "always"` (the integration logs the exact path on startup).
+3. Set the redirect URI to `https://cms.example.com/api/callback`, which the build of the admin logs.
 4. Copy the **Application ID** into `clientId` and set the **Secret** as `ASTRONAUT_CMS_GITLAB_CLIENT_SECRET` on the server.
 
 <Aside type="note">
@@ -143,16 +145,15 @@ On Cloudflare Workers, declare it in the Worker configuration as well, such as w
 The session cookie's key is derived from it, so there is nothing else to generate or seed.
 See [Where the cookie key comes from](/astronaut-cms/guides/security/#where-the-cookie-key-comes-from).
 
-The build also needs the public address of the admin, from Astro's `site` or [`adminOrigin`](/astronaut-cms/reference/configuration/#adminorigin).
-You also need an SSR adapter (`@astrojs/node`, `@astrojs/cloudflare`, `@astrojs/vercel`, `@astrojs/netlify`, ...).
-For a static host, set `admin: "disabled"` on the public site and [deploy the admin separately](../astro-config/#separate-deployments).
+The [build of the admin](../astro-config/#deploying-the-admin) also needs its public address in [`adminOrigin`](/astronaut-cms/reference/configuration/#adminorigin) and an SSR adapter (`@astrojs/node`, `@astrojs/cloudflare`, `@astrojs/vercel`, `@astrojs/netlify`, ...).
+The site itself can go to a static host.
 
 ## How signing in works
 
 1. When the editor opens the admin, the browser checks for a session.
 2. Without a session, the editor chooses **Sign in**.
-   The browser navigates to `/cms/api/login`, which redirects to the provider.
-3. The provider redirects to `/cms/api/callback` with a code.
+   The browser navigates to `/api/login`, which redirects to the provider.
+3. The provider redirects to `/api/callback` with a code.
    The server exchanges it for a token, verifies repository write access and returns the editor to the page they opened.
 4. The browser sends the encrypted `HttpOnly` session cookie with each API request.
    Only the server can read the token inside.
@@ -216,24 +217,25 @@ The free plans of some hosts are too small for a large site:
 
 - **Cloudflare Workers Free** allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. Listing about 1,000 entries for the first time can already take longer, and the admin then reports a platform error. Use Workers Paid from that size on.
 - **Cloudflare Workers Free** deploys at most [20,000 files](https://developers.cloudflare.com/workers/platform/limits/#static-assets), Workers Paid 100,000.
-  With [public thumbnails](../media-library/#thumbnails) enabled, each distinct repository image adds a file alongside the optimized images of the site, so a library of about 10,000 images can reach the free limit.
+  With [public thumbnails](../media-library/#thumbnails) enabled, each distinct repository image adds a file to the deployment of the admin, so a library of almost 20,000 images reaches the free limit.
   An object store adds none.
 - **Netlify** ends a [response after 20 MB or 60 seconds](https://docs.netlify.com/build/functions/api/#streaming-responses), so the admin cannot play or show a larger file of the repository library. Such a file can only arrive through Git, since uploads end at 4.5 MB. Keep large videos in an [object store](../media-library/#where-files-are-stored), which the browser reads directly.
-- **Netlify Free** has [300 credits a month](https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/how-credits-work/), and each production deploy takes 15. Every publication deploys the site, which leaves about 20 a month. Previews of drafts take none.
+- **Netlify Free** has [300 credits a month](https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/how-credits-work/), and each production deploy takes 15. A publication deploys the site and, unless its project [ignores](https://docs.netlify.com/build/configure-builds/ignore-builds/) such commits, the admin, which leaves 10 to 20 a month. Previews of drafts take none.
 
 ## Access proxies
 
 [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/), [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection) and [Netlify site protection](https://docs.netlify.com/manage/security/secure-access-to-sites/password-protection/) can require sign-in before requests reach the CMS.
-For a [standalone Worker](../security/#cloudflare-workers), choose **Access > All traffic** to cover the admin, assets and previews.
+For a [Worker](../security/#cloudflare-workers), choose **Access > All traffic** to cover the admin, assets and previews.
 
 ### Setting up Cloudflare Access
 
 1. In Cloudflare Zero Trust, add [GitHub as a login method](https://developers.cloudflare.com/cloudflare-one/identity/idp-integration/github/), or whichever provider your team signs in with.
-2. Add a [self-hosted application](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/) for your site's hostname with the path `cms`, or your `mountPoint`, and a policy that allows your editors, by email or GitHub organization.
+2. Add a [self-hosted application](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/) for the admin's hostname and a policy that allows your editors, by email or GitHub organization.
 3. Copy the application's [Application Audience (AUD) tag](https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/) and set [`access`](/astronaut-cms/reference/configuration/#access):
 
 ```ts title="astro.config.ts"
 cms({
+  admin: true,
   storage: { type: "github", repo: "owner/repo", clientId: "your-github-app-client-id" },
   access: {
     type: "cloudflare",
@@ -264,8 +266,8 @@ Once they have, it sends the refused requests again, so nothing unsaved is lost.
 To make it rare, set the Access application's session duration to a working day or longer.
 
 <Aside type="caution">
-  Access gates the CMS along with everything else under its path. With `access` set, the CMS also
+  Access gates the CMS along with everything else at its hostname. With `access` set, the CMS also
   refuses an Access [service
   token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/),
-  since it names no editor, so point uptime checks and automation at a page outside `/cms`.
+  since it names no editor, so point uptime checks and automation at the public site.
 </Aside>

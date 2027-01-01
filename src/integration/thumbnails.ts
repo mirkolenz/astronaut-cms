@@ -77,12 +77,8 @@ export async function createThumbnails(
   return thumbnails;
 }
 
-/** Deploys the thumbnails called `names` below `mountPoint`. */
-export function thumbnailsPlugin(
-  cacheDir: string,
-  names: ReadonlySet<string>,
-  mountPoint: string,
-): Plugin {
+/** Deploys the thumbnails called `names` with the admin. */
+export function thumbnailsPlugin(cacheDir: string, names: ReadonlySet<string>): Plugin {
   return {
     name: "astronaut-cms:thumbnails",
     applyToEnvironment: ({ name }) => name === "client",
@@ -93,7 +89,7 @@ export function thumbnailsPlugin(
 
         this.emitFile({
           type: "asset",
-          fileName: relative("/", join("/", mountPoint, path)),
+          fileName: relative("/", path),
           source: await readFile(join(cacheDir, path)),
         });
       });

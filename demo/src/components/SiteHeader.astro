@@ -1,5 +1,5 @@
 ---
-import { DEFAULT_MOUNT_POINT } from "astronaut-cms/config";
+import { DEV_ADMIN_HOST } from "astronaut-cms/config";
 
 const path = Astro.url.pathname;
 const isActive = (href: string) => path === href || path.startsWith(`${href}/`);
@@ -31,7 +31,7 @@ const links = [
       }
       {
         import.meta.env.DEV && (
-          <a class="btn btn-primary nav__cta" href={DEFAULT_MOUNT_POINT}>
+          <a class="btn btn-primary nav__cta" href={`http://${DEV_ADMIN_HOST}:${Astro.url.port}/`}>
             Open CMS
           </a>
         )

@@ -483,7 +483,16 @@ async function resolveSidebar(
   const sidebar = Object.entries(entries).map(([key, options]): SidebarItem => {
     const item = { key, label: options.label, icon: options.icon };
 
-    if ("href" in options) return { ...item, kind: "link", href: options.href };
+    if ("href" in options) {
+      // Any base tells whether the admin can resolve it against the site.
+      if (!URL.canParse(options.href, "https://site.invalid")) {
+        throw new Error(
+          `cms.config sidebar: the href of "${key}", "${options.href}", is no valid URL.`,
+        );
+      }
+
+      return { ...item, kind: "link", href: options.href };
+    }
 
     const file = async (option: "component" | "handler", path: string) => {
       const found = await existingFile(resolve, path, configPath);

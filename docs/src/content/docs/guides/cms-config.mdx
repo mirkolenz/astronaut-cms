@@ -129,14 +129,14 @@ export const sidebar = {
 };
 ```
 
-A key is lowercase letters and digits joined by hyphens, since it names the page in the admin's URLs, such as `/cms/pages/shop/`.
+A key is lowercase letters and digits joined by hyphens, since it names the page in the admin's URLs, such as `/pages/shop`.
 A link opens in place of the admin, and the browser asks before discarding unsaved edits.
 The link to the website itself sits in the publish bar, to Astro's `site` where it is set and to the local site in `astro dev`.
 
 ### Pages
 
 The `component` module's default export is a React component that receives `PageProps`.
-Its `segments` are the decoded path below the page, so `/cms/pages/shop/orders/42/` renders it with `["orders", "42"]`.
+Its `segments` are the decoded path below the page, so `/pages/shop/orders/42` renders it with `["orders", "42"]`.
 The admin ships the [shadcn/ui](https://ui.shadcn.com/docs/components) components that need no library beyond Base UI, such as a table or tabs, while a site installs the others, such as a calendar or a chart, itself.
 A page is built from these components, each its own entry below `astronaut-cms/ui/`, and from `astronaut-cms/admin`:
 

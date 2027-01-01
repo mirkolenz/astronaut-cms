@@ -18,10 +18,10 @@ const session: Session = {
   signedInAt: Date.now(),
 };
 
-const url = new URL("https://x.test/cms/api/rpc");
+const url = new URL("https://x.test/api/rpc");
 const key: SessionKey = new SealingKey("a-long-deployment-secret");
 const settings = { maxAgeMs: HOUR_MS, accessCheckMs: 0 };
-const cookies = createCookies("/cms/api", settings);
+const cookies = createCookies(settings);
 
 function requestWith(header: string): Request {
   return new Request(url, { headers: { cookie: header.slice(0, header.indexOf(";")) } });
@@ -67,14 +67,14 @@ describe("sealed session", () => {
 
   it("refuses a copied token past its original expiry even if the limit increases", async () => {
     const token = await tokenFor({ ...session, signedInAt: Date.now() - HOUR_MS });
-    const longer = createCookies("/cms/api", { ...settings, maxAgeMs: 2 * HOUR_MS });
+    const longer = createCookies({ ...settings, maxAgeMs: 2 * HOUR_MS });
 
     await expect(longer.session.verify(key, token)).resolves.toBeNull();
   });
 
   it("applies a shorter limit from sign-in even to a freshly renewed cookie", async () => {
     const token = await tokenFor({ ...session, signedInAt: Date.now() - HOUR_MS / 2 });
-    const shorter = createCookies("/cms/api", { ...settings, maxAgeMs: HOUR_MS / 2 });
+    const shorter = createCookies({ ...settings, maxAgeMs: HOUR_MS / 2 });
 
     await expect(cookies.session.verify(key, token)).resolves.toBeTruthy();
     await expect(shorter.session.verify(key, token)).resolves.toBeNull();
@@ -82,7 +82,7 @@ describe("sealed session", () => {
 
   it("ends a session nobody used for two weeks, and keeps one in use", async () => {
     const DAY_MS = 24 * HOUR_MS;
-    const monthly = createCookies("/cms/api", { ...settings, maxAgeMs: 30 * DAY_MS });
+    const monthly = createCookies({ ...settings, maxAgeMs: 30 * DAY_MS });
     const issue = async () =>
       monthly.session.read(requestWith(await monthly.session.issue(url, key, session))) ?? "";
 
@@ -122,14 +122,15 @@ describe("loopback", () => {
 
 describe("cookie scope", () => {
   it("sends only the login cookie on the provider redirect", () => {
-    const proxy = new URL("http://x.test/cms/api/rpc");
-    const local = new URL("http://localhost:4321/cms/api/rpc");
+    const proxy = new URL("http://x.test/api/rpc");
+    const local = new URL("http://localhost:4321/api/rpc");
 
     for (const cookie of Object.values(cookies)) {
       const header = cookie.clear(proxy);
       const lax = cookie === cookies.login;
 
-      expect(header).toContain("Path=/cms/api;");
+      expect(header).toContain("Path=/;");
+      expect(header).not.toContain("Domain");
       expect(header).toContain("HttpOnly");
       expect(header).toContain(lax ? "SameSite=Lax" : "SameSite=Strict");
       expect(header).toContain("Secure");

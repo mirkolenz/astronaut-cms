@@ -44,6 +44,14 @@ export function parseConfig(
   }
 
   const config = result.data;
+
+  // Local storage has no admin to deploy, so there is nothing to choose.
+  if (config.admin === undefined && (input.storage?.type ?? "local") !== "local") {
+    throw new Error(
+      "astronaut-cms: 'admin' is required with Git storage. Set it to true to build the admin or to false to build the site, each for a deployment of its own.",
+    );
+  }
+
   const { s3 } = config.media;
   // Local storage as configured, rather than standing in for a Git backend.
   const configuredLocal = config.storage.type === "local" && !devStorage;

@@ -1,4 +1,4 @@
-import type { AstroConfig, AstroIntegration, AstroIntegrationLogger, HookParameters } from "astro";
+import type { AstroIntegration, AstroIntegrationLogger, HookParameters } from "astro";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import react from "@astrojs/react";
@@ -6,11 +6,17 @@ import { join, resolve } from "pathe";
 import { defaultClientConditions, loadEnv } from "vite";
 import type { CmsServerConfig } from "@/integration/types";
 import type { CmsConfig } from "@/integration/config-schema";
-import { ADMIN_PATTERN, API_CALLBACK, API_PATTERN, LICENSES_PATH } from "@/shared/auth";
-import { cmsPath } from "@/shared/url";
+import {
+  ADMIN_PATTERN,
+  API_CALLBACK,
+  API_PATTERN,
+  DEV_ADMIN_HOST,
+  LICENSES_PATH,
+} from "@/shared/auth";
 import { parseConfig } from "@/integration/parse-config";
 import { cmsVitePlugin } from "@/integration/vite-plugin";
 import { cmsDevPlugin } from "@/integration/dev-api";
+import { DEV_MOUNT, devHostPlugin } from "@/integration/dev-host";
 import { licensesPlugin } from "@/integration/licenses";
 import { loadConfigs, serverCollections } from "@/integration/load-config";
 import { findConfig } from "@/integration/config-files";
@@ -22,10 +28,10 @@ import { addDevMediaPlugin, devMediaRewrite } from "@/integration/dev-media";
 import { contentEntries } from "@/integration/content-files";
 import { bodyGuard } from "@/integration/markdown-processor";
 import {
+  collectionModules,
   componentModules,
   componentTypes,
   moduleType,
-  standaloneModules,
   writeModules,
 } from "@/integration/codegen";
 import type { ComponentSchemaMap } from "@/shared/field-schema";
@@ -164,26 +170,15 @@ function warnUnexposable(collections: CollectionManifest, logger: AstroIntegrati
 /** Where the admin is served, and what its OAuth app has to name. */
 function logAdminInfo(
   logger: AstroIntegrationLogger,
-  server: CmsServerConfig,
+  { storage }: CmsServerConfig,
   features: Features,
-  { adapter, security }: Pick<AstroConfig, "adapter" | "security">,
-  shipped: boolean,
+  origin: string,
 ): void {
-  const { storage, adminOrigin = "" } = server;
+  logger.info(`Admin panel will be available at ${origin}/`);
 
-  logger.info(`Admin panel will be available at ${adminOrigin}${cmsPath(server)}`);
-
-  if (storage.type !== "local") {
-    const callback = cmsPath(server, API_CALLBACK);
-
-    logger.info(`OAuth callback${adminOrigin ? "" : " path"}: ${adminOrigin}${callback}`);
-  }
+  if (storage.type !== "local") logger.info(`OAuth callback: ${origin}${API_CALLBACK}`);
 
   if (features.assistant) logger.info("AI assistant enabled");
-
-  if (shipped && adapter?.name === "@astrojs/node" && !security.allowedDomains.length) {
-    logger.warn("The Node adapter needs the admin hostname in Astro security.allowedDomains.");
-  }
 }
 
 export default function cms(config: CmsConfig = {}): CmsIntegration {
@@ -192,8 +187,11 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
   // Written once the config is set up, injected once astro allows it.
   let injectedTypes: { filename: string; content: string }[] = [];
   let checkImages: ((output: string) => Promise<void>) | undefined;
-  let standaloneRoutes: string[] | undefined;
+  // All that a build of the admin may serve.
+  let adminRoutes: string[] | undefined;
   let guard: ReturnType<typeof bodyGuard> | undefined;
+  // Waits for the port the dev server gets.
+  let announce: ((port: number) => void) | undefined;
 
   return {
     name: "astronaut-cms",
@@ -221,26 +219,24 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         const devStorage =
           dev && (config.localStorageInDev ?? true) && configuredStorage !== "local";
         const options = parseConfig(config, { rootDir, site: astroConfig.site, dev, devStorage });
-        const admin = options.admin ?? (configuredStorage === "local" ? "disabled" : "integrated");
-        const routesEnabled = dev || admin !== "disabled";
-        const shipped = build && routesEnabled;
-        const served = dev || shipped;
+        const admin = build && options.admin;
+        const served = dev || admin;
         const { repo, s3 } = options.media;
-        const publicThumbnails = shipped && repo.publicThumbnails;
+        const publicThumbnails = admin && repo.publicThumbnails;
 
         checkImages = repo.failOnOriginalImages
           ? (output) =>
               checkImageOutput(
                 join(rootDir, repo.directory),
                 output,
-                publicThumbnails ? join(output, options.mountPoint, THUMBNAILS_PATH) : undefined,
+                publicThumbnails ? join(output, THUMBNAILS_PATH) : undefined,
               )
           : undefined;
 
         // Local storage has no sign-in and runs in Node only, so no build ships its admin.
-        if (shipped && options.storage.type === "local") {
+        if (admin && options.storage.type === "local") {
           throw new Error(
-            'astronaut-cms: Deploying the admin requires Git storage. Configure a Git backend or set admin: "disabled".',
+            "astronaut-cms: Deploying the admin requires Git storage. Configure a Git backend or build without 'admin'.",
           );
         }
 
@@ -270,7 +266,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         const adapter = astroConfig.adapter?.name;
         const hostLimit = hostFileLimit(adapter);
 
-        if (shipped && hostLimit && repo.maxFileSize && repo.maxFileSize > hostLimit) {
+        if (admin && hostLimit && repo.maxFileSize && repo.maxFileSize > hostLimit) {
           logger.warn(
             `media.repo.maxFileSize allows ${repo.maxFileSize} bytes, but the host of ${adapter} only takes ${hostLimit} by default. It refuses larger uploads unless it is set up for them.`,
           );
@@ -320,7 +316,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           componentModules(userConfigPath, componentFiles),
         );
 
-        if (routesEnabled) {
+        if (served) {
           writeModules(join(codegenDir, "routes"), {
             // Astro resolves the script relative to the site, even for a linked CMS checkout.
             "admin.astro": readFileSync(
@@ -371,7 +367,7 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         };
 
         // Only worth saying where something would read it.
-        if (Object.values(features).includes(true)) {
+        if (served && Object.values(features).includes(true)) {
           warnUnexposable(collections, logger);
         }
 
@@ -384,30 +380,29 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           ? await createThumbnails(rootDir, clientConfig.media.repo, cacheDir, logger)
           : new Map<string, string>();
 
-        // Route patterns are relative to `base`, the CMS's own URLs include it.
-        const { mountPoint } = options;
+        const mount = dev ? DEV_MOUNT : "/";
+        const endpoint = join(codegenDir, "routes/endpoint.ts");
         const routes = [
           {
-            pattern: join("/", mountPoint, ADMIN_PATTERN),
+            // The dev server's own rewrite already leads every page there.
+            pattern: dev ? mount : ADMIN_PATTERN,
             entrypoint: join(codegenDir, "routes/admin.astro"),
           },
           {
-            pattern: join("/", mountPoint, API_PATTERN),
-            entrypoint: join(codegenDir, "routes/endpoint.ts"),
+            pattern: join(mount, API_PATTERN),
+            entrypoint: endpoint,
           },
         ];
-        standaloneRoutes =
-          build && admin === "standalone" ? routes.map(({ pattern }) => pattern) : undefined;
+        adminRoutes = admin ? routes.map(({ pattern }) => pattern) : undefined;
 
-        const standaloneSrc = new URL("standalone/", generated);
+        const adminSrc = new URL("admin/", generated);
 
-        if (standaloneRoutes) {
-          writeModules(fileURLToPath(standaloneSrc), standaloneModules(srcDir));
-        }
+        if (admin) writeModules(fileURLToPath(adminSrc), collectionModules(srcDir));
 
         // The working tree is only reachable from Node, so `astro dev` answers the
         // API itself there, whatever runtime the adapter renders in.
-        const devApi = dev && serverConfig?.storage.type === "local";
+        const devMount = serverConfig?.devMount;
+        const devApi = serverConfig?.storage.type === "local";
 
         injectedTypes = [
           {
@@ -441,11 +436,13 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
         const hasReact = astroConfig.integrations.some(({ name }) => name === "@astrojs/react");
 
         updateConfig({
+          // A built admin has a host to itself, where the site's paths mean nothing, also in `astro preview`.
+          ...(options.admin && !dev && { base: "/", trailingSlash: "ignore" }),
           // Isolate file routing and public assets after schema discovery.
           // The admin has no localized index page to redirect to.
-          ...(standaloneRoutes && {
-            srcDir: standaloneSrc,
-            cacheDir: new URL("astronaut-cms/standalone/", astroConfig.cacheDir),
+          ...(admin && {
+            srcDir: adminSrc,
+            cacheDir: new URL("astronaut-cms/admin/", astroConfig.cacheDir),
             publicDir: new URL("public/", generated),
             i18n: astroConfig.i18n && {
               routing: {
@@ -454,10 +451,18 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
                 fallbackType: "redirect",
               },
             },
+            security: {
+              // The Node adapter replaces a host that is not listed with `localhost`. Others know the host,
+              // and listing it would let any request claim it through `X-Forwarded-Host`.
+              ...(serverConfig?.adminOrigin &&
+                adapter === "@astrojs/node" && {
+                  allowedDomains: [{ hostname: new URL(serverConfig.adminOrigin).hostname }],
+                }),
+            },
           }),
-          ...(!hasReact && { integrations: [react()] }),
+          ...(served && !hasReact && { integrations: [react()] }),
           ...(s3 &&
-            !dev && {
+            !served && {
               image: { remotePatterns: [mediaRemotePattern(s3.publicUrl)] },
             }),
           ...(serverConfig && { env: { schema: secretsSchema(options, serverConfig.ai) } }),
@@ -481,17 +486,15 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
               }),
               guard?.plugin,
               // A deployed admin distributes the packages it bundles, so their notices travel with it.
-              licensesPlugin(join(mountPoint, LICENSES_PATH), astroConfig.base),
-              publicThumbnails &&
-                thumbnailsPlugin(cacheDir, new Set(thumbnails.values()), mountPoint),
-              ...(devApi
-                ? [
-                    cmsDevPlugin(serverConfig.root, rootDir, clientConfig, {
-                      builds: options.deployments.builds,
-                      cacheDir: fileURLToPath(astroConfig.cacheDir),
-                    }),
-                  ]
-                : []),
+              served && licensesPlugin(join(mount, LICENSES_PATH)),
+              publicThumbnails && thumbnailsPlugin(cacheDir, new Set(thumbnails.values())),
+              devMount != null && devHostPlugin(devMount, astroConfig.trailingSlash),
+              devMount != null &&
+                devApi &&
+                cmsDevPlugin(devMount, rootDir, clientConfig, {
+                  builds: options.deployments.builds,
+                  cacheDir: fileURLToPath(astroConfig.cacheDir),
+                }),
             ],
             // Pre-bundled, an entry would be a copy of what a site's pages share with it.
             // Astro's client scan skips the public client module, whose dependencies would be
@@ -510,15 +513,15 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
           },
         });
 
-        // Without an admin, the build needs no adapter and stays static.
-        if (!routesEnabled) {
-          logger.info(`Admin panel disabled for "${command}" (only available via "astro dev")`);
+        // Without the admin, the build needs no adapter and stays static.
+        if (!served) {
+          if (build) logger.info("Building the site alone, `admin: true` builds the admin instead");
 
           return;
         }
 
         // The admin page and the API render on demand, which needs an adapter in a build.
-        if (build && !astroConfig.adapter) {
+        if (admin && !astroConfig.adapter) {
           throw new Error(
             "astronaut-cms needs an SSR adapter: the CMS holds the repository session on the server, so its API routes have to render on demand. Add one (e.g. @astrojs/node, @astrojs/cloudflare, @astrojs/vercel, @astrojs/netlify) to astro.config.",
           );
@@ -526,21 +529,28 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
 
         for (const route of routes) injectRoute({ ...route, prerender: false });
 
-        if (serverConfig) logAdminInfo(logger, serverConfig, features, astroConfig, shipped);
+        if (serverConfig?.adminOrigin) {
+          logAdminInfo(logger, serverConfig, features, serverConfig.adminOrigin);
+        } else if (serverConfig) {
+          const scheme = astroConfig.vite.server?.https ? "https" : "http";
+
+          announce = (port) =>
+            logAdminInfo(logger, serverConfig, features, `${scheme}://${DEV_ADMIN_HOST}:${port}`);
+        }
       },
 
       "astro:routes:resolved": ({ routes }) => {
-        if (!standaloneRoutes) return;
+        if (!adminRoutes) return;
 
         // Redirects and injected routes bypass file discovery.
-        const expected = new Set(standaloneRoutes);
+        const expected = new Set(adminRoutes);
 
         for (const route of routes) {
           if (route.origin === "internal") continue;
           if (route.origin === "external" && expected.delete(route.pattern)) continue;
 
           throw new Error(
-            `astronaut-cms: Unexpected route "${route.pattern}" in the standalone admin. Disable site redirects and integrations that add routes for this build.`,
+            `astronaut-cms: Unexpected route "${route.pattern}" in the build of the admin. Disable site redirects and integrations that add routes for this build.`,
           );
         }
       },
@@ -559,6 +569,8 @@ export default function cms(config: CmsConfig = {}): CmsIntegration {
       "astro:server:setup": ({ server }) => {
         server.watcher.add(watched);
       },
+
+      "astro:server:start": ({ address }) => announce?.(address.port),
     },
   };
 }

@@ -231,9 +231,8 @@ The `url` is the bucket's S3 API URL, always addressed path-style: the first pat
    [Reading the library](#reading-the-library) for the three ways to provide one, including
    keeping the bucket itself closed.
 
-   Whatever serves it must **not** share an origin with the admin, since uploaded files would then be
-   same-origin content in the admin. The integration refuses the configuration on the origin of
-   your `site`, and the server on the origin the admin is served from. See
+   Whatever serves it must **not** share an origin with the site or the admin, since an uploaded
+   file could then act as one of their pages. The build refuses both. See
    [Security Model](/astronaut-cms/guides/security/#serve-the-library-from-its-own-origin).
 
 1. **Allow browser uploads in the bucket's CORS policy**

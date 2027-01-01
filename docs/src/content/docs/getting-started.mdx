@@ -71,14 +71,14 @@ import { Steps, Tabs, TabItem } from "@astrojs/starlight/components";
     npm run dev
     ```
 
-    Navigate to `http://localhost:4321/cms` to access the CMS admin panel.
+    Navigate to `http://cms.localhost:4321` to access the CMS admin panel.
 
 </Steps>
 
 ## Deploying
 
 `astro dev` edits the working tree and needs no sign-in, so everything above works with no further setup.
-A deployed CMS is different: it holds the repository session on the server, so it needs three things.
+A deployed admin is different: it holds the repository session on the server, so it has [a deployment of its own](../guides/astro-config/#deploying-the-admin) beside the site and needs three things.
 
 <Steps>
 
@@ -86,12 +86,12 @@ A deployed CMS is different: it holds the repository session on the server, so i
 
    `@astrojs/node`, `@astrojs/cloudflare`, `@astrojs/vercel`, `@astrojs/netlify`, whichever suits
    your host.
-   On a static host, [deploy the admin separately](../guides/astro-config/#separate-deployments).
+   The site itself can stay static.
 
-1. **A public address**
+1. **An address of its own**
 
-   Astro's `site`, or [`adminOrigin`](../reference/configuration/#adminorigin) where the admin has
-   an address of its own.
+   Another host than the site's, such as `cms.example.com`, set as
+   [`adminOrigin`](../reference/configuration/#adminorigin), next to Astro's `site`.
 
 1. **A Git backend**
 

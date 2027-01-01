@@ -1,9 +1,9 @@
 /** Who a request acts for, and how an editor signs in. */
 import { client as clientConfig, server as serverConfig } from "virtual:astronaut-cms/server";
-import { API_BASE, API_CALLBACK } from "@/shared/auth";
+import { API_CALLBACK } from "@/shared/auth";
 import { Coalesced } from "@/shared/coalesce";
 import { networkOf, RateLimiter } from "@/shared/rate-limit";
-import { cmsPath, isLoopback, joinUrl } from "@/shared/url";
+import { isLoopback } from "@/shared/url";
 import type { ProxyIdentity } from "@/server/access-proxy";
 import { ApiError, HttpError } from "@/server/errors";
 import { logSecurity } from "@/server/failures";
@@ -33,37 +33,27 @@ import type { DevBranch } from "@/server/storage/dev-branch";
 /** Sign-in, the only work an unauthenticated caller can cause, per client network. */
 const signIn = new RateLimiter(20);
 
-/** Path of the CMS API, which is also where its cookies apply, so they never reach the site's or the admin's pages. */
-export const apiPath = joinUrl(serverConfig.root, API_BASE);
+export const cookies = createCookies(serverConfig.session);
 
-export const cookies = createCookies(apiPath, serverConfig.session);
-
-export const homePath = cmsPath(serverConfig, "/");
-
-/** The full address of a path of the CMS, on the host a request came in at. */
-export const cmsUrl = (url: URL, path: string): string =>
-  new URL(cmsPath(serverConfig, path), url).href;
-
-export const callbackUrl = (url: URL): string => cmsUrl(url, API_CALLBACK);
+/** The full address of the callback, on the host a request came in at. */
+export const callbackUrl = (url: URL): string => new URL(API_CALLBACK, url).href;
 
 /** The configured provider, or null when this deployment stores content locally. */
 export const provider = serverConfig.storage.type === "local" ? null : serverConfig.storage;
 
-/** What a key is derived from: the client secret, this deployment, and whom or what the key is `bound` to. */
-export const keyMaterial = (provider: ProviderConfig, bound: string | null): string =>
-  JSON.stringify([
-    clientSecret(provider),
-    provider.type,
-    provider.clientId,
-    ...(provider.type === "github"
-      ? [null, `${provider.owner}/${provider.repo}`]
-      : [provider.instanceUrl, provider.project]),
-    bound,
-  ]);
-
-/** Binds all cookies to this deployment and proxy identity. */
+/** Binds all cookies to the client secret, this deployment and the proxy identity. */
 export const sessionKey = (provider: ProviderConfig, { subject }: ProxyIdentity): SessionKey =>
-  new SealingKey(keyMaterial(provider, subject));
+  new SealingKey(
+    JSON.stringify([
+      clientSecret(provider),
+      provider.type,
+      provider.clientId,
+      ...(provider.type === "github"
+        ? [null, `${provider.owner}/${provider.repo}`]
+        : [provider.instanceUrl, provider.project]),
+      subject,
+    ]),
+  );
 
 /** `astro dev` has no provider: the editor is whoever reaches it on a loopback name, since a DNS name can be rebound. */
 const localSession = (local?: DevBranch): Session => ({
@@ -271,19 +261,18 @@ export function signInWait(clientAddress?: string): number {
 }
 
 /** Stop the navigation here so a refusal costs no further page load or session probe. */
-export function signInLimited(url: URL, retryAfter: number): Response {
+export function signInLimited(retryAfter: number): Response {
   logSecurity("rateLimited", "signIn");
 
-  const home = new URL(homePath, url).pathname;
   const seconds = String(retryAfter);
   const notice =
     clientConfig.locale === "de"
       ? html`<p>
           Zu viele Anmeldeversuche. Bitte ${seconds} s warten.
-          <a href="${home}">Zurück zur Anmeldung</a>
+          <a href="/">Zurück zur Anmeldung</a>
         </p>`
       : html`<p>
-          Too many sign-in attempts. Wait ${seconds} s. <a href="${home}">Return to sign-in</a>
+          Too many sign-in attempts. Wait ${seconds} s. <a href="/">Return to sign-in</a>
         </p>`;
 
   return htmlPage(notice, 429, { "retry-after": seconds });

@@ -36,7 +36,7 @@ import { hooks } from "virtual:astronaut-cms/ui";
 import { call, cmsFetch, ok } from "@/client/lib/api";
 import { dirSegments } from "@/client/lib/entry-tree";
 import { contactName, isTransient, retryDelayOf } from "@/client/lib/errors";
-import { apiUrl, fileUrl } from "@/client/lib/routes";
+import { apiUrl } from "@/client/lib/routes";
 import { CmsError, errorCode } from "@/shared/errors";
 import { backoff, retrying } from "@/shared/parallel";
 
@@ -66,7 +66,7 @@ export function mediaUrl(
 
 /** Where the admin loads a small preview of a file from: its thumbnail, where the build made one, then the file itself. */
 export const previewUrls = (library: MediaLibraryId, file: MediaFile): string[] => [
-  ...(file.thumbnail ? [fileUrl(thumbnailPath(file.thumbnail))] : []),
+  ...(file.thumbnail ? [apiUrl(thumbnailPath(file.thumbnail))] : []),
   mediaUrl(library, file),
 ];
 

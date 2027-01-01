@@ -1,14 +1,14 @@
 import { expect, it } from "vitest";
-import { cmsConfigSchema } from "@/integration/config-schema";
 import { parseConfig } from "@/integration/parse-config";
 import { resolveServerConfig, resolveServerStorage } from "@/integration/resolve-config";
 
 const context = { rootDir: process.cwd(), site: undefined, dev: false, devStorage: false };
 const ASTRO: Parameters<typeof resolveServerConfig>[2] = {
   base: "/",
-  trailingSlash: "ignore",
   site: "https://site.example/base/",
 };
+
+const adminOrigin = "https://cms.example";
 
 // A key a release removed would otherwise do nothing, silently.
 it("refuses a config key it does not know, naming it", () => {
@@ -22,29 +22,35 @@ it("refuses a config key it does not know, naming it", () => {
   ).not.toThrow();
 });
 
-it("rejects boolean admin modes", () => {
-  for (const admin of [true, false]) {
-    expect(cmsConfigSchema.safeParse({ admin }).success).toBe(false);
-  }
+it("serves a deployed admin on one origin, never on the site's", () => {
+  const origin = (adminOrigin?: string, dev = false, site = ASTRO.site) =>
+    resolveServerConfig(parseConfig({ adminOrigin }, context), "/", { ...ASTRO, site }, dev)
+      .adminOrigin;
+
+  expect(origin("https://CMS.example:8443/")).toBe("https://cms.example:8443");
+  expect(origin("http://localhost:4321")).toBe("http://localhost:4321");
+  expect(origin(adminOrigin, true)).toBeUndefined();
+  expect(origin(undefined, true, "")).toBeUndefined();
+
+  expect(() => origin()).toThrow(/needs 'adminOrigin'/);
+  expect(() => origin(adminOrigin, false, "")).toThrow(/needs 'site'/);
+  // Another port of the site's host shares its cookies.
+  expect(() => origin("https://site.example:8443")).toThrow(/its own/);
 });
 
-it("serves the admin on one origin, which only an integrated build takes from site", () => {
-  const origin = (config: Parameters<typeof parseConfig>[0], dev = false, site = ASTRO.site) =>
-    resolveServerConfig(parseConfig(config, context), "/", { ...ASTRO, site }, dev).adminOrigin;
+it("rejects an object store on the address of the site or the admin", () => {
+  const library = (publicUrl: string) => () =>
+    parseConfig(
+      {
+        adminOrigin,
+        media: { s3: { url: "https://s3.example/media", region: "auto", publicUrl } },
+      },
+      { ...context, site: ASTRO.site },
+    );
 
-  expect(origin({})).toBe("https://site.example");
-  expect(() => origin({ admin: "standalone" })).toThrow(/adminOrigin/);
-  expect(() => origin({}, false, "")).toThrow(/adminOrigin/);
-  expect(() => origin({}, false, "http://site.example")).toThrow(/HTTPS/);
-  expect(origin({}, true, "")).toBeUndefined();
-  expect(origin({ adminOrigin: "http://localhost:4321" })).toBe("http://localhost:4321");
-
-  for (const admin of ["integrated", "standalone"] as const) {
-    const config = { admin, adminOrigin: "https://CMS.example:8443/" };
-
-    expect(origin(config)).toBe("https://cms.example:8443");
-    expect(origin(config, true)).toBeUndefined();
-  }
+  expect(library("https://cdn.example/media")).not.toThrow();
+  expect(library("https://site.example/media")).toThrow(/must not be at/);
+  expect(library("https://cms.example/media")).toThrow(/must not be at/);
 });
 
 it("rejects insecure or non-origin admin URLs", () => {
@@ -64,7 +70,7 @@ it("rejects insecure or non-origin admin URLs", () => {
 it("only accepts public HTTPS links for operator notices", () => {
   const privacyUrl = "https://site.example/privacy";
   const legalNoticeUrl = "https://site.example/imprint";
-  const config = parseConfig({ privacyUrl, legalNoticeUrl }, context);
+  const config = parseConfig({ adminOrigin, privacyUrl, legalNoticeUrl }, context);
 
   expect(resolveServerConfig(config, "/", ASTRO, false)).toMatchObject({
     privacyUrl,
@@ -76,12 +82,11 @@ it("only accepts public HTTPS links for operator notices", () => {
   }
 });
 
-it("needs the client id only to serve the admin", () => {
-  const config = parseConfig(
-    { admin: "disabled", storage: { type: "gitlab", project: "acme/site" } },
-    context,
-  );
+it("needs 'admin' to be set with Git storage, and the client id only to serve it", () => {
+  const storage = { type: "gitlab", project: "acme/site" } as const;
+  const config = parseConfig({ admin: false, storage }, context);
 
+  expect(() => parseConfig({ storage }, { ...context, devStorage: true })).toThrow(/'admin'/);
   expect(() => resolveServerStorage(config, process.cwd())).toThrow(/storage\.clientId/);
 });
 
@@ -99,7 +104,7 @@ it("refuses production branch names reserved for drafts", () => {
 });
 
 it("needs the access values only where a build serves the admin", () => {
-  const config = parseConfig({ access: { type: "cloudflare" } }, context);
+  const config = parseConfig({ adminOrigin, access: { type: "cloudflare" } }, context);
   const serve = (dev: boolean) => resolveServerConfig(config, process.cwd(), ASTRO, dev);
 
   expect(() => serve(false)).toThrow(/access\.audience/);
@@ -111,7 +116,7 @@ it("needs the access values only where a build serves the admin", () => {
 
 it("needs the gateway's account only where a build serves the admin", () => {
   const ai = { enabled: true, gateway: { type: "cloudflare" as const }, models: [{ id: "model" }] };
-  const config = parseConfig({ ai }, context);
+  const config = parseConfig({ adminOrigin, ai }, context);
   const serve = (dev: boolean) => resolveServerConfig(config, process.cwd(), ASTRO, dev);
 
   expect(() => serve(false)).toThrow(/ai\.gateway\.accountId/);

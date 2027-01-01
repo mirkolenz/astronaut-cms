@@ -4,9 +4,10 @@
 import { createRemoteJWKSet } from "jose/jwks/remote";
 import { jwtVerify } from "jose/jwt/verify";
 import { server as serverConfig } from "virtual:astronaut-cms/server";
+import { DEV_ADMIN_HOST } from "@/shared/auth";
 import { HttpError } from "@/server/errors";
 
-const { access, adminOrigin } = serverConfig;
+const { access, adminOrigin, devMount } = serverConfig;
 const origin = adminOrigin && new URL(adminOrigin);
 
 const denials = {
@@ -32,6 +33,13 @@ export function adminUrl(request: Request): URL {
     if (url.host !== origin.host) throw new AdminAccessError("adminHost");
 
     url.protocol = origin.protocol;
+  }
+
+  if (devMount) {
+    // The dev server has the routes of the admin on the host of the site as well.
+    if (url.hostname !== DEV_ADMIN_HOST) throw new AdminAccessError("adminHost");
+
+    url.pathname = url.pathname.slice(devMount.length);
   }
 
   return url;

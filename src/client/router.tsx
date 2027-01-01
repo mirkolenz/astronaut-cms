@@ -3,18 +3,9 @@ import { sidebar } from "@/client/lib/sidebar";
 import { routeTree } from "@/client/routeTree.gen";
 import { ListSkeleton } from "@/client/components/list-skeleton";
 import { RouteError, RouteNotFound } from "@/client/components/route-fallbacks";
-import { adminRoot } from "@/client/lib/routes";
-
-const { root, trailingSlash } = adminRoot();
 
 export const router = createRouter({
   routeTree,
-  // The admin's catch-all route answers every path below its root, so a reload
-  // or a shared link opens the same view.
-  basepath: root,
-  // Links in the form Astro matches, so a reload never lands on a redirect or a 404,
-  // and one form where it matches both, so every view has a single URL.
-  trailingSlash: trailingSlash === "ignore" ? "always" : trailingSlash,
   defaultPreload: "intent",
   // A pointer only passing over a link preloads nothing.
   defaultPreloadDelay: 200,

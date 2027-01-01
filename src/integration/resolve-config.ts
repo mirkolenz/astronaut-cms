@@ -4,7 +4,6 @@ import type { RemotePattern } from "astro/assets/utils";
 import { join } from "pathe";
 import {
   DEFAULT_MAX_FILE_SIZE,
-  adminOriginSchema,
   localeSchema,
   type AccessConfig,
   type AiGateway,
@@ -22,6 +21,7 @@ import type {
   ServerStorageConfig,
 } from "@/integration/types";
 import type { ClientLibrary, ClientMediaConfig } from "@/shared/media";
+import { DEV_MOUNT } from "@/integration/dev-host";
 import type { ContentI18n } from "@/shared/i18n";
 import { parseRepo } from "@/shared/repo";
 import type { CollectionManifest } from "@/shared/types";
@@ -223,19 +223,17 @@ export function resolveServerStorage(
   return { ...storage, ...branches };
 }
 
-/** The one origin a build serves the admin on, so sign-in and cookies never depend on the host a request names. */
-function resolveAdminOrigin(
-  { admin, adminOrigin }: ParsedCmsConfig,
-  site: string | undefined,
-): string {
-  const siteOrigin = admin !== "standalone" && site ? new URL(site).origin : undefined;
+/**
+ * The one origin a build serves the admin on, so sign-in and cookies never depend on the host a request names.
+ * Never the site's, whose pages could otherwise act as an editor. Cookies ignore the port, so it makes no difference.
+ */
+function resolveAdminOrigin(adminOrigin: string | undefined, site: string | undefined): string {
+  const origin = adminSetting(adminOrigin, "adminOrigin");
 
-  const origin = adminSetting(adminOrigin ?? siteOrigin, "adminOrigin");
-
-  // Astro takes any `site`, but sign-in may only run over HTTPS.
-  if (!adminOriginSchema.safeParse(origin).success) {
+  // The admin links to the site, which is never at its own address.
+  if (new URL(adminSetting(site, "site")).hostname === new URL(origin).hostname) {
     throw new Error(
-      `astronaut-cms: the admin cannot be served at "${origin}". Use HTTPS in Astro's 'site' or set 'adminOrigin'.`,
+      "astronaut-cms: the admin needs an address of its own. Set 'adminOrigin' and Astro's 'site' to different domains, such as https://cms.example.com and https://example.com.",
     );
   }
 
@@ -245,15 +243,14 @@ function resolveAdminOrigin(
 export function resolveServerConfig(
   config: ParsedCmsConfig,
   rootDir: string,
-  { base, trailingSlash, site }: Pick<AstroConfig, "base" | "trailingSlash" | "site">,
+  { base, site }: Pick<AstroConfig, "base" | "site">,
   dev: boolean,
 ): CmsServerConfig {
   return {
-    adminOrigin: dev ? undefined : resolveAdminOrigin(config, site),
+    adminOrigin: dev ? undefined : resolveAdminOrigin(config.adminOrigin, site),
     privacyUrl: config.privacyUrl,
     legalNoticeUrl: config.legalNoticeUrl,
-    root: join("/", base, config.mountPoint),
-    trailingSlash,
+    devMount: dev ? join("/", base, DEV_MOUNT) : undefined,
     originTrialToken: config.webmcp?.enabled ? config.webmcp.originTrialToken : undefined,
     storage: resolveServerStorage(config, rootDir),
     // Nothing reaches the store in dev, so the route never holds its credential there.
@@ -272,9 +269,7 @@ export function resolveServerConfig(
 function adminSetting(value: string | undefined, path: string): string {
   if (value) return value;
 
-  throw new Error(
-    `astronaut-cms: the admin needs '${path}'. Set it or build with admin: "disabled".`,
-  );
+  throw new Error(`astronaut-cms: the admin needs '${path}'. Set it or build without 'admin'.`);
 }
 
 function resolveAccess(access: AccessConfig | undefined): AccessVerifier | null {

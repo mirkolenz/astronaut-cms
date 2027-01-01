@@ -9,12 +9,15 @@ import { loadConfigs } from "@/integration/load-config";
 import { project } from "@tests/fixtures/project";
 
 const git = { type: "github", repo: "acme/site", clientId: "test" } as const;
-const standalone = { storage: git, admin: "standalone" } as const;
+const admin = { storage: git, admin: true } as const;
 
 async function inspectBuild(
   config: CmsConfig,
-  command: "build" | "serve" = "build",
-  redirects?: Record<string, string>,
+  {
+    command = "build",
+    redirects,
+    adapter = "inspect",
+  }: { command?: "build" | "serve"; redirects?: Record<string, string>; adapter?: string } = {},
 ) {
   const root = project({
     "src/pages/index.astro": "<p>Site</p>",
@@ -27,6 +30,9 @@ async function inspectBuild(
 
   const patterns: string[] = [];
   let content: string | null = null;
+  let base = "";
+  let trailingSlash = "";
+  let allowedDomains: unknown[] = [];
   const resolve = getViteConfig(
     {},
     {
@@ -34,12 +40,17 @@ async function inspectBuild(
       cacheDir: "./.cache/",
       logLevel: "silent",
       redirects,
+      site: "https://example.com",
+      base: "/site/",
+      trailingSlash: "always",
       integrations: [cms({ adminOrigin: "https://admin.example", ...config })],
       adapter: {
-        name: "inspect",
+        name: adapter,
         hooks: {
           "astro:config:done": ({ config }) => {
             content = findConfig(fileURLToPath(config.srcDir), "content.config");
+            ({ base, trailingSlash } = config);
+            ({ allowedDomains } = config.security);
           },
           "astro:routes:resolved": ({ routes }) => {
             for (const route of routes) {
@@ -58,39 +69,57 @@ async function inspectBuild(
 
   expect(collections).toHaveProperty("posts");
 
-  return { patterns: patterns.sort(), publicFiles, thumbnails };
+  return {
+    patterns: patterns.sort(),
+    publicFiles,
+    thumbnails,
+    base,
+    trailingSlash,
+    allowedDomains,
+  };
 }
 
-it("keeps collections in every mode while isolating standalone routes and public files", async () => {
-  const admin = ["/cms/[...path]", "/cms/api/[...path]"];
-  const site = { patterns: ["/"], publicFiles: true, thumbnails: false };
-  const both = { patterns: ["/", ...admin], publicFiles: true, thumbnails: false };
-  const media = { repo: { publicThumbnails: false } };
-
-  expect(await inspectBuild({})).toEqual(site);
-  expect(await inspectBuild({ storage: git })).toEqual({ ...both, thumbnails: true });
-  expect(await inspectBuild({ storage: git, media })).toEqual(both);
-  expect(await inspectBuild({ storage: git, admin: "disabled" })).toEqual(site);
-  expect(await inspectBuild({ admin: "disabled" }, "serve")).toEqual(both);
-  expect(await inspectBuild(standalone)).toEqual({
-    patterns: admin,
-    publicFiles: false,
-    thumbnails: true,
-  });
-  expect(await inspectBuild({ ...standalone, mountPoint: "/" })).toEqual({
+it("builds the site and the admin apart, each with the collections, and serves both in dev", async () => {
+  const site = {
+    patterns: ["/"],
+    publicFiles: true,
+    thumbnails: false,
+    base: "/site/",
+    trailingSlash: "always",
+    allowedDomains: [],
+  };
+  const alone = {
     patterns: ["/[...path]", "/api/[...path]"],
     publicFiles: false,
     thumbnails: true,
-  });
-  expect(await inspectBuild(standalone, "serve")).toEqual(both);
+    base: "/",
+    trailingSlash: "ignore",
+    allowedDomains: [],
+  };
+  const both = {
+    ...site,
+    patterns: ["/", "/_astronaut-cms", "/_astronaut-cms/api/[...path]"],
+  };
+  const media = { repo: { publicThumbnails: false } };
+
+  expect(await inspectBuild({})).toEqual(site);
+  expect(await inspectBuild({ storage: git, admin: false })).toEqual(site);
+  expect(await inspectBuild({}, { command: "serve" })).toEqual(both);
+  expect(await inspectBuild(admin, { command: "serve" })).toEqual(both);
+  expect(await inspectBuild(admin)).toEqual(alone);
+  expect(await inspectBuild({ ...admin, media })).toEqual({ ...alone, thumbnails: false });
 });
 
-it("rejects site redirects in a standalone build", async () => {
-  await expect(inspectBuild(standalone, "build", { "/old": "/" })).rejects.toThrow('route "/old"');
+it("has the Node adapter accept the admin's host", async () => {
+  expect(await inspectBuild(admin, { adapter: "@astrojs/node" })).toMatchObject({
+    allowedDomains: [{ hostname: "admin.example" }],
+  });
+});
+
+it("rejects site redirects in a build of the admin", async () => {
+  await expect(inspectBuild(admin, { redirects: { "/old": "/" } })).rejects.toThrow('route "/old"');
 });
 
 it("requires Git storage to deploy the admin", async () => {
-  for (const admin of ["integrated", "standalone"] as const) {
-    await expect(inspectBuild({ admin })).rejects.toThrow(/Git storage/);
-  }
+  await expect(inspectBuild({ admin: true })).rejects.toThrow(/Git storage/);
 });

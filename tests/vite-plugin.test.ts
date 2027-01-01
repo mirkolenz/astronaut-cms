@@ -37,9 +37,9 @@ const plugin = (
       siteManifest(collections),
     ),
     serverConfig: resolveServerConfig(
-      cmsConfigSchema.parse({}),
+      cmsConfigSchema.parse({ adminOrigin: "https://admin.example" }),
       root,
-      { base: "/", trailingSlash: "ignore", site: "https://site.test" },
+      { base: "/", site: "https://site.test" },
       false,
     ),
     features,

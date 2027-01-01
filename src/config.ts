@@ -4,7 +4,7 @@ import type { schemaHelpers } from "@/shared/cms-markers";
 import type { CollectionSort, IconName } from "@/shared/types";
 import type { MediaLibraryId, MediaLocation } from "@/shared/media";
 
-export { DEFAULT_MOUNT_POINT } from "@/shared/auth";
+export { DEV_ADMIN_HOST } from "@/shared/auth";
 
 /** A rendered icon in the admin. */
 export type ComponentIcon = (props: { className?: string }) => ReactNode;

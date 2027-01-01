@@ -11,7 +11,7 @@ It provides a visual admin interface for managing structured content directly in
 
 ### Zero-Config Setup
 
-Add the integration to your Astro config and the admin panel appears at `/cms`.
+Add the integration to your Astro config and the admin panel appears at `http://cms.localhost:4321` in `astro dev`.
 Astronaut CMS auto-discovers your content collections, so there is nothing else to configure to get started.
 
 ### Your Zod Schemas Drive the UI
@@ -23,8 +23,8 @@ Your content types, validation, TypeScript types, and editor UI share a single s
 
 Astronaut CMS runs inside your Astro project rather than next to it.
 It reads `content.config.ts` as is, including `glob()` and `file()` loaders, `reference()` and `image()` fields, and third-party schemas such as Starlight's.
-Multilingual content follows your `i18n` config, and `base` and `trailingSlash` are honored throughout.
-The admin and its API run on your SSR adapter, either alongside the prerendered site or in a [separate deployment](https://mirkolenz.github.io/astronaut-cms/guides/astro-config/#separate-deployments).
+Multilingual content follows your `i18n` config, and links to your pages follow `base` and `trailingSlash`.
+The same project builds the site, which can stay static, and the admin with its API, which [deploys on a host of its own](https://mirkolenz.github.io/astronaut-cms/guides/astro-config/#deploying-the-admin).
 In `astro dev`, it edits the working tree directly, so local editing needs no OAuth app.
 Collections and MDX components get generated types, and secrets are declared through `astro:env`.
 Media flows through `astro:assets` with ready-made `Image` and `Video` components.

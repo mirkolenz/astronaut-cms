@@ -47,7 +47,7 @@ const cookieOf = (response: Response, maxAge?: string) =>
     .find((cookie) => !maxAge || cookie.includes(maxAge))
     ?.split(";")[0];
 
-const api = "https://admin.example/cms/api";
+const api = "https://admin.example/api";
 const fromAdmin = { "sec-fetch-site": "same-origin" };
 
 async function startLogin(url: string | URL, address?: string) {
@@ -59,7 +59,7 @@ async function startLogin(url: string | URL, address?: string) {
 
 it("refuses alternate hosts before issuing a login cookie or handling a callback", async () => {
   for (const path of ["login", "callback", "session"]) {
-    const result = await handle(new Request(`https://admin.example:444/cms/api/${path}`));
+    const result = await handle(new Request(`https://admin.example:444/api/${path}`));
 
     expect(result.status).toBe(403);
     expect(result.headers.has("set-cookie")).toBe(false);
@@ -169,7 +169,7 @@ function stubProvider(revoke = () => new Response(null, { status: 204 })) {
       case "/login/oauth/access_token":
         expect(init.redirect).toBe("manual");
         expect(init.body instanceof URLSearchParams && init.body.get("redirect_uri")).toBe(
-          "https://admin.example/cms/api/callback",
+          "https://admin.example/api/callback",
         );
         return Response.json({ access_token: "ghu_mock_token", token_type: "bearer" });
       case "/user":
@@ -243,7 +243,7 @@ it("opens the admin instead of signing in on a direct visit to the login URL", a
   const response = await handle(request);
 
   expect(response.status).toBe(302);
-  expect(response.headers.get("location")).toBe("/cms/");
+  expect(response.headers.get("location")).toBe("/");
   expect(response.headers.has("set-cookie")).toBe(false);
 });
 
@@ -312,7 +312,7 @@ it("names missing provider settings in the server log only", async () => {
 
   const login = await handle(new Request(`${api}/login`, { headers: fromAdmin }));
 
-  expect(login.headers.get("location")).toBe("/cms/?error=failed");
+  expect(login.headers.get("location")).toBe("/?error=failed");
   expect(console.warn).toHaveBeenCalledWith(
     expect.objectContaining({
       reason: "failed",
@@ -339,7 +339,7 @@ it("ignores oversized cookies and malformed callbacks before reading the secret"
       "192.0.2.1",
     );
 
-    expect(response.headers.get("location")).toBe("/cms/?error=expired");
+    expect(response.headers.get("location")).toBe("/?error=expired");
   };
 
   await callback(`state=${state}&code=x`, value);
@@ -361,7 +361,7 @@ it("checks provider cancellations against the login and keeps long links out of 
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const login = new URL(`${api}/login`);
-  login.searchParams.set("return", "/cms/" + "é".repeat(400));
+  login.searchParams.set("return", "/" + "é".repeat(400));
   const { start, authorize, cookie } = await startLogin(login, "192.0.2.2");
   const state = authorize.searchParams.get("state");
 
@@ -380,7 +380,7 @@ it("checks provider cancellations against the login and keeps long links out of 
       "192.0.2.2",
     );
 
-    expect(response.headers.get("location")).toBe(`/cms/?error=${reason}`);
+    expect(response.headers.get("location")).toBe(`/?error=${reason}`);
     expect(cookieOf(response, "Max-Age=0")).toBe(
       reason === "denied" ? "astronaut_cms_login=" : undefined,
     );
@@ -392,7 +392,7 @@ it("checks provider cancellations against the login and keeps long links out of 
 it("keeps the newest sign-in usable and retries from the original page after cancellation", async () => {
   vi.stubEnv(GITHUB_CLIENT_SECRET_ENV, "test-secret");
   const first = await startLogin(`${api}/login`);
-  const latest = await startLogin(`${api}/login?return=/cms/posts/%3Ffilter%3Ddraft`);
+  const latest = await startLogin(`${api}/login?return=/posts/%3Ffilter%3Ddraft`);
   const cancel = (authorize: URL) =>
     handle(
       new Request(
@@ -405,11 +405,11 @@ it("keeps the newest sign-in usable and retries from the original page after can
 
   const stale = await cancel(first.authorize);
   expect(stale.headers.has("set-cookie")).toBe(false);
-  expect(stale.headers.get("location")).toBe("/cms/?error=expired");
+  expect(stale.headers.get("location")).toBe("/?error=expired");
 
   const current = await cancel(latest.authorize);
   expect(cookieOf(current, "Max-Age=0")).toBe("astronaut_cms_login=");
-  expect(current.headers.get("location")).toBe("/cms/posts/?filter=draft&error=denied");
+  expect(current.headers.get("location")).toBe("/posts/?filter=draft&error=denied");
 });
 
 it("throttles before consuming a pending sign-in or redirecting", async () => {
@@ -432,7 +432,7 @@ it("throttles before consuming a pending sign-in or redirecting", async () => {
     expect(response.headers.has("location")).toBe(false);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(response.headers.has("set-cookie")).toBe(false);
-    expect(await response.text()).toContain('href="/cms/"');
+    expect(await response.text()).toContain('href="/"');
   }
 
   expect(console.warn).toHaveBeenLastCalledWith({
@@ -452,9 +452,9 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
     start,
     authorize,
     cookie: login,
-  } = await startLogin("http://admin.example/cms/api/login?return=/cms/posts/");
+  } = await startLogin("http://admin.example/api/login?return=/posts/");
   const destination = authorize.searchParams.get("redirect_uri");
-  expect(destination).toBe("https://admin.example/cms/api/callback");
+  expect(destination).toBe("https://admin.example/api/callback");
   expect(start.headers.getSetCookie()[0]).toContain("Secure");
 
   const callback = new URL(destination ?? "");
@@ -462,7 +462,7 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
   callback.searchParams.set("state", authorize.searchParams.get("state") ?? "");
   const signedIn = await handle(new Request(callback, { headers: { cookie: login } }));
   const cookie = cookieOf(signedIn, "Max-Age=1209600") ?? "";
-  expect(signedIn.headers.get("location")).toBe("/cms/posts/");
+  expect(signedIn.headers.get("location")).toBe("/posts/");
   expect(cookie).toMatch(/^astronaut_cms_session=/);
 
   const session = await handle(new Request(`${api}/session`, { headers: { cookie } }));
@@ -474,13 +474,13 @@ it("uses the public callback, honors sign-out and ends a renewed session after i
     },
   });
 
-  const page = "https://admin.example/cms/api/pages/echo";
+  const page = "https://admin.example/api/pages/echo";
   const allowed = await handle(new Request(page, { headers: { cookie } }));
   expect(allowed.status).toBe(200);
   expect(allowed.headers.get("content-security-policy")).toBe("sandbox");
 
   const logout = await handle(
-    new Request("https://admin.example/cms/api/logout", {
+    new Request("https://admin.example/api/logout", {
       method: "POST",
       headers: { cookie, origin: "https://admin.example" },
     }),

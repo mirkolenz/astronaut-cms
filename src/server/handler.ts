@@ -44,11 +44,9 @@ import { RateLimiter } from "@/shared/rate-limit";
 import { createContext, type RequestContext } from "@/server/context";
 import { adminUrl, type ProxyIdentity } from "@/server/access-proxy";
 import {
-  apiPath,
   callbackUrl,
   cookies,
   endSession,
-  homePath,
   provider,
   sessionKey,
   signInLimited,
@@ -128,12 +126,8 @@ export async function handle(
 
 async function answer(caller: Omit<Arrival, "url">): Promise<Response> {
   const url = adminUrl(caller.request);
-  const pathname = withoutTrailingSlash(url.pathname);
-  const path = isWithinPath(pathname, apiPath)
-    ? API_BASE + pathname.slice(apiPath.length)
-    : pathname;
 
-  return answerBy(routes, path, { ...caller, url });
+  return answerBy(routes, withoutTrailingSlash(url.pathname), { ...caller, url });
 }
 
 /** What the CMS answers, each by the guard its route is made with. */
@@ -159,11 +153,11 @@ const routes: readonly Route[] = [
 
 async function startSignIn({ request, url, identity, clientAddress }: Visit): Promise<Response> {
   // A bookmark or typed URL opens the admin, where the visitor can choose to sign in.
-  if (request.headers.get("sec-fetch-site") === "none") return signInRedirect(homePath);
+  if (request.headers.get("sec-fetch-site") === "none") return signInRedirect("/");
 
   const retryAfter = signInWait(clientAddress);
 
-  if (retryAfter) return signInLimited(url, retryAfter);
+  if (retryAfter) return signInLimited(retryAfter);
 
   const returnTo = adminPage(url.searchParams.get(RETURN_PARAM), url);
 
@@ -181,7 +175,7 @@ function finishSignIn({ request, url, identity, clientAddress }: Visit): Promise
 
     const retryAfter = signInWait(clientAddress);
 
-    if (retryAfter) return signInLimited(url, retryAfter);
+    if (retryAfter) return signInLimited(retryAfter);
 
     const response = await orFailed(url, login.returnTo, () => completeLogin(url, login));
 
@@ -207,7 +201,7 @@ async function orFailed(
 
 function signInFailed(url: URL, reason: SignInError, returnTo?: string, cause?: unknown): Response {
   logSecurity("signInFailed", reason, cause);
-  const page = new URL(returnTo ?? homePath, url);
+  const page = new URL(returnTo ?? "/", url);
   page.searchParams.set(ERROR_PARAM, reason);
 
   return signInRedirect(page.pathname + page.search);
@@ -433,7 +427,7 @@ async function startLogin(url: URL, identity: ProxyIdentity, returnTo?: string):
   // Without a provider there is nothing to ask, so signing in only ends having signed out.
   if (!provider) {
     return signInRedirect(
-      returnTo ?? homePath,
+      returnTo ?? "/",
       cookies.session.clear(url),
       cookies.signedOut.clear(url),
     );
@@ -496,12 +490,12 @@ async function completeLogin(
 
   const retryAfter = exchanges.count("all");
 
-  if (retryAfter) return signInLimited(url, retryAfter);
+  if (retryAfter) return signInLimited(retryAfter);
 
   const session = await exchangeCode(provider, code, callbackUrl(url), verifier);
   const sessionCookie = await cookies.session.issue(url, key, session);
 
-  return signInRedirect(returnTo ?? homePath, sessionCookie, cookies.signedOut.clear(url));
+  return signInRedirect(returnTo ?? "/", sessionCookie, cookies.signedOut.clear(url));
 }
 
 /** A page of the admin as a path and query, or undefined, so a sign-in link cannot redirect off the admin. */
@@ -513,9 +507,7 @@ function adminPage(value: string | null, url: URL): string | undefined {
 
   if (!target || target.origin !== url.origin || target.pathname.startsWith("//")) return undefined;
 
-  if (!isWithinPath(target.pathname, serverConfig.root) || isWithinPath(target.pathname, apiPath)) {
-    return undefined;
-  }
+  if (isWithinPath(target.pathname, API_BASE)) return undefined;
 
   // URL serialization percent-encodes non-ASCII text, which also takes space in the sealed cookie.
   const path = target.pathname + target.search;

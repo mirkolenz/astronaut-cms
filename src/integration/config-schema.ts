@@ -4,7 +4,6 @@
  */
 import { z } from "astro/zod";
 import { DEFAULT_AI_MAX_STEPS, REASONING_EFFORTS } from "@/shared/ai";
-import { DEFAULT_MOUNT_POINT } from "@/shared/auth";
 import { DRAFT_PREFIX, GITLAB_CLOUD } from "@/shared/repo";
 import { isLoopback, trimSlashes } from "@/shared/url";
 
@@ -15,7 +14,7 @@ const httpUrl = (error?: string) => z.url({ protocol: /^https?$/, error });
 
 const noticeUrl = z.url({ protocol: /^https$/ });
 
-export const adminOriginSchema = httpUrl()
+const adminOriginSchema = httpUrl()
   .transform((value) => new URL(value))
   .refine(
     (url) => url.href === url.origin + "/" && (url.protocol === "https:" || isLoopback(url)),
@@ -489,17 +488,14 @@ export type MediaConfig = z.input<typeof mediaSchema>;
 export const cmsConfigSchema = z.strictObject({
   /** Path to the CMS config file, absolute or relative to the project root (default: cms.config.{ts,tsx,mts,js,jsx,mjs} in the site's `srcDir`) */
   config: z.string().optional(),
-  /** Mount point for the admin panel (default: "/cms") */
-  mountPoint: z.string().default(DEFAULT_MOUNT_POINT),
   /**
-   * Build the site with the admin ("integrated", default for Git), without it
-   * ("disabled", default for local storage), or just the admin and API
-   * ("standalone"). `astro dev` always serves both.
+   * Whether `astro build` builds the admin and its API instead of the site, required with Git storage.
+   * Each has a deployment of its own, while `astro dev` serves both together.
    */
-  admin: z.enum(["disabled", "integrated", "standalone"]).optional(),
+  admin: z.boolean().optional(),
   /**
-   * Public origin of the deployed admin and its OAuth callback, the only one it answers on
-   * (default: the origin of Astro's `site` for an integrated build, required for any other that deploys it).
+   * Public origin of the deployed admin and its OAuth callback, the only one it answers on.
+   * Required by every build that deploys the admin, on another host than Astro's `site`.
    */
   adminOrigin: adminOriginSchema.optional(),
   /** Public privacy notice for editors, linked on the sign-in screen. */

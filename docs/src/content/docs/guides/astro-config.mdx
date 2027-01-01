@@ -21,8 +21,9 @@ export default defineConfig({
 ```
 
 <Aside>
-  The CMS adds `react()` for its admin unless the site lists it already, with options of its own.
-  The `mdx()` integration is needed if you use MDX block components.
+  The CMS adds `react()` for its admin unless the site lists it already, with options of its own. A
+  build of the site has no admin, so a site with React components of its own has to list it. The
+  `mdx()` integration is needed if you use MDX block components.
 </Aside>
 
 ## Configuration Options
@@ -31,7 +32,6 @@ Pass options to `cms()` to customize the integration:
 
 ```ts title="astro.config.ts"
 cms({
-  mountPoint: "/cms",
   locale: "en",
   storage: { type: "local" },
   media: {
@@ -40,27 +40,29 @@ cms({
 });
 ```
 
-### Separate deployments
+### Deploying the admin
 
-Build the same project twice to host a static site at `https://example.com` and the editor at `https://cms.example.com/`.
-Set `BUILD_TARGET=cms` on the admin host only.
+The site and the admin deploy separately, each on a host of its own.
+The same project builds both, the site by default and the admin with [`admin: true`](../../reference/configuration/#admin):
 
 ```ts title="astro.config.ts"
+import type { AstroUserConfig } from "astro";
 import { defineConfig } from "astro/config";
+import mdx from "@astrojs/mdx";
 import node from "@astrojs/node";
+import sitemap from "@astrojs/sitemap";
 import cms from "astronaut-cms";
 
-const standalone = process.env.BUILD_TARGET === "cms";
+const admin = process.env.BUILD_TARGET === "cms";
 
-export default defineConfig({
+// All the admin needs, and what the site builds on.
+const shared = {
   site: "https://example.com",
-  adapter: standalone ? node({ mode: "standalone" }) : undefined,
-  security: { allowedDomains: [{ hostname: "cms.example.com" }] },
   integrations: [
+    mdx(),
     cms({
-      admin: standalone ? "standalone" : "disabled",
+      admin,
       adminOrigin: "https://cms.example.com",
-      mountPoint: standalone ? "/" : "/cms",
       storage: {
         type: "github",
         repo: "acme/site",
@@ -68,43 +70,51 @@ export default defineConfig({
       },
     }),
   ],
-});
+} satisfies AstroUserConfig;
+
+export default defineConfig(
+  admin
+    ? { ...shared, adapter: node({ mode: "standalone" }) }
+    : { ...shared, integrations: [...shared.integrations, sitemap()] },
+);
 ```
 
-Keep `site` pointed at the public website in both builds so editors can open the published site.
-Astro's `security.allowedDomains` lets the Node adapter accept the public hostname.
-[`adminOrigin`](../../reference/configuration/#adminorigin) pins OAuth and the admin to that origin, and a standalone build requires it.
-Register `https://cms.example.com/api/callback` with the GitHub App.
-Set `ASTRONAUT_CMS_GITHUB_CLIENT_ID` and `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` on the admin host.
-For other adapters and providers, see [Storage Backends](../storage-backends/).
+Add redirects, fonts and integrations such as the sitemap to the site only.
+The admin has no use for them, and one that writes files or headers would change the admin's own.
 
-The standalone build reads the same collection schemas and CMS configuration.
+Create a second project at your host from the same repository, with the domain `cms.example.com`.
+Set `BUILD_TARGET=cms`, `ASTRONAUT_CMS_GITHUB_CLIENT_ID` and `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` only there.
+Register `https://cms.example.com/api/callback` with the GitHub App.
+For other providers, see [Storage Backends](../storage-backends/).
+
+Keep `site` pointed at the public website in both builds so editors can open the published site.
+The admin has the root of its host to itself, so the site's `base` and `trailingSlash` do not apply to it.
+Custom pages and page handlers therefore need the full address of the site to link to it, not `import.meta.env.BASE_URL`.
+On the Node adapter, the CMS adds the host of [`adminOrigin`](../../reference/configuration/#adminorigin) to Astro's `security.allowedDomains`.
+
+The build of the admin reads the same collection schemas and CMS configuration.
 Page handlers using Astro's `getCollection()` see the content at build time, including in the demo Statistics page.
 It skips the site's pages, endpoints, middleware, and public files.
-If the build reports an unexpected route, enable the redirect or integration that adds it only in the public build.
-If you change `base`, `mountPoint`, or `trailingSlash`, update the OAuth callback URL to match.
+If the build reports an unexpected route, enable the redirect or integration that adds it only in the build of the site.
 
-To deploy everything together, use [`admin: "integrated"`](../../reference/configuration/#admin), the default with Git storage.
+### Paths of the admin
 
-### `mountPoint`
-
-- **Type:** `string`
-- **Default:** `"/cms"`
-
-This path contains the admin, API and license notices.
-Under a site `base`, the paths start with it.
+The admin is at the root of its host.
+In `astro dev` that is `http://cms.localhost:4321`, on the port of the site, which browsers resolve to your own computer.
+`astronaut-cms/config` exports `cms.localhost` as `DEV_ADMIN_HOST`, for a link on the site or middleware that has to skip it by `context.url.hostname`.
+With `localStorageInDev: false`, register `http://cms.localhost:4321/api/callback` with the Git provider as well.
 
 The admin's views follow the content, so a link to one can be shared or typed:
 
-| Path                                | View                                                                     |
-| ----------------------------------- | ------------------------------------------------------------------------ |
-| `/cms/`                             | The collections                                                          |
-| `/cms/collections/tasting-page/`    | A collection, named in lowercase with hyphens, `?dir=de/guides` a folder |
-| `/cms/collections/news/de/harvest/` | An entry by its id, and a singleton by its language alone                |
-| `/cms/media/repo/`                  | A media library, `repo` or `s3`, `?dir=` a folder                        |
-| `/cms/changes/`                     | The pending changes                                                      |
-| `/cms/assistant/`                   | The AI assistant                                                         |
-| `/cms/pages/shop/`                  | A page of the site's `sidebar`                                           |
+| Path                           | View                                                                     |
+| ------------------------------ | ------------------------------------------------------------------------ |
+| `/`                            | The collections                                                          |
+| `/collections/tasting-page`    | A collection, named in lowercase with hyphens, `?dir=de/guides` a folder |
+| `/collections/news/de/harvest` | An entry by its id, and a singleton by its language alone                |
+| `/media/repo`                  | A media library, `repo` or `s3`, `?dir=` a folder                        |
+| `/changes`                     | The pending changes                                                      |
+| `/assistant`                   | The AI assistant                                                         |
+| `/pages/shop`                  | A page of the site's `sidebar`                                           |
 
 A path cut back to a folder of entries lists that folder, and one cut back to a section leads to its start.
 Collections whose names give the same URL, such as `newsPage` and `news-page`, fail the build, so rename all but one.

@@ -8,7 +8,6 @@ import { localeLabel } from "@/shared/i18n";
 import { setUiLocale, uiLocales } from "@/client/i18n";
 import { signOut } from "@/client/lib/api";
 import { currentEditor } from "@/client/lib/reauth";
-import { fileUrl } from "@/client/lib/routes";
 import { ConfirmDialog } from "@/client/components/confirm-dialog";
 import { ExternalLink } from "@/client/components/external-link";
 import { toastError } from "@/client/components/toast";
@@ -66,7 +65,7 @@ export function UserMenu() {
             ))}
           </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuItem render={<ExternalLink href={fileUrl(LICENSES_PATH)} />}>
+          <DropdownMenuItem render={<ExternalLink href={LICENSES_PATH} />}>
             {t(($) => $.layout.licenses)}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setConfirming(true)}>

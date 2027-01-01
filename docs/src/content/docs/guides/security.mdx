@@ -11,7 +11,7 @@ Everything below follows from that.
 
 ## The two boundaries
 
-**The session cookie decides who is asking.** It is an encrypted JWT (a JWE, `dir` + A256GCM), marked `HttpOnly`, `SameSite=Strict` and `Secure` on every host but loopback, whatever scheme a proxy forwards, and scoped to the CMS API path, so it is never attached to a request for your site's own pages. The provider token lives inside it and is only ever decrypted inside a server route.
+**The session cookie decides who is asking.** It is an encrypted JWT (a JWE, `dir` + A256GCM), marked `HttpOnly`, `SameSite=Strict` and `Secure` on every host but loopback, whatever scheme a proxy forwards. It belongs to the admin's own host, so it never reaches your site. The provider token lives inside it and is only ever decrypted inside a server route.
 
 **The operation registry decides what asking can accomplish.** Every operation names a CMS capability, such as an entry in a collection or a file in the library, and none of them takes a repository path, a ref, a commit or a provider parameter. So a browser that has been fully compromised can still only do the things an editor could have done through the interface.
 
@@ -34,9 +34,10 @@ The admin displays only predefined sign-in errors.
 
 ### Cross-site requests
 
-Cookie authentication is ambient: the browser attaches the cookie to any request to your origin, whoever caused it.
+Cookie authentication is ambient: the browser attaches the cookie to any request to the admin's origin, whoever caused it.
 The session cookie is `SameSite=Strict`, so a browser sends it with no request another site causes, not even a link to the admin, whose page then asks for the session on its own.
 The short-lived sign-in cookie has to be `SameSite=Lax` to survive the provider's redirect back, so it is still sent with a cross-site top-level `GET`.
+To a browser, other subdomains such as your public site count as the same site, which `SameSite` lets through.
 So every CMS API request, reads included, is checked against `Sec-Fetch-Site` (falling back to `Origin`), and only the provider's redirect back to the callback is exempt, since the sign-in cookie vouches for it.
 A typed URL or a bookmark still works for a read.
 Writes need a same-origin request as indicated by Fetch Metadata or a matching `Origin` header.
@@ -74,7 +75,6 @@ Reusing it costs nothing in strength, because anyone holding the client secret c
 The key also depends on the provider, OAuth app, GitLab instance, repository and any access proxy identity.
 One OAuth app may serve several sites, a GitHub App installed on several repositories say, and a session one of them issued does not decrypt on another.
 Otherwise an editor of one site could present their own cookie to the other and spend its AI gateway and bucket until the next access check.
-On the Astro Node adapter, configure `security.allowedDomains` with the public admin hostname, or the adapter substitutes `localhost` and sign-in fails.
 Rotating the client secret is how you end every session at once.
 
 <Aside type="note">
@@ -109,11 +109,11 @@ Provider revocation is best effort and does not guarantee that another device or
 
 Rotating the OAuth client secret invalidates every session at once, which is the thing you would do on compromise anyway.
 That is the immediate lever, and the access re-check is the one that follows a routine offboarding.
-With an [access proxy](#behind-an-access-proxy) in front of the site, revoking someone there ends their session with their next request.
+With an [access proxy](#behind-an-access-proxy) in front of the admin, revoking someone there ends their session with their next request.
 
 ### When a session lapses
 
-A session can lapse with the admin open, the CMS's own or that of an access proxy in front of the site, such as Cloudflare Access or Vercel and Netlify deployment protection.
+A session can lapse with the admin open, the CMS's own or that of an access proxy in front of it, such as Cloudflare Access or Vercel and Netlify deployment protection.
 Every CMS response carries an `x-astronaut-cms` header, so the admin can tell the CMS's own refusal from a proxy that answered in its place, by redirecting to its login or by sending a login page.
 The admin keeps the page open and asks the editor to sign in again in a new tab.
 Waiting requests resume only after a sign-in as the same editor, and a sign-in as anyone else closes the old tab, so its changes never go out under another account.
@@ -127,7 +127,7 @@ Publishing content or changing the site does not bring up the notice.
 ## The unauthenticated surface
 
 The server renders the admin HTML on demand with a fresh CSP nonce.
-The bootstrap checks `/cms/api/session` and offers a sign-in button to new visitors.
+The bootstrap checks `/api/session` and offers a sign-in button to new visitors.
 The sign-in page uses the configured `locale`.
 When another tab signs in, an open sign-in page reloads to check the session with the server.
 Opening the login URL directly returns the visitor to the admin.
@@ -148,9 +148,17 @@ Protect the asset paths at the proxy if the UI itself must stay private.
 When upgrading, remove old public bundles from the deployment and any CDN caches.
 
 A deployed admin answers on a single origin, set by [`adminOrigin`](../../reference/configuration/#adminorigin).
-An integrated build uses Astro's `site` by default, any other build that deploys the admin has to set it.
 The CMS returns a 403 for a host mismatch or failed access proxy verification.
 The server logs these refusals as `forbidden` with the reason `adminHost` or `accessProxy`.
+
+### Give the admin its own address
+
+A browser treats everything at one origin as one application.
+If the public site and the admin shared theirs, any script on a public page could act as an editor who is signed in, publishing included, and the server could not tell its requests from the admin's.
+Such a script may come from a flaw in a page, in Astro's own endpoints or from a third party you embed.
+So each has [a deployment](../astro-config/#deploying-the-admin) and a host of its own, and a build refuses an `adminOrigin` on the host of the site.
+A flaw in the site then also reaches neither the OAuth client secret nor the provider token of an editor.
+The CMS refuses what a page at any other address sends, sibling subdomains included.
 
 ### Behind an access proxy
 
@@ -159,12 +167,21 @@ It binds sessions to the proxy identity.
 Protect static assets and every hostname at the proxy, including previews.
 Terminate TLS at a trusted proxy, preserve the public host and port, and block direct access to the origin server.
 
+### Limiting the damage of a flaw
+
+Node, the adapter and Astro handle every request before the CMS can refuse it, so a known flaw in one of them is open to anyone who can reach the server.
+Whoever runs code there can read its secrets and the provider token of every editor whose request it handles.
+
+- **If the admin may go months without updates**, put an [access proxy](#behind-an-access-proxy) in front of its whole host.
+- **To keep a stolen token from changing your code**, name [code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) on GitHub for everything but content and media, and require their review on the production branch. This takes a second person.
+- **After a compromise**, replace the OAuth client secret, which [ends every session](#where-the-cookie-key-comes-from), and every other key of the deployment.
+
 ## Privacy before deployment
 
 A fresh visit to the sign-in page loads the shell, assets and session check from the admin origin.
 The CMS sets no cookies, contacts no OAuth provider and uses no web storage on that visit.
 After sign-in, the admin keeps the chosen language and scroll positions in `sessionStorage` until the tab closes.
-An access proxy, hosting platform, site middleware or custom code can add its own processing before the CMS runs.
+An access proxy, hosting platform or custom code can add its own processing before the CMS runs.
 
 The CMS sign-in page can link to either or both of the operator's notices.
 Use absolute HTTPS URLs that work without editor access.
@@ -181,7 +198,7 @@ cms({
 
 ### CMS cookies
 
-These are host-only, encrypted where they carry claims, `HttpOnly`, scoped to the admin API and `Secure` outside loopback.
+These are encrypted where they carry claims, `HttpOnly`, sent to the admin's host only and `Secure` outside loopback.
 
 | Cookie                     | When and why                                                                             | Lifetime                                                                                               |
 | -------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -222,9 +239,8 @@ Use edge controls for distributed traffic.
 ### Cloudflare Workers
 
 - Use a compatibility date of `2026-08-04` or later to enable `node:crypto` for sign-in, sessions and file hashing without extra flags.
-- A [standalone admin](../astro-config/#separate-deployments) lets the public site stay static.
-  [Worker-level Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) can protect all admin hostnames, including previews.
-- [Rate-limit](https://developers.cloudflare.com/waf/rate-limiting-rules/) `/api/login` and `/api/callback` together under the admin mount point, including trailing slashes.
+- [Worker-level Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) can protect all hostnames of the admin's Worker, including previews.
+- [Rate-limit](https://developers.cloudflare.com/waf/rate-limiting-rules/) `/api/login` and `/api/callback` together, including trailing slashes.
   Disable or protect alternate [Workers URLs](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/).
 - Set [spending alerts](https://developers.cloudflare.com/workers/platform/spend-management/) on paid plans.
   A spending limit can interrupt every Worker in the account.
@@ -299,8 +315,8 @@ An object-store library adds its store origin to `connect-src`, because presigne
 
 The CMS needs an SSR adapter, so the admin always renders on demand and the policy always reaches the browser as a header, which is what lets it carry `frame-ancestors`, something a `<meta>` policy cannot.
 Every CMS response also carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin` and `X-Robots-Tag: noindex, nofollow`.
-A site's own policy does not reach the admin where it applies only to static assets, as one in Cloudflare's `_headers` file does, so it may be as strict as the site needs.
-Middleware that sets headers on every response must skip the mount point, or it replaces the admin's policy with the site's.
+A site's own policy never reaches the deployed admin, so it may be as strict as the site needs.
+Only in `astro dev` must middleware that sets headers on every response skip the host [`DEV_ADMIN_HOST`](../astro-config/#paths-of-the-admin), or it replaces the admin's policy with the site's.
 Answers of the API, media included, add `Content-Security-Policy: sandbox`, which a [page handler](../cms-config/#handlers) can replace with its own.
 Media keeps its own type only for images, videos and audio, everything else is `application/octet-stream`, so no library file can run as a page or load as a script on the admin's origin.
 
@@ -328,7 +344,7 @@ Attached documents are the one place the admin parses bytes from outside the rep
 A PDF or Word file is read in a worker of its own that has no DOM and no admin state, runs under the admin's policy and is terminated after that one file.
 
 The licenses of the bundled packages, including those of the stylesheet and its fonts, ship in the package as `dist/admin/THIRD_PARTY_LICENSES.md`.
-The user menu in the admin header links to `THIRD_PARTY_LICENSES.txt` under the admin mount point.
+The user menu in the admin header links to `THIRD_PARTY_LICENSES.txt` at the root of the admin.
 Your site's build adds the packages it bundles into the admin, such as React, Lucide and the dependencies of your icons, hooks and custom pages.
 The development server adds the admin's external packages directly.
 The full Lucide license file includes the ISC notice and the MIT notice for icons derived from Feather.
@@ -363,7 +379,7 @@ Active types (SVG and friends) get `Content-Disposition: attachment` signed in a
 
 ### Reading
 
-By default, the admin publishes [thumbnails](../media-library/#thumbnails) of all repository library images, including unused ones, as static files under `/cms/thumbnails/`.
+By default, the admin publishes [thumbnails](../media-library/#thumbnails) of all repository library images, including unused ones, as static files under `/thumbnails/`.
 Anyone with a thumbnail URL can view it unless an access proxy protects the static files.
 Set `media.repo.publicThumbnails` to `false` to keep previews behind CMS authentication.
 When disabling public thumbnails, remove previously published copies from the deployment and any CDN caches.
@@ -412,7 +428,8 @@ Restoring and purging are the media view's alone, and agents cannot change cloud
 
 ### Serve the library from its own origin
 
-Uploaded files are attacker-influenced bytes your site serves back, and some allowed types are documents a browser will run.
+Uploaded files are attacker-influenced bytes, and unless you set `allowedExtensions`, the library takes every type, scripts included.
+On the origin of the site or the admin, such a file could act as one of its pages, and a `script-src 'self'` policy would let it run.
 `media.s3.publicUrl` must therefore use its own origin.
 The integration checks this against Astro's `site` and `adminOrigin` at build time.
 
@@ -473,9 +490,13 @@ The request rate is capped too, but follows from `ai.maxSteps` rather than being
    Install it only on the repository the CMS edits, grant Contents + Pull requests, and enable
    expiring user tokens.
 
+1. **Give the admin its own address**
+
+   [Deploy it](../astro-config/#deploying-the-admin) on a host of its own, such as a subdomain.
+
 1. **Check the admin host and protect sign-in**
 
-   Compare the callback path in the build log with the one registered at the provider.
+   Compare the callback address in the build log with the one registered at the provider.
    Verify that the adapter supplies a trusted client IP.
    Use an [access proxy](#behind-an-access-proxy) or [rate-limit sign-in](#denial-of-service) at your CDN.
 

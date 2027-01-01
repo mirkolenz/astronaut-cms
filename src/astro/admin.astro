@@ -1,6 +1,6 @@
 ---
 import "astronaut-cms/styles.css";
-import { homePath, openShell } from "astronaut-cms/endpoint";
+import { openShell } from "astronaut-cms/endpoint";
 import {
   ADMIN_ROOT_ID,
   ADMIN_SIGNIN_ID,
@@ -15,7 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader } from "astronaut-cms/ui
 
 // Every view is this same shell, rendered as the root. Astro's i18n routing answers a page
 // whose path holds the default locale, such as the entry `en/hello`, with a 404.
-if (Astro.params.path) return Astro.rewrite(homePath);
+if (Astro.params.path) return Astro.rewrite("/");
 
 const shell = await openShell(Astro.request);
 
@@ -105,12 +105,7 @@ for (const [name, value] of Object.entries({
     {dev && <style is:inline>astro-dev-toolbar { display: none !important; }</style>}
   </head>
   <body>
-    <div
-      id={ADMIN_ROOT_ID}
-      class="peer"
-      data-root={shell.root}
-      data-trailing-slash={shell.trailingSlash}
-    ></div>
+    <div id={ADMIN_ROOT_ID} class="peer"></div>
     <!-- Server-rendered, without React hydration. Notices work before the session check. -->
     <div class="hidden min-h-svh flex-col bg-muted/40 peer-empty:flex">
       <main id={ADMIN_SIGNIN_ID} lang={lang} hidden class="peer/signin flex flex-1 flex-col items-center gap-4 p-4 short:gap-2 short:py-2">

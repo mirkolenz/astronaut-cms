@@ -9,7 +9,7 @@ it("offers to reload once the server answers from another version", async () => 
   const add = vi.spyOn(toast, "add");
   const updated = new Response(null, { headers: { [ANSWER_HEADER]: "next" } });
 
-  checkVersion(await handle(new Request(`http://localhost/cms${API_SESSION}`)));
+  checkVersion(await handle(new Request(`http://localhost${API_SESSION}`)));
   expect(add).not.toHaveBeenCalled();
 
   checkVersion(updated);

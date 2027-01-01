@@ -56,8 +56,8 @@ export const resolveProps = propsResolver(components, resolveImage);
   return modules;
 }
 
-/** The standalone admin has a source directory of its own, which only carries over the site's collections. */
-export function standaloneModules(srcDir: string): Record<string, string> {
+/** A build of the admin has a source directory of its own, which only carries over the site's collections. */
+export function collectionModules(srcDir: string): Record<string, string> {
   const modules: Record<string, string> = {};
 
   for (const name of ["content.config", "live.config"] as const) {

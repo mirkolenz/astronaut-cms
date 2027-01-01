@@ -109,11 +109,11 @@ function reachable(
 }
 
 /**
- * Serves the notices of everything the admin ships at `path` under `base`: those
+ * Serves the notices of everything the admin ships at `path`: those
  * the package's build compiled in, and in a site's build the packages it bundles
  * into the admin, including the selected Lucide icons and any custom pages.
  */
-export function licensesPlugin(path: string, base: string): Plugin {
+export function licensesPlugin(path: string): Plugin {
   const notices = async (dirs: Iterable<string>) => {
     const dir = dirname(fileURLToPath(import.meta.resolve(BOOTSTRAP)));
     const [compiled, bundled] = await Promise.all([
@@ -137,7 +137,7 @@ export function licensesPlugin(path: string, base: string): Plugin {
         return owner.dir;
       });
 
-      server.middlewares.use(join("/", base, path), (_req, res, next) => {
+      server.middlewares.use(path, (_req, res, next) => {
         notices(dirs).then((text) => {
           res.setHeader("content-type", "text/plain; charset=utf-8");
           res.end(text);

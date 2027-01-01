@@ -2,9 +2,9 @@ import { readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "pathe";
 import { expect, it } from "vitest";
 import {
+  collectionModules,
   componentModules,
   componentTypes,
-  standaloneModules,
   writeModules,
 } from "@/integration/codegen";
 import { project } from "@tests/fixtures/project";
@@ -36,10 +36,10 @@ it("declares no components without reading them off a config that may export non
   expect(types).toContain("InferComponentProps<{}, Side>");
 });
 
-it("carries the site's content and live collections into the standalone admin", () => {
+it("carries the site's content and live collections into a build of the admin", () => {
   const root = project({ "content.config.ts": "", "live.config.mjs": "" });
 
-  expect(standaloneModules(root)).toEqual({
+  expect(collectionModules(root)).toEqual({
     "content.config.ts": `export * from ${JSON.stringify(join(root, "content.config.ts"))};\n`,
     "live.config.ts": `export * from ${JSON.stringify(join(root, "live.config.mjs"))};\n`,
   });

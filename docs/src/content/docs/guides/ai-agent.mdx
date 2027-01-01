@@ -15,7 +15,7 @@ Only an editor can publish, discard or change live cloud files.
 The agent loop and the chat interface run in the browser, the tools it calls and the credential it spends do not.
 
 A tool call is an ordinary CMS API request, authenticated by the same session cookie everything else uses.
-Model requests go to a relay the integration serves at `/cms/api/ai/chat/completions`, which adds your gateway credential and forwards the request.
+Model requests go to a relay the integration serves at `/api/ai/chat/completions`, which adds your gateway credential and forwards the request.
 The relay holds no secret of its own: credentials come only from the server environment, most of it injected by your platform.
 
 Keeping the loop in the browser is deliberate.
@@ -73,6 +73,7 @@ Only such a model shows the effort selector, and its `Default` option sends none
       adapter: netlify(),
       integrations: [
         cms({
+          admin: true,
           storage: { type: "github", repo: "owner/repo", clientId: "..." },
           ai: {
             enabled: true,
@@ -97,6 +98,7 @@ Only such a model shows the effort selector, and its `Default` option sends none
       adapter: vercel(),
       integrations: [
         cms({
+          admin: true,
           storage: { type: "github", repo: "owner/repo", clientId: "..." },
           ai: {
             enabled: true,
@@ -121,6 +123,7 @@ Only such a model shows the effort selector, and its `Default` option sends none
       adapter: cloudflare(),
       integrations: [
         cms({
+          admin: true,
           storage: { type: "github", repo: "owner/repo", clientId: "..." },
           ai: {
             enabled: true,
@@ -142,6 +145,7 @@ Only such a model shows the effort selector, and its `Default` option sends none
   <TabItem label="Custom">
     ```ts title="astro.config.ts"
     cms({
+      admin: true,
       storage: { type: "github", repo: "owner/repo", clientId: "..." },
       ai: {
         enabled: true,

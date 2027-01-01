@@ -15,6 +15,7 @@ import { retryDelayOf } from "@/client/lib/errors";
 import { queryClient } from "@/client/lib/query-client";
 import { config } from "@/client/lib/config";
 import { buildPreviewUrl } from "@/client/lib/preview-url";
+import { siteUrl } from "@/client/lib/routes";
 import { errorCode } from "@/shared/errors";
 import {
   entryFilePath,
@@ -315,5 +316,11 @@ export function useDeployment(target: DeploymentTarget) {
     if (url) void query.refetch();
   };
 
-  return { url, phase, earlier: deployment?.earlier, details: deployment?.url, retry };
+  return {
+    url: url && siteUrl(url),
+    phase,
+    earlier: deployment?.earlier,
+    details: deployment?.url,
+    retry,
+  };
 }

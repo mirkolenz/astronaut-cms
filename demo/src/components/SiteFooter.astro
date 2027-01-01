@@ -1,6 +1,6 @@
 ---
 import { getEntry } from "astro:content";
-import { DEFAULT_MOUNT_POINT } from "astronaut-cms/config";
+import { DEV_ADMIN_HOST } from "astronaut-cms/config";
 
 const studio = (await getEntry("studio", "studio"))?.data;
 const year = new Date().getFullYear();
@@ -19,7 +19,7 @@ const year = new Date().getFullYear();
     <span>
       <a href="/blog">Journal</a> · <a href="/about">Studio</a>
       {/* The static build ships no admin, only `astro dev` serves it. */}
-      {import.meta.env.DEV && <> · <a href={DEFAULT_MOUNT_POINT}>Edit content</a></>}
+      {import.meta.env.DEV && <> · <a href={`http://${DEV_ADMIN_HOST}:${Astro.url.port}/`}>Edit content</a></>}
     </span>
   </div>
 </footer>

@@ -17,11 +17,15 @@ import {
 } from "@/shared/types";
 import type { ClientMediaConfig } from "@/shared/media";
 import { isWithinDir, stripMediaPrefix } from "@/shared/paths";
+import { API_BASE } from "@/shared/auth";
 import { libraryPathIssue } from "@/shared/validation";
 import { limiter } from "@/shared/parallel";
 import { slugify } from "@/shared/url";
 import { found } from "@/server/storage/types";
 import type { BranchOptions } from "@/server/storage/base";
+
+/** Serves a blob a review names. */
+export const BLOB_ROUTE = `${API_BASE}/blob`;
 
 const run = promisify(execFile);
 
@@ -56,8 +60,6 @@ export class DevBranch {
   private wroteAt = 0;
   private readonly writes = limiter(1);
   private readonly env: NodeJS.ProcessEnv;
-  /** The route serving a blob a review names. */
-  private readonly blobRoute: string;
   private readonly builds: BranchOptions["builds"];
   /** The blob of each published file. */
   private files = new Map<string, string>();
@@ -70,13 +72,11 @@ export class DevBranch {
     rootDir: string,
     managed: ManagedPaths,
     env: NodeJS.ProcessEnv,
-    blobRoute: string,
     builds: BranchOptions["builds"],
   ) {
     this.rootDir = rootDir;
     this.managed = managed;
     this.env = env;
-    this.blobRoute = blobRoute;
     this.builds = builds;
   }
 
@@ -84,14 +84,10 @@ export class DevBranch {
   static async open(
     rootDir: string,
     content: ManagedContent,
-    {
-      blobRoute,
-      builds,
-      directory,
-    }: Pick<BranchOptions, "builds"> & { blobRoute: string; directory: string },
+    { builds, directory }: Pick<BranchOptions, "builds"> & { directory: string },
   ): Promise<DevBranch> {
     const env: NodeJS.ProcessEnv = { ...process.env };
-    const branch = new DevBranch(rootDir, managedPaths(content), env, blobRoute, builds);
+    const branch = new DevBranch(rootDir, managedPaths(content), env, builds);
     // The developer's index, asked for before the environment names another one.
     const source = await branch.git(["rev-parse", "--git-path", "index"]).catch(() => null);
     const index = join(directory, "index");
@@ -326,7 +322,7 @@ export class DevBranch {
   }
 
   blobUrl(id: string, path: string): string {
-    return `${this.blobRoute}?${new URLSearchParams({ id, path })}`;
+    return `${BLOB_ROUTE}?${new URLSearchParams({ id, path })}`;
   }
 }
 

@@ -42,9 +42,8 @@ afterEach(() => {
 it("rechecks a signed-out page once when another tab signs into the same admin", () => {
   vi.stubGlobal("BroadcastChannel", TestChannel);
   const reload = vi.fn();
-  watchSignIn("/cms", reload);
-  new TestChannel(`${SESSION_CHANNEL}:/other`).postMessage({ type: "signed-in" });
-  const tab = new TestChannel(`${SESSION_CHANNEL}:/cms`);
+  watchSignIn(reload);
+  const tab = new TestChannel(SESSION_CHANNEL);
   tab.postMessage({ type: "signed-out" });
   expect(reload).not.toHaveBeenCalled();
 
@@ -55,12 +54,11 @@ it("rechecks a signed-out page once when another tab signs into the same admin",
 
 it("resumes the original editor and shuts down when another tab signs out or in as someone else", async () => {
   vi.stubGlobal("BroadcastChannel", TestChannel);
-  const root = "/cms";
   const close = vi.fn();
-  activateSession({ actor: "21:alice", login: "alice" }, root, close);
+  activateSession({ actor: "21:alice", login: "alice" }, close);
   const unsubscribe = subscribeLapse(() => {});
 
-  const otherTab = new TestChannel(`${SESSION_CHANNEL}:${root}`);
+  const otherTab = new TestChannel(SESSION_CHANNEL);
 
   try {
     const waiting = waitForSignIn();
@@ -74,7 +72,7 @@ it("resumes the original editor and shuts down when another tab signs out or in 
     expect(close).toHaveBeenCalledOnce();
     expect(sessionSignal()?.aborted).toBe(true);
 
-    activateSession({ actor: "21:alice", login: "alice" }, root, close);
+    activateSession({ actor: "21:alice", login: "alice" }, close);
     otherTab.postMessage({ type: "signed-in", actor: "39:bob" });
     expect(close).toHaveBeenCalledTimes(2);
   } finally {

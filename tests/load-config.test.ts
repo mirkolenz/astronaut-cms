@@ -149,6 +149,16 @@ it("rejects names missing from the site registry and Lucide before generating im
   );
 });
 
+it("names the sidebar link the admin could not resolve", async () => {
+  const root = project({
+    "src/cms.config.ts": `export const sidebar = { shop: { label: "Shop", href: "https://shop.test:99999" } };`,
+  });
+
+  await expect(loadConfigs(root, paths(root, { content: false }), null, warn)).rejects.toThrow(
+    'the href of "shop"',
+  );
+});
+
 it("carries a localized collection's languages, which it needs", async () => {
   const root = project({
     "src/content.config.ts": `export const collections = { jobs: { loader: { __cmsPattern: "**/*.md" } } };`,

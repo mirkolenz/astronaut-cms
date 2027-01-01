@@ -3,7 +3,7 @@ import { handle } from "@/server/handler";
 import { ANSWER_HEADER, API_PAGES, SIGNED_OUT, VERSION } from "@/shared/auth";
 
 const request = (path: string, init?: RequestInit) =>
-  handle(new Request(`http://localhost/cms${API_PAGES}/${path}`, init));
+  handle(new Request(`http://localhost${API_PAGES}/${path}`, init));
 
 it("hands a page's handler its decoded path and the editor", async () => {
   const response = await request("echo/orders/a%20b");
@@ -32,7 +32,7 @@ it("refuses an unknown page, a path that decodes past its segment, and a cross-o
 // Anything but a loopback name may have been rebound to this machine by a page
 // the developer has open.
 it("grants the local session on loopback alone", async () => {
-  const rebound = await handle(new Request(`http://evil.test/cms${API_PAGES}/echo`));
+  const rebound = await handle(new Request(`http://evil.test${API_PAGES}/echo`));
 
   // Marked as the CMS's own refusal, which the admin answers by signing in again.
   expect(rebound.status).toBe(401);

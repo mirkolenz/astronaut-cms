@@ -30,12 +30,9 @@ interface ActiveSession {
 // Keep the aborted signal after sign-out to stop any work that starts late.
 let session: { signal: AbortSignal; active?: ActiveSession } | undefined;
 
-const channelFor = (root: string): BroadcastChannel =>
-  new BroadcastChannel(`${SESSION_CHANNEL}:${root}`);
-
 /** Recheck with the server when another tab signs in. The message itself grants no access. */
-export function watchSignIn(root: string, reload: () => void): void {
-  const channel = channelFor(root);
+export function watchSignIn(reload: () => void): void {
+  const channel = new BroadcastChannel(SESSION_CHANNEL);
   channel.onmessage = ({ data }: MessageEvent<SessionEvent>) => {
     if (data?.type !== "signed-in") return;
 
@@ -66,9 +63,9 @@ function closeSession(): void {
 }
 
 /** Announces the editor to every other tab of this admin and follows their sign-ins and sign-outs. */
-export function activateSession(user: Editor, root: string, close: () => void): void {
+export function activateSession(user: Editor, close: () => void): void {
   const controller = new AbortController();
-  const channel = channelFor(root);
+  const channel = new BroadcastChannel(SESSION_CHANNEL);
   session = {
     signal: controller.signal,
     active: { editor: user, controller, channel, closeAdmin: close },

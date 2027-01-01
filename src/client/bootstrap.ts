@@ -11,7 +11,7 @@ import {
 } from "@/shared/auth";
 import { signInText } from "@/shared/sign-in";
 import { setConfig } from "@/client/lib/config";
-import { adminRoot, apiFetch, apiUrl, signInUrl } from "@/client/lib/routes";
+import { apiFetch, apiUrl, signInUrl } from "@/client/lib/routes";
 import { activateSession, sessionSignal, watchSignIn } from "@/client/lib/reauth";
 
 const root = document.getElementById(ADMIN_ROOT_ID);
@@ -54,7 +54,7 @@ function signIn(reason?: SessionError | "load"): void {
 
   panel.hidden = false;
 
-  if (reason !== "load") watchSignIn(adminRoot().root, () => location.reload());
+  if (reason !== "load") watchSignIn(() => location.reload());
 }
 
 async function start(): Promise<void> {
@@ -72,7 +72,7 @@ async function start(): Promise<void> {
   if (!state.editor) return signIn(state.error);
 
   let unmount: (() => void) | undefined;
-  activateSession(state.editor, adminRoot().root, () => {
+  activateSession(state.editor, () => {
     unmount?.();
     signIn();
   });

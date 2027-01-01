@@ -15,6 +15,7 @@ Set the preview URL pattern and the names of the deployment checks in `astro.con
 
 ```ts title="astro.config.ts"
 cms({
+  admin: true,
   storage: { type: "github", repo: "acme/site", clientId: "..." },
   deployments: {
     preview: "https://{slug}--my-site.netlify.app",
@@ -68,22 +69,9 @@ The entry ID stays intact.
 ## Static previews
 
 A preview can run entirely on a static host.
-Set `admin: "disabled"` in the preview build's `cms()` options to omit the admin and API while keeping content checks and Git LFS downloads.
-Such a build needs neither `clientId`, which only the admin signs in with, nor the values of `access`.
-One config serves both builds when the preview build sets `BUILD_TARGET=preview` to switch the admin off:
-
-```ts title="astro.config.ts"
-cms({
-  admin: process.env.BUILD_TARGET === "preview" ? "disabled" : "integrated",
-  storage: {
-    type: "gitlab",
-    project: "acme/site",
-    clientId: process.env.ASTRONAUT_CMS_GITLAB_CLIENT_ID,
-  },
-});
-```
-
-The admin on the main site links to the preview and reads build status from the Git provider.
+It is a build of the site, which holds no part of the [admin](../astro-config/#deploying-the-admin) and needs neither `clientId` nor the values of `access`.
+The admin links to the preview and reads build status from the Git provider.
+Build the admin only from the production branch.
 
 Publish only the generated static files to the branch URL.
 Make sure each collection's preview path is prerendered, disable forms that require a server, and protect the preview host if drafts are private.

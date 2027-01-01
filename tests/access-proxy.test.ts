@@ -7,7 +7,6 @@ import { cmsConfigSchema } from "@/integration/config-schema";
 
 const ASTRO: Parameters<typeof resolveServerConfig>[2] = {
   base: "/",
-  trailingSlash: "ignore",
   site: "https://site.test",
 };
 
@@ -65,14 +64,14 @@ afterEach(() => {
 describe("access proxy", () => {
   it("checks the host and proxy before rendering an admin page", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const url = "https://site.test/cms/";
+    const url = "https://site.test/";
     const assertion = await token({});
 
-    await expect(openShell(request(url, assertion))).resolves.toHaveProperty("root", "/cms");
+    await expect(openShell(request(url, assertion))).resolves.toHaveProperty("locale");
 
     for (const [page, reason, message] of [
       [request(url), "accessProxy", "Access proxy verification failed."],
-      [request("https://preview.test/cms/", assertion), "adminHost", "Unexpected admin host."],
+      [request("https://preview.test/", assertion), "adminHost", "Unexpected admin host."],
     ] as const) {
       const denied = await openShell(page);
 
@@ -90,7 +89,7 @@ describe("access proxy", () => {
 
   it("names who the proxy signed in, and refuses anything it did not sign for this app", async () => {
     const check = (assertion?: string) =>
-      ProxyIdentity.verify(request("https://site.test/cms/api/rpc", assertion));
+      ProxyIdentity.verify(request("https://site.test/api/rpc", assertion));
 
     await expect(check(await token({}))).resolves.toMatchObject({ subject: "alice-id" });
 
@@ -106,6 +105,7 @@ describe("access proxy", () => {
 
   it("is checked by a build and never by astro dev", () => {
     const config = cmsConfigSchema.parse({
+      adminOrigin: "https://admin.example",
       access: { type: "cloudflare", teamDomain: "acme.cloudflareaccess.com", audience: "aud-tag" },
     });
 

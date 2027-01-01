@@ -11,8 +11,7 @@ A key the integration does not know fails the build with its name, so a misspell
 ```ts
 interface CmsConfig {
   config?: string;
-  mountPoint?: string;
-  admin?: "disabled" | "integrated" | "standalone";
+  admin?: boolean;
   adminOrigin?: string;
   privacyUrl?: string;
   legalNoticeUrl?: string;
@@ -33,9 +32,8 @@ interface CmsConfig {
 | Property            | Type                   | Default                   | Description                                                                                                         |
 | ------------------- | ---------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `config`            | `string`               | auto-discovered           | Path to the CMS config file, absolute or relative to the project root, default `cms.config.*` in `srcDir`           |
-| `mountPoint`        | `string`               | `"/cms"`                  | URL path of the admin panel and its API                                                                             |
-| `admin`             | [`admin`](#admin)      | depends on storage        | Which parts of the project to deploy                                                                                |
-| `adminOrigin`       | `string`               | [automatic](#adminorigin) | Public origin of the deployed admin and OAuth callback                                                              |
+| `admin`             | `boolean`              | required with Git storage | Build the admin instead of the site, see [`admin`](#admin)                                                          |
+| `adminOrigin`       | `string`               | -                         | Public origin of the deployed admin and OAuth callback, [required to deploy it](#adminorigin)                       |
 | `privacyUrl`        | `string`               | none                      | Public HTTPS link to the [privacy notice](../../guides/security/#privacy-before-deployment) on the sign-in screen   |
 | `legalNoticeUrl`    | `string`               | none                      | Public HTTPS link to the operator's legal notice on the sign-in screen                                              |
 | `storage`           | `StorageConfig`        | `{ type: "local" }`       | Storage backend configuration                                                                                       |
@@ -47,32 +45,28 @@ interface CmsConfig {
 | `ai`                | `AiConfig`             | disabled                  | Built-in assistant, see [AI Assistant](/astronaut-cms/guides/ai-agent/)                                             |
 | `webmcp`            | `WebmcpConfig`         | disabled                  | Expose the CMS tools to agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/) |
 | `contact`           | `string`               | -                         | Who editors turn to for what the CMS cannot take, such as oversized files, or when the server fails: email or URL   |
-| `access`            | `AccessConfig`         | -                         | The access proxy in front of the site, see [`access`](#access)                                                      |
+| `access`            | `AccessConfig`         | -                         | The access proxy in front of the admin, see [`access`](#access)                                                     |
 | `session`           | `SessionConfig`        | -                         | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                   |
 
 ### `admin`
 
-| Value          | Output of `astro build`    | Default for   |
-| -------------- | -------------------------- | ------------- |
-| `"disabled"`   | Public site only           | Local storage |
-| `"integrated"` | Public site, admin and API | Git storage   |
-| `"standalone"` | Admin and API only         |               |
+Whether `astro build` builds the admin and its API instead of the site.
+The site and the admin each [have a deployment of their own](../../guides/astro-config/#deploying-the-admin), while `astro dev` always serves both together.
+It has no default with Git storage, so no deployment builds the wrong one by accident.
+Local storage has no admin to deploy, so you can leave it out there.
 
-Both modes that deploy the admin require Git storage and an SSR adapter.
-`astro dev` always serves the site and admin together.
-See [Separate deployments](../../guides/astro-config/#separate-deployments) to host the public site statically and the admin on another domain.
+With `true`, the build requires Git storage, an SSR adapter, `adminOrigin` and Astro's `site`.
+With `false`, it holds no part of the admin and can stay static.
+It still checks the content and downloads Git LFS files.
 
 ### `adminOrigin`
 
-Set `adminOrigin` to an HTTPS origin such as `https://cms.example.com` to name the one host and port that serves the admin pages and API.
-Keep the path in `mountPoint`.
+The HTTPS origin of the deployed admin, such as `https://cms.example.com`, the one host and port that serves its pages and API.
 The CMS uses the public scheme for OAuth callbacks and cookies even when a proxy forwards requests over HTTP.
 HTTP origins are accepted for loopback testing.
 
-An integrated build uses the origin of Astro's `site` by default, which then has to be HTTPS too.
-A standalone build, or one without `site`, requires `adminOrigin`.
-A build that does not deploy the admin needs neither.
-`astro dev` ignores `adminOrigin`.
+It has to be on another host than Astro's `site`, such as a subdomain, which [protects editors from the site's own pages](../../guides/security/#give-the-admin-its-own-address).
+`astro dev` ignores it.
 
 ### `i18n`
 
@@ -114,7 +108,7 @@ See the [Branch Previews](../../guides/branch-previews/) guide.
 
 ### `access`
 
-The access proxy in front of the site, which signs who is asking into a header as a JWT.
+The access proxy in front of the admin, which signs who is asking into a header as a JWT.
 The deployed CMS requires a valid token on every admin page and API request and [binds sessions to the proxy identity](../../guides/security/#behind-an-access-proxy).
 `astro dev` checks nothing, since nothing stands in front of it.
 `teamDomain` and `audience` may be unset, such as when they come from an environment that is not there, and only a build that serves the admin fails without them.

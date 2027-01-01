@@ -73,10 +73,8 @@ export interface CmsServerConfig {
   adminOrigin?: string;
   privacyUrl?: string;
   legalNoticeUrl?: string;
-  /** Path everything the CMS serves lives under, the site `base` joined with the `mountPoint`. */
-  root: string;
-  /** The site's `trailingSlash` policy, which the CMS's own URLs have to follow for Astro to match them. */
-  trailingSlash: "always" | "never" | "ignore";
+  /** What `astro dev` puts ahead of the path of every request to the admin, see `dev-host.ts`. */
+  devMount?: string;
   /** Public token for the admin page's Origin-Trial header. */
   originTrialToken?: string;
   storage: ServerStorageConfig;

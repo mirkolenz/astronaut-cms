@@ -4,7 +4,6 @@
  * they live in one place: a join that disagrees about slashes produces a URL
  * that resolves to the wrong thing rather than failing outright.
  */
-import type { CmsServerConfig } from "@/integration/types";
 
 export const trimSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, "");
 
@@ -54,36 +53,3 @@ export const joinUrl = (base: string, ...segments: string[]): string =>
 
 /** Whether a value carries its own scheme rather than resolving against a base. */
 export const isAbsoluteUrl = (value: string): boolean => URL.canParse(value);
-
-/**
- * Rewrites a URL path into the form the host site's `trailingSlash` policy makes
- * Astro match. A mismatch either 404s (an injected API route) or fails to match
- * the callback URL registered with the OAuth provider. "ignore" matches both.
- */
-export function conformTrailingSlash(
-  rawUrl: string,
-  policy: "always" | "never" | "ignore",
-): string {
-  if (policy === "ignore") return rawUrl;
-
-  const url = new URL(rawUrl);
-
-  url.pathname = conformPath(url.pathname, policy);
-
-  return url.href;
-}
-
-/** {@link conformTrailingSlash} for a path alone. */
-function conformPath(path: string, policy: "always" | "never" | "ignore"): string {
-  if (policy === "ignore") return path;
-
-  return policy === "always" ? withTrailingSlash(path) : withoutTrailingSlash(path);
-}
-
-/** The same mounted path for OAuth registration at build time and redirects at runtime. */
-export function cmsPath(
-  { root, trailingSlash }: Pick<CmsServerConfig, "root" | "trailingSlash">,
-  path = "",
-): string {
-  return conformPath(joinUrl(root, path), trailingSlash);
-}

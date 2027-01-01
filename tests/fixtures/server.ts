@@ -20,8 +20,6 @@ export const client: CmsClientConfig = {
 };
 
 export const server: CmsServerConfig = {
-  root: "/cms",
-  trailingSlash: "ignore",
   storage: { type: "local", rootDir: process.cwd() },
   media: null,
   ai: null,

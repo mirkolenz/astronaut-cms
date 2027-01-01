@@ -56,13 +56,13 @@ export type Session = z.infer<typeof sessionSchema> & {
   local?: DevBranch;
 };
 
-/** All cookies stay on the API path, so none reaches the site's own pages. Only the one needed on the OAuth callback uses Lax. */
-export function createCookies(path: string, { maxAgeMs }: Pick<ServerSessionConfig, "maxAgeMs">) {
+/** Only the cookie needed on the OAuth callback uses Lax. */
+export function createCookies({ maxAgeMs }: Pick<ServerSessionConfig, "maxAgeMs">) {
   function cookie(name: string, lifetime: number, sameSite: "Strict" | "Lax") {
     function set(url: URL, value: string, ageMs = lifetime): string {
       const attributes = [
         `${name}=${value}`,
-        `Path=${path}`,
+        "Path=/",
         "HttpOnly",
         `SameSite=${sameSite}`,
         `Max-Age=${Math.max(0, Math.floor(ageMs / 1000))}`,
