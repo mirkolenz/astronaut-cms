@@ -333,6 +333,22 @@ const gitlabStorage = (settings = options) =>
     "glpat",
   );
 
+it("refuses a deletion at GitHub once the draft moved past its scan", async () => {
+  stubFetch([
+    githubHeads("head"),
+    { body: { sha: "tree" } },
+    { body: { sha: "commit" } },
+    { status: 422, body: { message: "Update is not a fast forward" } },
+    githubHeads("newer"),
+  ]);
+
+  const storage = githubStorage();
+
+  await storage.buildOn("head");
+  await expect(storage.deleteMedia("a.png")).rejects.toMatchObject({ code: "staleReferences" });
+  expect(calls).toHaveLength(5);
+});
+
 const providers = [
   ["GitHub", githubStorage],
   ["GitLab", gitlabStorage],
@@ -1684,7 +1700,7 @@ describe("GitLab first save", () => {
   const refused = { status: 400, body: { message: "Branch already exists" } };
 
   // A concurrent first save may create the draft branch between the head read and the commit.
-  it("retries without start_branch when another save created the draft branch", async () => {
+  it("retries without start_sha when another save created the draft branch", async () => {
     stubFetch([
       gitlabHeads(null),
       refused,
@@ -1695,8 +1711,8 @@ describe("GitLab first save", () => {
 
     await storage().deleteMedia("a.png");
 
-    expect(JSON.parse(commits()[0]?.body ?? "")).toHaveProperty("start_branch", "main");
-    expect(JSON.parse(commits()[1]?.body ?? "")).not.toHaveProperty("start_branch");
+    expect(JSON.parse(commits()[0]?.body ?? "")).toHaveProperty("start_sha", "main");
+    expect(JSON.parse(commits()[1]?.body ?? "")).not.toHaveProperty("start_sha");
   });
 
   // A streamed file cannot be sent again from here.

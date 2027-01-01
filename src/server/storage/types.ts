@@ -2,7 +2,7 @@ import type { ByteRange, PartialContent } from "@/shared/http";
 import type { EntryMeta, EntryContent, FileChange, MediaFile } from "@/shared/types";
 import type { StorageBase } from "@/server/storage/base";
 import type { PresignedUpload } from "@/media/s3-store";
-import { ApiError } from "@/server/errors";
+import { ApiError, HttpError } from "@/server/errors";
 import { occupied } from "@/server/library-path";
 
 export type { BuildMode } from "@/integration/config-schema";
@@ -73,6 +73,13 @@ export async function found<T>(lookup: Promise<T>): Promise<T | undefined> {
     throw err;
   }
 }
+
+/** The refusal of a write whose references were read at another revision. */
+export const changedSinceScan = (): HttpError =>
+  new HttpError(
+    "The content changed since its references were read. Nothing was written, try again.",
+    "staleReferences",
+  );
 
 /** What a write requires of the path it claims: the state it was based on, or that there was none. */
 export type Precondition = { version: string } | { absent: true };

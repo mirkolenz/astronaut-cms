@@ -42,7 +42,13 @@ import type { RequestContext } from "@/server/context";
 import { HttpError } from "@/server/errors";
 import { GIT_SHA } from "@/shared/repo";
 import { BoundedCache, contentKey } from "@/shared/coalesce";
-import type { EntryEdit, EntryReader, MediaBackend, StoredEntryMeta } from "@/server/storage/types";
+import {
+  changedSinceScan,
+  type EntryEdit,
+  type EntryReader,
+  type MediaBackend,
+  type StoredEntryMeta,
+} from "@/server/storage/types";
 import type { Failure } from "@/shared/errors";
 import {
   hashedMediaPath,
@@ -144,25 +150,20 @@ const referable = new Set(
   }),
 );
 
-const changedSinceScan = (): HttpError =>
-  new HttpError(
-    "The content changed since its references were read. Nothing was written, try again.",
-    "staleReferences",
-  );
-
-/** Refuses where a source moved since a scan read it, `live` covering all but the own draft too. */
+/** Refuses where a source moved since a scan read it, `live` covering all but the own draft too, which the writes then build on. */
 async function assertUnmoved(
   ctx: RequestContext,
   seen: z.output<typeof revisions>,
   live: boolean,
 ): Promise<void> {
-  const [own, others] = await Promise.all([
-    ctx.storage.revision(),
+  const [others] = await Promise.all([
     live ? ctx.storage.liveRevisions() : {},
+    ctx.storage.buildOn(seen[OWN_DRAFT]),
   ]);
-  const current = Object.entries({ [OWN_DRAFT]: own, ...others });
 
-  if (current.some(([source, revision]) => revision !== seen[source])) throw changedSinceScan();
+  if (Object.entries(others).some(([source, revision]) => revision !== seen[source])) {
+    throw changedSinceScan();
+  }
 }
 
 /** The referrers rewritten to name `to`, refused where the draft moved since they were found. A textual mention is left as it is. */
@@ -549,8 +550,6 @@ export const operations = {
     async (ctx, { library, paths, revisions }) => {
       if (isTransactionalMedia(library)) refuse("A repository file is deleted in the changeset.");
 
-      await assertUnmoved(ctx, revisions, true);
-
       const media = ctx.media(library);
       const cutoff = Date.now() - UNUSED_GRACE_MS;
       const [held, isSiteMedia] = await Promise.all([
@@ -564,6 +563,8 @@ export const operations = {
           : [],
       );
 
+      // Last, since no store can tie a deletion to what Git holds.
+      await assertUnmoved(ctx, revisions, true);
       await inParallel(trashed, (path) => media.deleteMedia(path));
 
       return { trashed };

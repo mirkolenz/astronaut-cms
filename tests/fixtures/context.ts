@@ -1,6 +1,7 @@
 import { client } from "virtual:astronaut-cms/server";
 import type { RequestContext } from "@/server/context";
 import { dispatch, type CmsCall } from "@/server/operations";
+import { StorageBase } from "@/server/storage/base";
 import type { ScanContext } from "@/shared/reference-scan";
 
 export type Storage = RequestContext["storage"];
@@ -10,11 +11,18 @@ const unreachable = () => {
   throw new Error("the backend should not have been reached");
 };
 
+/** What a backend has of its own. Not a thenable, so it can be awaited like the real ones. */
+const INHERITED = new Set<string | symbol>(["buildOn", "then"] satisfies (
+  | keyof Storage
+  | "then"
+)[]);
+
 /** A backend that answers the `methods` given and fails the test on any other call. */
 export function backend<T extends object>(methods: Partial<T>): T {
   return new Proxy(methods, {
-    // Not a thenable, so a backend can be awaited like the real ones.
-    get: (target, key) => Reflect.get(target, key) ?? (key === "then" ? undefined : unreachable),
+    get: (target, key) =>
+      Reflect.get(target, key) ??
+      (INHERITED.has(key) ? Reflect.get(StorageBase.prototype, key) : unreachable),
   }) as T;
 }
 

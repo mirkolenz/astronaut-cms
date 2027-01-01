@@ -852,7 +852,7 @@ export class GitHubStorage extends BranchedStorage<GitHubCommit> {
       const sha = await this.createCommit(
         treeEntries,
         this.draftMessage(message, touched),
-        draft ?? (await this.defaultHead()),
+        await this.parentHead(),
         preconditions,
       );
 

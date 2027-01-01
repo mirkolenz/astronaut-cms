@@ -100,6 +100,21 @@ it("accepts only one concurrent save based on the same local version", async () 
   );
 });
 
+it("refuses a deletion once a save queued ahead of it moved the content past its scan", async () => {
+  const { at, branch, open } = await dev();
+  const storage = open();
+
+  await storage.buildOn(await storage.revision());
+
+  const saved = branch.write(async () => writeFileSync(at("src/content/added.md"), post("Added")));
+
+  await expect(storage.deleteEntry("posts", "moved", null)).rejects.toMatchObject({
+    code: "staleReferences",
+  });
+  await saved;
+  expect(existsSync(at("src/content/moved.md"))).toBe(true);
+});
+
 it("brings back no entry of a file two deletions rewrite at once", async () => {
   const rootDir = project({ "src/data/authors.json": '{ "ann": {}, "ben": {}, "cat": {} }' });
   const options = storageOptions({ authors: authorsCollection });

@@ -63,7 +63,12 @@ export class LocalStorage extends StorageBase {
   }
 
   protected override invalidating<T>(write: () => Promise<T>): Promise<T> {
-    return this.branch.write(() => super.invalidating(write));
+    return this.branch.write(async () => {
+      // Again in the queue, as a write ahead of this one may have added a reference.
+      if (this.scanned !== undefined) await this.buildOn(this.scanned);
+
+      return super.invalidating(write);
+    });
   }
 
   private roots(): Promise<{ root: string; managed: Map<string, string> }> {

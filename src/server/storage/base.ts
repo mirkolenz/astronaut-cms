@@ -17,6 +17,7 @@ import {
   getErrorStatus,
   MergeConflictError,
   StaleWriteError,
+  changedSinceScan,
   claimed,
   versioned,
   type Precondition,
@@ -529,6 +530,16 @@ export abstract class StorageBase implements MediaBackend {
   /** Names the content the reads see, which changes with every write, empty where nothing does. */
   revision(): Promise<string> {
     return Promise.resolve("");
+  }
+
+  /** The revision every write has to build on, where the operation relies on a scan of it. */
+  protected scanned?: string;
+
+  /** Ties the writes to `revision`, which a scan read, refusing them where the content moved on. */
+  async buildOn(revision: string | undefined): Promise<void> {
+    if ((await this.revision()) !== revision) throw changedSinceScan();
+
+    this.scanned = revision;
   }
 
   /** The commit the reads see, for later ones to name, undefined for a storage of a single state. */
@@ -1539,6 +1550,15 @@ export abstract class BranchedStorage<Head extends Commit = Commit> extends Stor
   /** The commit the next draft commit builds on, none where the draft starts from the default branch. */
   protected async draftHead(): Promise<Head | null> {
     return (await this.currentHeads()).draft;
+  }
+
+  /** The commit a write builds on, refused where the request relies on a scan of another. */
+  protected async parentHead(): Promise<Head> {
+    const parent = (await this.draftHead()) ?? (await this.defaultHead());
+
+    if (this.scanned !== undefined && parent.sha !== this.scanned) throw changedSinceScan();
+
+    return parent;
   }
 
   protected async defaultHead(): Promise<Head> {

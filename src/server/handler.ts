@@ -235,7 +235,6 @@ const contextOf = ({ request, session }: EditorVisit): RequestContext =>
   createContext(session, request.headers.has(ASSISTANT_HEADER));
 
 async function runBatch(visit: EditorVisit): Promise<Response> {
-  const ctx = contextOf(visit);
   const { data: calls } = batchSchema.safeParse(await readJson(visit.request, MAX_DATA_BYTES));
 
   if (!calls) throw new HttpError("A batch of operations is required.", "invalid");
@@ -244,11 +243,13 @@ async function runBatch(visit: EditorVisit): Promise<Response> {
     throw new HttpError(`A batch may carry at most ${MAX_BATCH_OPS} operations.`, "invalid");
   }
 
-  // Reads run at once, a batch carrying a write in order, and each operation fails on its own.
+  const ctx = contextOf(visit);
+  // Reads run at once and share what they read. A batch carrying a write runs in order, each operation
+  // in a context of its own, so none inherits what another left behind. Each fails on its own.
   const reads = calls.every(({ op }) => !isWriteOperation(op));
   const results = await (reads
     ? Promise.all(calls.map((call) => runOne(ctx, call)))
-    : Array.fromAsync(calls, (call) => runOne(ctx, call)));
+    : Array.fromAsync(calls, (call) => runOne(contextOf(visit), call)));
 
   return Response.json(results);
 }

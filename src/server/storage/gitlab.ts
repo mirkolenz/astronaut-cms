@@ -814,6 +814,8 @@ export class GitLabStorage extends BranchedStorage<Commit> {
     retry = true,
   ): Promise<string> {
     const head = await this.draftHead();
+    // Only a new branch can be tied to it, GitLab putting any other commit on what the branch is at by then.
+    const parent = await this.parentHead();
     // A streamed file is spent with the request, so only whoever holds it can send it again.
     const streamed = actions.some((action) => action.content instanceof Base64Content);
 
@@ -826,7 +828,7 @@ export class GitLabStorage extends BranchedStorage<Commit> {
           branch: this.branch,
           commit_message: this.draftMessage(message, touched),
           actions,
-          ...(head ? {} : { start_branch: this.defaultBranch }),
+          ...(head ? {} : { start_sha: parent.sha }),
         },
         upload: actions.some((action) => action.encoding === "base64"),
       });

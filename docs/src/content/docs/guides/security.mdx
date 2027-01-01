@@ -394,6 +394,8 @@ See [Reading the library](/astronaut-cms/guides/media-library/#reading-the-libra
 The admin and its assistant scan what content references before every deletion, and refuse to delete an entry or a file that content still points at.
 A scan of a large site takes more provider requests than one server request may make, so this check runs in the signed-in editor's browser and protects against mistakes, not against the editor.
 The server refuses a rename when the draft changed since its references were scanned, and a deletion or a cleanup when any scanned branch did.
+GitHub and the local backend tie that check to the write itself.
+GitLab cannot make a commit depend on where the branch is, and no object store knows the state of Git, so there a reference saved within the moment between the check and the write is missed.
 A rename updates the references in the same commit instead, and an object-store file, which is deleted outside the changeset, is not deleted while the published content or another editor's draft uses it.
 This is a rule of the library rather than caller discipline, so the assistant cannot talk its way past it.
 

@@ -2,8 +2,8 @@
  * The CMS server, as the admin sees it: one typed call per operation, typed by the
  * operation registry itself so the two cannot drift.
  *
- * Calls made in the same tick travel together, as the server runs a batch against a single context,
- * which saves cold starts and repository reads, but for {@link SENT_ALONE} and the assistant's.
+ * Calls made in the same tick travel together, which saves cold starts, and repository reads
+ * as the server answers a batch of reads from a single context, but for {@link SENT_ALONE} and the assistant's.
  */
 import type { QueryKey } from "@tanstack/react-query";
 import { z } from "astro/zod";
