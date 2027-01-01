@@ -43,7 +43,7 @@ import { Steps, Tabs, TabItem } from "@astrojs/starlight/components";
 
 1.  **Define your content collections**
 
-    Create a `src/content.config.ts` file using Astro's standard content collection API:
+    The editor forms follow the schemas of your standard Astro collections:
 
     ```ts title="src/content.config.ts"
     import { defineCollection } from "astro:content";
@@ -71,42 +71,23 @@ import { Steps, Tabs, TabItem } from "@astrojs/starlight/components";
     npm run dev
     ```
 
-    Navigate to `http://cms.localhost:4321` to access the CMS admin panel.
+    Open `http://cms.localhost:4321`.
+    Edits go straight to the working tree, without signing in.
 
 </Steps>
 
 ## Deploying
 
-`astro dev` edits the working tree and needs no sign-in, so everything above works with no further setup.
-A deployed admin is different: it holds the repository session on the server, so it has [a deployment of its own](../guides/astro-config/#deploying-the-admin) beside the site and needs three things.
+The admin [deploys beside the site](../guides/astro-config/#deploying-the-admin), which can stay static.
+It needs:
 
-<Steps>
-
-1. **An SSR adapter**
-
-   `@astrojs/node`, `@astrojs/cloudflare`, `@astrojs/vercel`, `@astrojs/netlify`, whichever suits
-   your host.
-   The site itself can stay static.
-
-1. **An address of its own**
-
-   Another host than the site's, such as `cms.example.com`, set as
-   [`adminOrigin`](../reference/configuration/#adminorigin), next to Astro's `site`.
-
-1. **A Git backend**
-
-   A [GitHub App or GitLab application](../guides/storage-backends/), whose client id goes in
-   `astro.config.ts` and whose secret goes in the environment as
-   `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` (or `..._GITLAB_...`).
-
-   That is the only secret. The session cookie's key is derived from it, so there is nothing to
-   generate, seed or keep in sync.
-
-</Steps>
+- **An SSR adapter** for your host, such as `@astrojs/node`, `@astrojs/cloudflare`, `@astrojs/vercel` or `@astrojs/netlify`.
+- **A host of its own**, such as `cms.example.com`, set as [`adminOrigin`](../reference/configuration/#adminorigin).
+- **A Git backend**, a [GitHub App or GitLab application](../guides/storage-backends/) with its client ID in `astro.config.ts` and its secret in the environment.
 
 ## Next Steps
 
-- Learn how to [configure the integration](../guides/astro-config/).
-- Learn how to [define content collections](../guides/content-collections/).
-- Learn how to [create custom MDX block components](../guides/cms-config/).
-- Learn how to [deploy with a Git backend](../guides/storage-backends/).
+- [Define content collections](../guides/content-collections/)
+- [Create MDX block components](../guides/cms-config/)
+- [Set up previews of drafts](../guides/branch-previews/)
+- [Read the security model](../guides/security/)

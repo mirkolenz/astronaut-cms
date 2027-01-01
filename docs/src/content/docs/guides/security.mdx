@@ -5,481 +5,8 @@ description: What the CMS trusts, what it enforces, and what your deployment has
 
 import { Aside, Steps } from "@astrojs/starlight/components";
 
-Astronaut CMS runs its repository session on the server.
-The admin panel is an untrusted user interface: it holds no token, speaks to no Git provider, and can ask your deployment for exactly the operations the CMS offers and nothing wider.
-Everything below follows from that.
-
-## The two boundaries
-
-**The session cookie decides who is asking.** It is an encrypted JWT (a JWE, `dir` + A256GCM), marked `HttpOnly`, `SameSite=Strict` and `Secure` on every host but loopback, whatever scheme a proxy forwards. Its `__Host-Http-` prefix has browsers take it only from the admin's own host, so it never reaches your site, and neither your site nor another subdomain can plant one. The provider token lives inside it and is only ever decrypted inside a server route.
-
-**The operation registry decides what asking can accomplish.** Every operation names a CMS capability, such as an entry in a collection or a file in the library, and none of them takes a repository path, a ref, a commit or a provider parameter. So a browser that has been fully compromised can still only do the things an editor could have done through the interface.
-
-That second boundary is the one that matters most.
-Successful script injection in the admin can act as the editor while the tab is open, which is unavoidable for any cookie-authenticated application, but it has nothing portable to steal and no way to reach past the CMS into the repository.
-
-### Signing in
-
-GitHub and GitLab use the authorization code flow with PKCE.
-Choosing **Sign in** starts OAuth.
-The server stores the verifier and return path in a short-lived encrypted `HttpOnly` cookie and sends the challenge as `state`.
-The callback checks both before exchanging a code, verifies repository write access and clears the matching login cookie.
-If two tabs start sign-in, only the latest attempt can finish.
-Cancelling at the provider returns the editor to the requested page to try again.
-The client secret and provider token stay on the server.
-
-Return paths must stay within the admin.
-Paths over 2 KiB fall back to the admin root so the login cookie fits in the browser.
-The admin displays only predefined sign-in errors.
-
-### Cross-site requests
-
-Cookie authentication is ambient: the browser attaches the cookie to any request to the admin's origin, whoever caused it.
-The session cookie is `SameSite=Strict`, so a browser sends it with no request another site causes, not even a link to the admin, whose page then asks for the session on its own.
-The short-lived sign-in cookie has to be `SameSite=Lax` to survive the provider's redirect back, so it is still sent with a cross-site top-level `GET`.
-To a browser, other subdomains such as your public site count as the same site, which `SameSite` lets through.
-So every CMS API request, reads included, is checked against `Sec-Fetch-Site` (falling back to `Origin`), and only the provider's redirect back to the callback is exempt, since the sign-in cookie vouches for it.
-A typed URL or a bookmark still works for a read.
-Writes need a same-origin request as indicated by Fetch Metadata or a matching `Origin` header.
-Keep reads free of side effects.
-
-### Local development
-
-`astro dev` against the working tree has no provider sign-in, so signing out there protects nothing.
-The local API checks both the loopback host and the socket peer.
-Docker port forwarding can present the bridge address as the peer and receive a 403.
-Run the dev server on the same host as the browser for local editing.
-Keep the dev server private, since a local reverse proxy can make remote requests appear local.
-Opening the admin under another name or a LAN address shows an error instead.
-
-### Why the cookie is a JWT
-
-Encryption, not signing. A signed JWT is base64, readable by anyone holding it, which would be the wrong choice for a cookie carrying a provider access token. This is a JWE: the same AES-GCM the CMS used before, inside a standard envelope.
-
-The envelope buys two things a hand-rolled seal has to be talked into:
-
-- **`exp` the server enforces.** A cookie's `Max-Age` is the browser's to honour. The token carries its own expiry, so a copied value stops working regardless.
-- **`aud` binding.** Every token names its kind, which its reader checks. A session is therefore refused as a sign-in cookie even before its fields are looked at.
-
-Each kind of token has a key of its own, so none can even be decrypted as another.
-
-### Where the cookie key comes from
-
-There is no session secret to generate.
-The key is derived from the OAuth client secret your deployment already holds: high entropy, server-only, identical on every instance, and stable across deploys, which is exactly what a cookie key has to be.
-
-The derivation is HKDF-SHA256 with an `info` string that names the kind of token, so the keys are separate although they share one input: none reveals anything about the client secret or about another key.
-Reusing it costs nothing in strength, because anyone holding the client secret can already impersonate your OAuth app at the provider, which is strictly worse than forging a session.
-
-The key also depends on the provider, OAuth app, GitLab instance, repository and any access proxy identity.
-One OAuth app may serve several sites, a GitHub App installed on several repositories say, and a session one of them issued does not decrypt on another.
-Otherwise an editor of one site could present their own cookie to the other and spend its AI gateway and bucket until the next access check.
-Rotating the client secret is how you end every session at once.
-
-<Aside type="note">
-  The alternative, generating a secret at build time, was rejected deliberately. It would change on
-  every deploy (signing everyone out), differ between instances of a scaled deployment, and land in
-  the build artifact. A secret the deployment already manages has none of those problems.
-</Aside>
-
-### Revocation
-
-The session is stateless, so a serverless deployment needs no database and no sticky instance.
-The cost is that the cookie itself cannot be torn up before it expires.
-What it grants can be, though.
-
-A call that carries the editor's own token is re-decided by the provider every time, so a collaborator removed from the repository fails it immediately.
-Two things in the CMS do not work that way: the assistant relay and an object-store media library both spend the deployment's own credentials, and neither asks the provider anything.
-So the server re-checks repository access before it serves any request, and records the confirmation in the session cookie so it stands for [`session.accessCheckSeconds`](../../reference/configuration/#session), five minutes by default.
-It lives in the cookie rather than in memory because a serverless deployment answers most requests from an instance that has never seen this editor before, and an in-memory window would mean an outbound round trip on the critical path of nearly every request.
-Removing someone's access therefore stops them spending your AI budget and rewriting your bucket within that window, not when the cookie expires after `session.maxAgeSeconds`, thirty days by default.
-A session nobody uses ends two weeks after its last renewal, so an old copy of the cookie stops working.
-Only a definite refusal by the provider ends the session.
-An outage or a rate limit keeps the last confirmation for one more window, so a provider hiccup does not lock every editor out, and only after that do requests fail with the outage.
-A failed check is remembered like an answer, so requests during an outage do not each wait on the provider again.
-
-Signing out closes the editor and clears the in-memory content cache in every open tab of that CMS.
-The CMS expires the session cookie and marks the browser as signed out, so a response that was already on its way cannot sign the browser back in.
-Sign-out asks the browser to clear cached media even if the session cookie has already expired.
-The CMS also ends its access token and refresh token at the provider, so a copy of the cookie cannot be renewed later.
-A revocation that fails is logged.
-On a host with several server instances, one does not know of a renewal another made in the last minute, whose tokens then stay valid until they expire or the app is revoked at the provider.
-Provider revocation is best effort and does not guarantee that another device or copy of a stateless cookie is immediately signed out.
-
-Rotating the OAuth client secret invalidates every session at once, which is the thing you would do on compromise anyway.
-That is the immediate lever, and the access re-check is the one that follows a routine offboarding.
-With an [access proxy](#behind-an-access-proxy) in front of the admin, revoking someone there ends their session with their next request.
-
-### When a session lapses
-
-A session can lapse with the admin open, the CMS's own or that of an access proxy in front of it, such as Cloudflare Access or Vercel and Netlify deployment protection.
-Every CMS response carries an `x-astronaut-cms` header, so the admin can tell the CMS's own refusal from a proxy that answered in its place, by redirecting to its login or by sending a login page.
-The admin keeps the page open and asks the editor to sign in again in a new tab.
-Waiting requests resume only after a sign-in as the same editor, and a sign-in as anyone else closes the old tab, so its changes never go out under another account.
-
-### When the CMS is updated
-
-A tab that was open during a deployment runs the previous admin against the new server.
-The `x-astronaut-cms` header therefore names the version of the CMS, and a tab of another version offers the editor to reload.
-Publishing content or changing the site does not bring up the notice.
-
-## The unauthenticated surface
-
-The server renders the admin HTML on demand with a fresh CSP nonce.
-The bootstrap checks `/api/session` and offers a sign-in button to new visitors.
-The sign-in page uses the configured `locale`.
-When another tab signs in, an open sign-in page reloads to check the session with the server.
-Opening the login URL directly returns the visitor to the admin.
-Only authenticated editors receive the runtime configuration or can use content, media and AI operations.
-
-For signed-out visitors the session probe returns `{ "editor": null }` and an optional error code.
-Only a verified editor receives the collection and component schemas, labels, descriptions, sidebar links, contact and deployment settings.
-The response is private and cannot be cached.
-
-The sign-in page, static JavaScript, styles, fonts and license notices are public unless protected at the edge.
-This includes selected Lucide icons, every [registered icon](../cms-config/#custom-icons), [hooks](../cms-config/#hooks) and custom page components, even when the browser loads them only after sign-in.
-Keep private data in authenticated page handlers.
-Your site build rejects browser imports of `cms.config.ts`, page handlers and the CMS's server modules.
-Keep what a custom page shares with its handler in a module of its own.
-The page's CSP lists configured object store origins and its headers can include a public WebMCP origin trial token.
-OAuth redirects identify the provider, public client ID, callback URL and scopes.
-Protect the asset paths at the proxy if the UI itself must stay private.
-When upgrading, remove old public bundles from the deployment and any CDN caches.
-
-A deployed admin answers on a single origin, set by [`adminOrigin`](../../reference/configuration/#adminorigin).
-The CMS returns a 403 for a host mismatch or failed access proxy verification.
-The server logs these refusals as `forbidden` with the reason `adminHost` or `accessProxy`.
-
-### Give the admin its own address
-
-A browser treats everything at one origin as one application.
-If the public site and the admin shared theirs, any script on a public page could act as an editor who is signed in, publishing included, and the server could not tell its requests from the admin's.
-Such a script may come from a flaw in a page, in Astro's own endpoints or from a third party you embed.
-So each has [a deployment](../astro-config/#deploying-the-admin) and a host of its own, and a build refuses an `adminOrigin` on the host of the site.
-A flaw in the site then also reaches neither the OAuth client secret nor the provider token of an editor.
-The CMS refuses what a page at any other address sends, sibling subdomains included.
-
-### Behind an access proxy
-
-With [`access`](../../reference/configuration/#access) configured, the CMS verifies the proxy token before rendering admin HTML and on every API request, including sign-in.
-It binds sessions to the proxy identity.
-Protect static assets and every hostname at the proxy, including previews.
-Terminate TLS at a trusted proxy, preserve the public host and port, and block direct access to the origin server.
-
-### Limiting the damage of a flaw
-
-Node, the adapter and Astro handle every request before the CMS can refuse it, so a known flaw in one of them is open to anyone who can reach the server.
-Whoever runs code there can read its secrets and the provider token of every editor whose request it handles.
-
-- **If the admin may go months without updates**, put an [access proxy](#behind-an-access-proxy) in front of its whole host.
-- **To keep a stolen token from changing your code**, name [code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) on GitHub for everything but content and media, and require their review on the production branch. This takes a second person.
-- **After a compromise**, replace the OAuth client secret, which [ends every session](#where-the-cookie-key-comes-from), and every other key of the deployment.
-
-## Privacy before deployment
-
-A fresh visit to the sign-in page loads the shell, assets and session check from the admin origin.
-The CMS sets no cookies, contacts no OAuth provider and uses no web storage on that visit.
-After sign-in, the admin keeps the chosen language and scroll positions in `sessionStorage` until the tab closes.
-An access proxy, hosting platform or custom code can add its own processing before the CMS runs.
-
-The CMS sign-in page can link to either or both of the operator's notices.
-Use absolute HTTPS URLs that work without editor access.
-Behind an access proxy, visitors see these links only after passing the proxy.
-Provide any notice needed at the proxy on its own sign-in page.
-
-```ts
-cms({
-  privacyUrl: "https://example.com/privacy/",
-  legalNoticeUrl: "https://example.com/imprint/",
-  // Other integration options
-});
-```
-
-### CMS cookies
-
-These are encrypted where they carry claims, `HttpOnly` and sent to the admin's host only.
-Outside loopback they are `Secure` and their names start with `__Host-Http-`.
-
-| Cookie                     | When and why                                                                             | Lifetime                                                                                               |
-| -------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `astronaut_cms_login`      | After **Sign in**, binds the OAuth callback to the browser and remembers the return path | Cleared on a matching callback, at most 10 minutes                                                     |
-| `astronaut_cms_session`    | After repository access is verified, authenticates the editor                            | Up to `session.maxAgeSeconds` from sign-in, 30 days by default, or 14 days unused, cleared on sign-out |
-| `astronaut_cms_signed_out` | After sign-out, a constant marker blocks late session renewals                           | Until the next successful sign-in or `session.maxAgeSeconds`                                           |
-
-As the operator, cover sign-in, IP-based limits, Git provider accounts, the assistant and any custom pages in your privacy notice and processing agreements.
-Removing an entry leaves it in the Git history, so plan separately how to erase personal data.
-
-The server log holds the full error of a failed sign-in or request, which can include text from the Git provider or from your page handlers.
-The CMS adds no IP address, cookie or request body to it.
-Restrict who can read the log and delete it after a short period.
-
-## Denial of service
-
-The CMS ignores encrypted cookies over 4 KiB and rejects malformed callbacks before decryption.
-Login and callback refuse prefetched and embedded requests, and a direct visit to the login URL only opens the admin.
-A callback without a valid login cookie does not count towards the limits, since another site can send a visitor there.
-Each warm instance enforces these limits locally and returns `429` with `Retry-After` when exceeded.
-
-| Operation                   | Limit per minute                        |
-| --------------------------- | --------------------------------------- |
-| Login and callback combined | 20 per IPv4 address or IPv6 /64 network |
-| OAuth code exchange         | 120 shared by all callers               |
-| AI requests                 | 4 times `ai.maxSteps` per editor        |
-
-The CMS uses the client IP the adapter reports.
-Astro's Node adapter takes it from the first entry of `X-Forwarded-For`, which a caller can fill in.
-Put your own proxy in front of it and have the proxy overwrite that header rather than append to it.
-Otherwise a caller can avoid the limits or use up somebody else's.
-If the address is missing or invalid, the CMS logs `invalidClientAddress` and groups those callers under one sign-in limit.
-Each local limiter tracks up to 4,096 callers and evicts the oldest window at capacity.
-Cold starts reset local counters.
-Each instance logs up to five warnings per minute per security event or sign-in reason.
-Use edge controls for distributed traffic.
-
-### Cloudflare Workers
-
-- Use a compatibility date of `2026-08-04` or later to enable `node:crypto` for sign-in, sessions and file hashing without extra flags.
-- [Worker-level Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) can protect all hostnames of the admin's Worker, including previews.
-- [Rate-limit](https://developers.cloudflare.com/waf/rate-limiting-rules/) `/api/login` and `/api/callback` together, including trailing slashes.
-  Disable or protect alternate [Workers URLs](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/).
-- Set [spending alerts](https://developers.cloudflare.com/workers/platform/spend-management/) on paid plans.
-  A spending limit can interrupt every Worker in the account.
-
-### Authenticated requests
-
-Files stream through the server.
-The admin retries failed uploads up to five times.
-
-The admin sends whatever it needs in the same tick as one request, so a navigation is one invocation rather than five.
-The assistant's calls and the reads a provider answers in batches go one a request, the latter at most four at once.
-A batch is capped at twenty operations.
-The reference scan a deletion, rename, usage count or cleanup needs reads at most a hundred entries per request, and the admin sends as many requests as the content takes.
-The server answers with the raw text of the content files, which the signed-in editor's browser parses.
-For a file in an object store, and for every usage count on a site that has one, that includes the published content and the drafts of other editors.
-A check for a deletion or rename only receives the files whose text may mention its target, which one holding escapes always may.
-A rename checks your own draft alone, the only content it rewrites.
-
-The one amplification left is reading an entry whose format the caller did not name: the server tries each extension the collection allows, so up to four provider requests for one call. It is bounded and charged to the editor's own provider quota rather than to a shared one.
-
-## Concurrent edits
-
-Every write carries the version of the file it was based on, saving, deleting, renaming and reordering alike, so a write cannot silently discard one that landed while the editor was open.
-It cannot be left out by mistake either: a request without it is refused, and a save that states there was none creates the entry or file, which must not exist yet.
-The version is opaque, the server compares it and never dereferences it, so it stays a token the caller echoes back rather than the repository ref the operation registry exists to keep out of a caller's hands.
-
-Each backend lowers it to a precondition the provider enforces: `last_commit_id` on GitLab's commit API, a blob-hash check against the very commit the write will name as its parent on GitHub (where the branch then moves only from that commit, so one that moved in between has the commit rebuilt and checked again), and a content digest against the working tree in development.
-A mismatch is refused with the error code `staleVersion`, kept distinct from the `mergeConflict` of a branch the provider cannot merge: both are the editor's to resolve, but only one of them is resolved by reloading the entry.
-A create, a duplicate or a rename onto an id or a path that is already taken is refused with `occupied` instead, since reloading cannot resolve it either.
-The exception is an upload to Git of the very bytes the file there holds, which succeeds, so a retry whose first attempt landed reports no conflict.
-Every refusal carries such a code in its `error` envelope, since an HTTP status alone is shared by several of them.
-
-For a file collection the version is the _container's_, so editing one entry conflicts with a concurrent edit to any other.
-That is correct rather than strict: they are the same file, and the save rewrites all of them. Reordering carries that same container version.
-
-Renaming is one commit, guarded by the version of what moves.
-In a file collection both entries share a container, so the version guards its rewrite.
-In a glob collection the entry's file moves, so the version guards that file, and its new path has to be free.
-
-The assistant's partial-edit tools carry the version of the read they derived the edit from, so a human saving the same entry mid-run refuses the agent's write rather than losing their own.
-A full overwrite carries that version too, and creates the entry without one.
-A reorder carries the version its listing came with.
-Its tools to delete and rename take an entry by id alone and state that they did not read it, so they act on whatever is there, unless the draft moves while its references are checked.
-Duplicating carries none either: the copy lands at an id nothing has read, so there is no version a caller could honestly name, and what a duplicate has to be safe against is an occupied destination, which the backend checks.
-
-## What a session entitles you to
-
-Signing in proves write access to the configured repository.
-The Git provider knows nothing about your bucket or your AI gateway, so that same session is also what entitles a caller to administer the media library and to spend the shared AI gateway credential.
-
-Anyone you trust to push to the repository is trusted with all of it.
-If those need to be separate grants, the repository is the wrong place to express that.
-
-## Content Security Policy and response headers
-
-Because the admin holds no credential and makes no cross-origin call, its policy is short:
-
-```
-default-src 'none'; script-src 'self'; style-src 'self' 'nonce-…';
-style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; font-src 'self' data:; connect-src 'self';
-worker-src blob:; frame-src 'none'; frame-ancestors 'none';
-base-uri 'none'; form-action 'self'
-```
-
-`script-src 'self'` with no inline scripts is what carries the weight: it keeps injected markup from becoming script in the first place.
-`connect-src 'self'` means a script that did get in has nowhere to send anything.
-Injected markup cannot add a stylesheet either, only the `<style>` elements Base UI and dnd-kit add carry the per-request nonce, so keep Astro's `build.inlineStylesheets` at its default, which links the admin's stylesheet.
-Inline `style` attributes stay allowed, since React positions popovers with them, and an attribute can neither load a resource nor select by attribute value.
-Trusted Types are not enforced, because the Markdown parser decodes entities through `innerHTML`.
-`img-src` and `media-src` name no host but the admin's own, so neither an entry body nor a model's reply can make the admin load an image from a host of its choosing and carry data off in its URL.
-An object-store library adds its store origin to `connect-src`, because presigned uploads go browser-to-store, and its public base to `img-src` and `media-src`.
-
-The CMS needs an SSR adapter, so the admin always renders on demand and the policy always reaches the browser as a header, which is what lets it carry `frame-ancestors`, something a `<meta>` policy cannot.
-Every CMS response also carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin` and `X-Robots-Tag: noindex, nofollow`.
-A site's own policy never reaches the deployed admin, so it may be as strict as the site needs.
-Only in `astro dev` must middleware that sets headers on every response skip the host [`DEV_ADMIN_HOST`](../astro-config/#paths-of-the-admin), or it replaces the admin's policy with the site's.
-Answers of the API, media included, add `Content-Security-Policy: sandbox`, which a [page handler](../cms-config/#handlers) can replace with its own.
-Media keeps its own type only for images, videos and audio, everything else is `application/octet-stream`, so no library file can run as a page or load as a script on the admin's origin.
-
-`worker-src blob:` admits only workers started from a blob, because a blob worker inherits this policy.
-A worker loaded from a URL would run under the headers of its own response, which a site's static assets usually lack.
-
-## Third-party code
-
-The CMS ships its code in two halves that treat their dependencies differently.
-
-The server half, meaning the API, the storage backends and the integration, compiles in no third-party code.
-Its libraries are regular `dependencies` of the package, so a fix reaches your site through `npm update`, Renovate or Dependabot without waiting for a release, and `npm audit` sees them.
-
-The CMS prebuilds the editor and its toolchain.
-The assistant and WebMCP are entries of their own, which a site's build links only where they are enabled, so a deployment without one holds none of its code.
-The site build shares React, Astro and Lucide with the admin so it can include just the Lucide icons in use.
-The package's build enforces this: a server import of any package that is not a declared dependency fails it, and so does a type declaration naming a package your site cannot install.
-The admin's UI components name the packages they wrap, such as `@base-ui/react`, which are optional peer dependencies: install them only if you want their full types in your pages.
-
-A flaw in a bundled package can therefore reach at most an editor's browser tab, where it meets the rest of this page.
-The policy above keeps injected markup from becoming script and gives a script that got in nowhere to send anything.
-The session cookie is `HttpOnly`, every write is validated on the server, and publishing needs a human.
-
-Attached documents are the one place the admin parses bytes from outside the repository.
-A PDF or Word file is read in a worker of its own that has no DOM and no admin state, runs under the admin's policy and is terminated after that one file.
-
-The licenses of the bundled packages, including those of the stylesheet and its fonts, ship in the package as `dist/admin/THIRD_PARTY_LICENSES.md`.
-The user menu in the admin header links to `THIRD_PARTY_LICENSES.txt` at the root of the admin.
-Your site's build adds the packages it bundles into the admin, such as React, Lucide and the dependencies of your icons, hooks and custom pages.
-The development server adds the admin's external packages directly.
-The full Lucide license file includes the ISC notice and the MIT notice for icons derived from Feather.
-The dependencies of your site's own pages remain yours to credit.
-
-## Media
-
-### Uploads
-
-The bytes go straight from the browser to the store, and the server's decisions ride along in the signature rather than running beside it.
-
-<Steps>
-
-1. **The browser asks where to put the bytes**
-
-   The server checks the path, the extension and the size, then signs a URL for that key, that byte
-   count and that content type. The type comes from the file extension, never from the uploader: a
-   store serves back whatever type it was given, so choosing the type is choosing how the bytes are
-   interpreted. An `If-None-Match: *` precondition is signed in too, and in an object store the file's SHA-256,
-   which names its key and which the store checks the bytes against.
-
-1. **The browser uploads directly to the store**
-
-   The bytes never pass through a serverless function, which is what keeps large files working
-   across hosts with small request-body limits. Every term is part of the signature, so the URL is
-   usable for that file at that key and nothing else: an understated size, a different content type
-   or an occupied destination is refused by the store as the write happens.
-
-</Steps>
-
-Active types (SVG and friends) get `Content-Disposition: attachment` signed in as well, so the store serves them as downloads rather than as pages.
-
-### Reading
-
-By default, the admin publishes [thumbnails](../media-library/#thumbnails) of all repository library images, including unused ones, as static files under `/thumbnails/`.
-Anyone with a thumbnail URL can view it unless an access proxy protects the static files.
-Set `media.repo.publicThumbnails` to `false` to keep previews behind CMS authentication.
-When disabling public thumbnails, remove previously published copies from the deployment and any CDN caches.
-
-An object-store library never sends its bytes through the CMS server.
-It is addressed at its public base directly, so a page of thumbnails costs no function invocations and leaks nothing the base does not already serve.
-A bucket that must stay closed sits behind a CDN holding the credential, which is the public base as far as the CMS is concerned, and the credential never leaves the server or the CDN.
-
-On a public base, a library URL is the key alone, which is named by its content, so a replaced file gets a new URL.
-URLs of the CMS's own media route carry the file version as `?v` when storage provides one.
-A response whose `?v` matches the version the backend just read back is cached by the browser for good, and any other gets a five-minute cache.
-A revalidation of a repository file whose `?v` is a Git blob id is answered without reading the file.
-The version is also the `ETag`, so the short cache ends in a `304` with no body rather than in the file again.
-Signing out sends `Clear-Site-Data: "cache"`, so the browser drops these copies with the session.
-
-On a Git backend, a `?v` naming a blob sha is answered with that blob, fetched under the editor's own token without checking that the path still holds it.
-The response is typed from the path and sandboxed like every other media response.
-An old blob therefore stays readable under its old URL, also after its file was replaced or deleted.
-Custom page responses, assistant responses and the rest of the authenticated API use `Cache-Control: private, no-store`.
-Site middleware should preserve these headers.
-
-Where a backend hands out a download URL of its own, the CMS fetches the bytes so the admin does not need to contact that origin.
-
-The bucket does not have to be public for the first case: a CDN holding the credential (CloudFront with an origin access control, an R2 custom domain) is a public base as far as the CMS is concerned, and is the setup to prefer.
-See [Reading the library](/astronaut-cms/guides/media-library/#reading-the-library).
-
-### Deletion is refused while referenced
-
-The admin and its assistant scan what content references before every deletion, and refuse to delete an entry or a file that content still points at.
-A scan of a large site takes more provider requests than one server request may make, so this check runs in the signed-in editor's browser and protects against mistakes, not against the editor.
-The server refuses a rename when the draft changed since its references were scanned, and a deletion or a cleanup when any scanned branch did.
-GitHub and the local backend tie that check to the write itself.
-GitLab cannot make a commit depend on where the branch is, and no object store knows the state of Git, so there a reference saved within the moment between the check and the write is missed.
-A rename updates the references in the same commit instead, and an object-store file, which is deleted outside the changeset, is not deleted while the published content or another editor's draft uses it.
-This is a rule of the library rather than caller discipline, so the assistant cannot talk its way past it.
-
-Beyond that, deletion is undoable: the object is moved to a `.trash/` prefix inside the library rather than dropped, and the media view restores it from there.
-Restoring and purging are the media view's alone, and agents cannot change cloud files at all.
-
-<Aside type="note">
-  Give the `.trash/` prefix a lifecycle rule to decide how long a deletion stays undoable. A public
-  bucket still serves those keys, so a deleted file remains readable to anyone who knows one until
-  the rule expires it, or until someone purges it from the trash. Treat deletion here as recoverable
-  rather than as erasure, and purge when a file has to be genuinely gone.
-</Aside>
-
-### Serve the library from its own origin
-
-Uploaded files are attacker-influenced bytes, and unless you set `allowedExtensions`, the library takes every type, scripts included.
-On the origin of the site or the admin, such a file could act as one of its pages, and a `script-src 'self'` policy would let it run.
-`media.s3.publicUrl` must therefore use its own origin.
-The integration checks this against Astro's `site` and `adminOrigin` at build time.
-
-Serve the bucket from a dedicated host (a CDN subdomain), without cookies, and with `X-Content-Type-Options: nosniff` on its responses.
-
-### Files served by the site
-
-The repository library ships with the website.
-Astronaut limits new uploads to common media and document extensions by default and rejects active document types even if configured.
-This does not sanitize files.
-Keep site assets isolated and serve untrusted documents as downloads with the correct content type and `X-Content-Type-Options: nosniff`.
-Review any files added outside the CMS separately.
-
-## The AI assistant
-
-### Indirect prompt injection
-
-The agent reads content: entry bodies, attached documents, media listings.
-Any of it can try to instruct the model, so the boundary is not "will the model be fooled" but "what is the worst a fooled model can do".
-
-Every tool the agent can call is one operation on the CMS server, validated exactly as the interface's own calls are.
-Repository writes land in the **pending changeset**, the draft branch the editor reviews and then publishes as a whole or discards, entirely or file by file, so a destructive call talked out of a model costs a discard.
-A branch preview builds that changeset before anyone reviews it, and the published site serves it to every visitor, so an entry body may carry no code.
-See [allowed body content](/astronaut-cms/guides/cms-config/#allowed-body-content) for the subset every write is held to.
-A build checks Markdown and MDX a second time as `markdown.processor` parses them, since two parsers may read the same text differently.
-This second check decides, and a build fails on a file that did not pass it.
-So set a processor and remark plugins on `markdown.processor` rather than on `mdx()`, and use `satteri()` or `unified()`.
-Markdoc has no second check.
-It compiles a body to data instead of code, so leave its `allowHTML` off.
-Deleting an entry or a media file is refused while content still references it, a rename updates the references along with it, an object-store deletion goes to the trash prefix, and agents have read-only access to cloud media.
-The server refuses an agent everything else, whether the call comes from the assistant or over WebMCP.
-So the agent cannot publish, and the editor has to [open every file it touched](/astronaut-cms/guides/ai-agent/#reviewing-what-the-agent-did) before publishing.
-An image in the model's reply is shown as a link rather than loaded, and the editor previews an image in an entry body only when a media library lists it, since loading either would send its URL, and anything a fooled model put into it, to any host without a click.
-
-<Aside type="note">
-  The agent loop itself runs in the browser, which is deliberate: each request to the relay is one
-  model call, so no serverless duration limit can cut a turn in half. What moved to the server is
-  the credential and the enforcement, not the loop, so nothing is lost by leaving it where it is.
-</Aside>
-
-### Cost
-
-The relay holds the gateway credential, so a session is otherwise a licence to bill your account without bound.
-Request size and output tokens are capped per editor by [`ai.limits`](/astronaut-cms/guides/ai-agent/#cost-controls).
-The request rate is capped too, but follows from `ai.maxSteps` rather than being configured beside it.
-
-<Aside type="caution">
-  The rate limit applies per instance and resets on cold starts. Set a spending cap at the gateway
-  as well.
-</Aside>
+The admin panel is an untrusted user interface.
+It holds no token and talks to no Git provider, it can only ask your server for the operations the CMS offers.
 
 ## Checklist
 
@@ -487,8 +14,7 @@ The request rate is capped too, but follows from `ai.maxSteps` rather than being
 
 1. **Register a GitHub App, not an OAuth App**
 
-   Install it only on the repository the CMS edits, grant Contents + Pull requests, and enable
-   expiring user tokens.
+   Install it only on the repository the CMS edits, grant Contents and Pull requests, and enable expiring user tokens.
 
 1. **Give the admin its own address**
 
@@ -502,7 +28,7 @@ The request rate is capped too, but follows from `ai.maxSteps` rather than being
 
 1. **Serve media from a separate origin**
 
-   A CDN subdomain, cookieless, with `nosniff`.
+   Use a CDN subdomain without cookies and with `nosniff`.
 
 1. **Keep dependencies updated**
 
@@ -510,14 +36,274 @@ The request rate is capped too, but follows from `ai.maxSteps` rather than being
 
 1. **Cap AI spend at the gateway**
 
-   `ai.limits` is the brake, and the gateway budget is the ceiling.
+   `ai.limits` applies per editor, only the gateway budget is a hard ceiling.
 
-1. **Set a lifecycle rule on the media .trash/ prefix**
+1. **Protect the bucket**
 
-   Long enough to undo a mistake, short enough not to keep deleted files forever.
-
-1. **Enable bucket versioning**
-
-   Recoverable deletion is in the CMS, while versioning is what survives a credential compromise.
+   Set a lifecycle rule on the media `.trash/` prefix, and enable bucket versioning to survive a credential compromise.
 
 </Steps>
+
+## What protects the repository
+
+- **The session cookie decides who is asking.** It is encrypted, holds the provider token and is only decrypted on the server.
+- **The operations decide what asking can accomplish.** None takes a repository path, ref, commit or provider parameter, so a compromised browser can do no more than the editor could in the admin.
+
+A script injected into the admin can act as the editor while the tab is open, but it finds no token to steal.
+
+### What a session entitles you to
+
+Signing in proves write access to the configured repository.
+The same session lets an editor manage the media library and spend the AI gateway credential, so **everyone who can push to the repository is trusted with all of it**.
+
+### Signing in
+
+GitHub and GitLab use the authorization code flow with PKCE, and the callback verifies write access to the repository.
+The client secret and provider token stay on the server.
+If two tabs start a sign-in, only the latest can finish.
+
+Every API request is checked against `Sec-Fetch-Site` or `Origin`, so other sites and sibling subdomains cannot use an editor's session.
+Keep `GET` requests of your own page handlers free of side effects.
+
+### Where the cookie key comes from
+
+There is no session secret to generate.
+The keys are derived from the OAuth client secret, the provider, OAuth app, GitLab instance, repository and access proxy, so a session of one site is worthless on another.
+**Rotating the client secret ends every session at once.**
+
+### Revocation
+
+| To revoke                 | Do this                                                    | Takes effect                                                                                                                                        |
+| ------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One editor                | Remove their write access to the repository                | At once for calls to the provider, within [`session.accessCheckSeconds`](../../reference/configuration/#session) for the rest, 5 minutes by default |
+| One editor behind a proxy | Revoke them at the [access proxy](#behind-an-access-proxy) | With their next request                                                                                                                             |
+| Everyone                  | Rotate the OAuth client secret                             | At once                                                                                                                                             |
+
+If the provider is unreachable, the last confirmation lasts one more `session.accessCheckSeconds`, then requests fail.
+
+Signing out clears the session and cached content in every open tab and ends the tokens at the provider.
+Ending them is best effort: a failure is logged, and a copied cookie may keep working for a while.
+
+If a session lapses while the admin is open, the page stays and asks the editor to sign in again in a new tab.
+After a deployment with another CMS version, open tabs offer to reload.
+
+## Hosting the admin
+
+### Give the admin its own address
+
+A browser treats everything at one origin as one application, so a script on a public page could otherwise act as a signed-in editor.
+[Deploy the admin](../astro-config/#deploying-the-admin) apart from the site, which also keeps the OAuth client secret out of it.
+A build refuses an `adminOrigin` on the host of the site.
+
+The deployed admin answers only at [`adminOrigin`](../../reference/configuration/#adminorigin), any other host gets a 403.
+The server logs refusals as `forbidden` with the reason `adminHost` or `accessProxy`.
+
+### Behind an access proxy
+
+With [`access`](../../reference/configuration/#access) configured, the CMS verifies the proxy token before it renders the admin and on every API request, sign-in included, and binds sessions to the proxy identity.
+
+- Protect static assets and every hostname at the proxy, previews included.
+- Terminate TLS at a trusted proxy and preserve the public host and port.
+- Block direct access to the origin server.
+
+### What is public
+
+Without an access proxy, anyone can load the sign-in page, static JavaScript, styles, fonts and license notices.
+That includes selected Lucide icons, every [registered icon](../cms-config/#custom-icons), [hooks](../cms-config/#hooks) and custom page components.
+The page's headers name your object store origins, and OAuth redirects name the provider, client ID, callback URL and scopes.
+Schemas, labels, sidebar links and deployment settings are sent to verified editors only.
+
+- Keep private data in page handlers, which require a session.
+- Keep what a custom page shares with its handler in a module of its own, since the build rejects browser imports of handlers, `cms.config.ts` and the CMS's server modules.
+- After an upgrade, remove old public bundles from the deployment and CDN caches.
+
+### Limiting the damage of a flaw
+
+Node, the adapter and Astro handle every request before the CMS can refuse it, so a flaw in them is open to anyone who reaches the server.
+Whoever runs code there can read its secrets and the provider tokens of editors whose requests it handles.
+
+- **If the admin may go months without updates**, put an [access proxy](#behind-an-access-proxy) in front of its whole host.
+- **To keep a stolen token from changing your code**, name [code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) on GitHub for everything but content and media, and require their review on the production branch. This takes a second person.
+- **After a compromise**, replace the OAuth client secret and every other key of the deployment.
+
+### Local development
+
+`astro dev` on the working tree has no sign-in.
+It answers only on this computer, so run it on the same host as the browser, since Docker port forwarding can cause a 403.
+Keep the dev server private: a local reverse proxy can make remote requests look local.
+
+### Cloudflare Workers
+
+- Use a compatibility date of `2026-08-04` or later, which enables `node:crypto`.
+- [Worker-level Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) can protect all hostnames of the admin's Worker, including previews.
+- [Rate-limit](https://developers.cloudflare.com/waf/rate-limiting-rules/) `/api/login` and `/api/callback` together, including trailing slashes.
+- Disable or protect alternate [Workers URLs](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/).
+- Set [spending alerts](https://developers.cloudflare.com/workers/platform/spend-management/) on paid plans. A spending limit can interrupt every Worker in the account.
+
+## Denial of service
+
+Each warm instance enforces these limits and answers `429` with `Retry-After` when they are exceeded.
+
+| Operation                   | Limit per minute                        |
+| --------------------------- | --------------------------------------- |
+| Login and callback combined | 20 per IPv4 address or IPv6 /64 network |
+| OAuth code exchange         | 120 shared by all callers               |
+| AI requests                 | 4 times `ai.maxSteps` per editor        |
+
+Cold starts reset the counters, so use edge controls against distributed traffic.
+
+The CMS uses the client IP the adapter reports.
+Astro's Node adapter takes it from the first entry of `X-Forwarded-For`, which a caller can fill in.
+**Put your own proxy in front of it that overwrites the header rather than appends to it**, or callers can avoid the limits.
+Callers without a valid address share one sign-in limit and are logged as `invalidClientAddress`.
+
+## Privacy before deployment
+
+A first visit to the sign-in page loads only from the admin origin, sets no CMS cookies, uses no web storage and contacts no OAuth provider.
+After sign-in, the admin keeps the language and scroll positions in `sessionStorage` until the tab closes.
+Your access proxy, host or custom code can add processing of its own.
+
+The sign-in page can link to your notices.
+Use absolute HTTPS URLs that work without editor access.
+Visitors see the links only after passing an access proxy, so provide any notice needed there as well.
+
+```ts
+cms({
+  privacyUrl: "https://example.com/privacy/",
+  legalNoticeUrl: "https://example.com/imprint/",
+});
+```
+
+As the operator, cover sign-in, IP-based limits, Git provider accounts, the assistant and any custom pages in your privacy notice and processing agreements.
+Removing an entry leaves it in the Git history, so plan separately how to erase personal data.
+
+The server log holds the full error of a failed sign-in or request, which can include text from the Git provider or your page handlers.
+The CMS adds no IP address, cookie or request body to it.
+Restrict who can read the log and delete it after a short period.
+
+### CMS cookies
+
+All are `HttpOnly` and sent to the admin's host only.
+Outside loopback they are `Secure` and their names start with `__Host-Http-`.
+
+| Cookie                     | Purpose                                                     | Lifetime                                                                                         |
+| -------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `astronaut_cms_login`      | Binds the OAuth callback to the browser after **Sign in**   | Until the callback, at most 10 minutes                                                           |
+| `astronaut_cms_session`    | Authenticates the editor once repository access is verified | `session.maxAgeSeconds` from sign-in, 30 days by default, or 14 days unused, cleared on sign-out |
+| `astronaut_cms_signed_out` | Blocks late session renewals after sign-out                 | Until the next sign-in or `session.maxAgeSeconds`                                                |
+
+## Concurrent edits
+
+Every save, deletion, rename and reorder carries the version of the file it was based on, so it cannot silently overwrite a newer one.
+Entries of a file collection share one file, so editing one conflicts with a concurrent edit to any other.
+
+| Error code      | Meaning                                                  | What to do               |
+| --------------- | -------------------------------------------------------- | ------------------------ |
+| `staleVersion`  | Someone changed the file since it was opened             | Reload the entry         |
+| `occupied`      | The id or path of a create, duplicate or rename is taken | Choose another name      |
+| `mergeConflict` | The provider cannot merge the draft branch               | Combine the edits in Git |
+
+The assistant is held to the same check when it edits or reorders.
+When it deletes or renames, it acts on the entry as it is by then.
+
+## Content Security Policy and response headers
+
+```
+default-src 'none'; script-src 'self'; style-src 'self' 'nonce-…';
+style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; font-src 'self' data:; connect-src 'self';
+worker-src blob:; frame-src 'none'; frame-ancestors 'none';
+base-uri 'none'; form-action 'self'
+```
+
+An object store adds its origin to `connect-src` and its public base to `img-src` and `media-src`.
+Every response also carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin` and `X-Robots-Tag: noindex, nofollow`.
+API answers, media included, add `Content-Security-Policy: sandbox`, which a [page handler](../cms-config/#handlers) can replace.
+Library files other than images, videos and audio are sent as `application/octet-stream`.
+
+- Keep Astro's `build.inlineStylesheets` at its default, or the policy blocks the admin's stylesheet.
+- In `astro dev`, middleware that sets headers on every response must skip the host [`DEV_ADMIN_HOST`](../astro-config/#paths-of-the-admin), or it replaces the admin's policy. The deployed admin never gets the headers of your site.
+- Keep the `Cache-Control: private, no-store` of API answers.
+
+## Third-party code
+
+The server's libraries are regular `dependencies`, so `npm update`, Renovate or Dependabot bring you their fixes and `npm audit` sees them.
+The editor ships prebuilt, so fixes to its packages arrive with a CMS update.
+A flaw there reaches at most an editor's browser tab.
+The assistant and WebMCP are only part of your build where they are enabled.
+Attached PDF and Word files are read in an isolated worker.
+
+The admin's UI components wrap optional peer dependencies such as `@base-ui/react`, install them only if you want their full types in your pages.
+
+The licenses of the bundled packages ship as `dist/admin/THIRD_PARTY_LICENSES.md`, and the user menu links to them at `THIRD_PARTY_LICENSES.txt`, with the packages your build adds to the admin.
+The dependencies of your site's own pages remain yours to credit.
+
+## Media
+
+### Uploads
+
+Uploads to an object store go straight from the browser to the store.
+The server signs a URL for one key, byte count, content type and SHA-256, so the store refuses any other file and an occupied key.
+The type comes from the file extension.
+Active types such as SVG are stored with `Content-Disposition: attachment`, so they open as downloads.
+
+### Reading
+
+By default, [thumbnails](../media-library/#thumbnails) of all repository library images, unused ones included, are public static files under `/thumbnails/`.
+Set `media.repo.publicThumbnails` to `false` to keep them behind sign-in, and remove published copies from the deployment and CDN caches.
+
+Object-store files are read from their public base, so anyone with the URL can open them.
+To keep the bucket itself closed, put a CDN that holds the credential in front of it, see [Reading the library](/astronaut-cms/guides/media-library/#reading-the-library).
+
+### Deletion is refused while referenced
+
+The admin and its assistant refuse to delete an entry or file that content still references, and a rename updates the references in the same commit.
+For object-store files, the published content and the drafts of other editors count as well, so an editor's browser receives the text of those drafts.
+The check runs in the browser and protects against mistakes, not against the editor.
+The server refuses the change when the scanned content has moved on.
+
+<Aside type="caution">
+  With GitLab and with object stores, a reference saved in the moment between the check and the
+  deletion or rename can be missed.
+</Aside>
+
+A deleted object-store file moves to `.trash/`, from where the media view restores it.
+On a public bucket it **stays readable at its trash URL** until it is purged or the lifecycle rule removes it, so purge files that have to be gone.
+
+### Serve the library from its own origin
+
+Uploaded files are untrusted, and without `allowedExtensions` an object store takes every type, scripts included.
+`media.s3.publicUrl` must therefore not share an origin with `site` or `adminOrigin`, which the build checks.
+Serve it from a dedicated host without cookies and with `X-Content-Type-Options: nosniff`.
+
+### Files served by the site
+
+Files of the repository library ship with the website.
+New uploads are limited to common media and document extensions by default, and active document types are always rejected.
+This does not sanitize files.
+Serve untrusted documents as downloads with `nosniff`, and review files added outside the CMS.
+
+## The AI assistant
+
+### Indirect prompt injection
+
+Content, attachments and media listings can try to instruct the model, so the server limits what a fooled model can do:
+
+- It writes only to the draft, which the editor reviews and publishes or discards. Agents cannot publish, and cloud media is read-only for them.
+- The editor has to [open every file it touched](/astronaut-cms/guides/ai-agent/#reviewing-what-the-agent-did) before publishing.
+- Entry bodies may carry [no code](/astronaut-cms/guides/cms-config/#allowed-body-content), since a branch preview builds them before anyone reviews them.
+- Images in replies appear as links, and entry bodies only preview images a media library lists, so no URL can carry data away.
+
+The same limits apply to agents over WebMCP.
+
+The build checks Markdown and MDX bodies again and fails on a file that does not pass.
+Set a processor and remark plugins on `markdown.processor` rather than on `mdx()`, and use `satteri()` or `unified()`.
+Markdoc has no second check, so leave its `allowHTML` off.
+
+### Cost
+
+[`ai.limits`](/astronaut-cms/guides/ai-agent/#cost-controls) caps request size and output tokens per editor, and `ai.maxSteps` determines the request rate.
+
+<Aside type="caution">
+  The rate limit applies per instance and resets on cold starts. Set a spending cap at the gateway
+  as well.
+</Aside>

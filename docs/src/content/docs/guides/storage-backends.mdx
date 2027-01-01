@@ -5,188 +5,106 @@ description: Configure local, GitHub, or GitLab storage for your content.
 
 import { Aside } from "@astrojs/starlight/components";
 
-Astronaut CMS supports three storage backends.
-During development you use local storage, and in production you connect to GitHub or GitLab.
-
-Whichever you pick, the browser never talks to the Git provider.
-The admin panel calls its own API, and the server holds the repository session and makes every provider call.
-That is what the [Security Model](/astronaut-cms/guides/security/) is built on, and it is why the deployed admin needs an SSR adapter.
+Use local storage in development and GitHub or GitLab in production.
+The browser never talks to the Git provider, the server of the admin makes every call, see [Security Model](/astronaut-cms/guides/security/).
 
 ## Local Storage
 
-Local storage is the default, and `astro dev` also uses it in place of a Git backend (see [`localStorageInDev`](/astronaut-cms/reference/configuration/)).
-It reads and writes files directly in the working tree.
-The admin looks and behaves as it does in production, so you can try there what editors will get:
+Local storage is the default, and `astro dev` also uses it in place of a Git backend unless [`localStorageInDev`](/astronaut-cms/reference/configuration/#cmsconfig) is `false`.
+It only works in `astro dev` and has no sign-in, the editor is whoever reaches the dev server on a loopback address.
 
-- **The draft** is the working tree, which `astro dev` renders, so previews are real.
-- **The published content** is a snapshot of the collections and media directories, taken when the dev server starts.
-  It is stored as git objects, and your index, branches and history are never touched.
+- **The draft** is the working tree, so previews are real.
+- **The published content** is a snapshot taken when the dev server starts. Your index, branches and history are never touched.
 - **Changes** lists where the working tree differs from the snapshot, edits made by hand included.
-- **Publish** moves the snapshot forward, and **Discard** restores files from it, all of them or one change at a time.
-  Commit what you want to keep with git as usual.
-- **A restart** takes a new snapshot, so whatever was pending counts as published.
-  The dev server also restarts when its configuration changes.
+- **Publish** moves the snapshot forward. Commit what you want to keep with git as usual.
+- **Discard** restores files from the snapshot, which also removes edits made by hand.
+- **A restart** takes a new snapshot, so pending changes count as published. The dev server also restarts when its configuration changes.
 
-The draft branch is named after your git `user.name`, such as `cms/jane-doe`, and you can sign out and in without a provider.
-With [`deployments`](/astronaut-cms/reference/configuration/#deployments) configured, builds are simulated.
-Each succeeds after ten seconds, and the preview and website links lead to the dev server.
+With [`deployments`](/astronaut-cms/reference/configuration/#deployments) configured, builds are simulated and succeed after ten seconds.
+Failed builds, drafts that fall behind and drafts of other editors only occur in a deployment.
 
-Some things only a deployment shows:
-
-- The website links show unpublished changes, since the dev server renders the working tree.
-- Builds never fail, drafts never fall behind, and nobody else has a draft.
-
-```ts title="astro.config.ts"
-cms({
-  storage: { type: "local" },
-});
-```
-
-<Aside type="note">
-  Local storage only works during development (`astro dev`). There is no provider sign-in or access
-  proxy: the editor is whoever can reach the dev server on a loopback address. For production
-  deployments, use the GitHub or GitLab backend.
-
-The dev server answers the CMS API itself, in Node, whatever runtime your adapter renders in, since
-only Node can see the working tree. It therefore reads variables from `.env` rather than from an
-adapter's own file such as Cloudflare's `.dev.vars`, and your host's runtime limits do not apply.
-
-</Aside>
+The dev server answers the CMS API in Node, whatever your adapter.
+It therefore reads variables from `.env`, not from an adapter's own file such as `.dev.vars`.
 
 ## GitHub Storage
 
 ```ts title="astro.config.ts"
 cms({
   admin: true,
+  adminOrigin: "https://cms.example.com",
   storage: {
     type: "github",
     repo: "owner/repo",
-    branch: "main",
     clientId: "your-github-app-client-id",
   },
 });
 ```
 
-### Configuration
-
-| Option     | Type     | Default    | Description                              |
-| ---------- | -------- | ---------- | ---------------------------------------- |
-| `repo`     | `string` | required   | GitHub repository in `owner/repo` format |
-| `branch`   | `string` | `"main"`   | Target branch for reading and writing    |
-| `clientId` | `string` | admin only | GitHub **App** client ID                 |
+See the [reference](/astronaut-cms/reference/configuration/#github-storage) for all options.
 
 ### Setting up the GitHub App
 
-A GitHub App is the only GitHub authentication the CMS accepts.
-A classic OAuth App issues a coarse token that covers every repository the editor can reach and never expires, which is a poor thing for a deployment to hold on an editor's behalf.
-A GitHub App issues a token limited to the installation that expires in hours and refreshes itself.
+The CMS needs a GitHub App, a classic OAuth App is not supported.
 
 1. Go to **Settings > Developer Settings > GitHub Apps** and create a new app.
-2. Under **Permissions**, grant **Repository permissions → Contents: Read and write** and **Pull requests: Read and write**. For the [branch preview's build status](/astronaut-cms/guides/branch-previews/), also grant **Commit statuses: Read-only** and **Checks: Read-only**. Nothing else is needed.
+2. Under **Repository permissions**, grant **Contents: Read and write** and **Pull requests: Read and write**. For the build status of [previews](/astronaut-cms/guides/branch-previews/), also grant **Commit statuses: Read-only** and **Checks: Read-only**.
 3. Set **Callback URL** to `https://cms.example.com/api/callback`, which the build of the admin logs.
-4. Enable **Expire user authorization tokens**. The CMS refreshes them on its own, so editors never notice.
+4. Enable **Expire user authorization tokens**. The CMS refreshes them on its own.
 5. Install the app on the content repository.
-6. Copy the **Client ID** into `clientId`, generate a **Client secret**, and set it as `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` on the server.
+6. Copy the **Client ID** into `clientId`, generate a **Client secret** and set it as `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` on the server.
 
 ## GitLab Storage
-
-The GitLab backend uses the GitLab API and supports self-hosted instances of GitLab 18.1 or later.
 
 ```ts title="astro.config.ts"
 cms({
   admin: true,
+  adminOrigin: "https://cms.example.com",
   storage: {
     type: "gitlab",
     project: "group/project",
-    branch: "main",
     clientId: "your-gitlab-application-id",
-    instanceUrl: "https://gitlab.com",
   },
 });
 ```
 
-### Configuration
-
-| Option        | Type       | Default                | Description                                    |
-| ------------- | ---------- | ---------------------- | ---------------------------------------------- |
-| `project`     | `string`   | required               | Current `group/project` path, former ones fail |
-| `branch`      | `string`   | `"main"`               | Target branch                                  |
-| `clientId`    | `string`   | admin only             | GitLab application ID                          |
-| `instanceUrl` | `string`   | `"https://gitlab.com"` | GitLab instance URL for self-hosted instances  |
-| `scopes`      | `string[]` | `["api"]`              | OAuth scopes                                   |
+Self-hosted instances need GitLab 18.1 or later and `instanceUrl`.
+See the [reference](/astronaut-cms/reference/configuration/#gitlab-storage) for all options.
 
 ### Setting up the GitLab application
 
-1. Go to **User Settings > Applications** (or **Admin > Applications** for instance-wide).
-2. Create a **confidential** application with the `api` scope.
+1. Go to **User Settings > Applications**, or **Admin > Applications** for the whole instance.
+2. Create a **confidential** application with the `api` scope. The narrower `write_repository` does not cover the API.
 3. Set the redirect URI to `https://cms.example.com/api/callback`, which the build of the admin logs.
 4. Copy the **Application ID** into `clientId` and set the **Secret** as `ASTRONAUT_CMS_GITLAB_CLIENT_SECRET` on the server.
 
-<Aside type="note">
-  GitLab's API-based writes (commits and merge requests) require the `api` scope. The narrower
-  `write_repository` scope only covers Git-over-HTTP and is insufficient here, so `scopes` cannot be
-  tightened further.
-</Aside>
-
 ## What the server needs
 
-One secret, the one your OAuth app already gave you:
+The client secret is the only secret, the [session cookie's key](/astronaut-cms/guides/security/#where-the-cookie-key-comes-from) is derived from it.
+It is declared through `astro:env` and read at runtime, so the build passes without it and a missing one is reported at sign-in.
+On Cloudflare Workers, also declare it with `bindings.secret()` in `cloudflare.config.ts`, so a deploy without it fails.
 
-| Variable                             | Purpose                                                         |
-| ------------------------------------ | --------------------------------------------------------------- |
-| `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` | GitHub App client secret, for redeeming the authorization code. |
-| `ASTRONAUT_CMS_GITLAB_CLIENT_SECRET` | The same, for GitLab.                                           |
-
-The integration declares these through [`astro:env`](https://docs.astro.build/en/guides/environment-variables/#type-safe-environment-variables), so Astro validates and types them without an `env.schema` entry of yours.
-Every secret is optional, so a build with `env.validateSecrets` passes without it, as it must where the host provides secrets only at runtime (Workers secrets, Netlify and Vercel environment variables).
-Sign-in reports a missing one when it needs it.
-On Cloudflare Workers, declare it in the Worker configuration as well, such as with `bindings.secret()` in `cloudflare.config.ts`, so a deploy without it fails rather than the first sign-in.
-
-The session cookie's key is derived from it, so there is nothing else to generate or seed.
-See [Where the cookie key comes from](/astronaut-cms/guides/security/#where-the-cookie-key-comes-from).
-
-The [build of the admin](../astro-config/#deploying-the-admin) also needs its public address in [`adminOrigin`](/astronaut-cms/reference/configuration/#adminorigin) and an SSR adapter (`@astrojs/node`, `@astrojs/cloudflare`, `@astrojs/vercel`, `@astrojs/netlify`, ...).
-The site itself can go to a static host.
-
-## How signing in works
-
-1. When the editor opens the admin, the browser checks for a session.
-2. Without a session, the editor chooses **Sign in**.
-   The browser navigates to `/api/login`, which redirects to the provider.
-3. The provider redirects to `/api/callback` with a code.
-   The server exchanges it for a token, verifies repository write access and returns the editor to the page they opened.
-4. The browser sends the encrypted `HttpOnly` session cookie with each API request.
-   Only the server can read the token inside.
-
-See [Signing in](../security/#signing-in) for the OAuth checks and [CMS cookies](../security/#cms-cookies) for cookie lifetimes.
+The admin also needs an SSR adapter and a [host of its own](../astro-config/#deploying-the-admin).
 
 ## Publishing
 
-Editors review their saved changes in the CMS and choose **Publish**, after opening [every change they did not make themselves](/astronaut-cms/guides/ai-agent/#reviewing-what-the-agent-did).
-The live site is updated by your deployment host.
-
-### Repository settings
-
-Each editor's draft is a branch, for example `cms/alice`, created on the first save.
-Reserve `cms/*` for these drafts and use the same pattern for [preview builds](/astronaut-cms/guides/branch-previews/).
-
-Publish opens a GitHub pull request or GitLab merge request, squash-merges exactly the reviewed revision and deletes the branch.
-The squashed commit follows [Conventional Commits](https://www.conventionalcommits.org/) as `chore(cms): publish changes`, which release tools derive no version from by default.
+Each editor's draft is a branch such as `cms/alice`, created on the first save.
+**Publish** opens a pull or merge request, squash-merges exactly the reviewed revision as `chore(cms): publish changes` and deletes the branch.
 A save that lands after the review makes the merge fail, so nothing unreviewed is published.
-**Discard all** deletes the branch.
-Discarding one change commits the published version of its file to the draft, and the last one deletes the branch too.
-**Bring up to date** rebases the draft onto the production branch through its merge request on GitLab.
 
-The editor needs permission to merge into the production branch.
+Prepare the repository:
+
+- Reserve `cms/*` for drafts and use the same pattern for [preview builds](/astronaut-cms/guides/branch-previews/).
+- Allow squash merging on GitHub, and squashing on GitLab.
+- Let editors merge into the production branch.
+- Do not use merge queues on GitHub or merge trains on GitLab, which are not supported.
+
 Repository rules still apply.
-The CMS waits for required checks by itself.
-When an approval is missing, the draft has to be brought up to date first, or another rule declines the merge, the editor is told in plain words and pointed to [`contact`](/astronaut-cms/reference/configuration/#cmsconfig), and the reason is logged on the server.
-Allow squash merging on GitHub, and squashing on GitLab.
-Merge queues on GitHub and merge trains on GitLab are not supported, since they merge on their own schedule.
+The CMS waits for required checks.
+When another rule declines the merge, such as a missing approval, the editor is pointed to [`contact`](/astronaut-cms/reference/configuration/#cmsconfig) and the reason is logged on the server.
 
 ## Rate limits
 
-The CMS calls the provider with each editor's own token, so the provider's limits apply per editor and include whatever else that account does.
+The CMS uses each editor's own token, so the provider's limits apply per editor and include whatever else that account does.
 
 | Provider                                                                                       | Per editor and hour                          | Per editor and minute             |
 | ---------------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------- |
@@ -194,49 +112,38 @@ The CMS calls the provider with each editor's own token, so the provider's limit
 | [GitLab.com Free](https://docs.gitlab.com/user/gitlab_com/rate_limits/)                        | 5,000 requests                               | 100 requests                      |
 | [Self-hosted GitLab](https://docs.gitlab.com/administration/settings/user_and_ip_rate_limits/) | Set by the administrator                     | Set by the administrator          |
 
-GitLab.com has also announced higher limits for its paid plans and a limit that all members of a top-level group share.
-Its page says which of them are in effect.
-
-The CMS stays below these limits as follows:
-
-- File listings, commits and comparisons are kept in the server's memory by their Git hash, which never changes what it names.
-- The draft and the default branch are looked up on every request, both in one query, so no editor sees stale content.
-- Entries are read in batches, and the browser keeps what it has read for as long as the file is unchanged.
-- When a limit is reached, the CMS sends nothing more with that token until the provider allows it again. It sits out a wait of a few seconds, and otherwise tells the editor how long it takes.
-- Titles and reference scans are read in many batches, and each batch refused by a limit is sent again once the limit is over, up to a minute later. On GitLab.com Free, a scan of thousands of entries therefore takes minutes rather than failing.
-- By default, the build publishes [thumbnails](../media-library/#thumbnails) that the admin can display without contacting the provider.
+The CMS caches and batches its reads, and waits or tells the editor how long a limit lasts once one is reached.
+On GitLab.com Free, a reference scan of thousands of entries takes minutes.
 
 Each original image or video takes a provider request the first time a browser shows it.
-This includes images in the grid when `media.repo.publicThumbnails` is `false`.
-On GitLab.com Free, paging quickly through many of them can therefore reach the limit per minute, and they fill in once the limit allows it.
-Keep a library with many videos in an [object store](../media-library/#where-files-are-stored), which the browser reads without the provider.
+Keep [public thumbnails](../media-library/#thumbnails) enabled, and keep a library with many videos in an [object store](../media-library/#where-files-are-stored).
 
 ## Host plans
 
 The free plans of some hosts are too small for a large site:
 
-- **Cloudflare Workers Free** allows [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request. Listing about 1,000 entries for the first time can already take longer, and the admin then reports a platform error. Use Workers Paid from that size on.
-- **Cloudflare Workers Free** deploys at most [20,000 files](https://developers.cloudflare.com/workers/platform/limits/#static-assets), Workers Paid 100,000.
-  With [public thumbnails](../media-library/#thumbnails) enabled, each distinct repository image adds a file to the deployment of the admin, so a library of almost 20,000 images reaches the free limit.
-  An object store adds none.
-- **Netlify** ends a [response after 20 MB or 60 seconds](https://docs.netlify.com/build/functions/api/#streaming-responses), so the admin cannot play or show a larger file of the repository library. Such a file can only arrive through Git, since uploads end at 4.5 MB. Keep large videos in an [object store](../media-library/#where-files-are-stored), which the browser reads directly.
-- **Netlify Free** has [300 credits a month](https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/how-credits-work/), and each production deploy takes 15. A publication deploys the site and, unless its project [ignores](https://docs.netlify.com/build/configure-builds/ignore-builds/) such commits, the admin, which leaves 10 to 20 a month. Previews of drafts take none.
+| Plan                    | Limit                                                                                                                                                        | What to do                                                                                                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cloudflare Workers Free | [10 ms of CPU time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) per request                                                         | Use Workers Paid from about 1,000 entries on                                                                                                                                                            |
+| Cloudflare Workers Free | [20,000 files](https://developers.cloudflare.com/workers/platform/limits/#static-assets) per deployment, 100,000 on Workers Paid                             | Each distinct repository image adds a [thumbnail](../media-library/#thumbnails) to the admin, an object store adds none                                                                                 |
+| Netlify                 | [Responses end after 20 MB or 60 seconds](https://docs.netlify.com/build/functions/api/#streaming-responses), so the admin cannot show larger files          | Keep large videos in an [object store](../media-library/#where-files-are-stored)                                                                                                                        |
+| Netlify Free            | [300 credits a month](https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/how-credits-work/), 15 per production deploy, none for previews | Expect 10 to 20 publications a month, the lower number if each also deploys the admin. Its project can [ignore](https://docs.netlify.com/build/configure-builds/ignore-builds/) commits of publications |
 
 ## Access proxies
 
 [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/), [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection) and [Netlify site protection](https://docs.netlify.com/manage/security/secure-access-to-sites/password-protection/) can require sign-in before requests reach the CMS.
-For a [Worker](../security/#cloudflare-workers), choose **Access > All traffic** to cover the admin, assets and previews.
+See [Behind an access proxy](../security/#behind-an-access-proxy) for what has to be covered.
 
 ### Setting up Cloudflare Access
 
 1. In Cloudflare Zero Trust, add [GitHub as a login method](https://developers.cloudflare.com/cloudflare-one/identity/idp-integration/github/), or whichever provider your team signs in with.
-2. Add a [self-hosted application](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/) for the admin's hostname and a policy that allows your editors, by email or GitHub organization.
-3. Copy the application's [Application Audience (AUD) tag](https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/) and set [`access`](/astronaut-cms/reference/configuration/#access):
+2. Add a [self-hosted application](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/) for the admin's hostname and a policy that allows your editors. For a [Worker](../security/#cloudflare-workers), choose **Access > All traffic** to cover the admin, assets and previews.
+3. Set the session duration to a working day or longer, so it rarely ends during an edit.
+4. Copy the [Application Audience (AUD) tag](https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/) and set [`access`](/astronaut-cms/reference/configuration/#access):
 
 ```ts title="astro.config.ts"
 cms({
-  admin: true,
-  storage: { type: "github", repo: "owner/repo", clientId: "your-github-app-client-id" },
+  // ...
   access: {
     type: "cloudflare",
     teamDomain: "acme.cloudflareaccess.com",
@@ -245,29 +152,11 @@ cms({
 });
 ```
 
-The deployed CMS then requires a valid Access token on every admin page and API request.
-See [Behind an access proxy](../security/#behind-an-access-proxy) for asset and hostname coverage.
-`astro dev` checks nothing, since nothing stands in front of it.
-
-### What editors see
-
-On their first visit, editors sign in at Access and are then sent to GitHub once more, to let the CMS's GitHub App act on the repository.
-After that consent, the second step passes without a prompt, so signing in looks like a single login.
-
-Both steps are needed because they prove different things:
-
-- Access establishes **identity**. It runs its own OAuth exchange, consumes the resulting token itself, and issues a session cookie for your hostname. The provider's token never reaches the application.
-- The CMS needs a **capability**: a repository-scoped token it uses against the Git provider's API, so every commit is made as the editor and the provider enforces their write access. Only a grant the editor makes to the CMS's own app produces one.
-
-### Expired sessions
-
-When the Access session or the CMS session lapses mid-edit, the admin keeps the page as it is and asks the editor to sign in again in a new tab.
-Once they have, it sends the refused requests again, so nothing unsaved is lost.
-To make it rare, set the Access application's session duration to a working day or longer.
+Editors sign in at Access first and then at the Git provider, since Access proves who they are and only the provider grants access to the repository.
+When either session ends during an edit, the admin asks to sign in again in a new tab and keeps unsaved changes.
 
 <Aside type="caution">
-  Access gates the CMS along with everything else at its hostname. With `access` set, the CMS also
-  refuses an Access [service
+  The CMS refuses an Access [service
   token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/),
-  since it names no editor, so point uptime checks and automation at the public site.
+  since it names no editor. Point uptime checks and automation at the public site.
 </Aside>

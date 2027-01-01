@@ -3,27 +3,23 @@ title: Asset Handling
 description: How CMS-referenced images, videos, audio and files are resolved, optimized and bundled.
 ---
 
-import { Aside } from "@astrojs/starlight/components";
+Choose the declaration by where the file is used:
 
-Astro resolves Markdown images and imports collection images declared with `image()`.
-The CMS resolves MDX component props and lets you defer image imports until a page renders.
-These helpers work with both Astro's default `satteri()` pipeline and `unified()`.
+| Reference                            | Where               | What you get                                                                   |
+| ------------------------------------ | ------------------- | ------------------------------------------------------------------------------ |
+| Markdown image `![alt](./x.png)`     | prose               | Optimized by Astro                                                             |
+| `image()` schema field               | frontmatter, data   | `ImageMetadata`, repository files only                                         |
+| `libraryImage(image)` schema field   | frontmatter, data   | `ImageMetadata`, or the URL of an [object-store](#object-store-libraries) file |
+| `image()` component prop             | MDX component props | `ImageMetadata`, or the URL of an object-store file                            |
+| `imagePath()` field or prop          | data, MDX props     | Repository path, resolve it with `astronaut-cms/images`                        |
+| `file()` field or prop               | data, MDX props     | Path or object-store URL, resolve it with `astronaut-cms/files`                |
+| Link to a file `[doc](/files/x.pdf)` | prose               | Put the file in `public/`                                                      |
 
-| Reference                            | Where               | How it is handled                                                    |
-| ------------------------------------ | ------------------- | -------------------------------------------------------------------- |
-| Markdown image `![alt](./x.png)`     | prose               | Astro's Markdown processor, no extra wiring                          |
-| `image()` schema field               | frontmatter, data   | Astro's content layer: `entry.data.cover` is already `ImageMetadata` |
-| `libraryImage(image)` schema field   | frontmatter, data   | As above, or the object-store URL as it is                           |
-| `image()` component prop             | MDX component props | Resolved by the generated wrapper, arrives as `ImageMetadata`        |
-| `imagePath()` field or prop          | data, MDX props     | Repository path, resolved via `astronaut-cms/images`                 |
-| `file()` field or prop               | data, MDX props     | Stored as a path string, resolved via `astronaut-cms/files`          |
-| Link to a file `[doc](/files/x.pdf)` | prose               | Put the file in `public/` (plain URL)                                |
+Saving is refused when a referenced file does not exist in its library.
 
 ## Collection fields
 
-Declare an image field with the `image()` helper Astro hands to a schema function. The admin panel
-reads it as an image picker, and Astro imports the file for you, so the value you get back is
-`ImageMetadata` and goes straight to `astro:assets`:
+Use the `image()` helper Astro passes to the schema, and import `file()` from `astronaut-cms/config` for other files:
 
 ```ts title="src/content.config.ts"
 const posts = defineCollection({
@@ -45,21 +41,10 @@ const { post } = Astro.props;
 <Image src={post.data.cover} alt={post.data.title} width={1280} height={720} />
 ```
 
-The media picker writes root-absolute paths (`/src/assets/hero.png`), which Astro resolves from
-your project root, and relative paths resolve against the entry file. Nothing in this path goes through
-the CMS at render time.
-
-<Aside type="note">
-  Astro's schema helpers have no `file()`. For a non-image asset in a collection field, import
-  `file()` from `astronaut-cms/config` and resolve it with `resolveFile()`, exactly as for a
-  component prop below.
-</Aside>
-
 ### Deferring image imports
 
-Use `imagePath()` when a server route reads a collection but only prerendered pages display its images.
-Editors get the same repository picker as with Astro's `image()`.
-The field stays a string so the server can read the entry without importing the image.
+Use `imagePath()` when a server route reads a collection whose images only prerendered pages show.
+The field stays a string, so the server bundles no images.
 
 ```ts title="src/content.config.ts"
 import { imagePath } from "astronaut-cms/config";
@@ -67,7 +52,7 @@ import { imagePath } from "astronaut-cms/config";
 const schema = z.object({ cover: imagePath(), title: z.string() });
 ```
 
-In the prerendered page, pass the path to the CMS image component.
+Pass the path to the CMS image component in the prerendered page:
 
 ```astro
 ---
@@ -79,14 +64,10 @@ const { post } = Astro.props;
 ```
 
 For `getImage()`, first call `await resolveImage(post.data.cover, post.filePath)`.
-The resolver also accepts imported `ImageMetadata` and returns it unchanged.
-An MDX prop declared with `imagePath()` also stays a string until your component resolves it.
 
 ## MDX component props
 
-A prop of a CMS component is the one reference Astro has no hook for, so the CMS resolves it.
-The value is stored as a path string, and the generated wrapper resolves every `image()` prop before the component renders, nested ones included.
-The component receives its images as a collection's `image()` field arrives, as `ImageMetadata`, or as the URL of an object-store file, and `ComponentProps` types them that way:
+An `image()` prop reaches your component already resolved, nested ones included:
 
 ```ts title="src/cms.config.ts"
 Figure: defineComponent({
@@ -109,31 +90,26 @@ const { src, alt } = Astro.props;
 </figure>
 ```
 
-`<Image>` takes an `ImageMetadata`, an object-store URL or a path string, so the same component renders a block's prop, a collection field and a manual import alike.
-A block is therefore reusable with a collection's `image()` value without any conversion.
-A `file()` prop stays a path, as a collection's `file()` field does, since only the component knows whether it wants the URL.
-For full control, call the resolvers directly on a value content holds:
+`astronaut-cms/Image.astro` takes `ImageMetadata`, an object-store URL or a path, so it renders props and collection fields alike.
+
+Resolve `file()` and `imagePath()` values yourself:
 
 ```astro
 ---
 import { resolveFile } from "astronaut-cms/files";
 import { resolveImage } from "astronaut-cms/images";
-const pdfUrl = await resolveFile(entry.data.report); // a file() field -> string URL
+const pdfUrl = await resolveFile(entry.data.report); // file() -> string URL
 const cover = await resolveImage(entry.data.cover, entry.filePath); // imagePath() or image()
 ---
 ```
 
-A build bundles only the files content references, so a path your own code writes does not resolve there, see [Files your own code uses](#files-your-own-code-uses).
-
-The integration generates types for the media backend you configure, so with a repository library `resolveImage()` is typed as `ImageMetadata` alone and call sites need no URL branch.
-
-The `demo` workspace uses exactly this pattern for its `Figure` and `Hero` blocks, so it doubles as
-an end-to-end example.
+The media picker writes absolute paths such as `/src/assets/hero.png`.
+A relative path needs the content file it was written in as the second argument, and must lead into `media.repo.directory`.
+Use absolute paths in component props, since a component does not know its entry.
 
 ### Videos and audio
 
-A video or an audio file is a `file()`: nothing optimizes it, so it is bundled as the file itself and `resolveFile()` hands back its URL.
-A video's poster is an `image()`, which is optimized like any other.
+Declare a video or audio file with `file()` and a poster with `image()`:
 
 ```ts title="src/cms.config.ts"
 Film: defineComponent({
@@ -142,8 +118,7 @@ Film: defineComponent({
 });
 ```
 
-`astronaut-cms/Video.astro` resolves both and passes every other attribute on to `<video>`.
-It sizes the element from the optimized poster, which carries the video's proportions, so the page does not jump when the video loads.
+`astronaut-cms/Video.astro` resolves both, sizes the element from the poster and passes other attributes on to `<video>`:
 
 ```astro title="src/components/Film.astro"
 ---
@@ -154,38 +129,16 @@ type Props = ComponentProps["Film"];
 const { src, poster, title } = Astro.props;
 ---
 
-<Video src={src} poster={poster} posterWidth={1920} aria-label={title} controls muted loop playsinline preload="none" />
+<Video src={src} poster={poster} posterWidth={1920} aria-label={title} controls preload="none" />
 ```
 
-The poster is encoded as webp unless `posterFormat` names another format, as with astro's `<Image>`.
-
+The poster becomes WebP unless `posterFormat` names another format.
+Put a `<track>` inside `<Video>` and resolve its `.vtt` file with `resolveFile()`.
 Audio needs no wrapper: `<audio src={await resolveFile(src)} controls />`.
-A `<track>` goes inside `<Video>`, with its `.vtt` file resolved the same way.
-
-### Relative paths
-
-Absolute paths are recommended, and the media picker writes them automatically. A relative path is
-also accepted when you pass the content file it is relative to as `base`:
-
-```astro
----
-import { resolveImage } from "astronaut-cms/images";
-
-// "../../assets/photo.png" written in src/content/blog/post.mdx
-const img = await resolveImage("../../assets/photo.png", "src/content/blog/post.mdx");
----
-```
-
-<Aside type="note">
-  A relative path must resolve into your `media.repo.directory`, since the map only covers that
-  folder. Nothing hands an MDX component the path of the entry it was written in, so prefer absolute
-  paths in props and keep `base` for the cases where you already have the entry in scope.
-</Aside>
 
 ### React islands
 
-React components render synchronously and cannot await, so optimize in an `.astro` component and pass the URLs down to the island.
-A block's `image()` props arrive resolved already:
+React components cannot await, so optimize in an `.astro` component and pass the URLs to the island:
 
 ```astro title="src/components/Gallery.astro"
 ---
@@ -195,7 +148,7 @@ import Carousel from "@/components/Carousel.tsx";
 
 type Props = ComponentProps["Gallery"];
 
-// A repository image is `ImageMetadata`, an object-store one a URL astro measures itself.
+// An object-store image is a URL, which Astro has to measure.
 const images = await Promise.all(
   Astro.props.images.map(async (src) =>
     (await getImage(typeof src === "string" ? { src, inferSize: true } : { src })).src,
@@ -206,59 +159,15 @@ const images = await Promise.all(
 <Carousel client:visible images={images} />
 ```
 
-## Assets live in the media directory
-
-The CMS checks every `image()`, `imagePath()` and `file()` reference when saving content.
-The referenced file must exist in the selected library.
-The CMS resolves relative paths against the entry file, just like the build and `resolveImage(src, base)`.
-
-Plain markdown links and `public/` URLs are unaffected, since they are ordinary strings and not
-asset fields.
-
 ## Object-store libraries
 
-Everything above describes the repository library, where astro's asset pipeline resolves and
-bundles the files. With `media.s3` configured beside it
-([Media Library](/astronaut-cms/guides/media-library/#where-files-are-stored)) the same fields and
-props can also name a file in the store, by its public URL:
+With [`media.s3`](/astronaut-cms/guides/media-library/#where-files-are-stored), the same fields and props can also hold the public URL of a file in the store:
 
 ```json
 { "cover": "https://cdn.example.com/photos/hero.png" }
 ```
 
-That URL is what astro resolves as a remote image by itself, so every kind of reference in the
-table above takes it without any help from the CMS. A markdown image is fetched and optimized by
-either markdown processor, and `resolveImage()` and `resolveFile()` hand it back unchanged:
-
-```astro
----
-import { resolveFile } from "astronaut-cms/files";
-import { resolveImage } from "astronaut-cms/images";
-
-const cover = await resolveImage("https://cdn.example.com/photos/hero.png"); // the URL itself
-const pdf = await resolveFile("https://cdn.example.com/reports/q3.pdf");
----
-```
-
-`astronaut-cms/Image.astro` takes both kinds of value, so one component serves either library:
-
-```astro
----
-import Image from "astronaut-cms/Image.astro";
----
-
-<Image src={Astro.props.src} alt={Astro.props.alt} />
-```
-
-For a remote image it passes `inferSize` to `astro:assets`, which reads the real dimensions from the
-image itself, at build time for a prerendered page. Pass an explicit `width` and `height` to skip that.
-The integration adds your `publicUrl` to astro's `image.remotePatterns` for you, which is what allows
-astro to fetch and optimize those images at all. A prerendered page then serves only the optimized
-variants, so no visitor downloads an original from the store.
-
-A collection field declared with astro's plain `image()` takes repository files only, since astro
-types its value as imported `ImageMetadata`. Wrap it in `libraryImage()` to take a file from either
-library:
+Astro's plain `image()` takes repository files only, so wrap it in a collection to allow both libraries:
 
 ```ts title="src/content.config.ts"
 import { libraryImage } from "astronaut-cms/config";
@@ -273,44 +182,33 @@ const posts = defineCollection({
 });
 ```
 
-A repository file still goes through astro's own `image()` and arrives as `ImageMetadata`, and an
-object-store file arrives as its URL, so the field is typed `ImageMetadata | string`. TypeScript then
-refuses to hand it to code that only handles `ImageMetadata`, and astro's `<Image>` asks for a
-`width` and `height` or `inferSize` as it does for any remote image. `astronaut-cms/Image.astro`
-takes it as it is. The admin's picker follows the declaration too: a plain `image()` field only
-offers the repository library, and a URL written into one is refused on save and fails the build.
+The value is then `ImageMetadata | string`.
+`astronaut-cms/Image.astro` renders both, while Astro's `<Image>` needs `width` and `height` or `inferSize` for a URL.
+`resolveImage()` and `resolveFile()` return URLs unchanged.
 
-The CMS reads an object-store URL back as the file it names, so the file counts as used, a deletion
-is refused and a rename updates the URL. Changing `publicUrl` later leaves the stored URLs pointing at the old base,
-and the media view lists them as references to missing files.
-
-Nothing of the store is bundled, because nothing of it is in the project: the build emits no copies,
-and a build cannot tell you an object-store asset is missing. The check moves earlier instead: the
-admin (and the assistant) refuse to write an `image()` or `file()` value that is not in the library
-it names, which is the same rule, applied when the content is written rather than when it is built.
+The integration adds `publicUrl` to Astro's `image.remotePatterns`, and prerendered pages serve only optimized variants.
+An adapter's image service (Vercel, Netlify or Cloudflare) needs no further setup.
+It fetches the originals from `publicUrl` at request time.
 
 ## What a build bundles
 
-In dev, every file of the media directory resolves, so a fresh upload works without a restart.
-The build checks references in collection fields, MDX props and Markdown images.
-A missing repository file fails the build with the entry and field or prop that referenced it.
-The CMS builds separate import maps for referenced images and files.
-Importing `resolveFile` from `astronaut-cms/files` alone keeps the image map out of that bundle.
+A build bundles only the repository files that content references.
+A referenced file missing from either library fails the build, which names the entry and field.
+In dev, every file of the media directory resolves.
 
-An on-demand route that imports the image resolver can cause Astro to publish originals for runtime optimization.
-Keep the resolver and components that import it in prerendered pages if you only need optimized images at build time.
-An imported image that never gets rendered can also leave an original in the output.
+Astro can publish the originals of images next to the optimized ones:
 
-Set `media.repo.failOnOriginalImages` to `true` to fail a build when a public output file matches a repository image byte for byte, even under a different name.
-This includes unchanged SVGs and images offered as downloads.
-When the admin publishes [public thumbnails](/astronaut-cms/guides/media-library/#thumbnails), the check skips its thumbnail directory.
-Set `media.repo.publicThumbnails` to `false` to skip publishing previews and check the entire output.
-The check is off by default and never deletes files.
+- An on-demand route that imports the image resolver does this, so keep the resolver and components using it in prerendered pages.
+  Server code that only needs files imports `resolveFile` from `astronaut-cms/files` alone.
+- An imported image that is never rendered does too.
+
+Set `media.repo.failOnOriginalImages` to `true` to fail a build whose public output contains a repository image byte for byte.
+This includes unchanged SVGs and images offered as downloads, but not the admin's [public thumbnails](/astronaut-cms/guides/media-library/#thumbnails).
 
 ### Files your own code uses
 
-A path written in site code rather than in an entry, the default Open Graph image of a layout say, is no reference of content, so a build does not bundle it, and `resolveImage()` fails naming the file.
-Import such a file directly instead:
+A path written in site code, such as a default Open Graph image, is not bundled, and `resolveImage()` fails on it.
+Import the file instead:
 
 ```astro
 ---
@@ -318,13 +216,10 @@ import og from "@/assets/og-default.png";
 ---
 ```
 
-The admin only knows the references your content holds, so it does not warn before deleting or renaming a file only site code uses.
-Such a deletion fails the next build, naming the missing import.
-The same holds for the entries of a collection the CMS leaves out, see [Content Collections](../content-collections/), whose references it does not read.
-
-The media library lists files through the storage backend, not through the bundle, so every upload stays visible and pickable in the admin panel whether or not anything references it yet.
+The admin does not know about such files, or about references in collections the CMS leaves out.
+Deleting or renaming one there breaks the next build, unless you protect it with [`isSiteMedia`](/astronaut-cms/guides/cms-config/#issitemedia).
 
 ## Downloadable files
 
-A file editors manage (a PDF, an archive) belongs in the media library, declared with `file()` and resolved with `resolveFile()`, which content-hashes it, and a build keeps it wherever a page links it.
-A file only site code links to can equally sit in `public/` and be referenced by URL (e.g. `/files/report.pdf`), served verbatim with no bundling step.
+Declare files that editors manage, such as PDFs, with `file()` and link them with `resolveFile()`.
+Files that only your code links to can sit in `public/`, such as `/files/report.pdf`.

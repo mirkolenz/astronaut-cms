@@ -3,14 +3,14 @@ title: Config Helpers
 description: API reference for defineCollection, definePage, defineHandler, pageError, defineLink, defineIcons, defineHooks, defineComponent, the schema helpers, file, link, anchor, localized, and the generated astronaut-cms:components module.
 ---
 
-These functions and types are exported from `astronaut-cms/config`, except for the generated [`astronaut-cms:components`](#astronaut-cmscomponents) module.
+Everything here is exported from `astronaut-cms/config`, except for the generated [`astronaut-cms:components`](#astronaut-cmscomponents).
 
-The other entry points are `astronaut-cms` (the integration), `astronaut-cms/images`, `astronaut-cms/files`, `astronaut-cms/content`, `astronaut-cms/admin`, `astronaut-cms/ui/*`, the `Image.astro` and `Video.astro` components, and the `styles.css` and `theme.css` stylesheets.
-`astronaut-cms/internal`, `astronaut-cms/endpoint`, `astronaut-cms/bootstrap`, `astronaut-cms/server-*` and `astronaut-cms/admin-*` are imported by the code the integration generates, they are no API of their own and change without notice.
+The other public entry points are `astronaut-cms` (the integration), `astronaut-cms/images`, `astronaut-cms/files`, `astronaut-cms/content`, `astronaut-cms/admin`, `astronaut-cms/ui/*`, the `Image.astro` and `Video.astro` components, and the `styles.css` and `theme.css` stylesheets.
+Any other path is internal and changes without notice.
 
 ## `defineCollection()`
 
-Types one entry of the `collections` export of `cms.config.ts`, keyed by collection name like `content.config.ts`.
+One entry of the `collections` export of `cms.config.ts`, see [Collection Options](/astronaut-cms/guides/cms-config/#collection-options).
 
 ```ts
 function defineCollection(options: CollectionOptions): CollectionOptions;
@@ -19,20 +19,16 @@ interface CollectionOptions {
   sort?: { by: "id" | "natural" | "file" } | { by: "field"; field: string }; // default: { by: "id" }
   label?: string; // default: the name, title-cased
   description?: string;
-  icon?: IconName;
+  icon?: IconName; // a Lucide or custom icon name
   preview?: string; // the path of an entry's page, such as "/blog/{id}/"
   titleField?: string; // a top-level string or localized() field, such as "title"
   localized?: boolean; // default: false
 }
 ```
 
-The `label`, `description` and `icon` name and explain the collection in the admin, and agents read the `label` and `description` too.
-`IconName` accepts [Lucide and custom names](/astronaut-cms/guides/cms-config/#icons) wherever the config takes an icon.
-A `localized` collection keeps every entry in a language directory, see [Multilingual Content](/astronaut-cms/guides/multilingual-content/#which-collections-are-localized).
-
 ## `definePage()`
 
-Types one page of the `sidebar` export of `cms.config.ts`, see [Sidebar](/astronaut-cms/guides/cms-config/#sidebar).
+One page of the `sidebar` export of `cms.config.ts`, see [Pages](/astronaut-cms/guides/cms-config/#pages).
 
 ```ts
 function definePage(options: PageOptions): PageOptions;
@@ -51,7 +47,7 @@ interface PageProps {
 
 ## `defineHandler()`
 
-Types the default export of a page's `handler` module, see [Handlers](/astronaut-cms/guides/cms-config/#handlers).
+The default export of a page's `handler` module, see [Handlers](/astronaut-cms/guides/cms-config/#handlers).
 
 ```ts
 function defineHandler(handler: PageHandler): PageHandler;
@@ -67,16 +63,29 @@ interface PageRequest {
 
 ## `pageError()`
 
-A failure of a page handler, which the page shows in its place, or which rejects the `send` of its mutation.
+A failure to return from a page handler, which the page shows to the editor.
 
 ```ts
 function pageError(message: string, status: number): Response;
 ```
 
+## `defineLink()`
+
+One link of the `sidebar` export of `cms.config.ts`, see [Sidebar](/astronaut-cms/guides/cms-config/#sidebar).
+
+```ts
+function defineLink(options: LinkOptions): LinkOptions;
+
+interface LinkOptions {
+  label: string;
+  href: string; // a path of the site or a full URL
+  icon?: IconName; // default: an external link icon
+}
+```
+
 ## `defineIcons()`
 
-Types the `icons` export of `src/cms.client.ts` and preserves its keys for autocomplete.
-Registered names take precedence over Lucide in the [CMS configuration](/astronaut-cms/guides/cms-config/#custom-icons).
+The `icons` export of `src/cms.client.ts`, see [Custom icons](/astronaut-cms/guides/cms-config/#custom-icons).
 
 ```ts
 type ComponentIcon = (props: { className?: string }) => ReactNode;
@@ -86,7 +95,7 @@ function defineIcons<T extends Record<string, ComponentIcon>>(icons: T): T;
 
 ## `defineHooks()`
 
-Types the `hooks` export of `src/cms.client.ts`, see [Hooks](/astronaut-cms/guides/cms-config/#hooks).
+The `hooks` export of `src/cms.client.ts`, see [Hooks](/astronaut-cms/guides/cms-config/#hooks).
 
 ```ts
 function defineHooks(hooks: HooksOptions): HooksOptions;
@@ -104,183 +113,103 @@ interface UploadPathRequest {
 }
 ```
 
-## `defineLink()`
-
-Types one link of the `sidebar` export of `cms.config.ts`.
-
-```ts
-function defineLink(options: LinkOptions): LinkOptions;
-
-interface LinkOptions {
-  label: string;
-  href: string; // a path of the site or a full URL
-  icon?: IconName; // default: an external link icon
-}
-```
-
 ## `defineComponent()`
 
-A type-safe wrapper for component definitions, which returns the definition as it is.
+One entry of the `components` export of `cms.config.ts` or of a component's `children`, see [Component Definition](/astronaut-cms/guides/cms-config/#component-definition).
 
 ```ts
 function defineComponent<T extends z.ZodType, C extends ChildrenConfig>(
   def: ComponentDefinition<T, C>,
 ): ComponentDefinition<T, C>;
-```
 
-### Usage
-
-```ts
-import { defineComponent } from "astronaut-cms/config";
-import { z } from "astro/zod";
-
-const Alert = defineComponent({
-  props: z.object({
-    type: z.enum(["info", "warning", "error"]),
-  }),
-  component: "@/components/Alert.astro",
-  children: "markdown",
-  label: "Alert",
-});
+interface ComponentDefinition<T extends z.ZodType = z.ZodType> {
+  props?: T | ((helpers: SchemaHelpers) => T);
+  component: string;
+  children?: "markdown" | Record<string, ComponentDefinition>;
+  kind?: "flow" | "text"; // default: "flow"
+  label?: string; // default: the key
+  description?: string;
+  collections?: CollectionName[];
+  summary?: string; // default: the first required text prop with a value, then any
+  icon?: IconName;
+}
 ```
 
 ## Schema helpers (`image`, `imagePath`, `file`, `link`, `anchor`, `richText`, `localized`, `reference`)
 
-A component's `props` may be written as a function, which receives the asset, link, anchor, rich text, localized and reference helpers:
+In `cms.config.ts`, write `props` as a function to receive the helpers.
+In `content.config.ts`, import them from `astronaut-cms/config`, except for `image()` and `reference()`, which come from Astro.
 
-```ts
-type SchemaHelpers = {
-  image: () => z.ZodType<ResolvedImage, string>; // written as a path, rendered resolved
-  imagePath: () => z.ZodString;
-  file: () => z.ZodString;
-  link: () => z.ZodString;
-  anchor: () => z.ZodString;
-  richText: (options?: { mode?: "inline" | "block" }) => z.ZodType<string, string>;
-  localized: <T extends z.ZodType>(schema: T) => z.ZodRecord<z.ZodString, T>;
-  reference: (collection: CollectionName) => z.ZodString;
-};
+| Helper               | Stores                                   | Your component or page receives                                                                             |
+| -------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `image()`            | The path of an image                     | `ImageMetadata`, or an object-store URL                                                                     |
+| `imagePath()`        | The path of a repository image           | The path, for `resolveImage()`                                                                              |
+| `file()`             | The path of a media file                 | The path, for `resolveFile()`                                                                               |
+| `link()`             | A URL or `#id`                           | The same string                                                                                             |
+| `anchor()`           | An element id, without `#` and spaces    | The same string                                                                                             |
+| `richText({ mode })` | Markdown                                 | HTML, for `set:html`                                                                                        |
+| `localized(schema)`  | One value per language                   | An object by language, see [Localized fields](/astronaut-cms/guides/multilingual-content/#localized-fields) |
+| `reference(name)`    | The id of an entry of another collection | In props the id, for `getEntry()`                                                                           |
 
-props: T | ((helpers: SchemaHelpers) => T);
-```
-
-The admin renders `image()`, `imagePath()` and `file()` as media library pickers.
-The component wrapper resolves an `image()` prop before rendering.
-An `imagePath()` prop keeps the repository path for `resolveImage()`, and a `file()` prop keeps the value for `resolveFile()`.
-See [Asset Handling](/astronaut-cms/guides/asset-handling/).
-
-### Usage
-
-```ts
-import { defineComponent } from "astronaut-cms/config";
-import { z } from "astro/zod";
-
-const Hero = defineComponent({
-  props: ({ image }) => z.object({ cover: image() }),
-  component: "@/components/Hero.astro",
-  children: "markdown",
-});
-
-const Download = defineComponent({
-  props: ({ file }) => z.object({ document: file(), label: z.string() }),
-  component: "@/components/Download.astro",
-});
-```
-
-`link()` creates a Zod string tagged with `x-cms-link` metadata.
-It accepts relative, `http`, `https`, `mailto` and `tel` URLs, and it is the only way to store a URL.
-Every other string field, `z.url()` aside, refuses a value that would act as a link, such as `https://example.com`, `//host`, `mailto:a@b.c` or `javascript:alert(1)`.
-`z.url()` works too, but it only takes absolute URLs, and the CMS limits it to the same schemes.
-
-```ts
+```ts title="src/cms.config.ts"
 const CallToAction = defineComponent({
-  props: ({ link }) => z.object({ label: z.string(), href: link() }),
+  props: ({ image, link, reference }) =>
+    z.object({ cover: image(), href: link(), contact: reference("team") }),
   component: "@/components/CallToAction.astro",
 });
 ```
 
-`anchor()` declares the prop that renders an element id, such as the `id` of a section.
-Its value is the id without `#` and without spaces.
-A link to `#id`, in a `link()` field or a Markdown link, has to name an anchor of the same entry, a Markdown heading of it by the id astro derives from its text, or `#top`.
-Each anchor may occur only once in an entry.
-A link inside a `richText()` field is not checked this way.
-Saving refuses a link that matches none, `astro build` fails on one and `astro dev` warns about it.
-A prop that points at an anchor, such as the target of a jump navigation, is a `link()` holding `#id`.
-Links to another page, such as `/services/#heating`, are not checked, since the routes of the site decide which entry a URL renders.
-
-```ts
-const Section = defineComponent({
-  props: ({ anchor }) => z.object({ id: anchor().optional(), title: z.string() }),
-  component: "@/components/Section.astro",
-  children: "markdown",
-});
-```
-
-Use `z.string()` for plain text and `z.string().meta({ multiline: true })` for a textarea.
-Use `richText()` when editors need formatting.
-The visual editor stores Markdown in Git and the schema returns HTML when Astro reads the entry.
-
-- `richText({ mode: "inline" })` allows bold, italic, inline code, line breaks and links in a single paragraph, without a wrapping `<p>`.
-- `richText()` defaults to `mode: "block"` and also allows multiple paragraphs, headings, lists and blockquotes.
-
-Both modes escape text, check links with the same rules as `link()`, and reject raw HTML, images and components.
-Use `set:html` with the parsed field in an element that accepts its contents.
-
-```astro
-<p set:html={ingredients} />
-<div set:html={overview} />
-```
-
-`reference(collection)` stores the id of an entry in another collection, which the admin offers as a picker and checks on save.
-The component receives the id and can look the entry up with `getEntry()`.
-`CollectionName` is the union of the collection names of the content config, generated like [`astronaut-cms:components`](#astronaut-cmscomponents), so a misspelled name is a type error.
-
-```ts
-const TeamMember = defineComponent({
-  props: ({ reference }) => z.object({ member: reference("team") }),
-  component: "@/components/TeamMember.astro",
-});
-```
-
-The integration reads `cms.config.ts` before Astro loads the collections.
-Keep `astro:content` imports in the site components and handlers that use them.
-Keep values both configs use, such as a shared `z.enum()` of colours, in a module of their own that each imports.
-
-`image` is not importable. A collection field takes astro's own `({ image })` and a component prop takes the one its props function is handed.
-Use `imagePath()` below to keep a repository image as a path instead.
-
-## `imagePath()`, `file()`, `link()`, `anchor()`, `richText()` and `localized()`
-
-Import these helpers from `astronaut-cms/config` to use them in collection fields.
-
 ```ts title="src/content.config.ts"
-import { file, imagePath, richText, link, localized } from "astronaut-cms/config";
+import { file, imagePath, link, localized, richText } from "astronaut-cms/config";
 
 const pages = defineCollection({
   loader: glob({ pattern: "**/*.mdx", base: "src/content/pages" }),
   schema: ({ image }) =>
     z.object({
-      cover: image(), // astro's helper: resolved into entry.data
-      preview: imagePath(), // repository path for resolveImage()
-      brief: file().optional(), // the CMS's: a path string, resolved with resolveFile()
-      website: link().optional(), // the only kind of field that may hold a URL
-      tagline: localized(z.string()), // { de: "…", en: "…" }, read with pickLocale()
-      teaser: richText({ mode: "inline" }).optional(),
-      overview: richText(),
+      cover: image(),
+      preview: imagePath(),
+      brief: file().optional(),
+      website: link().optional(),
+      tagline: localized(z.string()),
+      teaser: richText({ mode: "inline" }),
     }),
 });
 ```
 
-See [Localized fields](/astronaut-cms/guides/multilingual-content/#localized-fields) for `localized()`.
-Inside a `cms.config.ts` props function, take `file`, `link`, `anchor`, `richText` and `localized` from the helpers instead of importing them.
+`cms.config.ts` is read before the collections, so do not import `astro:content` there.
+Put values that both configs use in a module of their own.
+
+### `link()`
+
+Takes relative, `http`, `https`, `mailto` and `tel` URLs.
+`z.url()` takes absolute URLs with the same schemes.
+Every other string field refuses a value that would act as a link, such as `https://example.com`, `//host` or `javascript:alert(1)`.
+
+### `anchor()`
+
+Use it for a prop that renders an element id, and `link()` for one that points to it.
+A link to `#id` must name an anchor or a Markdown heading of the same entry, or `#top`, and each anchor may occur only once per entry.
+Saving and `astro build` fail otherwise.
+Links to another page, such as `/services/#heating`, and links inside `richText()` are not checked for their target.
+
+### `richText()`
+
+- `mode: "block"` (default) allows paragraphs, headings, lists and blockquotes, besides the inline formats.
+- `mode: "inline"` allows bold, italic, inline code, line breaks and links in one paragraph, without a wrapping `<p>`.
+
+Both reject raw HTML, images and components, and check links like `link()`.
+
+```astro
+<p set:html={teaser} />
+```
 
 ## `astronaut-cms:components`
 
-A module the integration generates from `cms.config.ts`.
-`astro sync`, `astro dev` and `astro build` regenerate it and its types, and so does every change to `cms.config.ts` during `astro dev`.
+Generated from `cms.config.ts` by `astro sync`, `astro dev` and `astro build`, and updated on every change during `astro dev`.
 
 ```ts
 declare module "astronaut-cms:components" {
-  /** The props each component renders with, every schema default applied and every image resolved, nested children included. */
+  /** The props each component receives, with defaults applied and images resolved. */
   export type ComponentProps = { [Name in ComponentName]: z.output<Schema[Name]> };
 
   /** Every component by name, for `<Content components={mdxComponents} />`. */
@@ -291,12 +220,10 @@ declare module "astronaut-cms:components" {
 }
 ```
 
-A wrapper parses the props it receives with the component's schema, so every `.default()` and transform applies, resolves every `image()` prop to `ImageMetadata` or an object-store URL, and renders the component of the definition's `component` with the result.
-It drops attributes the schema does not declare, which the admin and the build refuse in a body anyway, and throws an error naming the component for invalid props.
-Its type takes the declared props alone, as MDX writes them, where a prop with a `.default()` is optional.
+See [Rendering Components](/astronaut-cms/guides/cms-config/#rendering-components) for passing `mdxComponents` to a body.
+A wrapper drops undeclared attributes and throws an error naming the component for invalid props.
 
-Type each component with `ComponentProps`, which holds the props as the component receives them, with every default applied.
-A component without props gets an empty type, so it can add props a page passes it directly:
+Type each component with `ComponentProps`:
 
 ```astro title="src/components/Alert.astro"
 ---
@@ -310,24 +237,4 @@ const { type } = Astro.props;
 <div class={`alert alert-${type}`}>
   <slot />
 </div>
-```
-
-See [Rendering Components](/astronaut-cms/guides/cms-config/#rendering-components) for passing `mdxComponents` to a body.
-
-## `ComponentDefinition`
-
-The interface for a single component definition.
-
-```ts
-interface ComponentDefinition<T extends z.ZodType = z.ZodType> {
-  props?: T | ((helpers: SchemaHelpers) => T);
-  component: string;
-  children?: "markdown" | Record<string, ComponentDefinition>;
-  kind?: "flow" | "text";
-  label?: string;
-  description?: string;
-  collections?: CollectionName[];
-  summary?: string;
-  icon?: IconName; // a Lucide or custom icon name
-}
 ```

@@ -5,42 +5,18 @@ description: Expose the CMS to an AI agent running in the editor's own browser t
 
 import { Aside } from "@astrojs/starlight/components";
 
-[WebMCP](https://webmachinelearning.github.io/webmcp/) lets a page hand an AI agent callable tools instead of a page to scrape.
-With it enabled, the admin registers the CMS's own tools on `document.modelContext`, and an agent running in the editor's browser, the browser's built-in assistant or an extension they installed, can list collections, read and write entries, manage media, and see what is pending in the changeset.
+[WebMCP](https://webmachinelearning.github.io/webmcp/) offers the tools of the [built-in assistant](../ai-agent/) to an agent in the editor's own browser, such as the browser's assistant, an extension or the ChatGPT desktop app.
+The agent runs on the editor's AI account, so the `ai` options do not apply and the assistant can stay off.
 
-It is the same tool catalog the [built-in assistant](/astronaut-cms/guides/ai-agent/) uses, projected onto a second protocol.
-Adding a tool adds it to both.
-
-## How it differs from the assistant
-
-The agent is the editor's, not the deployment's.
-It runs in their browser, spends their own provider account, and never touches the relay, so none of the gateway, model list, or cost controls in `ai` apply, and the assistant does not need to be enabled at all.
-
-What it reaches is bounded exactly as the assistant is, because it goes through the same operations:
-
-- Every tool is one CMS API call, authenticated by the editor's existing session cookie.
-- Writes land in the draft branch and the pending changeset, for a human to review.
-- Deleting an entry or a media file is refused while content still references it, and a rename updates the references along with it.
-- Publishing and discarding are not offered. A `requestReview` tool opens the [review](/astronaut-cms/guides/ai-agent/#reviewing-what-the-agent-did) in the same tab instead, where the editor decides.
-- Agents can select cloud media. Only the editor can upload, rename, delete or restore a cloud file.
-
-See [what the agent may reach](/astronaut-cms/guides/ai-agent/#what-the-agent-may-reach) for the reasoning, which applies unchanged.
-
-The one genuine difference is that the agent is not one this project wrote, and it arrives without the assistant's system prompt.
-It is told only what the tool list says, so the descriptions carry that weight, and a `getContentModel` tool describes your collections, formats, media reference style, content languages and components on request.
-A `getComponents` tool returns the props of the components it names as JSON Schema, and its description says how to write a component in MDX.
-
-<Aside type="caution">
-  Tools are registered only while a signed-in editor has the admin open, and only for the admin's
-  own origin. Nothing is exposed on your site's public pages.
-</Aside>
+It works with the editor's session and has [the same limits as the assistant](../ai-agent/#what-the-agent-may-reach).
+To publish, it can only open the [review](../ai-agent/#reviewing-what-the-agent-did), where the editor decides.
+The tools exist only while a signed-in editor has the admin open, never on your public pages.
 
 ## Enable it
 
 ```ts title="astro.config.ts"
 cms({
-  admin: true,
-  storage: { type: "github", repo: "owner/repo", clientId: "..." },
+  // ...
   webmcp: {
     enabled: true,
     originTrialToken: "A1b2C3...",
@@ -48,25 +24,18 @@ cms({
 });
 ```
 
-| Property           | Type      | Default  | Description                                                    |
-| ------------------ | --------- | -------- | -------------------------------------------------------------- |
-| `enabled`          | `boolean` | required | Whether to register the CMS tools on `document.modelContext`   |
-| `originTrialToken` | `string`  | -        | Chrome origin trial token, served as the `Origin-Trial` header |
+| Property           | Type      | Default  | Description                                             |
+| ------------------ | --------- | -------- | ------------------------------------------------------- |
+| `enabled`          | `boolean` | required | Whether to offer the CMS tools to agents in the browser |
+| `originTrialToken` | `string`  | none     | Chrome origin trial token of the admin's origin         |
 
 ## Browser support
 
-WebMCP is a Chrome [origin trial](https://chromestatus.com/feature/5117755740913664), and Edge ships the same platform support.
-Without a token the API is simply absent and nothing is registered, so enabling it on an origin you have not registered is harmless but does nothing.
+- **Chrome and Edge** support WebMCP as an [origin trial](https://chromestatus.com/feature/5117755740913664). [Register the origin of your admin](https://developer.chrome.com/origintrials) and set the token, without one nothing is offered.
+- **The ChatGPT desktop app** supports it in its [built-in browser](https://learn.chatgpt.com/docs/webmcp). Open the admin there, sign in and keep the page open.
+- **Local development** works without a token after enabling `chrome://flags/#enable-webmcp-testing`.
 
-Register your deployment's origin at [developer.chrome.com/origintrials](https://developer.chrome.com/origintrials) and put the token in `originTrialToken`.
-Once WebMCP ships unflagged you can drop it.
-
-The ChatGPT desktop app supports WebMCP in its [built-in browser](https://learn.chatgpt.com/docs/webmcp).
-Open the admin there and sign in, and ChatGPT and Codex can use the tools while the page stays open.
-
-For local development, enable `chrome://flags/#enable-webmcp-testing` instead, which makes the API available on any origin.
-
-<Aside>
-  If you add a `Permissions-Policy` header in front of the admin, it has to allow `tools=(self)`.
-  WebMCP is gated by that feature, and a policy that omits it makes every registration fail.
+<Aside type="caution">
+  A `Permissions-Policy` header you add in front of the admin has to allow `tools=(self)`, or no
+  tool is registered.
 </Aside>

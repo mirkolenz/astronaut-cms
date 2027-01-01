@@ -6,18 +6,6 @@ description: Install Astronaut CMS and its required peer dependencies.
 import { Aside, Tabs, TabItem } from "@astrojs/starlight/components";
 
 Astronaut CMS requires Node.js 26, Astro 7 and React 19.
-Install the CMS package along with its peer dependencies.
-`vite` is a peer too, but Astro already depends on it, so it needs no install of its own.
-Schemas import Zod from `astro/zod`, the copy Astro ships, so there is no `zod` to install and your schemas and the CMS always share one copy.
-
-<Aside type="caution">
-  npm only warns about the Node.js version, so an older one installs cleanly, and `astro dev` or
-  `astro build` then stops with an error naming the version it found. Whatever builds your site
-  needs Node.js 26 as well, so pin it where your host reads it, for example in a `.node-version`
-  file for Cloudflare Workers Builds.
-</Aside>
-
-On Cloudflare Workers, set a [compatibility date](https://developers.cloudflare.com/workers/configuration/compatibility-dates/) of `2026-08-04` or later, which enables the `node:crypto` module the CMS needs.
 
 <Tabs>
 
@@ -39,14 +27,15 @@ pnpm add astronaut-cms @astrojs/react react react-dom
 
 </Tabs>
 
-<Aside type="tip">
-  If you want to use MDX content (recommended for block components), also install `@astrojs/mdx`:
+For MDX content and block components, also install `@astrojs/mdx`.
+Zod comes with Astro, import it from `astro/zod`.
 
-```sh
-npm install @astrojs/mdx
-```
-
+<Aside type="caution">
+  Your host needs Node.js 26 as well, or the build stops with an error. Pin it where the host reads
+  it, for example in a `.node-version` file for Cloudflare Workers Builds.
 </Aside>
+
+On Cloudflare Workers, set a [compatibility date](https://developers.cloudflare.com/workers/configuration/compatibility-dates/) of `2026-08-04` or later.
 
 ## Peer Dependencies
 
@@ -56,30 +45,19 @@ npm install @astrojs/mdx
 | `@astrojs/react` | `^7`    | React integration, added for the admin panel |
 | `react`          | `^19`   | React runtime                                |
 | `react-dom`      | `^19`   | React DOM renderer                           |
-| `vite`           | `^8`    | Shared with Astro, loads your configs        |
-
-## Optional Dependencies
-
-| Package        | Version | Purpose                          |
-| -------------- | ------- | -------------------------------- |
-| `@astrojs/mdx` | `^8`    | MDX support for block components |
-
-The admin ships compiled with its dependencies, stylesheet included, so the CMS adds no Tailwind plugin to your build and nothing but the peers above to your lockfile.
+| `vite`           | `^8`    | Installed with Astro                         |
+| `@astrojs/mdx`   | `^8`    | Optional, MDX support for block components   |
 
 ## Testing a local build
 
-Try an unreleased build as a tarball rather than a `file:` dependency.
-A `file:` link resolves `astro`, `react` and `vite` from the CMS checkout's own `node_modules`, and a second copy of `astro`, with its Zod, makes every `defineComponent` a type error.
+Install an unreleased build as a tarball.
+A `file:` link to the checkout brings a second copy of `astro`, which makes every `defineComponent` a type error.
 
 ```sh
 # in the astronaut-cms checkout
 npm pack
-# in your site
+# in your site, again after every npm pack
 npm install ../astronaut-cms/astronaut-cms-<version>.tgz
 ```
 
-Run that install again, with the path, after every `npm pack`.
-The version stays the same, so a plain `npm install` keeps the previous tarball, whose integrity the lockfile pinned.
-
-An `.npmrc` that disables `file:` dependencies with `allow-directory=none` style settings refuses the tarball as well.
-Add `allow-file=all` to your site's `.npmrc` for the install.
+If your `.npmrc` refuses `file:` dependencies, add `allow-file=all` for the install.

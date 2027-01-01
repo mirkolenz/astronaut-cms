@@ -5,13 +5,13 @@ description: Define and manage content collections with Astronaut CMS.
 
 import { Aside } from "@astrojs/starlight/components";
 
-Astronaut CMS works with Astro's standard content collection API.
-Define your collections in `src/content.config.ts` and the CMS admin panel will automatically generate editor forms from your Zod schemas.
+Define your collections in `src/content.config.ts` as usual, and the admin generates the editor forms from their Zod schemas.
+It supports Astro's `glob()` and `file()` loaders.
+Collections with any other loader, including one that wraps `glob()` such as Starlight's `docsLoader()`, are left out with a warning at startup.
 
 ## Glob Collections
 
-Glob collections store one entry per file.
-Use the `glob()` loader to match files by pattern.
+One file per entry, which suits entries that change independently:
 
 ```ts title="src/content.config.ts"
 import { defineCollection } from "astro:content";
@@ -23,7 +23,6 @@ const blog = defineCollection({
   schema: ({ image }) =>
     z.object({
       title: z.string(),
-      description: z.string(),
       date: z.coerce.date(),
       cover: image().optional(),
     }),
@@ -32,87 +31,50 @@ const blog = defineCollection({
 export const collections = { blog };
 ```
 
-The admin panel will display a form with fields for `title`, `description`, `date`, and an image picker for `cover`.
-
-The CMS reads the pattern exactly as Astro's loader does.
-The admin lists, and the build checks, only the files under `base` that the pattern matches.
-Without a `base`, that is the project root, as in Astro.
-Local storage in `astro dev` refuses a collection whose pattern starts at the project root, since editing it would hand every project file to the CMS, so give such a loader a `base`.
-Dotfiles never match, and a pattern starting with `!` excludes what the others match, such as `["**/*.md", "!drafts/**"]`.
-Creating or renaming an entry to a path the pattern does not match is refused, since the site would never load it.
-
-Entries have the ids Astro gives them, so `Über Uns.md` is the entry `über-uns`.
-A new entry is written to its id with the format's extension, so the CMS refuses an id Astro would spell differently and suggests Astro's spelling.
-With a collection's [`titleField`](/astronaut-cms/guides/cms-config/#collection-options), the dialog asks for the title and suggests an id from it as you type.
-Once you enter an id, the editor offers only formats whose full path matches the loader.
-A `slug` field that gives an entry another id than its file fails the build, since the CMS names entries by their files.
-A `generateId` passed to `glob()` cannot be mirrored, and the CMS warns about it at startup.
-A collection with any other loader, an inline one or one wrapping `glob()` such as Starlight's `docsLoader()`, is left out of the admin, and the CMS names it in a warning at startup.
+- Always set `base`. Local storage in `astro dev` refuses a pattern that starts at the project root.
+- The admin only lists, creates and renames entries whose path matches the pattern. Dotfiles never match, and a pattern starting with `!` excludes files.
+- Entries have Astro's ids, so `Über Uns.md` is `über-uns`, and the admin suggests that spelling for a new entry.
+- A `slug` field that changes an entry's id fails the build, and a custom `generateId` is not supported.
 
 ## File Collections
 
-File collections store multiple entries in a single file.
-Use the `file()` loader for JSON, YAML, or TOML data files.
+Several entries in one JSON, YAML or TOML file, which suits a short list that editors arrange by hand:
 
 ```ts title="src/content.config.ts"
-import { defineCollection } from "astro:content";
 import { file } from "astro/loaders";
-import { z } from "astro/zod";
 
 const authors = defineCollection({
   loader: file("src/data/authors.json"),
   schema: z.object({
     name: z.string(),
     email: z.email().optional(),
-    bio: z.string().optional(),
   }),
 });
-
-export const collections = { authors };
 ```
 
-File collections support both array and object layouts, which the admin panel detects automatically.
-
-Use one file for a list editors arrange by hand, such as a gallery.
-With `sort: { by: "file" }`, editors can drag entries into order and edit each card separately.
-The entries share a file version, so saving one can require another editor to reload a different entry.
-
-Use `glob()` with one file per entry when entries change independently and can be sorted by a field or ID.
-Use an exact filename for a singleton such as the homepage.
+The file holds an object keyed by id, or in JSON and YAML a list whose items have an `id` or `slug`.
+It cannot be saved while an item has no id or a duplicate one, since saving would drop that item.
+All entries share the file's version, so after another editor saves one entry you may have to reload yours.
 
 ## Source Collections
 
-A `file()` collection whose loader has a parser of its own, or whose file is not JSON, YAML or TOML, is a source collection, such as a BibTeX bibliography.
+A `file()` collection with its own parser, or with another file type, is edited as plain text, such as a BibTeX bibliography:
 
 ```ts title="src/content.config.ts"
-import { defineCollection } from "astro:content";
-import { file } from "astro/loaders";
-import { z } from "astro/zod";
 import { parse } from "@/lib/bibtex";
 
 const publications = defineCollection({
   loader: file("src/assets/publications.bib", { parser: parse }),
   schema: z.object({ title: z.string(), year: z.number() }),
 });
-
-export const collections = { publications };
 ```
 
-The admin opens the whole file as plain text and saves it whole, so a save joins the pending changes like any other edit.
-When the loader supplies a parser, the server runs it and checks the resulting entries against the collection schema before saving.
-The server also runs the original Zod rules for structured edits, including checks that depend on several fields.
-Keep parsers and schemas compatible with the runtime that hosts the admin.
-Image and reference fields receive source paths and ids during validation, and schema transforms never overwrite the editor's input.
-A file that does not exist yet starts empty.
-A save is refused when the file changed since it was opened, and the editor offers to reload it.
-
-A source collection cannot be sorted by file or localized because the editor treats it as one document.
-A field order still sorts its entries on the site with `sortEntries()`.
-A `reference()` to a source collection is typed in as an id rather than picked from a list, and the site's build resolves it.
+Before saving, the server runs the parser and checks the entries against the schema, so both must work in the runtime that hosts the admin.
+A source collection cannot use `sort: { by: "file" }` or `localized`, and a `reference()` to it is typed in as an id.
 
 ## Fixed entries
 
-List exact filenames to let editors update a fixed set of pages.
+List exact filenames to let editors update a fixed set of pages:
 
 ```ts title="src/content.config.ts"
 const legal = defineCollection({
@@ -121,15 +83,12 @@ const legal = defineCollection({
 });
 ```
 
-Every listed file is required at build time, including explicitly listed translations such as `de/privacy.md` and `en/privacy.md`.
-Editors and agents can update those files and restore missing ones.
-They cannot add other pages, rename or delete required entries, or duplicate one page into another.
-Missing required translations open as empty drafts.
-The admin opens a single page directly, even when it has multiple translations.
+Every listed file is required at build time, including translations such as `de/privacy.md`.
+Editors and agents can edit these pages and restore missing ones, but not add, rename, duplicate or delete any.
 
 ## Singletons
 
-A glob collection whose pattern names one literal file is a singleton, such as the master data of a company.
+A pattern that names one literal file is a singleton, such as the contact details of a company:
 
 ```ts title="src/content.config.ts"
 const company = defineCollection({
@@ -138,37 +97,22 @@ const company = defineCollection({
 });
 ```
 
-Read it with `getEntry("company", "company")`.
-The admin opens its entry form directly from the navigation and offers no way to create, duplicate, rename or delete an entry.
-The server refuses those operations too, for editors and agents alike.
-A build fails while the file is missing.
-
-With [content languages](/astronaut-cms/guides/multilingual-content/), a singleton can hold one file per language: a pattern of a language folder followed by one literal file, such as `*/site.yaml`.
-See [Localized singletons](/astronaut-cms/guides/multilingual-content/#localized-singletons).
+The admin opens its form directly, and your pages read it with `getEntry("company", "company")`.
+The rules of fixed entries apply, so the build fails without the file.
+For one file per language, see [Localized singletons](/astronaut-cms/guides/multilingual-content/#localized-singletons).
 
 ## Entry order
 
-Astro's `getCollection()` returns entries sorted by id, whatever order a file holds them in.
-Set `sort` per collection in the `collections` export of `src/cms.config.ts` to choose another order:
+Set `sort` per collection in `src/cms.config.ts`:
 
-| `sort`                             | Order                                                                         |
-| ---------------------------------- | ----------------------------------------------------------------------------- |
-| `{ by: "id" }` (default)           | By id, as astro returns them                                                  |
-| `{ by: "natural" }`                | By id, with numbers compared as numbers (`2` before `10`)                     |
-| `{ by: "file" }`                   | The order of the file, for file collections only                              |
-| `{ by: "field", field: "number" }` | By a top-level scalar field, compared like `natural`, entries without it last |
+| `sort`                             | Order                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------ |
+| `{ by: "id" }` (default)           | By id                                                                          |
+| `{ by: "natural" }`                | By id, with numbers compared as numbers (`2` before `10`)                      |
+| `{ by: "file" }`                   | The order of the file, for file collections only, which editors drag to change |
+| `{ by: "field", field: "number" }` | By a top-level scalar field, compared like `natural`, entries without it last  |
 
-```ts title="src/cms.config.ts"
-import { defineCollection } from "astronaut-cms/config";
-
-export const collections = {
-  authors: defineCollection({ sort: { by: "file" } }),
-};
-```
-
-The admin lists entries in that order, and only a file order offers reordering.
-A field order needs every entry read to list a collection, so it suits a field editors maintain anyway, such as a catalog number.
-Read the same order in your pages with `sortEntries()`:
+`getCollection()` always returns entries by id, so apply the same order in your pages with `sortEntries()`:
 
 ```astro title="src/pages/about.astro"
 ---
@@ -179,23 +123,12 @@ const authors = sortEntries(await getCollection("authors"));
 ---
 ```
 
-No `order` field is needed, so the schema holds nothing the editor has to maintain.
-
 ## References
 
-Use `reference()` to create relationships between collections.
+`reference()` shows a dropdown of the entries of another collection:
 
 ```ts title="src/content.config.ts"
 import { defineCollection, reference } from "astro:content";
-import { glob, file } from "astro/loaders";
-import { z } from "astro/zod";
-
-const authors = defineCollection({
-  loader: file("src/data/authors.json"),
-  schema: z.object({
-    name: z.string(),
-  }),
-});
 
 const blog = defineCollection({
   loader: glob({ pattern: "**/*.{md,mdx}", base: "src/content/blog" }),
@@ -204,16 +137,11 @@ const blog = defineCollection({
     author: reference("authors").optional(),
   }),
 });
-
-export const collections = { authors, blog };
 ```
 
-The admin panel renders reference fields as dropdown selectors populated with entries from the referenced collection, except for a [source collection](#source-collections), whose ids are typed in.
-Renaming an entry updates every reference to it in the same commit, and deleting one is refused while another entry still references it.
+Renaming an entry updates every reference to it in the same commit, and a referenced entry cannot be deleted.
 
 ## Schema Field Types
-
-The CMS admin panel generates appropriate form controls based on the Zod schema type:
 
 | Zod Type                  | Admin Panel Control                     |
 | ------------------------- | --------------------------------------- |
@@ -223,147 +151,83 @@ The CMS admin panel generates appropriate form controls based on the Zod schema 
 | `z.boolean()`             | Toggle switch                           |
 | `z.coerce.date()`         | Date picker                             |
 | `z.enum([...])`           | Dropdown select                         |
+| `z.literal()`             | Shown, not edited                       |
 | `image()`                 | Image picker (from media library)       |
 | `imagePath()`             | Repository image picker, returns a path |
 | `file()`                  | File picker (from media library)        |
 | `reference("collection")` | Reference dropdown                      |
 
-The fields of an entry are listed above its body, each label next to its control once the page is wide enough.
-An object is shown in place as a framed section, and an optional field left empty is left out of the file.
-A required field emptied is left out too, so the form flags it until it has a value, while a field with a `.default()` keeps an empty text rather than falling back to its default.
-A date picker writes an ISO date such as `2026-05-01`.
-When editing a timestamp, it keeps the written time zone and seconds.
-Correct unsupported date formats in the raw field editor before saving.
-A control that cannot show that it has no value, such as a toggle, a list or an object, offers to set one first.
-An optional enum offers **Not set** as an option of its dropdown.
-A value of a type the field does not take, such as a number in a text field, is shown as raw JSON to correct, and a `z.literal()` is shown but not edited.
+- An emptied field is left out of the file. The form flags it if it is required, and a field with a `.default()` keeps an empty text instead.
+- Dates are written as ISO dates such as `2026-05-01`. An existing timestamp keeps its time zone and seconds.
+- A value of the wrong type, or an unsupported date format, is shown raw so you can correct it.
 
 ### Lists of Objects
 
-A list or record of objects shows one row per item, named by its summary and its first image.
-The items are reordered by dragging, each has a menu to duplicate, copy, cut or delete it, and a new item is added at the end and opens right away.
-In the fields of an entry, clicking an item unfolds its fields in place, and an item a save refused opens by itself.
-In the inspector, an item opens on a page of its own with breadcrumbs back, so lists inside lists can nest as deep as their schema goes.
-The clipboard holds an item as JSON, so pasting takes it into any list its fields fit.
-A list or record of single values, such as tags, is edited in rows instead, which are reordered by dragging too.
+Each item is a row named by its summary and first image.
+Drag to reorder, and use the row's menu to duplicate, copy, cut or delete it.
+A copied item can be pasted into any list its fields fit.
 
 ### Labels and Groups
 
-A field is labeled with its key in words, such as "Cta Href" for `ctaHref`.
-Zod's `.meta()` changes how the form presents it:
+Fields are labeled by their key in words, such as "Cta Href" for `ctaHref`.
+Zod's `.meta()` changes how a field is presented, in collections and component props alike:
 
 ```ts
 z.object({
   ctaHref: z.string().meta({ title: "Button link", description: "Where the button leads." }),
-  theme: z.enum(["light", "dark"]).meta({ group: "Appearance" }),
-});
-```
-
-`title` replaces the label, and `description` (or `.describe()`) is shown below the field.
-Fields that share a `group` are listed together in a section that opens on demand, after the fields without one.
-`multiline: true` edits a text in a textarea, and `labels` names the options of an enum:
-
-```ts
-z.object({
   intro: z.string().meta({ multiline: true }),
-  layout: z.enum(["mosaic", "grid"]).meta({ labels: { mosaic: "Mosaic", grid: "Equal tiles" } }),
+  layout: z.enum(["mosaic", "grid"]).meta({
+    group: "Appearance",
+    labels: { mosaic: "Mosaic", grid: "Equal tiles" },
+  }),
 });
 ```
 
-The same keys work for the props of a component.
+| Key           | Effect                                                             |
+| ------------- | ------------------------------------------------------------------ |
+| `title`       | Replaces the label                                                 |
+| `description` | Shown below the field, like `.describe()`                          |
+| `group`       | Lists fields of the same group in a collapsible section at the end |
+| `multiline`   | Edits a text in a textarea                                         |
+| `labels`      | Names the options of an enum                                       |
 
 ### Rich text fields
 
 Use [`richText()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-imagepath-file-link-anchor-richtext-localized-reference) for formatted text inside a structured entry.
-The CMS edits the field visually and stores Markdown in the file.
-The schema returns HTML for Astro's `set:html`.
-
-```ts
-import { z } from "astro/zod";
-import { richText } from "astronaut-cms/config";
-
-const apartment = z.object({
-  name: z.string(),
-  caption: richText({ mode: "inline" }),
-  overview: richText(),
-});
-```
+It is edited visually, stored as Markdown and returned as HTML for `set:html`.
 
 <Aside type="tip">
-  Astro's `image()` imports the image and returns `ImageMetadata`. To keep a repository image or
-  file as a path, import `imagePath()` or `file()` from `astronaut-cms/config`. See [Asset
+  Astro's `image()` returns `ImageMetadata`. To keep a path instead, use `imagePath()` or `file()`
+  from `astronaut-cms/config`, see [Asset
   Handling](/astronaut-cms/guides/asset-handling/#deferring-image-imports).
 </Aside>
 
 ## Editing the Body
 
-The body of a Markdown or MDX entry is edited as blocks: text, lists, tables, images and the components from `cms.config`.
-One insert menu adds all of them.
-It opens from typing `/`, and from the plus button next to a block.
-Markdown only knows blank lines between blocks, so an empty line is never written to the file.
-The editor keeps unsupported regions as source blocks and opens unsupported rich text fields in source mode.
-Use source mode for syntax added by site plugins, since visual edits use standard Markdown escaping.
+The body of a Markdown or MDX entry is edited as blocks: text, lists, tables, images and your components.
 
-Selecting text shows a toolbar to format it, to link it, and to turn its block into another kind.
-Bare link destinations such as `photo.png` and `example.org` are relative paths.
-Use a full HTTP or HTTPS URL such as `https://example.org` for an external site.
-A destination such as `//example.org` needs an explicit scheme.
-With the keyboard, Alt+F10 goes to the toolbar and Escape back to the text.
-Next to a block is a handle: dragging it moves the block, also into and out of components, and clicking it opens the actions of the block.
-A table grows with the buttons at its edges, and the cell with the caret has a menu for its row and column.
-Images dropped or pasted into the body are uploaded to the repository, and clicking one offers to replace it, describe it or remove it.
-Cancelling edits discards pending insertions and leaves uploaded images in the media library.
+- **Insert** a block by typing `/` or with the plus button next to a block.
+- **Format** selected text with the toolbar, which Alt+F10 reaches from the keyboard.
+- **Move** a block by dragging its handle, or click the handle for more actions. Cut and paste moves it to another entry.
+- **Edit a component** by selecting it, which shows its props in the panel next to the body. Otherwise that panel shows the outline.
+- **Add images** by dropping or pasting them, which uploads them to the repository at once. They stay in the media library when you cancel the edit.
+- **Link** to other sites with the full URL, since `example.org` is a relative path.
+- **Edit the source** from the menu at the top. A body the editor cannot read opens there with the reason. Use it for syntax added by site plugins too.
 
-While no component is selected, the panel next to the body shows its outline, where blocks are dragged and opened the same way.
-Selecting a component shows its props there instead.
-
-To move a block to another entry, cut or copy it from its actions, or with the keyboard, and paste it where it belongs.
-The clipboard holds it as MDX, so it can also be pasted into the source view or another editor.
-Pasting checks where the content goes: a structured child only fits into its parent, and a line of text only takes inline components.
-
-The menu at the top of the body opens its source.
-A body the editor cannot read opens there on its own, with the reason above it.
-
-### Undo
-
-Undo and redo, from the buttons next to Save or with the usual keys, take back the latest change of the page, whether in its fields, its body or the props of a component.
-Typing into one field in quick succession is one step.
-The history starts over with each page, so leaving a page with unsaved changes asks first.
+Undo and redo cover the fields, the body and component props of the page, and start over when you leave it.
 
 ## Supported Content Formats
 
-Glob collections support the following file formats:
+| Collection | Formats                                                                                                                                                         |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Glob       | Markdown (`.md`), MDX (`.mdx`) and Markdoc (`.mdoc`, edited as source once it has tags) with YAML or TOML frontmatter, or one JSON, YAML or TOML file per entry |
+| File       | JSON, YAML and TOML                                                                                                                                             |
 
-- **Markdown** (`.md`): YAML frontmatter + body
-- **MDX** (`.mdx`): YAML frontmatter + body with JSX components
-- **Markdoc** (`.mdoc`): YAML frontmatter + body, which is edited as source once it has tags
-- **JSON, YAML and TOML** (`.json`, `.yaml`, `.yml`, `.toml`) with one entry per file
+Saving runs no formatter and changes only the blocks and values you edited.
+Edited component tags wrap at 100 characters, so set `printWidth` to 100 if you use a formatter.
 
-Frontmatter may also be TOML between `+++` fences, as astro reads it, and a save keeps it TOML.
+Some edits lose formatting:
 
-File collections support:
-
-- **JSON** (`.json`): arrays or objects with `id` fields
-- **YAML** (`.yaml`, `.yml`): objects with `id` keys
-- **TOML** (`.toml`): objects
-
-Saving does not run a formatter.
-A visual edit changes only the blocks it touches, also within a component, and the rest of the body stays as it is in the file.
-In an edited block, an MDX component tag over 100 characters gets one prop per line, and a longer list or object one item per line.
-Set `printWidth` to 100 if your formatter uses another width.
-Components within a line of text stay on one line.
-Markdown inside a component starts at the margin with blank lines around it, since formatters break it when it is indented.
-Static prop values are reformatted this way, while values with variables, comments, or template literals stay as written.
-Source edits keep their spelling inside the body, including code examples.
-The CMS normalizes line endings and blank lines around the body.
-
-Unchanged data keeps its source.
-Changed JSON uses two spaces per indentation level, and keeps short lists and objects on the line they had.
-JSON and YAML reuse the spelling of unchanged numbers.
-If several list items round to the same JavaScript number, the editor keeps their spellings in source order.
-Edit the file directly when the exact choice matters.
-Editing YAML expands aliases and merge keys, which can change the layout and placement of comments.
-A comment above a list can stay with the list when its first item moves.
-Duplicating an entry leaves its leading comments on the original.
-Editing TOML rewrites the data without comments.
-A file collection with an item that has no `id` or a duplicate one is read as astro reads it, but not saved until the file is fixed, since the save would drop that item.
+- Editing TOML drops its comments.
+- Editing YAML expands aliases and merge keys, and a comment above a list can stay there when its first item moves.
+- Duplicating an entry leaves its leading comments on the original.

@@ -5,75 +5,67 @@ description: Edit content in several languages, and see which translations are m
 
 import { Aside } from "@astrojs/starlight/components";
 
-Astronaut CMS reads the languages your site already declares in `astro.config.ts` and edits the collections you mark as localized language by language.
-
 ## Setup
 
-Declare your languages the way Astro's [internationalization guide](https://docs.astro.build/en/guides/internationalization/) describes:
+1. Declare your languages in Astro's [`i18n` config](https://docs.astro.build/en/guides/internationalization/):
 
-```ts title="astro.config.ts"
-export default defineConfig({
-  i18n: {
-    defaultLocale: "en",
-    locales: ["en", "de"],
-  },
-  integrations: [mdx(), cms()],
-});
-```
+   ```ts title="astro.config.ts"
+   export default defineConfig({
+     i18n: {
+       defaultLocale: "en",
+       locales: ["en", "de"],
+     },
+     integrations: [mdx(), cms()],
+   });
+   ```
 
-Then organize each localized collection into one directory per language, as [Astro's i18n recipe](https://docs.astro.build/en/recipes/i18n/) recommends:
+2. Give each localized collection one directory per language.
+   Files with the same path below it are translations of each other:
 
-```
-src/content/posts/
-├── en/
-│   ├── hello-world.mdx
-│   └── release-notes.mdx
-└── de/
-    └── hello-world.mdx
-```
+   ```
+   src/content/posts/
+   ├── en/
+   │   ├── hello-world.mdx
+   │   └── release-notes.mdx
+   └── de/
+       └── hello-world.mdx
+   ```
 
-Entry ids become `en/hello-world` and `de/hello-world`.
-Astro lowercases ids, so name a regional locale by a lowercase path and keep its tag in `codes`, such as `{ path: "en-us", codes: ["en-US"] }`.
-The part after the language is the same across translations, and that is how the CMS pairs them up.
+3. Mark the collection as localized:
 
-Finally, mark the collection as localized in `cms.config.ts`:
+   ```ts title="src/cms.config.ts"
+   import { defineCollection } from "astronaut-cms/config";
 
-```ts title="src/cms.config.ts"
-import { defineCollection } from "astronaut-cms/config";
+   export const collections = {
+     posts: defineCollection({ localized: true }),
+   };
+   ```
 
-export const collections = {
-  posts: defineCollection({ localized: true }),
-};
-```
+Astro lowercases ids, so give a regional locale a lowercase path and keep its tag in `codes`, such as `{ path: "en-us", codes: ["en-US"] }`.
 
 ## In the admin panel
 
-A localized collection is edited one language at a time:
-
-- **Language tabs** replace the locale directories in the collection listing, and switching keeps the folder you were browsing (`en/guides` lands on `de/guides`).
-- **Translation badges** on every entry show which languages it exists in. A dashed, faded badge means that translation is missing, which helps when your site silently falls back to the default language, where a missing translation is otherwise invisible.
-- **A language switcher** in the entry editor jumps between an entry's translations. Languages it does not have yet appear with a `+`: choosing one creates the translation as a copy of the entry on screen, so you translate real text and keep its frontmatter, components and media instead of starting from an empty form.
-- **New entries** get a language dropdown, so the CMS writes the file into the right directory for you.
-- **The AI assistant** is told your languages and the id convention, so you can ask it to translate an entry and it will write the counterpart under the target language.
+- **Language tabs** list one language at a time and keep the folder you are in.
+- **Translation badges** on each entry show its languages. A dashed, faded badge marks a missing translation.
+- **The language switcher** in the editor opens another translation. A language with a `+` is missing, and choosing it creates a copy of the current entry to translate.
+- **New entries** ask for their language.
+- **The AI assistant** knows your languages and can translate an entry.
 
 ## Which collections are localized
 
-Only the collections with `localized: true` are, so a localized `posts` collection and a language-neutral `publications` collection can live side by side.
-Every entry of a localized collection has to sit inside a language directory.
-An entry outside one fails the build (`astro dev` warns), and the admin and the AI assistant refuse to create or rename an entry without a language.
-The admin lists such an entry at the root of the collection, marked as having no language, so it can be moved or deleted.
-Marking a collection as localized without content languages, or marking a file collection, fails the build too.
+Only collections with `localized: true` are.
+Every entry of one must sit in a language directory.
+An entry outside one fails the build, and the admin lists it at the root of the collection so you can move or delete it.
+Without content languages, `localized: true` fails the build.
 
 <Aside>
-  File collections (a single JSON, YAML, or TOML file) are never split by language, since their
-  entries are not stored as separate files. Use a [localized field](#localized-fields) for what
-  differs per language instead.
+  A file collection cannot be localized. Use a [localized field](#localized-fields) for the values
+  that differ per language.
 </Aside>
 
 ## Localized singletons
 
-A localized singleton holds one file per language, such as the texts of a site's header and footer.
-Its pattern is a language folder followed by one literal file, and `cms.config.ts` marks it as `localized` like any other collection:
+For one file per language, such as the texts of a header and footer, use a language folder followed by one literal file and set `localized: true`:
 
 ```ts title="src/content.config.ts"
 const texts = defineCollection({
@@ -82,14 +74,12 @@ const texts = defineCollection({
 });
 ```
 
-The admin opens the default language's entry from the navigation, and the language switcher of the entry moves between the others, with a `+` creating a missing one as a copy.
-Nothing else creates, renames or deletes an entry.
-The default language's file is required, and the build fails without it, while a translation may be missing or deleted, since the site falls back to the default language.
+The admin opens the default language's entry, and the language switcher creates the others.
+The build fails without the default language's file, while translations may be missing.
 
 ## Localized fields
 
-A language-neutral entry often holds a few values that differ per language, such as a translated title next to an address and a logo.
-Declare them with `localized()`, which takes the schema of one language's value:
+Use `localized()` for single values that differ per language in an otherwise shared entry:
 
 ```ts title="src/content.config.ts"
 import { localized } from "astronaut-cms/config";
@@ -98,7 +88,6 @@ const company = defineCollection({
   loader: glob({ pattern: "company.yaml", base: "src/content" }),
   schema: ({ image }) =>
     z.object({
-      name: z.string(),
       logo: image(),
       slogan: localized(z.string()),
       hours: localized(z.object({ days: z.string(), time: z.string() })),
@@ -112,17 +101,13 @@ slogan:
   en: Wine and holidays on the Moselle
 ```
 
-Choose a language once for the entry to edit all its localized fields together.
-Shared fields such as the logo stay the same in every language.
-When translating, expand the default language to read the original or copy it into an empty translation.
-The default language is required on save and at build time.
-If a save fails on a translation, the editor selects the first affected language and highlights any others.
-Component props have their own language controls.
-Use `localized` from the helpers passed to the props function.
+Editors switch the language once for all localized fields of the entry and can copy the default language into an empty translation.
+The default language is required, translations are not.
+In component props, take `localized` from the helpers of the props function.
 
 ## Reading localized content
 
-`astronaut-cms/content` reads localized content the way the admin edits it, falling back to the default language:
+The functions of `astronaut-cms/content` fall back to the default language:
 
 ```astro title="src/pages/[lang]/index.astro"
 ---
@@ -140,14 +125,12 @@ const slogan = pickLocale(company.data.slogan, lang);
 ---
 ```
 
-Use `resolveLocale(company.data.slogan, lang)` when the page also needs to know which language it displays.
-It returns `{ value, locale, isFallback }`, so you can set a `lang` attribute or show a translation notice.
-
-Each localized entry comes with its `slug`, the id without the language, which is the path a site usually routes it under.
+Each localized entry has a `slug`, its id without the language, to route it under.
+`resolveLocale(company.data.slogan, lang)` returns `{ value, locale, isFallback }`, for example to set a `lang` attribute.
 
 ## Overriding the languages
 
-Pass `i18n` to `cms()` to use a different set of languages than the site routes with, or `false` to turn the feature off, which leaves no collection to mark as localized:
+Pass `i18n` to `cms()` to use other languages than the site routes with, or `false` to turn the feature off:
 
 ```ts title="astro.config.ts"
 cms({
@@ -156,6 +139,6 @@ cms({
 ```
 
 <Aside type="note">
-  `i18n` is about your **content**. The separate `locale` option sets the language of the **admin
-  panel itself**, which editors can also change from the header.
+  `i18n` is about your **content**. The `locale` option sets the language of the **admin panel**,
+  which editors can also change from the header.
 </Aside>

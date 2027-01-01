@@ -5,141 +5,71 @@ description: Complete API reference for the CMS integration configuration types.
 
 ## `CmsConfig`
 
-Options passed to the `cms()` integration function in `astro.config.ts`.
-A key the integration does not know fails the build with its name, so a misspelled or removed option never goes unnoticed.
+Options of `cms()` in `astro.config.ts`.
+An unknown key fails the build.
 
-```ts
-interface CmsConfig {
-  config?: string;
-  admin?: boolean;
-  adminOrigin?: string;
-  privacyUrl?: string;
-  legalNoticeUrl?: string;
-  storage?: StorageConfig;
-  localStorageInDev?: boolean;
-  media?: MediaConfig;
-  locale?: "en" | "de";
-  i18n?: { locales?: string[]; defaultLocale?: string } | false;
-  deployments?: DeploymentsConfig;
-  ai?: AiConfig;
-  webmcp?: WebmcpConfig;
-  contact?: string;
-  access?: AccessConfig;
-  session?: SessionConfig;
-}
-```
-
-| Property            | Type                   | Default                   | Description                                                                                                         |
-| ------------------- | ---------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `config`            | `string`               | auto-discovered           | Path to the CMS config file, absolute or relative to the project root, default `cms.config.*` in `srcDir`           |
-| `admin`             | `boolean`              | required with Git storage | Build the admin instead of the site, see [`admin`](#admin)                                                          |
-| `adminOrigin`       | `string`               | -                         | Public origin of the deployed admin and OAuth callback, [required to deploy it](#adminorigin)                       |
-| `privacyUrl`        | `string`               | none                      | Public HTTPS link to the [privacy notice](../../guides/security/#privacy-before-deployment) on the sign-in screen   |
-| `legalNoticeUrl`    | `string`               | none                      | Public HTTPS link to the operator's legal notice on the sign-in screen                                              |
-| `storage`           | `StorageConfig`        | `{ type: "local" }`       | Storage backend configuration                                                                                       |
-| `localStorageInDev` | `boolean`              | `true`                    | Edit the working tree during `astro dev` instead of the configured backend. Required with `media.s3`                |
-| `media`             | `MediaConfig`          | `{}`                      | Media libraries configuration                                                                                       |
-| `locale`            | `"en" \| "de"`         | site's language or `"en"` | Default admin panel UI language, the language of the site's `i18n.defaultLocale` where the admin speaks it          |
-| `i18n`              | `ContentI18n \| false` | the site's `astro` i18n   | Content languages                                                                                                   |
-| `deployments`       | `DeploymentsConfig`    | -                         | How your host deploys the site and each draft branch, see [`deployments`](#deployments)                             |
-| `ai`                | `AiConfig`             | disabled                  | Built-in assistant, see [AI Assistant](/astronaut-cms/guides/ai-agent/)                                             |
-| `webmcp`            | `WebmcpConfig`         | disabled                  | Expose the CMS tools to agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/) |
-| `contact`           | `string`               | -                         | Who editors turn to for what the CMS cannot take, such as oversized files, or when the server fails: email or URL   |
-| `access`            | `AccessConfig`         | -                         | The access proxy in front of the admin, see [`access`](#access)                                                     |
-| `session`           | `SessionConfig`        | -                         | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                   |
+| Property            | Type                                                      | Default                     | Description                                                                                                       |
+| ------------------- | --------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `config`            | `string`                                                  | `cms.config.*` in `srcDir`  | Path to the CMS config file, absolute or relative to the project root                                             |
+| `admin`             | `boolean`                                                 | required with Git storage   | Build the admin instead of the site, see [`admin`](#admin)                                                        |
+| `adminOrigin`       | `string`                                                  | required to build the admin | Public origin of the deployed admin, see [`adminOrigin`](#adminorigin)                                            |
+| `privacyUrl`        | `string`                                                  | none                        | Public HTTPS link to the [privacy notice](../../guides/security/#privacy-before-deployment) on the sign-in screen |
+| `legalNoticeUrl`    | `string`                                                  | none                        | Public HTTPS link to the operator's legal notice on the sign-in screen                                            |
+| `storage`           | [`StorageConfig`](#storageconfig)                         | `{ type: "local" }`         | Where content is stored                                                                                           |
+| `localStorageInDev` | `boolean`                                                 | `true`                      | Edit the working tree during `astro dev` instead of the configured backend. Cannot be `false` with `media.s3`     |
+| `media`             | [`MediaConfig`](#mediaconfig)                             | `{}`                        | Media libraries                                                                                                   |
+| `locale`            | `"en" \| "de"`                                            | site's language or `"en"`   | Default language of the admin, which editors can change until they close the tab                                  |
+| `i18n`              | `{ locales?: string[]; defaultLocale?: string } \| false` | the site's `i18n`           | [Content languages](../../guides/multilingual-content/), `false` disables multilingual editing                    |
+| `deployments`       | `DeploymentsConfig`                                       | none                        | How your host deploys the site and each draft branch, see [`deployments`](#deployments)                           |
+| `ai`                | `AiConfig`                                                | disabled                    | Built-in assistant, see [AI Assistant](/astronaut-cms/guides/ai-agent/)                                           |
+| `webmcp`            | `WebmcpConfig`                                            | disabled                    | CMS tools for agents in the editor's browser, see [Browser Agents](/astronaut-cms/guides/browser-agents/)         |
+| `contact`           | `string`                                                  | none                        | Email or URL editors turn to when the CMS refuses something or the server fails                                   |
+| `access`            | `AccessConfig`                                            | none                        | The access proxy in front of the admin, see [`access`](#access)                                                   |
+| `session`           | `SessionConfig`                                           | see below                   | How long a sign-in lasts and how often it is confirmed, see [`session`](#session)                                 |
 
 ### `admin`
 
-Whether `astro build` builds the admin and its API instead of the site.
-The site and the admin each [have a deployment of their own](../../guides/astro-config/#deploying-the-admin), while `astro dev` always serves both together.
-It has no default with Git storage, so no deployment builds the wrong one by accident.
-Local storage has no admin to deploy, so you can leave it out there.
+Whether `astro build` builds the admin and its API instead of the site, which [deploy separately](../../guides/astro-config/#deploying-the-admin).
+`astro dev` always serves both.
 
-With `true`, the build requires Git storage, an SSR adapter, `adminOrigin` and Astro's `site`.
-With `false`, it holds no part of the admin and can stay static.
-It still checks the content and downloads Git LFS files.
+- `true` requires Git storage, an SSR adapter, `adminOrigin` and Astro's `site`.
+- `false` builds the site without any part of the admin. It still checks the content and downloads Git LFS files.
 
 ### `adminOrigin`
 
-The HTTPS origin of the deployed admin, such as `https://cms.example.com`, the one host and port that serves its pages and API.
-The CMS uses the public scheme for OAuth callbacks and cookies even when a proxy forwards requests over HTTP.
-HTTP origins are accepted for loopback testing.
-
-It has to be on another host than Astro's `site`, such as a subdomain, which [protects editors from the site's own pages](../../guides/security/#give-the-admin-its-own-address).
-`astro dev` ignores it.
-
-### `i18n`
-
-Content languages, inherited from the site's own `i18n` in `astro.config.ts`.
-Set it to override them, or to `false` to disable multilingual editing.
-Which collections are localized is set per collection with [`localized`](/astronaut-cms/reference/config-helpers/#definecollection).
-
-```ts
-{
-  locales?: string[];
-  defaultLocale?: string;
-}
-```
-
-See the [Multilingual Content](../../guides/multilingual-content/) guide.
+The HTTPS origin of the deployed admin, such as `https://cms.example.com`.
+Requests to any other host are refused.
+It has to be on another host than Astro's `site`, which [protects editors from the site's own pages](../../guides/security/#give-the-admin-its-own-address).
+HTTP is accepted for loopback addresses only, and `astro dev` ignores it.
 
 ### `deployments`
 
-How your host deploys the site and each draft branch of a Git backend.
-The admin links the draft branch's preview, shows while it builds, and links the page of each changed entry.
-After publishing, it follows the deployment of Astro's [`site`](https://docs.astro.build/en/reference/configuration-reference/#site) the same way.
+See [Branch Previews](../../guides/branch-previews/) for the setup.
 
-```ts
-{
-  preview?: string;
-  checks?: string[];
-  builds?: "on-demand" | "every-save";
-}
-```
-
-| Property  | Type                          | Default               | Description                                                                                                                    |
-| --------- | ----------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `preview` | `string`                      | -                     | URL pattern of a draft branch's deployment, with `{branch}` (e.g. `cms/alice`) or `{slug}` (`cms-alice`)                       |
-| `checks`  | `string[]`                    | required with preview | Exact names of the commit statuses or check runs that report the preview and the site, such as the names of the deploy CI jobs |
-| `builds`  | `"on-demand" \| "every-save"` | `"on-demand"`         | When the host builds the draft branch                                                                                          |
-
-With local storage in `astro dev`, builds are simulated, see [Local Storage](../../guides/storage-backends/#local-storage).
-See the [Branch Previews](../../guides/branch-previews/) guide.
+| Property  | Type                          | Default                 | Description                                                                                         |
+| --------- | ----------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `preview` | `string`                      | none                    | URL pattern of a draft branch's deployment, with `{branch}` (`cms/alice`) or `{slug}` (`cms-alice`) |
+| `checks`  | `string[]`                    | required with `preview` | Exact names of the commit statuses, check runs or CI jobs that report the preview and the site      |
+| `builds`  | `"on-demand" \| "every-save"` | `"on-demand"`           | When the host builds the draft branch                                                               |
 
 ### `access`
 
-The access proxy in front of the admin, which signs who is asking into a header as a JWT.
-The deployed CMS requires a valid token on every admin page and API request and [binds sessions to the proxy identity](../../guides/security/#behind-an-access-proxy).
-`astro dev` checks nothing, since nothing stands in front of it.
-`teamDomain` and `audience` may be unset, such as when they come from an environment that is not there, and only a build that serves the admin fails without them.
+The deployed CMS requires a valid token of the proxy on every admin page and API request, see [Behind an access proxy](../../guides/security/#behind-an-access-proxy).
+`astro dev` checks nothing.
 
-```ts
-// Cloudflare Access
-{
-  type: "cloudflare";
-  teamDomain: string;
-  audience: string;
-}
+| Property     | Type                    | For          | Description                                                               |
+| ------------ | ----------------------- | ------------ | ------------------------------------------------------------------------- |
+| `type`       | `"cloudflare" \| "jwt"` | both         | Cloudflare Access, or any proxy that publishes its signing keys as a JWKS |
+| `audience`   | `string`                | both         | The token's `aud`, for Cloudflare the Application Audience (AUD) tag      |
+| `teamDomain` | `string`                | `cloudflare` | The Zero Trust team domain, such as `acme.cloudflareaccess.com`           |
+| `header`     | `string`                | `jwt`        | The request header the proxy puts the token in                            |
+| `jwksUrl`    | `string`                | `jwt`        | Where the proxy publishes its signing keys, an HTTPS URL                  |
+| `issuer`     | `string`                | `jwt`        | The token's `iss`                                                         |
 
-// Any proxy that publishes its signing keys as a JWKS
-{
-  type: "jwt";
-  header: string;
-  jwksUrl: string;
-  issuer: string;
-  audience: string;
-}
-```
+All are required to build the admin.
+`teamDomain` and `audience` may be unset in other builds, such as when they come from the environment.
 
-| Property     | Description                                                                      |
-| ------------ | -------------------------------------------------------------------------------- |
-| `teamDomain` | The Cloudflare Zero Trust team domain, such as `acme.cloudflareaccess.com`       |
-| `audience`   | The token's `aud`: the Application Audience (AUD) tag of a Cloudflare Access app |
-| `header`     | The request header the proxy puts the token in                                   |
-| `jwksUrl`    | Where the proxy publishes its signing keys, an https URL                         |
-| `issuer`     | The token's `iss`                                                                |
-
-Google Cloud IAP, for example, is a `jwt` proxy:
+Google Cloud IAP, for example:
 
 ```ts
 access: {
@@ -151,165 +81,85 @@ access: {
 }
 ```
 
-Vercel Deployment Protection and Netlify's password and team-login protection sign nothing the CMS could check, so they protect the CMS only on the hostnames they cover.
+Vercel Deployment Protection and Netlify's password and team-login protection send no such token, so they protect the CMS only on the hostnames they cover.
 
 ### `session`
 
-How long an editor stays signed in and how often the provider confirms that they may still write to the repository, see [Revocation](../../guides/security/#revocation).
-
-```ts
-{ maxAgeSeconds?: number; accessCheckSeconds?: number }
-```
-
-| Property             | Default          | Description                                                                                                                    |
-| -------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `maxAgeSeconds`      | `2592000` (30 d) | How long a session lasts after sign-in, however often it is renewed                                                            |
-| `accessCheckSeconds` | `300` (5 min)    | How long a confirmation stands, and so how quickly a revoked editor is signed out. `0` checks every request, a day is the most |
-
-A session nobody uses for 14 days ends earlier.
-Reducing `maxAgeSeconds` applies to existing sessions on their next request, measured from the original sign-in.
-Increasing it extends a session that is still active at its next access check.
-A shorter access check interval costs one provider request per editor and window.
+| Property             | Type     | Default             | Description                                                                                                                                                                                                         |
+| -------------------- | -------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxAgeSeconds`      | `number` | `2592000` (30 days) | How long a session lasts after sign-in. Unused for 14 days, it ends earlier. Reducing it applies to existing sessions as well                                                                                       |
+| `accessCheckSeconds` | `number` | `300` (5 minutes)   | How often the provider confirms write access, and so how soon a [revoked](../../guides/security/#revocation) editor is signed out. `0` checks every request, a day is the most. Each check costs a provider request |
 
 ## `StorageConfig`
 
-A discriminated union defining the storage backend.
+See [Storage Backends](/astronaut-cms/guides/storage-backends/) for the setup and secrets.
 
 ### Local Storage
 
-```ts
-{
-  type: "local";
-}
-```
-
-Reads and writes files on disk via the dev server.
-Only available during development.
+`{ type: "local" }` edits the working tree, only in `astro dev`.
 
 ### GitHub Storage
 
-```ts
-{
-  type: "github";
-  repo: string;
-  branch?: string;
-  clientId?: string;
-}
-```
-
-| Property   | Type     | Default    | Description                                                    |
-| ---------- | -------- | ---------- | -------------------------------------------------------------- |
-| `repo`     | `string` | required   | Repository in `owner/repo` format                              |
-| `branch`   | `string` | `"main"`   | Target branch                                                  |
-| `clientId` | `string` | admin only | GitHub **App** client ID. A classic OAuth App is not supported |
-
-The client secret goes in `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET`, see [Storage Backends](/astronaut-cms/guides/storage-backends/#setting-up-the-github-app).
+| Property   | Type       | Default                | Description                                                    |
+| ---------- | ---------- | ---------------------- | -------------------------------------------------------------- |
+| `type`     | `"github"` | required               |                                                                |
+| `repo`     | `string`   | required               | Repository in `owner/repo` format                              |
+| `branch`   | `string`   | `"main"`               | Production branch                                              |
+| `clientId` | `string`   | required for the admin | GitHub **App** client ID. A classic OAuth App is not supported |
 
 ### GitLab Storage
 
-```ts
-{
-  type: "gitlab";
-  project: string;
-  branch?: string;
-  clientId?: string;
-  instanceUrl?: string;
-  scopes?: string[];
-}
-```
-
-| Property      | Type       | Default                | Description                                     |
-| ------------- | ---------- | ---------------------- | ----------------------------------------------- |
-| `project`     | `string`   | required               | Project in `group/project` format               |
-| `branch`      | `string`   | `"main"`               | Target branch                                   |
-| `clientId`    | `string`   | admin only             | GitLab OAuth application ID                     |
-| `instanceUrl` | `string`   | `"https://gitlab.com"` | GitLab instance URL                             |
-| `scopes`      | `string[]` | `["api"]`              | OAuth scopes (`api` is required for API writes) |
+| Property      | Type       | Default                | Description                                    |
+| ------------- | ---------- | ---------------------- | ---------------------------------------------- |
+| `type`        | `"gitlab"` | required               |                                                |
+| `project`     | `string`   | required               | Current `group/project` path, former ones fail |
+| `branch`      | `string`   | `"main"`               | Production branch                              |
+| `clientId`    | `string`   | required for the admin | GitLab application ID                          |
+| `instanceUrl` | `string`   | `"https://gitlab.com"` | URL of a self-hosted instance                  |
+| `scopes`      | `string[]` | `["api"]`              | OAuth scopes, `api` is required                |
 
 ## `MediaConfig`
 
-The media libraries: the repository library, always present, and optionally an object store beside it.
-Each one gets its own entry in the admin's sidebar and decides for itself which files it takes.
+The repository library `repo` ([`RepoMediaConfig`](#repomediaconfig)) is always present, the object store `s3` ([`S3MediaConfig`](#s3mediaconfig)) is optional.
+Both take these options:
 
-```ts
-interface MediaConfig {
-  repo?: RepoMediaConfig;
-  s3?: S3MediaConfig;
-}
-```
-
-Every library takes these options:
-
-| Property            | Type                               | Default    | Description                                                                                                   |
-| ------------------- | ---------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------- |
-| `label`             | `string`                           | translated | The library's name in the admin                                                                               |
-| `allowedExtensions` | `string[]`                         | varies     | Restricts the library to these extensions (with leading dot)                                                  |
-| `minFileSize`       | `number`                           | none       | Smallest upload in bytes, checked in the admin and again on the server                                        |
-| `maxFileSize`       | `number`                           | see below  | Largest upload in bytes, checked in the admin, signed into an object-store upload URL, and checked on arrival |
-| `optimizeImages`    | `ImageOptimizationConfig \| false` | enabled    | How the browser reshapes an image before uploading it here, or `false` to upload originals untouched          |
-
-The sizes are checked against the file as it is uploaded, after optimization where that is enabled.
-The bounds of the two libraries may overlap.
+| Property            | Type                                                             | Default                                                               | Description                                                            |
+| ------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `label`             | `string`                                                         | translated                                                            | The library's name in the admin                                        |
+| `allowedExtensions` | `string[]`                                                       | [varies](../../guides/media-library/#options)                         | Restricts the library to these extensions, with leading dot            |
+| `minFileSize`       | `number`                                                         | none                                                                  | Smallest upload in bytes, after optimization                           |
+| `maxFileSize`       | `number`                                                         | 25 MiB, for `repo` [by host](../../guides/media-library/#host-limits) | Largest upload in bytes, after optimization                            |
+| `optimizeImages`    | [`ImageOptimizationConfig`](#imageoptimizationconfig) `\| false` | enabled                                                               | How the browser reshapes images before upload, `false` keeps originals |
 
 ## `RepoMediaConfig`
 
-The library in the repository. Its uploads are commits on the draft branch, published with content.
+Uploads are commits on the draft branch, published with the content.
 
-| Property               | Type      | Default        | Description                                                                     |
-| ---------------------- | --------- | -------------- | ------------------------------------------------------------------------------- |
-| `directory`            | `string`  | `"src/assets"` | Media directory relative to the project root                                    |
-| `publicThumbnails`     | `boolean` | `true`         | Publish previews of all library images, including unused ones, with the admin   |
-| `failOnOriginalImages` | `boolean` | `false`        | Fail the build if a public output file matches a repository image byte for byte |
-
-Its `maxFileSize` defaults to what the host of the adapter takes, 4.5 MB on Vercel and Netlify and 25 MiB elsewhere, see [Host limits](../../guides/media-library/#host-limits).
-A media file on a path `.gitattributes` routes through Git LFS is stored there, see [Large files with Git LFS](../../guides/media-library/#large-files-with-git-lfs).
-
-By default, anyone with a [thumbnail URL](../../guides/media-library/#thumbnails) can open it without signing in.
-Set `media.repo.publicThumbnails` to `false` to load previews through the authenticated media route.
-For the files the site itself bundles, see [Asset Handling](../../guides/asset-handling/#what-a-build-bundles).
+| Property               | Type      | Default        | Description                                                                                                                          |
+| ---------------------- | --------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `directory`            | `string`  | `"src/assets"` | Media directory relative to the project root                                                                                         |
+| `publicThumbnails`     | `boolean` | `true`         | Publish [previews](../../guides/media-library/#thumbnails) of all library images, including unused ones, readable without signing in |
+| `failOnOriginalImages` | `boolean` | `false`        | Fail the build if a public output file matches a repository image byte for byte                                                      |
 
 ## `S3MediaConfig`
 
-An object store beside the repository library.
-It is independent of `storage`: content lives in Git either way.
+See [Media Library](../../guides/media-library/#where-files-are-stored) for the setup an object store needs.
 
-```ts
-interface S3MediaConfig {
-  url: string;
-  publicUrl: string;
-  region: string;
-  devDirectory?: string;
-}
-```
-
-| Property       | Description                                                                                                                                                |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `url`          | S3 API URL, the bucket as its first path segment and any further segments the key prefix, e.g. `https://s3.eu-central-1.amazonaws.com/my-bucket`. Required |
-| `publicUrl`    | Public base URL the library is served under. Content stores each file's URL under it. Required                                                             |
-| `region`       | Signing region the store expects, such as `"eu-central-1"` on AWS or `"auto"` on Cloudflare R2. Required                                                   |
-| `devDirectory` | Where `astro dev` keeps the library instead of the bucket (default: `".astronaut-cms/s3"`)                                                                 |
-
-It also takes every [library option](../../guides/media-library/#options).
-
-See the [Media Library](../../guides/media-library/#where-files-are-stored) guide for the setup an object store needs.
+| Property       | Type     | Default               | Description                                                                                                                                     |
+| -------------- | -------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`          | `string` | required              | S3 API URL with the bucket as first path segment and an optional key prefix after it, such as `https://s3.eu-central-1.amazonaws.com/my-bucket` |
+| `publicUrl`    | `string` | required              | Public base URL of the library, stored in content with each file                                                                                |
+| `region`       | `string` | required              | Signing region, such as `"eu-central-1"` on AWS or `"auto"` on Cloudflare R2                                                                    |
+| `devDirectory` | `string` | `".astronaut-cms/s3"` | Where `astro dev` keeps the library instead of the bucket                                                                                       |
 
 ## `ImageOptimizationConfig`
 
-How an image is reshaped in the browser before it is uploaded.
-See [Media Library](../../guides/media-library/#image-optimization-on-upload) for what it is for and when to turn it off.
+See [Media Library](../../guides/media-library/#image-optimization-on-upload) for when to turn it off.
 
-```ts
-interface ImageOptimizationConfig {
-  maxDimension?: number;
-  format?: "jpeg" | "png" | "webp" | "avif";
-  quality?: number;
-}
-```
+| Property       | Type                                  | Default           | Description                                           |
+| -------------- | ------------------------------------- | ----------------- | ----------------------------------------------------- |
+| `maxDimension` | `number`                              | `2560`            | Longest edge in pixels, larger images are scaled down |
+| `format`       | `"jpeg" \| "png" \| "webp" \| "avif"` | keep the original | Convert every upload into one format                  |
+| `quality`      | `number`                              | `0.9`             | Quality of lossy formats, between 0 and 1             |
 
-| Property       | Type                                  | Default           | Description                                                                                    |
-| -------------- | ------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------- |
-| `maxDimension` | `number`                              | `2560`            | Longest edge an upload may have, in pixels. Larger images are scaled down, aspect ratio intact |
-| `format`       | `"jpeg" \| "png" \| "webp" \| "avif"` | keep the original | Convert every upload into one format                                                           |
-| `quality`      | `number`                              | `0.9`             | Encoder quality for lossy formats, between 0 and 1, ignored by PNG                             |
-
-A re-encode that neither scales nor converts the image replaces the original only where it saves at least 10%, so an image compressed well already is uploaded as it is.
+An image that is neither scaled nor converted is only replaced where that saves at least 10%.

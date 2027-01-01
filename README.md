@@ -5,77 +5,25 @@
 # Astronaut CMS
 
 A Git-native headless CMS built as an Astro integration.
-It provides a visual admin interface for managing structured content directly in your repository, with no external database and no proprietary backend, just Git.
+Editors get a visual admin for your content collections, and every change is a commit in your repository.
 
 ## Features
 
-### Zero-Config Setup
+- **Zero config:** Add the integration and open `http://cms.localhost:4321` in `astro dev`. Your content collections are found automatically, and local editing needs no OAuth app.
+- **Forms from your Zod schemas:** `content.config.ts` drives validation, types and the editor, including `glob()` and `file()` loaders, `reference()` and `image()` fields, and third-party schemas.
+- **MDX block editor:** Editors compose pages from text and your own components in a WYSIWYG editor, without writing MDX.
+- **Drafts and atomic publishing:** Edits collect in a draft branch, get a preview build, and go live together once reviewed.
+- **Git only:** GitHub and GitLab are supported, with no database. The site can stay static, and the admin [deploys on a host of its own](https://mirkolenz.github.io/astronaut-cms/guides/astro-config/#deploying-the-admin).
+- **Media library:** Files live in the repository or in an S3-compatible object store, with ready-made `Image` and `Video` components.
+- **Multilingual content:** Follows the `i18n` config of Astro.
+- **AI agents:** A built-in assistant and [WebMCP](https://webmachinelearning.github.io/webmcp/) let agents edit drafts, but never publish them.
 
-Add the integration to your Astro config and the admin panel appears at `http://cms.localhost:4321` in `astro dev`.
-Astronaut CMS auto-discovers your content collections, so there is nothing else to configure to get started.
-
-### Your Zod Schemas Drive the UI
-
-Editor forms are generated directly from the Zod schemas in your `content.config.ts`.
-Your content types, validation, TypeScript types, and editor UI share a single source of truth.
-
-### Built Into Astro
-
-Astronaut CMS runs inside your Astro project rather than next to it.
-It reads `content.config.ts` as is, including `glob()` and `file()` loaders, `reference()` and `image()` fields, and third-party schemas such as Starlight's.
-Multilingual content follows your `i18n` config, and links to your pages follow `base` and `trailingSlash`.
-The same project builds the site, which can stay static, and the admin with its API, which [deploys on a host of its own](https://mirkolenz.github.io/astronaut-cms/guides/astro-config/#deploying-the-admin).
-In `astro dev`, it edits the working tree directly, so local editing needs no OAuth app.
-Collections and MDX components get generated types, and secrets are declared through `astro:env`.
-Media flows through `astro:assets` with ready-made `Image` and `Video` components.
-Builds fail on content the admin could not save, and bundle only the library files content references.
-
-### Git-Native Storage
-
-Save edits to a draft, preview them and publish the reviewed changes together.
-You get version history, diffs, branching, and code review for content without any additional tooling.
-No database to provision, and the site stays prerendered, only the admin and its API render on demand.
-
-### Atomic Batch Publishing
-
-Review edits across collections and publish them together directly to the website.
-This prevents partial updates and keeps coordinated changes, like a new page with its assets and navigation, consistent.
-
-### MDX Block Editor
-
-Non-technical users compose pages from text blocks and custom components without writing raw MDX.
-Each component is a form with Zod-validated props defined in `cms.config.ts`, and blocks can be reordered via drag-and-drop.
-
-### Preview
-
-A WYSIWYG editor renders text blocks and custom components as you type, so what you compose closely matches the final output.
-With a configured preview host, choose **Save and preview** to see a build of the saved draft and **View preview** to open it.
-
-### Media Library
-
-Browse, upload, replace, rename, and delete assets with folder navigation.
-An inline asset picker integrates directly into image and file fields.
-Files live in the repository by default, or in any S3-compatible object store (AWS S3, Cloudflare R2, MinIO) when the library outgrows Git.
-Uploads then go straight from the browser to the bucket through a presigned URL, and the site serves them from your CDN.
-
-### Agent-Ready
-
-The CMS exposes its content operations to AI agents in two ways.
-A built-in assistant edits content from a chat panel inside the CMS, and [WebMCP](https://webmachinelearning.github.io/webmcp/) hands the same tools to an agent running in the editor's own browser.
-Both go through the same server operations, so agents can edit drafts for human review but cannot publish or change live cloud media.
-
-### GitHub and GitLab Backends
-
-Ships with OAuth-based storage backends for both GitHub and GitLab, plus a local backend for development.
-Adding new Git providers means implementing a single interface.
+Read the [documentation](https://mirkolenz.github.io/astronaut-cms/) to get started, or try the [demo](demo/README.md).
 
 ## Alternatives
 
 Astronaut CMS is made for Astro sites that keep their content in Git.
-It is an Astro integration rather than a separate app, so it builds on your existing content collections, routes, assets, and dev server.
-Its editor is generated from the Zod schemas of your content collections, each reviewed draft is published together, and pages are composed from MDX blocks without touching code.
-
-Other content management systems with a different focus:
+Other content management systems have a different focus:
 
 - [Apostrophe](https://apostrophecms.com/): database-backed CMS with in-context page editing and enterprise multisite support.
 - [CloudCannon](https://cloudcannon.com/): commercial hosted platform with visual editing for many static site generators.

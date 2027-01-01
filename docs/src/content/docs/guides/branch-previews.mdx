@@ -1,22 +1,21 @@
 ---
 title: Branch Previews
-description: Preview the pending changes on the deployment your host builds of each draft branch, follow the site's deployment after publishing, build only on demand, and keep those builds fast.
+description: Preview draft changes on your host, follow deployments in the admin, and keep builds fast.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
 
-Every save commits to the editor's draft branch, and most hosts build a deployment of every branch.
-The admin starts that build when an editor asks for it, shows while it builds, and links the deployment from the publish bar and the **Changes** page, which also links the page of each changed entry.
+Every save commits to the editor's draft branch, which your host can deploy as a preview.
+The admin starts that build on request, shows its status and links the result.
 After publishing, it reports the site's deployment the same way.
 
 ## Setup
 
-Set the preview URL pattern and the names of the deployment checks in `astro.config.ts`.
+Set the preview URL pattern and the names of the deployment checks.
 
 ```ts title="astro.config.ts"
 cms({
-  admin: true,
-  storage: { type: "github", repo: "acme/site", clientId: "..." },
+  // ...
   deployments: {
     preview: "https://{slug}--my-site.netlify.app",
     checks: ["<check of the preview>", "<check of the site>"],
@@ -26,31 +25,31 @@ cms({
 
 `{branch}` stands for the raw branch, such as `cms/alice`, and `{slug}` for its URL-safe form, such as `cms-alice`.
 
-| Host               | Example `preview`                                 |
-| ------------------ | ------------------------------------------------- |
-| Netlify            | `https://{slug}--my-site.netlify.app`             |
-| Vercel             | `https://my-site-git-{slug}-team.vercel.app`      |
-| Cloudflare Pages   | `https://{slug}.my-project.pages.dev`             |
-| Cloudflare Workers | `https://{slug}-my-worker.my-account.workers.dev` |
+| Host               | Example `preview`                                 | Host setup                                                                                                                                                                                      |
+| ------------------ | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Netlify            | `https://{slug}--my-site.netlify.app`             | Enable [branch deploys](https://docs.netlify.com/deploy/deploy-types/branch-deploys/#branch-deploy-controls) for `cms/*`. Deploy Previews have another URL format                               |
+| Vercel             | `https://my-site-git-{slug}-team.vercel.app`      | Check the actual [branch alias](https://vercel.com/docs/deployments/generated-urls), which Vercel can shorten. Private repositories can require the commit author to have access to the project |
+| Cloudflare Pages   | `https://{slug}.my-project.pages.dev`             | Enable [preview deployments](https://developers.cloudflare.com/pages/configuration/branch-build-controls/) for `cms/*`                                                                          |
+| Cloudflare Workers | `https://{slug}-my-worker.my-account.workers.dev` | Enable [Preview Builds](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/#configure-preview-builds) and confirm the preview command creates the URL shown in the dashboard |
 
-`checks` lists the exact names of the commit statuses or check runs that report the deployments, any of them counts and every other check on a commit is ignored.
-Hosts name them differently, often per site or project and per preview and production, so copy each name from the checks your Git provider lists for a commit of a draft branch and of the production branch.
-GitLab CI and GitHub Actions report each job under its name, so the names of the deploy jobs are enough, such as `checks: ["production", "preview"]`.
-On GitHub Actions, that is the job's `name`, or its id without one. A job that `if:` skips is ignored.
-Without a matching deployment check, the CMS cannot confirm that a preview is current.
+`checks` lists the exact names of the commit statuses or check runs that report the preview and the site.
+Copy them from the checks your Git provider lists for a commit of a draft branch and of the production branch.
+GitLab CI and GitHub Actions report each job under its name, so the deploy jobs are enough, such as `checks: ["production", "preview"]`.
+Without a matching check, the CMS cannot confirm that a preview is current.
 
 On GitHub, the app also needs **Commit statuses: Read-only** and **Checks: Read-only**, see [Setting up the GitHub App](/astronaut-cms/guides/storage-backends/#setting-up-the-github-app).
-GitLab's `api` scope already covers them.
 
-### Host setup
+<Aside type="caution">
+  CMS sign-in does not protect preview pages. If drafts are private, protect the branch alias and
+  any per-deployment URLs at the host.
+</Aside>
 
-- On [Netlify](https://docs.netlify.com/deploy/deploy-types/branch-deploys/#branch-deploy-controls), enable branch deploys for `cms/*`. Deploy Previews are tied to pull requests and have a different URL format.
-- On [Vercel](https://vercel.com/docs/deployments/generated-urls), check the actual branch alias. Vercel can shorten generated names. Private repositories can also require the commit author to have access to the project.
-- On [Cloudflare Pages](https://developers.cloudflare.com/pages/configuration/branch-build-controls/), enable preview deployments for the editor branches. For [Workers](https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/#configure-preview-builds), enable Preview Builds and confirm the preview command creates the URL shown in your Worker dashboard.
+A preview is a build of the site, so it can be fully static and needs neither the [admin](../astro-config/#deploying-the-admin) nor its credentials.
+Prerender the pages it links, and disable forms that need a server.
 
-If drafts are private, protect both the branch alias and any per-deployment URLs at the host. CMS sign-in protects the editor. Preview pages need their own host access policy.
+### Links to entries
 
-To link an entry's own page, name its path per collection in `cms.config.ts`, with `{id}` standing for the entry's id:
+To link a changed entry's own page on the **Changes** page, name its path per collection, with `{id}` standing for the entry's id:
 
 ```ts title="src/cms.config.ts"
 export const collections = {
@@ -58,64 +57,44 @@ export const collections = {
 };
 ```
 
-The **Changes** page then links each changed entry's page on the preview once the preview shows the latest changes.
-For a localized entry such as `de/welcome`, use `/{locale}/blog/{slug}/` to open `/de/blog/welcome/`.
-Use `/{locale}/` for a localized homepage.
-
-When one entry holds all languages, include `{locale}` in its preview path to show a link for each content language.
-For example, `/{locale}/shop/{id}/` links to both `/de/shop/riesling/` and `/en/shop/riesling/` for the shared entry `riesling`.
-The entry ID stays intact.
-
-## Static previews
-
-A preview can run entirely on a static host.
-It is a build of the site, which holds no part of the [admin](../astro-config/#deploying-the-admin) and needs neither `clientId` nor the values of `access`.
-The admin links to the preview and reads build status from the Git provider.
-Build the admin only from the production branch.
-
-Publish only the generated static files to the branch URL.
-Make sure each collection's preview path is prerendered, disable forms that require a server, and protect the preview host if drafts are private.
+| Content                         | Example path             | Opens                                                              |
+| ------------------------------- | ------------------------ | ------------------------------------------------------------------ |
+| Localized entry `de/welcome`    | `/{locale}/blog/{slug}/` | `/de/blog/welcome/`                                                |
+| Localized homepage              | `/{locale}/`             | `/de/`                                                             |
+| Entry `riesling`, all languages | `/{locale}/shop/{id}/`   | A link per language, `/de/shop/riesling/` and `/en/shop/riesling/` |
 
 ## Build status
 
-Preview status follows the configured deployment check on the exact draft revision.
-
-- **Create preview** while the commit is marked to skip builds, see [on-demand builds](#on-demand-builds).
-- **Preparing preview** while the host reports a running build or the CMS waits for its first report.
-- **Preview failed** when the deployment check fails. The link opens the build log when the provider supplies one. Use **Retry preview** to request another build.
-- **View earlier preview** and **Update preview** once changes were saved after the last requested build.
-  The link opens that build, which lacks the changes saved since. On GitLab, updating the draft rewrites its commits, so the link is gone until the next build.
-- **View preview** once the CMS confirms a successful build for the current draft. An unreported build stays unverified and can be retried.
+| Action                                          | When                                                                                                  |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Create preview**                              | The draft was not built yet                                                                           |
+| **Preparing preview**                           | The host is building, or has not reported yet                                                         |
+| **Preview failed**                              | The check failed. The link opens the build log where the provider has one, **Retry preview** rebuilds |
+| **View earlier preview** and **Update preview** | Changes were saved after the last requested build                                                     |
+| **View preview**                                | The check confirms a build of the current draft                                                       |
 
 After publishing, the publish bar follows the deployment of the live site and links Astro's [`site`](https://docs.astro.build/en/reference/configuration-reference/#site).
-It needs `site` to be set, and follows the same `checks`.
 
 ## On-demand builds
 
-By default, saves start no build.
-The subject of each draft commit ends with `[skip ci]`, which hosts and CI skip, so a burst of saves costs no build minutes.
-An editor builds the branch with **Create preview**, which commits nothing on top of it under a message without the marker.
-The CMS reads no checks of a marked commit and offers to build it, so a host has to skip it.
-Publishing a skipped draft starts a build only where the repository holds the merge back for checks or an approval, and waits up to ten minutes for the required checks.
-The final merge has its own message without the skip marker.
+By default, the subject of each draft commit ends with `[skip ci]`, so saves cost no build minutes.
+**Create preview** adds an empty commit without the marker, which starts the build.
+Publishing a skipped draft starts a build only where the repository requires checks or an approval, and waits up to ten minutes for the checks.
 
 Set `deployments.builds` to `"every-save"` to build every commit instead.
 
 | Platform                  | Honors `[skip ci]`                                        |
 | ------------------------- | --------------------------------------------------------- |
 | GitHub Actions            | Yes, for `push` and `pull_request` workflows              |
-| GitLab CI                 | Yes                                                       |
+| GitLab CI                 | Yes, **Create preview** needs GitLab 18.8 or later        |
 | Netlify                   | Yes                                                       |
 | Cloudflare Pages          | Documented as a prefix only, so check that no save builds |
 | Cloudflare Workers Builds | Yes, though not yet documented                            |
 | Vercel                    | Only through an [Ignored Build Step](#vercel)             |
 
-On GitLab, **Create preview** needs GitLab 18.8 or later, which added empty commits to its API.
-
 ### Vercel
 
-Vercel builds every commit unless its **Ignored Build Step** says otherwise.
-Under **Settings > Git > Ignored Build Step**, run a command that skips marked commits, with exit code 0 meaning skip:
+Under **Settings > Git > Ignored Build Step**, run a command that skips marked commits:
 
 ```sh
 [[ "$VERCEL_GIT_COMMIT_MESSAGE" == *"[skip ci]"* ]] && exit 0 || exit 1
@@ -123,38 +102,27 @@ Under **Settings > Git > Ignored Build Step**, run a command that skips marked c
 
 ## Verify the setup
 
-Use a test site with the same deployment settings as the live site.
-
-1. Save a distinctive title and choose **Create preview**.
-   Check that the host builds the draft and reports the configured check name for that revision.
-2. Open **View preview** and check the title and the entry link.
-   Save a second title and verify that the previous preview is offered as **View earlier preview**.
-3. On the test site, make a preview build fail.
-   Fix the build and use **Retry preview** to verify recovery.
-4. Review and publish the changes.
-   Check the live URL after the production build succeeds.
+1. Save a change and choose **Create preview**. Check that the host builds the draft and that **View preview** shows the change.
+2. Save a second change and check that the admin offers **View earlier preview**.
+3. Publish and check the live page once the production build succeeds.
 
 ## Faster previews
 
-A preview is only as fast as the host's build, so a branch build should redo only what changed.
-
 ### Keep the build cache
 
-Astro keeps what it can reuse in its `cacheDir`, `node_modules/.astro` by default: the content data store, optimized images, and the pages of an incremental build.
-Without it, every build starts from scratch.
+Astro reuses what it keeps in `cacheDir`, `node_modules/.astro` by default.
 
-- **Vercel** keeps `node_modules` per branch, a new branch starting from the production branch's.
+- **Vercel** and **Netlify** keep `node_modules` between builds.
 - **Cloudflare Workers Builds** keeps `node_modules/.astro` once **Settings > Build > Build cache** is enabled.
-- **Netlify** keeps `node_modules` between builds.
 
 <Aside type="caution">
   `npm ci` deletes `node_modules`, and with it a cache restored before the install. Check that your
-  host restores the cache after installing, or point Astro's `cacheDir` at a directory it keeps.
+  host restores the cache after installing, or point `cacheDir` at a directory it keeps.
 </Aside>
 
 ### Skip unchanged pages
 
-Astro's [incremental builds](https://docs.astro.build/en/reference/experimental-flags/incremental-build/) copy a page from the last build when neither its code nor its `cacheKey` changed:
+Astro's [incremental builds](https://docs.astro.build/en/reference/experimental-flags/incremental-build/) reuse a page when neither its code nor its `cacheKey` changed:
 
 ```ts title="astro.config.ts"
 export default defineConfig({
@@ -162,7 +130,6 @@ export default defineConfig({
 });
 ```
 
-Astro tracks a page's code itself, but its content only through the `cacheKey` its `getStaticPaths()` returns.
 `cacheKey()` from `astronaut-cms/content` keys the entries a page reads, along with every entry they reference:
 
 ```astro title="src/pages/blog/[...slug].astro"
@@ -184,21 +151,13 @@ export async function getStaticPaths() {
 ---
 ```
 
-References are followed along the collection schemas, through nested objects, lists and further references, so a post's author needs no mention.
-Pass what the page reads besides, as an entry or as a reference that `cacheKey()` loads itself, such as the site settings its layout shows.
-An entry left out keeps the page from re-rendering when that entry changes, which publishes stale content.
-A `file()` collection sets no digest, so its entries are keyed by their content.
-
-Some changes still re-render pages:
+<Aside type="caution">
+  Pass everything else the page reads, such as the site settings its layout shows, as an entry or a
+  reference. When an entry left out changes, the page keeps its stale content.
+</Aside>
 
 - A page without `getStaticPaths()` renders on every build, which suits listings.
-- Reordering a collection sorted by file re-renders the pages that import `astronaut-cms/content`, since they import its order.
-- A change to the lockfile or the Astro config re-renders everything.
-
-And some need a hand:
-
-- With `build.concurrency` above 1, Astro renders every page.
+- Reordering a collection sorted by file re-renders the pages that import `astronaut-cms/content`.
+- A change to the lockfile or the Astro config, or `build.concurrency` above 1, re-renders everything.
 - A page with a [server island](https://docs.astro.build/en/guides/server-islands/) is only reused with a stable `ASTRO_KEY`.
 - After changing middleware or a remark, rehype or Vite plugin, run `astro build --force` once, since Astro cannot see those changes.
-
-Bundling and the host's own steps, such as cloning and uploading, take the same time on every build, which sets the floor for a preview.

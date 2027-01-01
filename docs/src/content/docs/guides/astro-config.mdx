@@ -1,14 +1,9 @@
 ---
 title: Astro Configuration
-description: Configure the Astronaut CMS integration in your astro.config.ts.
+description: Add the integration to your astro.config.ts and deploy the admin.
 ---
 
 import { Aside } from "@astrojs/starlight/components";
-
-The CMS integration is added to your `astro.config.ts` file.
-It accepts an optional configuration object to customize its behavior.
-
-## Basic Setup
 
 ```ts title="astro.config.ts"
 import { defineConfig } from "astro/config";
@@ -20,27 +15,15 @@ export default defineConfig({
 });
 ```
 
+Pass options to `cms()` to customize it, see the [Configuration Reference](../../reference/configuration/).
+
 <Aside>
-  The CMS adds `react()` for its admin unless the site lists it already, with options of its own. A
-  build of the site has no admin, so a site with React components of its own has to list it. The
-  `mdx()` integration is needed if you use MDX block components.
+  The CMS adds `react()` for its admin unless the site lists it already. A build of the site has no
+  admin, so a site with React components of its own has to list it. `mdx()` is needed for MDX block
+  components.
 </Aside>
 
-## Configuration Options
-
-Pass options to `cms()` to customize the integration:
-
-```ts title="astro.config.ts"
-cms({
-  locale: "en",
-  storage: { type: "local" },
-  media: {
-    repo: { directory: "src/assets", maxFileSize: 10_000_000 },
-  },
-});
-```
-
-### Deploying the admin
+## Deploying the admin
 
 The site and the admin deploy separately, each on a host of its own.
 The same project builds both, the site by default and the admin with [`admin: true`](../../reference/configuration/#admin):
@@ -55,7 +38,7 @@ import cms from "astronaut-cms";
 
 const admin = process.env.BUILD_TARGET === "cms";
 
-// All the admin needs, and what the site builds on.
+// What both builds need.
 const shared = {
   site: "https://example.com",
   integrations: [
@@ -66,7 +49,7 @@ const shared = {
       storage: {
         type: "github",
         repo: "acme/site",
-        clientId: process.env.ASTRONAUT_CMS_GITHUB_CLIENT_ID,
+        clientId: process.env.CMS_GITHUB_CLIENT_ID,
       },
     }),
   ],
@@ -79,33 +62,24 @@ export default defineConfig(
 );
 ```
 
-Add redirects, fonts and integrations such as the sitemap to the site only.
-The admin has no use for them, and one that writes files or headers would change the admin's own.
+1. Create a second project at your host from the same repository, with the domain `cms.example.com`.
+2. Set `BUILD_TARGET=cms`, `CMS_GITHUB_CLIENT_ID` and `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` only there.
+3. Register `https://cms.example.com/api/callback` with the GitHub App, or see [Storage Backends](../storage-backends/) for GitLab.
 
-Create a second project at your host from the same repository, with the domain `cms.example.com`.
-Set `BUILD_TARGET=cms`, `ASTRONAUT_CMS_GITHUB_CLIENT_ID` and `ASTRONAUT_CMS_GITHUB_CLIENT_SECRET` only there.
-Register `https://cms.example.com/api/callback` with the GitHub App.
-For other providers, see [Storage Backends](../storage-backends/).
+Keep in mind:
 
-Keep `site` pointed at the public website in both builds so editors can open the published site.
-The admin has the root of its host to itself, so the site's `base` and `trailingSlash` do not apply to it.
-Custom pages and page handlers therefore need the full address of the site to link to it, not `import.meta.env.BASE_URL`.
-On the Node adapter, the CMS adds the host of [`adminOrigin`](../../reference/configuration/#adminorigin) to Astro's `security.allowedDomains`.
+- Set `site` to the public website in both builds, so editors can open the published site.
+- Add redirects, fonts and integrations such as the sitemap to the site only. If the build of the admin reports an unexpected route, move what adds it there.
+- The admin has none of the site's pages, endpoints, middleware and public files, and ignores its `base` and `trailingSlash`. Custom pages need the full address of the site to link to it.
+- Page handlers see `getCollection()` as of build time and cannot use `getImage()`.
 
-The build of the admin reads the same collection schemas and CMS configuration.
-Page handlers using Astro's `getCollection()` see the content at build time, including in the demo Statistics page.
-It skips the site's pages, endpoints, middleware, and public files.
-Astro's image endpoint is closed as well, so a page handler cannot use `getImage()`.
-If the build reports an unexpected route, enable the redirect or integration that adds it only in the build of the site.
+## Paths of the admin
 
-### Paths of the admin
-
-The admin is at the root of its host.
-In `astro dev` that is `http://cms.localhost:4321`, on the port of the site, which browsers resolve to your own computer.
+In `astro dev`, the admin is at `http://cms.localhost:4321`, on the port of the site.
 `astronaut-cms/config` exports `cms.localhost` as `DEV_ADMIN_HOST`, for a link on the site or middleware that has to skip it by `context.url.hostname`.
 With `localStorageInDev: false`, register `http://cms.localhost:4321/api/callback` with the Git provider as well.
 
-The admin's views follow the content, so a link to one can be shared or typed:
+Every view has a path to share:
 
 | Path                           | View                                                                     |
 | ------------------------------ | ------------------------------------------------------------------------ |
@@ -117,45 +91,4 @@ The admin's views follow the content, so a link to one can be shared or typed:
 | `/assistant`                   | The AI assistant                                                         |
 | `/pages/shop`                  | A page of the site's `sidebar`                                           |
 
-A path cut back to a folder of entries lists that folder, and one cut back to a section leads to its start.
-Collections whose names give the same URL, such as `newsPage` and `news-page`, fail the build, so rename all but one.
-
-### `config`
-
-- **Type:** `string`
-- **Default:** auto-discovered from `cms.config.{ts,tsx,mts,js,jsx,mjs}` in the site's `srcDir`
-
-Path to the CMS config file, absolute or relative to the project root.
-
-### `locale`
-
-- **Type:** `"en" | "de"`
-- **Default:** the language of the site's `i18n.defaultLocale` where the admin speaks it, otherwise `"en"`
-
-Default language for the admin panel UI.
-Editors can change it from the header until they close the tab.
-
-### `i18n`
-
-- **Type:** `{ locales?: string[]; defaultLocale?: string } | false`
-- **Default:** inherited from the site's own `i18n` in `astro.config.ts`
-
-Content languages.
-Set it to override the site's languages, or to `false` to keep the admin language-agnostic.
-See the [Multilingual Content](../multilingual-content/) guide for details.
-
-### `storage`
-
-- **Type:** `StorageConfig`
-- **Default:** `{ type: "local" }`
-
-Storage backend configuration.
-See the [Storage Backends](../storage-backends/) guide for details.
-
-### `media`
-
-- **Type:** `MediaConfig`
-- **Default:** `{ repo: { directory: "src/assets" } }`
-
-The media libraries: the repository library, and optionally an object store beside it.
-See the [Media Library](../media-library/) guide for details.
+Collections whose names give the same URL, such as `newsPage` and `news-page`, fail the build.

@@ -3,54 +3,10 @@ title: CMS Configuration
 description: Define collection options, the pages and links of the admin's sidebar, and custom MDX block components for the CMS editor.
 ---
 
-import { Aside } from "@astrojs/starlight/components";
+`src/cms.config.ts` holds what the CMS adds to your content collections: the block components editors can use, options per collection, and the pages and links of the sidebar.
+Storage, media and the assistant are configured in `astro.config.ts`.
 
-The CMS config file (`src/cms.config.ts`, in the site's `srcDir`) holds everything the CMS adds to your content collections: the MDX block components editors can use in entry bodies, options per collection, and the pages and links of the admin's sidebar.
-Everything else, such as storage, media and the assistant, is configured in `astro.config.ts`.
-
-The integration reads this file in Node and uses it on the server to render components.
-The editor receives collection options, field schemas, component definitions and sidebar entries through the authenticated session endpoint.
-Keep credentials in server environment variables.
-
-## Icons
-
-Set `icon` to a [Lucide](https://lucide.dev/icons/) name in PascalCase, such as `"House"`.
-The same names work for collections, components, nested children and sidebar items.
-TypeScript suggests the available names and the CMS checks them when loading the config.
-Use the current name, such as `"BuildingComplex"` for the former `"Building2"` icon.
-The CMS imports the selected icons automatically.
-
-### Custom icons
-
-Export `icons` from `cms.client`, a module in the same directory as the CMS config, to add names or override Lucide icons.
-Each React component should pass `className` to its SVG so the admin can size it.
-
-```ts title="src/cms.client.ts"
-import { defineIcons } from "astronaut-cms/config";
-import { CustomHouse, Winery } from "@/icons";
-
-export const icons = defineIcons({ Winery, House: CustomHouse });
-```
-
-```ts title="src/cms.config.ts"
-import { defineCollection } from "astronaut-cms/config";
-
-export const collections = {
-  wines: defineCollection({ icon: "Winery" }),
-  pages: defineCollection({ icon: "House" }),
-  news: defineCollection({ icon: "Newspaper" }),
-};
-```
-
-Here `House` uses the site's component wherever the config names it.
-`Newspaper` still comes from Lucide.
-The admin's own controls keep their original icons.
-Astro generates the types for the client module during sync, so TypeScript picks up the registry keys directly.
-
-The client module can export icons, [hooks](#hooks) or both.
-The CMS reads it in Node during setup, so keep browser APIs out of module initialization.
-Restart the dev server after creating it.
-All registered icons ship in public JavaScript, even unused ones.
+Signed-in editors can read what this file exports, so keep credentials in server environment variables.
 
 ## Basic Setup
 
@@ -71,13 +27,34 @@ export const components = {
 };
 ```
 
-Editors insert a component with the [insert menu](/astronaut-cms/guides/content-collections/#editing-the-body) of the body.
-In the body, a component is a compact block that shows its label and summary and holds its children.
-Clicking it selects it, and its props are edited in the inspector next to the body.
+Editors add it from the [insert menu](/astronaut-cms/guides/content-collections/#editing-the-body) and edit its props in the inspector next to the body.
+
+## Icons
+
+Set `icon` to the current [Lucide](https://lucide.dev/icons/) name in PascalCase, such as `"House"`, on collections, components and sidebar entries.
+TypeScript suggests the names, and an unknown one fails when the config loads.
+
+### Custom icons
+
+Export `icons` from `src/cms.client.ts` to add names or replace Lucide's.
+Each React component should pass `className` to its SVG, so the admin can size it.
+
+```ts title="src/cms.client.ts"
+import { defineIcons } from "astronaut-cms/config";
+import { CustomHouse, Winery } from "@/icons";
+
+// "Winery" is a new name, "House" now shows the site's own icon.
+export const icons = defineIcons({ Winery, House: CustomHouse });
+```
+
+The module can also export [hooks](#hooks).
+It is read in Node during setup, so use no browser APIs at its top level, and restart the dev server after creating it.
+Everything in it, unused icons included, ships as public JavaScript.
 
 ## Collection Options
 
-The `collections` export gives options to collections of `src/content.config.ts`, keyed by name, as `components` holds one `defineComponent()` per component:
+Key the `collections` export by the names in `src/content.config.ts`.
+An unknown name fails the build.
 
 ```ts title="src/cms.config.ts"
 import { defineCollection } from "astronaut-cms/config";
@@ -96,21 +73,20 @@ export const collections = {
 };
 ```
 
-A name that is not a collection of the content config fails the build.
-See [Entry order](/astronaut-cms/guides/content-collections/#entry-order) for the `sort` values.
-The `label` (default: the name, title-cased), `description` and `icon` are what the admin shows for the collection in its navigation and pages.
-Agents read the `label` and `description` to learn what the collection is for.
-The `preview` path names an entry's page on the site, with `{id}` standing for the entry's id, see [Branch Previews](/astronaut-cms/guides/branch-previews/).
-The `titleField` names a top-level string field that titles each entry: the admin lists entries and changes by it, and suggests a new entry's id from it.
-A `localized()` field titles an entry in the default language.
-Without it, entries are listed by their ids.
-A collection of a single entry takes no `titleField`, since the admin opens that entry under the collection's label.
-Set `localized: true` for a collection that keeps one directory per language, see [Multilingual Content](/astronaut-cms/guides/multilingual-content/#which-collections-are-localized).
+| Option        | Default                | Purpose                                                                                                                                |
+| ------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`       | the name, title-cased  | Names the collection in the admin and for agents                                                                                       |
+| `description` | none                   | Explains the collection to editors and agents                                                                                          |
+| `icon`        | none                   | An [icon name](#icons)                                                                                                                 |
+| `sort`        | `{ by: "id" }`         | The [entry order](/astronaut-cms/guides/content-collections/#entry-order)                                                              |
+| `titleField`  | entries show their ids | A top-level string or `localized()` field that titles entries and suggests the id of a new one. Not for a collection of a single entry |
+| `preview`     | none                   | The path of an entry's page, with `{id}` for its id, see [Branch Previews](/astronaut-cms/guides/branch-previews/)                     |
+| `localized`   | `false`                | One directory per language, see [Multilingual Content](/astronaut-cms/guides/multilingual-content/#which-collections-are-localized)    |
 
 ## Sidebar
 
-The `sidebar` export adds entries to the admin's sidebar, listed in the order of their keys.
-An entry is either a page the admin renders within its own layout or a link that leaves the admin:
+The `sidebar` export adds pages and links to the admin's sidebar, in the order of its keys.
+A key consists of lowercase letters and digits joined by hyphens and names the page in the URL, such as `/pages/shop`.
 
 ```ts title="src/cms.config.ts"
 import { defineLink, definePage } from "astronaut-cms/config";
@@ -120,6 +96,7 @@ export const sidebar = {
     label: "Shop",
     icon: "Store",
     component: "@/admin/shop/Page.tsx",
+    handler: "@/admin/shop/handler.ts",
   }),
   handbook: defineLink({
     label: "Handbook",
@@ -129,16 +106,13 @@ export const sidebar = {
 };
 ```
 
-A key is lowercase letters and digits joined by hyphens, since it names the page in the admin's URLs, such as `/pages/shop`.
-A link opens in place of the admin, and the browser asks before discarding unsaved edits.
-The link to the website itself sits in the publish bar, to Astro's `site` where it is set and to the local site in `astro dev`.
+A link opens in place of the admin.
+The admin already links to the website itself.
 
 ### Pages
 
-The `component` module's default export is a React component that receives `PageProps`.
-Its `segments` are the decoded path below the page, so `/pages/shop/orders/42` renders it with `["orders", "42"]`.
-The admin ships the [shadcn/ui](https://ui.shadcn.com/docs/components) components that need no library beyond Base UI, such as a table or tabs, while a site installs the others, such as a calendar or a chart, itself.
-A page is built from these components, each its own entry below `astronaut-cms/ui/`, and from `astronaut-cms/admin`:
+The default export of `component` is a React component that receives `PageProps`.
+Its `segments` are the decoded path below the page, so `/pages/shop/orders/42` gives `["orders", "42"]`.
 
 ```tsx title="src/admin/shop/Page.tsx"
 import { PageHeader, PageLink, usePageQuery, type PageProps } from "astronaut-cms/admin";
@@ -162,8 +136,22 @@ export default function ShopPage({ segments }: PageProps) {
 }
 ```
 
-The admin loads the module when the page first opens, with the stylesheets it imports, which your site's build compiles like its own.
-To style a page with Tailwind beyond the admin's components, give it a stylesheet of its own:
+The module is public JavaScript like the rest of the admin, so private data must come from a [handler](#handlers).
+
+| Export of `astronaut-cms/admin`                | What it does                                                                                                                                  |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `usePageQuery({ segments, output })`           | Sends a `GET` to the handler and validates the answer with a Zod schema. The page suspends until it arrives, and a failure shows in its place |
+| `usePageMutation({ segments, input, output })` | Returns `{ send, isPending }`. `send` posts a JSON body, then every query of the page is fetched again                                        |
+| `PageLink`                                     | Links a path below the page, also as a button: `<Button nativeButton={false} render={<PageLink to={…} />}>`                                   |
+| `PageHeader`, `ErrorBanner`                    | The admin's page title and error alert                                                                                                        |
+| `collectionLabel(name)`                        | The name the admin shows for a collection                                                                                                     |
+| `toast.add({ title, type })`                   | Shows a notification of type `success`, `info`, `warning`, `error` or `loading`. Reusing an `id` updates it                                   |
+
+`astronaut-cms/ui/*` offers the [shadcn/ui](https://ui.shadcn.com/docs/components) components that need no library beyond Base UI.
+Install others, such as a calendar or a chart, in your site.
+To type-check the wrapped packages, such as `@base-ui/react`, install them as development dependencies.
+
+To use Tailwind classes of your own, import a stylesheet in the page:
 
 ```css title="src/admin/shop/page.css"
 @import "tailwindcss/theme.css" layer(theme) prefix(tw);
@@ -172,40 +160,15 @@ To style a page with Tailwind beyond the admin's components, give it a styleshee
 @source "./";
 ```
 
-Its classes carry the `tw:` prefix of the [Tailwind docs](https://tailwindcss.com/docs/styling-with-utility-classes#using-the-prefix-option), such as `tw:flex` or `tw:md:grid-cols-3`, so they never meet the admin's own utilities, whose order would otherwise decide between the two.
-It leaves out Tailwind's reset, which the admin applies already, and `astronaut-cms/theme.css` adds the admin's colors, radii, fonts and dark mode, such as `tw:bg-primary` or `tw:dark:text-muted-foreground`.
-Since your stylesheet loads after the admin's, a class you pass to one of its components overrides that component's own.
-The components name the packages they wrap in their types, such as `@base-ui/react`, which your site installs as development dependencies if it wants those types checked.
-The module is a static asset like the rest of the admin, so data reaches a page only through its handler.
-Printing a page prints its content without the admin's sidebar and bars, so `tw:print:hidden` and `tw:hidden tw:print:block` shape what goes on paper.
-
-| Export of `astronaut-cms/admin`                | What it does                                                                                                                                            |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `usePageQuery({ segments, output })`           | Fetches a `GET` of the handler and validates the answer with a zod schema. The page suspends until the answer arrives, and a failure shows in its place |
-| `usePageMutation({ segments, input, output })` | Sends a `POST` of a JSON body, then fetches every query of the page again                                                                               |
-| `PageLink`                                     | Links a path below the page, and styles it as a button as `<Button nativeButton={false} render={<PageLink to={…} />}>`                                  |
-| `PageHeader`, `ErrorBanner`                    | The admin's page title and error alert                                                                                                                  |
-| `collectionLabel(name)`                        | What the admin calls a collection: its `label`, or its name title-cased                                                                                 |
-| `toast.add({ title, type })`                   | Shows a notification, `type` being `success`, `info`, `warning`, `error` or `loading`. Adding one with the `id` of another updates it                   |
+Write its classes with the `tw:` prefix, such as `tw:md:grid-cols-3`.
+`theme.css` adds the admin's colors, radii, fonts and dark mode, such as `tw:bg-primary`.
+Your classes override those of the admin's components.
+Printing leaves out the admin's sidebar and bars, and `tw:print:hidden` hides more.
 
 ### Handlers
 
-A page that reads or writes on the server names a `handler` module beside its `component`:
-
-```ts title="src/cms.config.ts"
-export const sidebar = {
-  shop: definePage({
-    label: "Shop",
-    component: "@/admin/shop/Page.tsx",
-    handler: "@/admin/shop/handler.ts",
-  }),
-};
-```
-
-Its default export, typed with `defineHandler`, answers the page's requests.
-It runs in the runtime of the adapter, also during `astro dev`, so it may import what only that runtime has, such as `cloudflare:workers`.
-The admin bundle never imports it, and the server loads it on the first request of its page.
-Every request has passed the CMS sign-in and its same-origin check, so a `GET` another site causes never reaches a handler:
+The default export of `handler` answers the page's requests on the server, in the runtime of the adapter and also in `astro dev`.
+It may import what only that runtime has, such as `cloudflare:workers`.
 
 ```ts title="src/admin/shop/handler.ts"
 import { defineHandler, pageError } from "astronaut-cms/config";
@@ -220,23 +183,16 @@ export default defineHandler(async ({ request, segments, editor }) => {
 });
 ```
 
-A failure answered with `pageError` shows in place of the page for a query, and rejects `send` for a mutation.
-The CMS sends custom page answers with `Cache-Control: private, no-store`, including when the handler returns a response from another service.
-This keeps a shared cache from serving an editor's data after sign-out or to another visitor.
-Of the handler's headers, only `Content-Type`, `Content-Security-Policy`, `Content-Language`, `Content-Disposition`, `ETag`, `Last-Modified`, `Location`, `Retry-After` and `Vary` are passed on, so it sets no cookies or caching of its own.
-An answer opened as a page is sandboxed by default, so a handler that returns HTML with scripts has to send its own `Content-Security-Policy`, and so may one whose PDF should open in the browser.
+- Every request has passed the CMS sign-in and its same-origin check.
+- `pageError` shows in place of the page for a query and rejects `send` for a mutation.
+- Answers are always sent with `Cache-Control: private, no-store`.
+- Only these headers are passed on: `Content-Type`, `Content-Security-Policy`, `Content-Language`, `Content-Disposition`, `ETag`, `Last-Modified`, `Location`, `Retry-After` and `Vary`. A handler cannot set cookies.
+- An answer opened as a page is sandboxed. To return HTML with scripts or a PDF the browser should open, send your own `Content-Security-Policy`.
 
 ## Hooks
 
-Export `hooks` from `cms.client`, which they share with [custom icons](#custom-icons).
-The admin runs them in the browser, and the server also checks `isSiteMedia`.
-This module, its imports and custom page components are public JavaScript.
-Keep private settings in `cms.config.ts` and data access in page handlers.
-
-### `uploadPath`
-
-Names every new upload before the admin checks it against the files already there, so its dialog asks about the path the file will really take.
-It receives the library and the path the editor chose (the open folder and the file's name), and returns the path to store the file at:
+Export `hooks` from `src/cms.client.ts`, beside any [custom icons](#custom-icons).
+The module and its imports are public JavaScript, so keep private settings out of it.
 
 ```ts title="src/cms.client.ts"
 import { defineHooks } from "astronaut-cms/config";
@@ -250,138 +206,57 @@ export const hooks = defineHooks({
 
     return `gallery/${stamp}-${path.slice("gallery/".length)}`;
   },
-});
-```
-
-The returned path stays in the same library and has to keep the file's type, since the library's rules and the optimized bytes were chosen for it.
-The server checks it like the path of any other upload.
-It runs for uploads in the media view, the media picker and the assistant's attachments, not for replacing a file, which keeps its path, and not for `astronaut-cms media push`, which mirrors paths content already references.
-An object store then adds the file's content hash to the name it returns.
-
-### `isSiteMedia`
-
-Use this hook when the site reads files directly, for example when it builds a gallery from a folder.
-The media library labels matching files as used by the site and excludes them from **Unused only**.
-
-```ts title="src/cms.client.ts"
-import { defineHooks } from "astronaut-cms/config";
-
-export const hooks = defineHooks({
+  // The site builds its gallery from this folder.
   isSiteMedia: ({ library, path }) => library === "repo" && path.startsWith("gallery/"),
 });
 ```
 
-The CMS also checks this hook before renaming, replacing, or deleting a file.
-The site still imports the files itself, and editors can rename or delete them subject to the usual content reference checks.
+### `uploadPath`
+
+Returns the path to store a new upload at, given the library and the path the editor chose.
+The path stays in the same library and must keep the file type.
+An object store then adds the content hash to the name.
+The hook does not run when a file is replaced or for `astronaut-cms media push`.
+
+### `isSiteMedia`
+
+Return `true` for files your site reads directly, such as a gallery folder.
+The media library marks them as used by the site, leaves them out of **Unused only**, and refuses to rename, replace or delete them.
 
 ## Component Definition
 
-Each component is defined using `defineComponent()` with the following options.
-Its key in `components` is its name in MDX, an uppercase letter followed by letters and digits, such as `HeroBanner`, and unique regardless of case.
+The key in `components` is the name in MDX: an uppercase letter followed by letters and digits, unique regardless of case.
 
-### `props`
-
-- **Type:** `z.ZodType`
-- **Default:** no props
-
-A Zod schema defining the component's props.
-Leave it out for a component that takes none, such as a block that renders a collection.
-The admin panel generates a form from this schema, shown in the inspector next to the body once the component is selected.
-Its fields take the same [labels and groups](/astronaut-cms/guides/content-collections/#labels-and-groups) as a collection's, and each item of its [lists of objects](/astronaut-cms/guides/content-collections/#lists-of-objects) opens on a page of its own.
-The images a component holds, such as those of a gallery, show as thumbnails on its block in the body.
-
-### `component`
-
-- **Type:** `string`
-
-The `.astro` component that renders it, written as an import of `cms.config.ts`, such as `"@/components/Alert.astro"` or `"./components/Alert.astro"`.
-A file that does not exist fails `astro sync`, `astro dev` and `astro build`.
-See [Rendering Components](#rendering-components) for how MDX bodies use it.
-
-### `children`
-
-- **Type:** `"markdown" | Record<string, ComponentDefinition>`
-- **Default:** `undefined`
-
-Defines what the component accepts as children.
-Set to `"markdown"` for components that wrap markdown content.
-Set to an object for components that contain named child components (e.g., tabs with tab items).
-
-### `kind`
-
-- **Type:** `"flow" | "text"`
-- **Default:** `"flow"`
-
-Where the component is written: `"flow"` on lines of its own, like a block, and `"text"` within a line of text, like a badge in a sentence.
-Where only a line of text fits, such as a table cell, the insert menu and pasting offer `"text"` components alone.
-
-### `label`
-
-- **Type:** `string`
-- **Default:** the component key name
-
-A human-readable label shown in the admin panel.
-
-### `description`
-
-- **Type:** `string`
-- **Default:** `undefined`
-
-What the component is for, shown when inserting it and in the inspector.
-
-### `collections`
-
-- **Type:** `CollectionName[]`, a collection name of the content config
-- **Default:** `undefined`
-
-The collections whose entries the component renders, such as `["projects"]` for a block that lists the projects.
-The inspector links to each, since that is where the content of the block is edited.
-The build fails if one is not a collection of the content config.
-
-### `summary`
-
-- **Type:** `string`
-- **Default:** the first required text prop with a value, then any text prop with one
-
-The prop whose value names an instance, such as `"title"`.
-The body shows it on the component's block, and the inspector lists structured children by it.
-
-### `icon`
-
-- **Type:** `IconName`
-- **Default:** `undefined`
-
-A [Lucide or custom icon name](#icons).
+| Option        | Type                                                  | Default                                             | Purpose                                                                                                                                                                                                                                                                                      |
+| ------------- | ----------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `component`   | `string`                                              | required                                            | The `.astro` file, as an import such as `"@/components/Alert.astro"` or relative to `cms.config.ts`. A missing file fails the build                                                                                                                                                          |
+| `props`       | `z.ZodType` or a function                             | no props                                            | The schema of the props, which generates the form with the same [labels and groups](/astronaut-cms/guides/content-collections/#labels-and-groups) and [lists](/astronaut-cms/guides/content-collections/#lists-of-objects) as a collection. Use a function for [asset fields](#asset-fields) |
+| `children`    | `"markdown"` or `Record<string, ComponentDefinition>` | none                                                | Markdown content, or [named child components](#nested-components)                                                                                                                                                                                                                            |
+| `kind`        | `"flow"` or `"text"`                                  | `"flow"`                                            | A block on lines of its own, or an inline element within a sentence, such as a badge. Table cells only take `"text"` components                                                                                                                                                              |
+| `label`       | `string`                                              | the key                                             | The name in the admin                                                                                                                                                                                                                                                                        |
+| `description` | `string`                                              | none                                                | What the component is for, shown when inserting it and in the inspector                                                                                                                                                                                                                      |
+| `collections` | `CollectionName[]`                                    | none                                                | The collections whose entries it renders, which the inspector links to. An unknown name fails the build                                                                                                                                                                                      |
+| `summary`     | `string`                                              | the first required text prop with a value, then any | The prop that names an instance in the body and in lists                                                                                                                                                                                                                                     |
+| `icon`        | `IconName`                                            | none                                                | An [icon name](#icons)                                                                                                                                                                                                                                                                       |
 
 ## Nested Components
 
-Components can contain named child components.
-This is useful for container patterns like tabs:
+Name child components for containers such as tabs:
 
 ```ts title="src/cms.config.ts"
-import { defineComponent } from "astronaut-cms/config";
-import { z } from "astro/zod";
-
 export const components = {
   Tabs: defineComponent({
-    props: z.object({}),
     component: "@/components/Tabs.astro",
     children: {
       Tab: defineComponent({
-        props: z.object({
-          label: z.string(),
-        }),
+        props: z.object({ label: z.string() }),
         component: "@/components/Tab.astro",
         children: "markdown",
-        label: "Tab",
       }),
     },
-    label: "Tabs",
   }),
 };
 ```
-
-In MDX content, this renders as:
 
 ```jsx
 <Tabs>
@@ -390,85 +265,46 @@ In MDX content, this renders as:
 </Tabs>
 ```
 
-In the body, each child is a block of its own inside its parent, and its markdown children stay editable in place.
-Only the declared child components can be added there, new or pasted from the clipboard.
-Selecting the parent lists its children in the inspector, where they can be reordered by dragging and opened one by one, with breadcrumbs leading back out.
-
-An MDX body refers to a component by its name alone, so a name may stand for one definition only.
-Two parents may share a child definition under the same name, but two different definitions with one name fail the build.
+The parent takes only the declared children, which the inspector lists and reorders.
+Two parents may share a child definition under one name, but two different definitions with the same name fail the build.
 
 ## Asset Fields
 
-A prop that names a media file is declared with the `image()` / `file()` helpers your props
-function is handed, the same way a collection schema is handed astro's `image()`. Write `props` as
-a function only when you need them, otherwise declare the object directly.
+Write `props` as a function to receive the helpers for media and other special fields:
 
 ```ts title="src/cms.config.ts"
-import { defineComponent } from "astronaut-cms/config";
-import { z } from "astro/zod";
-
 export const components = {
   Hero: defineComponent({
-    props: ({ image }) =>
+    props: ({ image, file }) =>
       z.object({
         cover: image(),
-        caption: z.string().optional(),
+        brochure: file().optional(),
       }),
     component: "@/components/Hero.astro",
     children: "markdown",
-    label: "Hero",
-  }),
-  Download: defineComponent({
-    props: ({ file }) =>
-      z.object({
-        document: file(),
-        label: z.string(),
-      }),
-    component: "@/components/Download.astro",
-    label: "Download",
-  }),
-  Quote: defineComponent({
-    // No asset props, so no helpers are needed.
-    props: z.object({ text: z.string(), author: z.string() }),
-    component: "@/components/Quote.astro",
-    label: "Quote",
   }),
 };
 ```
 
-The admin panel renders these as asset pickers connected to the media library.
-Asset props are stored as root-absolute path strings.
-The generated wrapper resolves every `image()` prop before the component renders, so a component receives its images as a collection's `image()` field arrives: as `ImageMetadata`, or an object-store URL.
-A `file()` prop arrives as its path, as a collection's `file()` field does, and `resolveFile()` turns it into a URL.
-See [Asset Handling](/astronaut-cms/guides/asset-handling/) for how the matching component renders them.
-
-<Aside type="note">
-  Use the `imagePath()` prop helper to receive the repository path and resolve it in the component.
-  Collection schemas can import `imagePath()` and `file()` from `astronaut-cms/config`.
-</Aside>
+The admin shows them as pickers of the media library.
+See [Config Helpers](/astronaut-cms/reference/config-helpers/#schema-helpers-image-imagepath-file-link-anchor-richtext-localized-reference) for every helper and [Asset Handling](/astronaut-cms/guides/asset-handling/) for rendering the values.
 
 ## Allowed Body Content
 
-Entries are held to a small subset of their format, so neither an editor nor the assistant can put code into the site.
+Entries may use only a safe subset of their format, so neither an editor nor the assistant can put code into the site:
 
-- **MDX** may use registered components by name, pass them literal props, and use `<div>` and `<span>` with a literal `class` as wrappers. Any other element, attribute, directive, expression, spread, import or export is refused. `{/* comments */}` are allowed.
-  A `layout` in the frontmatter is refused as well, since Astro imports the module it names. Set the layout in the page that renders the entry.
-- **Markdown and Markdoc** may not contain raw HTML, apart from a comment such as `<!-- more -->`, which the editor shows as written and keeps. Edit one in the source view.
-- **Links and images** may only point to relative, `http`, `https`, `mailto` or `tel` URLs.
-- **URLs in fields** may only be stored in a [`link()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-imagepath-file-link-anchor-richtext-localized-reference) or `z.url()` field, with the same schemes. Any other string field, in frontmatter, data or component props, refuses a value that would act as a link.
-  Prose that names a scheme followed by a space, such as `Data: what we collect`, is no link, but `javascript:` always is.
-- **Links to `#id`** have to name an [`anchor()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-imagepath-file-link-anchor-richtext-localized-reference) or a Markdown heading of the same entry.
+- **MDX** takes registered components with literal props, and `<div>` and `<span>` with a literal `class`. `{/* comments */}` are allowed. Other elements, attributes, directives, expressions, spreads, imports, exports and a `layout` in the frontmatter are refused. Set the layout in the page that renders the entry.
+- **Markdown and Markdoc** take no raw HTML except comments such as `<!-- more -->`, which are edited in the source view.
+- **Links and images** may be relative or use `http`, `https`, `mailto` or `tel`.
+- **URLs in fields** need a [`link()`](/astronaut-cms/reference/config-helpers/#schema-helpers-image-imagepath-file-link-anchor-richtext-localized-reference) or `z.url()` field. Any other string field refuses a value that would act as a link.
+- **Links to `#id`** must name an `anchor()` or a Markdown heading of the same entry.
 
-Anything beyond that belongs in a registered component.
-`astro build` fails on committed content outside the subset or its collection schema, and `astro dev` warns about it, so editors never open an entry they cannot save.
+Put anything else into a registered component.
+`astro build` fails on committed content outside this subset or its schema, and `astro dev` warns about it.
 
 ## Rendering Components
 
-The integration generates the module `astronaut-cms:components` from `cms.config.ts`.
-It wraps each component, nested ones included, so that its schema parses the props MDX passes as written, and every `.default()` and transform applies before the component renders.
-A prop the schema does not declare is refused in the body, and the wrapper passes only the parsed props on.
-
-Pass `mdxComponents` to every rendered body, so the body uses each component by name and never imports one:
+Pass `mdxComponents` to every body you render:
 
 ```astro title="src/pages/[...slug].astro"
 ---
@@ -482,7 +318,6 @@ const { Content } = await render(entry);
 <Content components={mdxComponents} />
 ```
 
-The schema stays the only place a default is written.
-A page or component that renders a block itself imports its wrapped version from the same module, as in `import { Alert } from "astronaut-cms:components"`, so the defaults apply there too.
-
-See [`astronaut-cms:components`](/astronaut-cms/reference/config-helpers/#astronaut-cmscomponents) for everything the module exports, how a component types its props, and when the module is regenerated.
+Each wrapped component applies the defaults and transforms of its schema, so write defaults only there.
+To render a block directly in a page, import its wrapped version too: `import { Alert } from "astronaut-cms:components"`.
+See [`astronaut-cms:components`](/astronaut-cms/reference/config-helpers/#astronaut-cmscomponents) for typing the props.
