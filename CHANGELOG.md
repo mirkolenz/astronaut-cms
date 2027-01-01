@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.5.0](https://github.com/mirkolenz/astronaut-cms/compare/v1.4.2...v1.5.0) (2027-01-01)
+
+### Features
+
+* **admin:** deploy admin on host of its own ([f63c3c8](https://github.com/mirkolenz/astronaut-cms/commit/f63c3c8335a4c651b1b36f4fbab53f05860b3a3d))
+* **agents:** enforce agent permissions on server ([326c014](https://github.com/mirkolenz/astronaut-cms/commit/326c014fdc20a611b85ff19e8fb146acf8afde15))
+* **auth:** end sessions unused for two weeks ([6cf97e2](https://github.com/mirkolenz/astronaut-cms/commit/6cf97e27d0931d3ac4ab61f84d3725a093c709b1))
+* **auth:** give each kind of token its own key ([086596c](https://github.com/mirkolenz/astronaut-cms/commit/086596c7397ca0c245aaab64f6172f5836c7999c))
+* **webmcp:** let browser agents request review ([c5f8aa5](https://github.com/mirkolenz/astronaut-cms/commit/c5f8aa511d748cebb2a2885023f3f3a03ca37f9b))
+
+### Bug Fixes
+
+* **admin:** close image and server island endpoints ([adc13b6](https://github.com/mirkolenz/astronaut-cms/commit/adc13b61945a7fb06a7e07e30d2f2fc2d119afdb))
+* **api:** sandbox every answer opened as page ([0033d25](https://github.com/mirkolenz/astronaut-cms/commit/0033d253107680f6eb9fce19b364c2247f490a75))
+* **auth:** bind cookies to admin host by name prefix ([d68f61f](https://github.com/mirkolenz/astronaut-cms/commit/d68f61f578074ca7370f5eb2a920e4e6e1bf8c6b))
+* **auth:** end refresh token on sign-out ([02ec5b3](https://github.com/mirkolenz/astronaut-cms/commit/02ec5b322cdea52fd208d58ed5f54db9b29ca213))
+* **auth:** keep renewed session cookies out of browser cache ([5547817](https://github.com/mirkolenz/astronaut-cms/commit/55478174f78960ae34d01381b6bf99e351158aa2))
+* **auth:** refuse admin origin from site without HTTPS ([c4c5d8b](https://github.com/mirkolenz/astronaut-cms/commit/c4c5d8b5b508fae1bc65843da1d98e9d98b2d47d))
+* **auth:** tell provider errors and clock skew from refused sign-ins ([4ba9792](https://github.com/mirkolenz/astronaut-cms/commit/4ba97921ad5ff1d2ae66b50295c2e73bb614dcb1))
+* **content:** check bodies as site's Markdown parser reads them ([d9446ee](https://github.com/mirkolenz/astronaut-cms/commit/d9446ee2537dec1a05d2f86bc9550ca73826c1a3))
+* **storage:** keep concurrent deletions from restoring entries ([efb81c4](https://github.com/mirkolenz/astronaut-cms/commit/efb81c480b73c883a42e5a306f5b1dc36833baf6))
+* **storage:** limit concurrent reads of reference scans ([c4da306](https://github.com/mirkolenz/astronaut-cms/commit/c4da30690fc395b230eca21c0973459cdcef33d6))
+* **storage:** move GitHub branch only from commit it was read at ([b02b739](https://github.com/mirkolenz/astronaut-cms/commit/b02b7395448a2625a9ff6570ea945693391b6ab0))
+* **storage:** skip local files removed while listing ([5008030](https://github.com/mirkolenz/astronaut-cms/commit/5008030a9fb6844418963ec54d9d463aa2d5eeea))
+* **storage:** tie deletions and renames to scanned revision ([be5e34c](https://github.com/mirkolenz/astronaut-cms/commit/be5e34c9d74f2d44509d51b452cf042117cf765d))
+
+### Performance Improvements
+
+* omit disabled assistant and WebMCP from site build ([449592b](https://github.com/mirkolenz/astronaut-cms/commit/449592b92588c9082a0649b87777dae29b06a74d))
+
 ## [1.4.2](https://github.com/mirkolenz/astronaut-cms/compare/v1.4.1...v1.4.2) (2026-12-28)
 
 ### Bug Fixes
